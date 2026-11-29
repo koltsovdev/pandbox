@@ -1,0 +1,218 @@
+import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { AGENTS, isAgentKind } from "../../agents";
+import { Button } from "../../ui/Button";
+import { DateTime, useDateTime } from "../../ui/DateTime";
+import { JumpToLatest } from "../../ui/JumpToLatest";
+import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
+import { HistoryRowContent } from "./HistoryRow";
+import { filterFeed, projectFeed, type FeedPost } from "./projectFeed";
+import type { HistorySource } from "./rows";
+import type { ConversationParticipant } from "./types";
+import type { useConversationHistory } from "./useConversationHistory";
+
+const autoLoadPages = 3;
+const nearTopPixels = 180;
+const nearBottomPixels = 100;
+
+export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden }: {
+  sandbox: string; active: boolean; conversationID?: string; emptyMessage?: string; problem?: boolean;
+  state: ReturnType<typeof useConversationHistory>; participants?: ConversationParticipant[]; hidden: ReadonlySet<HistorySource>;
+}) {
+  const ownerAvatar = useOwnerAvatar(Boolean(conversationID));
+  return <section className="conversation-feed" aria-label="Conversation history">
+    {problem && <div className="history-notice" role="alert">Conversations could not be loaded. Retrying…</div>}
+    {conversationID
+      ? <ConversationTimeline key={conversationID} state={state} sandbox={sandbox} active={active} participants={participants} hidden={hidden}
+          ownerAvatar={ownerAvatar} />
+      : emptyMessage
+        ? <p className="history-muted">{emptyMessage}</p>
+        : !problem && <p className="history-muted" role="status">Loading conversation…</p>}
+  </section>;
+}
+
+function ConversationTimeline({ state, sandbox, active, participants, ownerAvatar, hidden }: {
+  state: ReturnType<typeof useConversationHistory>; sandbox: string; active: boolean; participants?: ConversationParticipant[];
+  ownerAvatar?: string; hidden: ReadonlySet<HistorySource>;
+}) {
+  const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
+  const [expandedCard, setExpandedCard] = useState<string>();
+  const [focused, setFocused] = useState<string>();
+  const [showJump, setShowJump] = useState(false);
+  const [seenThrough, setSeenThrough] = useState(0);
+  const [olderGesture, setOlderGesture] = useState(0);
+  const viewport = useRef<HTMLDivElement>(null);
+  const initialScroll = useRef(false);
+  const autoRemaining = useRef(autoLoadPages);
+  const autoRequestBefore = useRef<number | undefined>(undefined);
+  const touchStart = useRef<number | undefined>(undefined);
+  const olderAnchor = useRef<{ before: number; key: string; offset: number } | undefined>(undefined);
+
+  const agents = new Map((participants ?? []).flatMap(({ role, agent }) =>
+    isAgentKind(agent.kind) ? [[role, AGENTS[agent.kind].label] as const] : []));
+  const pair = agents.has("peer");
+  const posts = useMemo(() => projectFeed(state.history?.events ?? [], state.history?.anchors, state.history?.edges), [state.history]);
+  const rows = useMemo(() => filterFeed(posts, hidden), [posts, hidden]);
+  const { formatDateTime } = useDateTime();
+  const entries = useMemo(() => {
+    const items: ({ key: string; date: string } | { key: string; row: FeedPost; position: number })[] = [];
+    let day = "";
+    for (const [index, row] of rows.entries()) {
+      const label = formatDateTime(row.event.at, { style: "calendar-day" });
+      if (label !== day && label !== "—") items.push({ key: `day:${row.key}`, date: row.event.at });
+      day = label;
+      items.push({ key: row.key, row, position: index + 1 });
+    }
+    return items;
+  }, [rows, formatDateTime]);
+  const itemKey = useCallback((index: number) => entries[index].key, [entries]);
+  const rangeExtractor = useCallback((range: Range) => {
+    const indexes = defaultRangeExtractor(range);
+    if (!focused) return indexes;
+    const index = entries.findIndex(entry => entry.key === focused);
+    return index < 0 || indexes.includes(index) ? indexes : [...indexes, index].sort((a, b) => a - b);
+  }, [focused, entries]);
+
+  const virtual = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => viewport.current,
+    getItemKey: itemKey,
+    rangeExtractor,
+    estimateSize: index => "date" in entries[index] ? 32 : 72,
+    overscan: 6,
+    anchorTo: "end",
+    followOnAppend: "instant",
+    scrollEndThreshold: nearBottomPixels,
+    onChange: instance => {
+      setShowJump(initialScroll.current && !instance.isAtEnd());
+    },
+  });
+
+  useLayoutEffect(() => {
+    if (initialScroll.current || !rows.length) return;
+    initialScroll.current = true;
+    virtual.scrollToEnd({ behavior: "instant" });
+  }, [rows.length, virtual]);
+
+  const latest = state.latestMessage ?? 0;
+  useLayoutEffect(() => {
+    if (!showJump) setSeenThrough(previous => Math.max(previous, latest));
+  }, [latest, showJump]);
+
+  const nearTop = (virtual.scrollOffset ?? 0) <= nearTopPixels;
+  const before = state.history?.before;
+  const failures = state.olderFailures ?? 0;
+  const hiddenSourcesKey = [...hidden].sort().join(",");
+  useLayoutEffect(() => {
+    const anchor = olderAnchor.current;
+    if (!anchor || before === undefined || before >= anchor.before) return;
+    olderAnchor.current = undefined;
+    const index = entries.findIndex(entry => entry.key === anchor.key);
+    if (index < 0) return;
+    const offset = virtual.getOffsetForIndex(index, "start")?.[0];
+    if (offset !== undefined) virtual.scrollToOffset(offset + anchor.offset, { behavior: "instant" });
+  }, [before, entries, virtual]);
+  useEffect(() => {
+    const requestedBefore = autoRequestBefore.current;
+    if (before !== undefined && requestedBefore !== undefined && before < requestedBefore) {
+      autoRequestBefore.current = undefined;
+      if (rows.some(({ event }) => event.seq < requestedBefore)) autoRemaining.current = autoLoadPages;
+      else autoRemaining.current--;
+    }
+  }, [before, rows]);
+
+  const requestOlder = useEffectEvent((cursor: number) => {
+    if (cursor !== before || (viewport.current?.scrollTop ?? 0) > nearTopPixels) return;
+    autoRequestBefore.current = cursor;
+    const offset = virtual.scrollOffset ?? 0;
+    const first = virtual.getVirtualItemForOffset(offset);
+    // A same-day prepend can replace the opening divider. Anchor to its
+    // first post in that case, keeping the same position in the viewport.
+    const post = first?.index === 0 && entries[0] && "date" in entries[0]
+      ? virtual.getVirtualItems().find(item => item.index === 1)
+      : undefined;
+    olderAnchor.current = post ? { before: cursor, key: entries[post.index].key, offset: offset - post.start } : undefined;
+    void state.loadOlder();
+  });
+
+  // A save acknowledgement can recreate the set while keeping the same filters.
+  useEffect(() => { autoRemaining.current = autoLoadPages; }, [hiddenSourcesKey]);
+
+  useEffect(() => {
+    if (!nearTop || (viewport.current?.scrollTop ?? 0) > nearTopPixels || before === undefined || !state.history?.older ||
+      state.loadingOlder || autoRemaining.current === 0) return;
+    if (failures === 0) { requestOlder(before); return; }
+    const retry = window.setTimeout(() => requestOlder(before), 1000 * 2 ** Math.min(failures - 1, 3));
+    return () => window.clearTimeout(retry);
+  }, [nearTop, before, state.history?.older, state.loadingOlder, failures, olderGesture, hiddenSourcesKey]);
+
+  function continueOlder() {
+    if (autoRemaining.current !== 0 || !state.history?.older || (viewport.current?.scrollTop ?? 0) > nearTopPixels) return;
+    autoRemaining.current = autoLoadPages;
+    setOlderGesture(current => current + 1);
+  }
+
+  const setOpen = useCallback((key: string, open: boolean) => {
+    setExpandedSections(current => {
+      if (current.has(key) === open) return current;
+      const next = new Set(current);
+      if (open) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+  const expansion = useMemo(() => ({ expandedSections, setOpen, expandedCard, setExpandedCard }), [expandedSections, setOpen, expandedCard]);
+
+  if (!state.history) return state.initialError
+    ? <div className="history-notice" role="alert">History could not be loaded. <Button appearance="compact" variant="link" onClick={state.retryInitial}>Retry</Button></div>
+    : <p className="history-muted" role="status">Loading conversation…</p>;
+
+  return <div className="conversation-timeline">
+    {state.reconnecting && <p className="history-notice" role="status">Live updates disconnected. Reconnecting…</p>}
+    {(state.forwardError || state.streamClosed) && <div className="history-notice" role="alert">
+      {state.forwardError ? "New events could not be loaded." : "Live updates disconnected."} <Button appearance="compact" variant="link" onClick={() => void state.retryForward()}>Retry</Button>
+    </div>}
+    {state.history.floor > 0 && <p className="history-notice">Earlier events expired from history.</p>}
+    <div className="history-scroll-area">
+      <div className="history-viewport" tabIndex={0} role="region" aria-label="Conversation events" ref={viewport}
+        onWheel={event => { if (event.deltaY < 0) continueOlder(); }}
+        onKeyDown={event => {
+          if (event.target === event.currentTarget && ["ArrowUp", "PageUp", "Home"].includes(event.key)) continueOlder();
+        }}
+        onTouchStart={event => { touchStart.current = event.touches[0]?.clientY; }}
+        onTouchMove={event => {
+          if (touchStart.current !== undefined && (event.touches[0]?.clientY ?? 0) > touchStart.current + 16) continueOlder();
+        }}>
+        {!rows.length && <p className="history-muted">{state.history.events.length || hidden.size ? "No events match these filters." : "No events are available yet."}</p>}
+        <ol className="history-virtual-list" style={{ height: virtual.getTotalSize() }}>
+          {virtual.getVirtualItems().map(item => {
+            const entry = entries[item.index];
+            const position = { transform: `translateY(${item.start}px)` };
+            if ("date" in entry) return <li key={item.key} role="presentation" data-history-day="" data-index={item.index}
+              ref={virtual.measureElement} className="history-virtual-row" style={position}>
+              <div className="history-date-divider"><DateTime value={entry.date} style="calendar-day" /></div>
+            </li>;
+            const { row } = entry;
+            return <li key={item.key} data-index={item.index} data-seq={row.seq} ref={virtual.measureElement}
+              aria-posinset={entry.position} aria-setsize={rows.length}
+              className="history-virtual-row" style={position}
+              onFocusCapture={() => setFocused(row.key)}
+              onBlurCapture={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined);
+              }}>
+              <HistoryRowContent row={row} sandbox={sandbox} active={active} expansion={expansion} pair={pair}
+                ownerAvatar={ownerAvatar} agents={agents} viewport={viewport} />
+            </li>;
+          })}
+        </ol>
+      </div>
+      {nearTop && (failures > 0 || state.loadingOlder) && <p className="history-older-notice" role="status">
+          {failures ? "Older events could not be loaded. Retrying…" : "Loading older events…"}
+        </p>}
+      {showJump && rows.length > 0 && <JumpToLatest hasNewMessages={latest > seenThrough} onJump={() => {
+        viewport.current?.focus({ preventScroll: true });
+        virtual.scrollToEnd({ behavior: "instant" });
+      }} />}
+    </div>
+  </div>;
+}

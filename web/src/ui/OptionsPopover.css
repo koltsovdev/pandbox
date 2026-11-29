@@ -1,0 +1,17 @@
+.ui-options-popover { position: relative; }
+.ui-options-panel {
+  position: absolute;
+  inset-block-start: calc(100% + .3rem);
+  inset-inline-end: 0;
+  z-index: 4;
+  display: grid;
+  min-width: min(12.5rem, 80vw);
+  padding: .55rem .7rem;
+  gap: .3rem;
+  border: 1px solid var(--color-control);
+  border-radius: .55rem;
+  background: var(--color-raised);
+  box-shadow: 0 .45rem 1.2rem var(--color-shadow);
+}
+.ui-options-panel[data-align="start"] { inset-inline: 0 auto; }
+.ui-options-panel[hidden] { display: none; }

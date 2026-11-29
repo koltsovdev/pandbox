@@ -1,0 +1,82 @@
+import { useEffect } from "react";
+import { MicrophoneIcon } from "../../WorkspaceIcons";
+import type { VoiceController } from "./voiceController";
+import { VOICE_PRIVACY_NOTE, type VoiceAvailability } from "./voiceSupport";
+import type { VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
+import { VoicePanel } from "./VoicePanel";
+import { useElapsed, useTransientFlag, useVoiceSnapshot } from "./useVoice";
+
+type Props = {
+  controller: VoiceController;
+  availability: VoiceAvailability;
+  ready: boolean;
+  terminalId: string;
+  capture: () => VoiceTarget | null;
+  /** Explicit insert into this terminal only when it is the result's original. */
+  insert: (result: VoiceResult) => (text: string) => boolean;
+  onControlPointerDown: () => void;
+  onControlAction: () => void;
+};
+
+/** The Voice button of one agent terminal plus its status popover. */
+export function VoiceControl(props: Props) {
+  const { controller, availability, terminalId, onControlAction } = props;
+  const snapshot = useVoiceSnapshot(controller);
+  const [notReady, setNotReady] = useTransientFlag(4000);
+  useEffect(() => controller.attachControl(), [controller]);
+  const active = snapshot.phase !== "idle";
+  if (!availability.enabled && !active && !snapshot.results.length)
+    return (
+      <button type="button" className="terminal-header-action" disabled aria-label={availability.reason} title={availability.reason}>
+        <MicrophoneIcon /><span>Voice</span>
+      </button>
+    );
+  const start = () => {
+    const target = availability.enabled ? props.capture() : null;
+    setNotReady(!target);
+    if (target) controller.start(target, availability.mimeType);
+  };
+  return (
+    <div className="voice-control" onPointerDown={props.onControlPointerDown}>
+      <PrimaryButton {...props} snapshot={snapshot} start={start} />
+      {snapshot.notice || notReady ? (
+        <p className="voice-notice" role="status">
+          {notReady && !active ? "The terminal is not ready for input." : snapshot.notice}
+        </p>
+      ) : null}
+      {active || snapshot.results.length ? (
+        <VoicePanel controller={controller} canInsert={(result) => result.terminalId === terminalId} insert={props.insert} onAction={onControlAction} />
+      ) : null}
+    </div>
+  );
+}
+
+function PrimaryButton({ controller, availability, ready, snapshot, start, onControlAction }: Props & { snapshot: VoiceSnapshot; start: () => void }) {
+  const elapsed = useElapsed(snapshot.phase === "recording" ? snapshot.startedAt : 0);
+  const primary = {
+    recording: { label: `Stop ${elapsed}`, title: "Stop and transcribe", action: () => controller.stop(), disabled: false },
+    permission: { label: "Cancel", title: "Cancel voice input", action: () => controller.cancel(), disabled: false },
+    transcribing: { label: "Transcribing…", title: "Transcribing", action: () => {}, disabled: true },
+  }[snapshot.phase as "recording" | "permission" | "transcribing"] ?? {
+    label: "Voice",
+    title: availability.enabled ? `Dictate into this terminal. ${VOICE_PRIVACY_NOTE}` : availability.reason,
+    action: start,
+    disabled: !availability.enabled || !ready,
+  };
+  return (
+    <button
+      type="button"
+      className={`terminal-header-action${snapshot.phase === "recording" ? " voice-recording" : ""}`}
+      disabled={primary.disabled}
+      aria-label={primary.title}
+      title={primary.title}
+      onClick={() => {
+        primary.action();
+        onControlAction();
+      }}
+    >
+      <MicrophoneIcon /><span>{primary.label}</span>
+      {snapshot.results.length ? <b>{snapshot.results.length}</b> : null}
+    </button>
+  );
+}
