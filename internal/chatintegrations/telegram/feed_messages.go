@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"html"
 	"slices"
 	"strings"
 
@@ -9,6 +10,20 @@ import (
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 )
+
+func (s *outputSink) sendWebInput(ctx context.Context, event conversation.Event) delivery.Result {
+	title := plainAgentText("Message from the web:")
+	var parts []agentTextBody
+	for _, text := range splitText(cardPlainText.Replace(event.WebInputText()), textLimit-title.width-2) {
+		width := textWidth(text)
+		parts = append(parts, agentTextBody{plain: text, rich: "<pre>" + html.EscapeString(text) + "</pre>", width: width, blocks: 1,
+			entities: []agentTextEntity{{Type: "pre", Length: width}}})
+	}
+	if len(parts) != 0 {
+		parts[0] = title.append(parts[0])
+	}
+	return s.sendFeedParts(ctx, event.Seq, feedPublication{parts: parts}, nil)
+}
 
 const (
 	// The conversation has at most 20 unconfirmed messages per recipient.

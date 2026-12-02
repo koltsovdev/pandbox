@@ -1,7 +1,7 @@
 import { APIError } from "../../httpError";
 import { newIdentity } from "../../identity";
 import { stopTracks, VoiceRecording } from "./voiceRecording";
-import { SnapshotStore } from "./voiceStore";
+import { SnapshotStore } from "../../snapshotStore";
 import { recordingFileName } from "./voiceSupport";
 import { terminalSafeTranscript } from "./voiceText";
 import type { VoiceDependencies, VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
@@ -12,6 +12,7 @@ export type { VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
 const MAX_RESULTS = 3;
 const NOTICE_MS = 4000;
 const INSERTED = "Inserted. Review it, then press Enter to send.";
+const INSERTED_IN_DRAFT = "Inserted into the draft. Review it before sending.";
 const SUSPENDED = "Voice input stopped because Pandbox asked you to verify your identity. Try again.";
 
 /**
@@ -83,12 +84,12 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
     this.update({ phase: "error", message: SUSPENDED });
   }
 
-  /** Explicit insert; the caller only offers the original live terminal. */
+  /** Explicit insert; the caller only offers the original live input. */
   insert(id: string, paste: (text: string) => boolean) {
     const result = this.getSnapshot().results.find((item) => item.id === id);
-    if (!result || !paste(terminalSafeTranscript(result.text))) return false;
+    if (!result || !paste(result.conversation ? result.text : terminalSafeTranscript(result.text))) return false;
     this.dismiss(id);
-    this.showNotice(INSERTED);
+    this.showNotice(result.conversation ? INSERTED_IN_DRAFT : INSERTED);
     return true;
   }
 
@@ -154,12 +155,12 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
 
   private deliver(recording: VoiceRecording, text: string) {
     this.finish(recording);
-    const safe = terminalSafeTranscript(text ?? "");
-    if (!safe) return this.update({ phase: "error", message: "No speech was recognized." });
+    const { terminalId, resource, conversation } = recording.target;
+    const input = conversation ? text ?? "" : terminalSafeTranscript(text ?? "");
+    if (!input.trim()) return this.update({ phase: "error", message: "No speech was recognized." });
     this.update({ phase: "idle", startedAt: 0 });
-    if (recording.target.paste(safe)) return this.showNotice(INSERTED);
-    const { terminalId, resource } = recording.target;
-    const result: VoiceResult = { id: newIdentity(), terminalId, resource, text };
+    if (recording.target.paste(input)) return this.showNotice(conversation ? INSERTED_IN_DRAFT : INSERTED);
+    const result: VoiceResult = { id: newIdentity(), terminalId, resource, text, ...(conversation ? { conversation } : {}) };
     this.update({ results: [result, ...this.getSnapshot().results].slice(0, MAX_RESULTS) });
   }
 

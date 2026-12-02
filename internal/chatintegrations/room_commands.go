@@ -47,6 +47,11 @@ type HeadlessCloser interface {
 	AnswerClose(context.Context, string, string, string, string) (terminal.CloseOperation, error)
 }
 
+type AuthorizedHeadlessCloser interface {
+	HeadlessCloser
+	CloseHeadlessAuthorized(context.Context, string, string, string, func(context.Context) error) (terminal.CloseOperation, error)
+}
+
 type CloseOperations interface {
 	LoadTabClose(context.Context, string) (terminal.CloseOperation, error)
 	PendingTabCloses(context.Context, terminal.CloseFilter) ([]terminal.CloseOperation, error)
@@ -62,6 +67,10 @@ type RoomClose struct {
 // Begin presents an existing headless close after a restart and starts a new
 // one only if there is no outstanding close for that sandbox.
 func (c RoomClose) Begin(ctx context.Context, sessionID, key string) (terminal.CloseOperation, error) {
+	return c.BeginAuthorized(ctx, sessionID, key, nil)
+}
+
+func (c RoomClose) BeginAuthorized(ctx context.Context, sessionID, key string, authorize func(context.Context) error) (terminal.CloseOperation, error) {
 	pending, err := c.Operations.PendingTabCloses(ctx, terminal.CloseFilter{
 		OwnerID: c.OwnerID, SessionID: sessionID, Fencing: true,
 	})
@@ -73,7 +82,16 @@ func (c RoomClose) Begin(ctx context.Context, sessionID, key string) (terminal.C
 			return op, nil
 		}
 	}
-	op, err := c.Closer.CloseHeadless(ctx, c.OwnerID, sessionID, key)
+	var op terminal.CloseOperation
+	if authorize != nil {
+		closer, ok := c.Closer.(AuthorizedHeadlessCloser)
+		if !ok {
+			return terminal.CloseOperation{}, terminal.ErrClosePolicyUnavailable
+		}
+		op, err = closer.CloseHeadlessAuthorized(ctx, c.OwnerID, sessionID, key, authorize)
+	} else {
+		op, err = c.Closer.CloseHeadless(ctx, c.OwnerID, sessionID, key)
+	}
 	if c.Changed != nil {
 		c.Changed(c.OwnerID)
 	}

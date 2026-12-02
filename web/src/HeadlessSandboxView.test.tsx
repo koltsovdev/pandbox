@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
+import { APIError } from './httpError';
 import { HeadlessSandboxView } from './HeadlessSandboxView';
 import type { ConversationSummary } from './features/conversationHistory/types';
 import { apiSessionTitle, initialTabTitle } from './sessionTitle';
 import type { Session } from './api';
+import { harness as voiceHarness } from './features/voice/voice.test.fixtures';
 
 afterEach(cleanup);
 // Tests render before the V1 catalog arrives unless they provide one.
@@ -79,10 +81,11 @@ describe('launch conversation history', () => {
     expect(history).toHaveBeenCalledExactlyOnceWith(older.id, undefined, expect.any(AbortSignal));
     expect(snapshot).toHaveBeenCalledExactlyOnceWith(older.id, expect.any(AbortSignal));
     expect(stream).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Filter feed' }));
-    expect(await screen.findByRole('checkbox', { name: 'Peer · Codex' })).toBeVisible();
+    fireEvent.click(screen.getByRole('heading', { level: 1 }).querySelector('button')!);
+    expect(await screen.findByRole('menuitemcheckbox', { name: 'Codex' })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Context usage' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /recap|delete sandbox/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitemcheckbox', { name: 'Recap' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: 'Delete sandbox' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back to conversation' }));
     expect(onReturnToConversation).toHaveBeenCalledOnce();
   });
@@ -95,6 +98,122 @@ describe('launch conversation history', () => {
     expect(history).not.toHaveBeenCalled();
     expect(snapshot).not.toHaveBeenCalled();
     expect(stream).not.toHaveBeenCalled();
+  });
+
+  it('sends to Primary, keeps a lost acknowledgement fenced to its conversation, and retries the exact request', async () => {
+    const { snapshot } = mockHistory(current);
+    const replacement = { ...current, id: 'replacement' };
+    const setSnapshot = (id: string) => snapshot.mockResolvedValue({ conversation: {
+      id, session_id: sandbox.id, status: 'provisioning', state_seq: 0, participants: [
+        { role: 'primary', agent: { kind: 'codex' }, generation: 1 },
+        { role: 'peer', agent: { kind: 'claude' }, generation: 1 },
+      ],
+    } });
+    setSnapshot(current.id);
+    const send = vi.spyOn(api, 'sendConversationMessage').mockRejectedValueOnce(new TypeError('lost'))
+      .mockResolvedValue({ message: { id: 'admitted' } });
+    const view = (version: number) => <HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} conversationListVersion={version} />;
+    const { rerender } = render(view(1));
+    const input = await screen.findByRole('textbox', { name: 'Send to agent' });
+    fireEvent.change(input, { target: { value: 'first\nsecond' } });
+    fireEvent.keyDown(input, { key: 'Enter', shiftKey: true });
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await screen.findByRole('button', { name: 'Retry send' });
+    expect(input).toHaveValue('first\nsecond');
+    expect(input).toHaveAttribute('readonly');
+    const [conversation, text, key] = send.mock.calls[0];
+    expect([conversation, text]).toEqual([current.id, 'first\nsecond']);
+    expect(key).toMatch(/^[a-f0-9-]{36}$/);
+
+    setSnapshot(replacement.id);
+    vi.mocked(api.sessionConversations).mockResolvedValue({ current: replacement, conversations: [replacement] });
+    rerender(view(2));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Send to agent' })).toHaveValue(''));
+    expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    setSnapshot(current.id);
+    vi.mocked(api.sessionConversations).mockResolvedValue({ current, conversations });
+    rerender(view(3));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry send' }));
+    await waitFor(() => expect(screen.getByRole('textbox', { name: 'Send to agent' })).toHaveValue(''));
+    expect(send.mock.calls.map(call => call.slice(0, 3))).toEqual([[current.id, text, key], [current.id, text, key]]);
+  });
+
+  it.each([[400, 'invalid_request'], [413, 'message_too_large']] as const)(
+    'keeps an unknown send fenced until it receives an actionable %s %s refusal', async (status, code) => {
+    const { snapshot } = mockHistory(current);
+    snapshot.mockResolvedValue({ conversation: {
+      id: current.id, session_id: sandbox.id, status: 'active', state_seq: 0,
+      participants: [{ role: 'primary', generation: 1, agent: { kind: 'codex' } }],
+    } });
+    const send = vi.spyOn(api, 'sendConversationMessage')
+      .mockRejectedValueOnce(new TypeError('lost'))
+      .mockRejectedValueOnce(new APIError({ status: 429, code: 'inbox_full', body: {}, message: 'Inbox is full' }))
+      .mockRejectedValueOnce(new APIError({ status, code, body: {}, message: 'Message is too large' }))
+      .mockResolvedValue({ message: { id: 'admitted' } });
+    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} />);
+    const input = await screen.findByRole('textbox', { name: 'Send to agent' });
+    fireEvent.change(input, { target: { value: 'long draft' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry send' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry send' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Message is too large');
+    expect(input).not.toHaveAttribute('readonly');
+    expect(input).toHaveValue('long draft');
+    expect(send.mock.calls.slice(0, 3).map(call => call.slice(0, 3))).toEqual(Array(3).fill(send.mock.calls[0].slice(0, 3)));
+    fireEvent.change(input, { target: { value: 'short' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(send.mock.calls[3][2]).not.toBe(send.mock.calls[0][2]);
+  });
+
+  it.each(['service-controlled', 'retained', 'archive', 'stopped'] as const)('keeps %s conversations read-only', async kind => {
+    const { snapshot } = mockHistory(current);
+    snapshot.mockResolvedValue({ conversation: {
+      id: kind === 'archive' ? older.id : current.id, session_id: sandbox.id, state_seq: 0,
+      status: kind === 'stopped' ? 'stopped' : 'active', service_controlled: kind === 'service-controlled',
+      participants: [{ role: 'primary', generation: 1, agent: { kind: 'codex', model: 'fixture' } }],
+    } });
+    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} retained={kind === 'retained'}
+      historyId={kind === 'archive' ? older.id : undefined} />);
+    await screen.findByRole('region', { name: 'Conversation events' });
+    await waitFor(() => expect(snapshot).toHaveBeenCalled());
+    await act(async () => {});
+    expect(screen.queryByRole('textbox', { name: 'Send to agent' })).not.toBeInTheDocument();
+  });
+
+  it('inserts a multiline transcript as editable text and waits for Send', async () => {
+    const { snapshot } = mockHistory(current);
+    snapshot.mockResolvedValue({ conversation: { id: current.id, session_id: sandbox.id, state_seq: 0, status: 'active',
+      participants: [{ role: 'primary', generation: 1, agent: { kind: 'codex' } }] } });
+    const send = vi.spyOn(api, 'sendConversationMessage').mockResolvedValue({ message: { id: 'admitted' } });
+    const voice = voiceHarness();
+    const media = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: voice.getUserMedia } });
+    vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+    vi.stubGlobal('isSecureContext', true);
+    try {
+      render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />);
+      fireEvent.click(await screen.findByRole('button', { name: /Dictate into this conversation draft/ }));
+      voice.grant();
+      await voice.flush();
+      fireEvent.click(screen.getByRole('button', { name: 'Stop and transcribe' }));
+      await voice.flush();
+      const input = screen.getByRole('textbox', { name: 'Send to agent' });
+      expect(input).toHaveValue('hello\nworld');
+      expect(send).not.toHaveBeenCalled();
+      fireEvent.change(input, { target: { value: 'hello\nedited' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+      await waitFor(() => expect(input).toHaveValue(''));
+      expect(send).toHaveBeenCalledExactlyOnceWith(current.id, 'hello\nedited', expect.any(String), expect.any(AbortSignal));
+    } finally {
+      act(() => voice.controller.dispose());
+      if (media) Object.defineProperty(navigator, 'mediaDevices', media);
+      else Reflect.deleteProperty(navigator, 'mediaDevices');
+    }
   });
 });
 
@@ -144,7 +263,8 @@ it('renders the recap under the header and keeps an explicit task as the heading
   rerender(<HeadlessSandboxView sandbox={{ ...sandbox, task_description: task, recap: { summary: 'Old recap', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
   const heading = screen.getByRole('heading', { name: task });
   expect(heading.closest('header')).toBeInTheDocument();
-  expect(screen.getAllByText(task)).toEqual([heading]);
+  expect(screen.getAllByText(task)).toHaveLength(1);
+  expect(heading).toContainElement(screen.getByText(task));
   expect(screen.queryByText('Old recap')).not.toBeInTheDocument();
 });
 
@@ -155,18 +275,20 @@ it('uses the headless recap action with the existing compare-and-swap', async ()
   const onRecapChanged = vi.fn();
   const view = (value: Session) => <HeadlessSandboxView sandbox={value} onDelete={vi.fn()} onRecapChanged={onRecapChanged} />;
   const { rerender } = render(view(initial));
-  const toggle = screen.getByRole('button', { name: 'Enable recap' });
+  fireEvent.click(screen.getByRole('heading', { level: 1 }).querySelector('button')!);
+  const toggle = screen.getByRole('menuitemcheckbox', { name: 'Recap' });
+  expect(toggle).not.toBeChecked();
   fireEvent.click(toggle);
   await waitFor(() => expect(onRecapChanged).toHaveBeenCalledWith(confirmed));
   expect(patch).toHaveBeenCalledWith(sandbox.id, 4, true);
   const recap = { summary: 'Persisted recap', updated_at: new Date(now).toISOString() };
   rerender(view({ ...confirmed, recap }));
-  expect(screen.getByRole('button', { name: 'Disable recap' })).toBe(toggle);
+  expect(toggle).toBeChecked();
   expect(screen.getByText(recap.summary)).toBeVisible();
   rerender(view({ ...initial, recap }));
   expect(screen.queryByText(recap.summary)).not.toBeInTheDocument();
   rerender(view({ ...initial, task_description: 'Update the sign-in flow' }));
-  expect(screen.queryByRole('button', { name: 'Enable recap' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('menuitemcheckbox', { name: 'Recap' })).not.toBeInTheDocument();
 });
 
 it("uses the custom name and keeps the original task available with recap disabled for the task", () => {
@@ -176,5 +298,6 @@ it("uses the custom name and keeps the original task available with recap disabl
   expect(screen.getByRole("heading", { name: "Release checks" })).toBeVisible();
   expect(screen.getByText(task)).toBeVisible();
   expect(screen.getByText(task)).not.toHaveAttribute("aria-hidden");
-  expect(screen.queryByRole("button", { name: /recap/i })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Release checks" }));
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Recap" })).not.toBeInTheDocument();
 });

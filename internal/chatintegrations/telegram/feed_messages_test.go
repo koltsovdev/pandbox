@@ -262,6 +262,46 @@ func TestTelegramFeedSandboxResumeKeepsTheConfirmedPrefix(t *testing.T) {
 	})
 }
 
+func TestTelegramWebInputIsLiteralAndResumesWithoutRepeatingPrefix(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		text := "  /command @channel\n<>& **literal**\n" + strings.Repeat("🚀", textLimit) + "\nEND"
+		event := conversation.Event{Seq: 3, Type: conversation.EventUserInput, Data: map[string]any{"from_web": true, "text": text}}
+		f := setupChatFixture(t,
+			conversation.Event{Seq: 1, Type: conversation.EventUserInput, Data: map[string]any{"from_web": true, "text": "before link"}},
+			conversation.Event{Seq: 2, Type: conversation.EventUserInput, Data: map[string]any{"text": "API or old input"}},
+			event)
+		f.links.seq.Store(1)
+		attempts := 0
+		f.reply = func(message sendMessage) (*http.Response, error) {
+			if strings.HasSuffix(message.Text, "\nEND") {
+				attempts++
+				if attempts == 1 {
+					return nil, context.DeadlineExceeded
+				}
+			}
+			return nil, nil
+		}
+		f.worker.checkLinkedChat(testGroup)
+		<-f.worker.room(testGroup).output.Reader.Done
+		if f.links.seq.Load() != 3 || f.count("Message from the web:", testGroup) != 1 || attempts != 2 {
+			t.Fatalf("cursor=%d, final attempts=%d, posts=%d", f.links.seq.Load(), attempts, len(f.posted))
+		}
+		var quoted strings.Builder
+		for index, post := range f.posted {
+			if len(post.Entities) != 1 || post.Entities[0].Type != "pre" || textWidth(post.Text) > textLimit ||
+				strings.Contains(post.Text, "@channel") {
+				t.Fatalf("invalid quote: %+v", post.Entities)
+			}
+			if index != len(f.posted)-1 { // The final continuation is retried with identical text.
+				quoted.WriteString(strings.TrimPrefix(post.Text, "Message from the web:\n\n"))
+			}
+		}
+		if strings.ReplaceAll(quoted.String(), "\u200b", "") != text {
+			t.Fatal("quoted text differs from the committed input")
+		}
+	})
+}
+
 func TestTelegramFeedRefusalsAreSeparateFromExistingActivity(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		unavailable := partnerEvent(2, conversation.Primary, "", "")

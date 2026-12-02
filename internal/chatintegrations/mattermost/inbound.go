@@ -161,6 +161,22 @@ func (w *worker) routePost(ctx context.Context, r *room, p post) (Link, bool, er
 		}
 		return Link{}, false, nil
 	}
+	if w.service.deps.Connections != nil && p.RootID == "" {
+		switch command {
+		case "connect":
+			w.openConnect(ctx, r, p.UserID)
+			return Link{}, false, nil
+		case "disconnect":
+			if unlinked {
+				if w.checkPostAccess(ctx, r) {
+					w.say(ctx, r.id, "This chat is not connected. Send connect to choose a session.")
+				}
+			} else if generation, err := w.roomGeneration(ctx, r, link); err == nil {
+				_ = w.disconnectChat(ctx, r, commandTarget{p, link, generation})
+			}
+			return Link{}, false, nil
+		}
+	}
 	if unlinked {
 		w.clearOutputRecovery(r)
 		return Link{}, false, nil

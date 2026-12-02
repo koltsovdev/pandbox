@@ -1,9 +1,6 @@
 import { useRef, useState } from "react";
 import { APIError, api, type Session, type TerminalResource } from "../../api";
 import { isAuthInterruption, resourceError } from "../auth/authOutcome";
-import { Switch } from "../../ui/Switch";
-import { Button } from "../../ui/Button";
-import "./recap.css";
 
 type RecapTarget =
   | { kind: "session"; resource: Session; onSaved: (value: Session) => void }
@@ -42,25 +39,4 @@ export function useRecapSetting(target?: RecapTarget) {
   };
 
   return { enabled, busy, error, change };
-}
-
-type RecapSetting = ReturnType<typeof useRecapSetting>;
-
-export function RecapAction({ setting, label }: { setting: RecapSetting; label?: string }) {
-  const { enabled, busy, change } = setting;
-  return <Button appearance="editor" variant="link" disabled={busy} onClick={() => void change(!enabled)}>
-    {label ?? (enabled ? "Disable recap" : "Enable recap")}
-  </Button>;
-}
-
-export function RecapSwitch(target: RecapTarget) {
-  const setting = useRecapSetting(target);
-  const label = target.kind === "session" ? "Summary for this session" : "Summary for this tab";
-  return <div className="recap-control">
-    <label className="recap-toggle">
-      <Switch checked={setting.enabled} disabled={setting.busy} onChange={event => void setting.change(event.currentTarget.checked)} />
-      <span>{label}</span>
-    </label>
-    {setting.error ? <small role="alert">{setting.error}</small> : null}
-  </div>;
 }

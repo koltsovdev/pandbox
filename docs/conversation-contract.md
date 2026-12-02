@@ -98,7 +98,7 @@ Fields may be absent when they do not apply or are unknown.
 | `agent.notice`, `agent.notice.delivered` | `message_id`, `to`, and, on the initial notice, `reason` and `text`. |
 | `agent.process` | `reason` for a confirmed participant process start. |
 | `agent.subagent` | Identifiers and status of subagent work, including `kind`, `phase`, `tool_id`, `name`, `status`, `tool`, `parent_tool_use_id`, `agent_id`, `task_id`, `thread_id`, and `reason`. |
-| `user.input` | `message_id`, `to`, `text`, `delivery`, and optional `attachments` with `file` and `path`. |
+| `user.input` | `message_id`, `to`, `text`, `delivery`, optional `attachments` with `file` and `path`, and `from_web: true` for an input admitted from a browser principal. |
 | `message`, `message.refused` | Participant-to-participant messages. Accepted messages include `message_id`, `from`, `to`, `from_agent`, `to_agent`, and `text`. A refusal includes `from`, `to`, `code`, and `reason`. |
 | `message.sending`, `message.delivered` | `message_id`, `to`, and the `generation` being written or the confirmed `turn_id`, respectively. |
 | `message.dropped`, `message.unknown`, `message.requeued` | `message_id`, `to`, and `reason`. Requeued input was not delivered and returns to accepted. |

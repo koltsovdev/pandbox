@@ -251,6 +251,8 @@ func (s *outputSink) sendEvent(ctx context.Context, current conversation.Convers
 		return s.sendPartnerMessage(ctx, current, event)
 	case conversation.EventSandboxMessage:
 		return s.sendSandboxMessage(ctx, event)
+	case conversation.EventUserInput:
+		return s.sendWebInput(ctx, event)
 	case conversation.EventMessageRefused:
 		return s.sendMessageRefusal(ctx, current, event)
 	case conversation.EventAgentStatus:

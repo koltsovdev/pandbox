@@ -1,18 +1,21 @@
 import { Popover } from "@mantine/core";
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
-import { DeleteSandboxButton } from "./DeleteSandboxButton";
+import { DeleteSandboxMenuItem } from "./DeleteSandboxButton";
 import { DeletionStatus } from "./DeletionStatus";
 import { AGENTS, isAgentKind } from "./agents";
 import { selectionLabels, useAgentCatalog } from "./agentCatalog";
 import { api, type AgentCatalog, type Session } from './api';
 import { SandboxBadge, SessionHeader } from './WorkspaceChrome';
 import { integrationUnverified } from './headlessPresentation';
-import { apiSessionRename, apiSessionTitle } from './sessionTitle';
-import { RecapAction, useRecapSetting } from "./features/recap/RecapSwitch";
+import { apiSessionTitle, canRenameAPISession } from './sessionTitle';
+import { useRecapSetting } from "./features/recap/useRecapSetting";
 import { Button } from "./ui/Button";
-import { InlineTitleEditor, TitleRenameButton, type RenameController } from "./ui/InlineTitleEditor";
+import { type RenameController } from "./ui/InlineTitleEditor";
+import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { formatNumber } from "./ui/formatNumber";
 import { FeedFilters, useFeedFilters } from "./features/conversationHistory/FeedFilters";
+import { ConversationComposer, type ConversationDraft } from "./features/conversationHistory/ConversationComposer";
+import type { TerminalVoice } from "./Terminal";
 import { useConversationHistory } from "./features/conversationHistory/useConversationHistory";
 import { useSessionConversation } from "./features/conversationHistory/useSessionConversation";
 import { contextMeasurement, useConversationSnapshot } from "./features/conversationHistory/useConversationSnapshot";
@@ -74,15 +77,12 @@ function IntegrationStatus({ provider, participants, catalog, recap, setting, ed
           {[role, agent, labels.model, labels.effort, usage?.percentage === undefined ? undefined : `${usage.percentage}%`, counts].filter(Boolean).join(" · ")}
         </p>;
       })}
-      {editable && <>
-        <p role="status">{setting.enabled ? `Recap on${recap ? ` · ${recap}` : ""}` : "Recap off"}</p>
-        <span className="recap-control"><RecapAction setting={setting} label={setting.enabled ? "Turn recap off" : "Turn recap on"} /></span>
-      </>}
+      {editable && <p role="status">{setting.enabled ? `Recap on${recap ? ` · ${recap}` : ""}` : "Recap off"}</p>}
     </Popover.Dropdown>
   </Popover>;
 }
 
-export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration }: {
+export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, drafts, voice }: {
   sandbox: Session; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
   historyId?: string; onReturnToConversation?: () => void;
   onRecapChanged?: (value: Session) => void;
@@ -90,26 +90,18 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   onHistoryAvailable?: (sandbox: string) => void;
   conversationListVersion?: number;
   workspaceGeneration?: number;
+  drafts?: Map<string, ConversationDraft>;
+  voice?: TerminalVoice;
 }) {
+  const localDrafts = useRef(new Map<string, ConversationDraft>());
   const title = apiSessionTitle(sandbox);
   const task = sandbox.task_description?.trim();
   const customTitle = Boolean(sandbox.title?.trim());
   const archive = historyId !== undefined;
   const readOnly = archive || retained;
-  const { renamer, editor } = apiSessionRename(sandbox, readOnly ? undefined : rename, "header");
-  const editing = Boolean(editor);
-  const heading = useRef<HTMLHeadingElement>(null);
+  const renamer = !readOnly && canRenameAPISession(sandbox) ? rename : undefined;
+  const [titleElement, setTitleElement] = useState<HTMLSpanElement | null>(null);
   const [titleClipped, setTitleClipped] = useState(false);
-  useLayoutEffect(() => {
-    const element = heading.current;
-    if (!task || customTitle || !element) return;
-    const measure = () => setTitleClipped(element.scrollWidth > element.clientWidth);
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [task, title, customTitle, editing]);
   const filesAvailable = !retained && !sandbox.deletion_phase && ["ready", "running"].includes(sandbox.status);
   const view = useSessionConversation(sandbox.id, historyId, onHistoryAvailable, conversationListVersion, workspaceGeneration);
   const resolution = view?.resolution;
@@ -119,18 +111,23 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
     archive ? undefined : history.history?.events, archive ? 0 : history.connections ?? 0);
   const filters = useFeedFilters(snapshot?.participants);
   const filter = history.history && <FeedFilters key={conversationID} {...filters} participants={snapshot?.participants} />;
-  const catalog = useAgentCatalog();
+  useLayoutEffect(() => {
+    if (!task || customTitle || !titleElement) return;
+    const measure = () => setTitleClipped(titleElement.scrollWidth > titleElement.clientWidth);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(titleElement);
+    return () => observer.disconnect();
+  }, [task, title, customTitle, titleElement]);
+  const { catalog } = useAgentCatalog();
   const primary = snapshot?.participants.find(participant => participant.role === "primary");
   const labels = selectionLabels(catalog, primary ? currentSelection(primary) : sandbox.agent_selection);
   const editableRecap = !readOnly && !task && Boolean(onRecapChanged);
   const recapSetting = useRecapSetting(editableRecap && onRecapChanged
     ? { kind: "session", resource: sandbox, onSaved: onRecapChanged } : undefined);
-  const control = editableRecap ? <span className="recap-control">
-    <RecapAction setting={recapSetting} />
-    {recapSetting.error && <small role="alert">{recapSetting.error}</small>}
-  </span> : undefined;
   const recap = !task && !readOnly && sandbox.recap_enabled !== false
-    ? sandbox.recap?.summary || (control && "No recap yet")
+    ? sandbox.recap?.summary || (editableRecap ? "No recap yet" : undefined)
     : undefined;
   const provider = resolution?.current?.integration;
   const unknownIntegration = resolution?.current?.integration_unknown;
@@ -141,23 +138,25 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   const emptyMessage = resolution && (archive ? "This conversation is unavailable."
     : resolution.hasHistory ? "This sandbox has no current conversation." : "This API session has no saved conversations.");
   const ended = snapshot?.status === "stopped" || snapshot?.status === "failed";
+  const writable = !readOnly && !view?.problem && !sandbox.deletion_phase && snapshot && !snapshot.service_controlled &&
+    (snapshot.status === "active" || snapshot.status === "provisioning") && Boolean(primary);
   return <div className="sandbox-overview headless-overview">
     {!readOnly && <DeletionStatus sandbox={sandbox} />}
     <SessionHeader description={recap} repository={sandbox.repository_path || ''}
       headless={{ integration, context: !archive && snapshot?.participants.length ? <ContextMeters participants={snapshot.participants} catalog={catalog} /> : undefined }}
-      title={editor ? <InlineTitleEditor controller={editor} className="header-title" /> :
-        <div className="header-title-line"><h1 ref={heading} dir="auto" title={title}>{title}</h1>
-          {renamer && <TitleRenameButton controller={renamer} target={{ id: sandbox.id, title }} surface="header" />}
-        </div>} metadata={<>
+      title={<SessionTitleMenu id={sandbox.id} title={title} titleRef={setTitleElement} rename={renamer}
+        recap={editableRecap ? recapSetting : undefined} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
+        deleteAction={readOnly ? undefined : close => <DeleteSandboxMenuItem sandbox={sandbox}
+          onDelete={() => { close(); onDelete(); }} />} />} metadata={<>
       <SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />
       {!archive && <><span>Model: {labels.model || 'Model unavailable'}</span>
         <span>Effort: {labels.effort || 'Effort unavailable'}</span></>}
       {archive ? <span>Read-only history</span> : retained ? <span>Sandbox unavailable</span>
         : ended ? <span>{snapshot.status === "stopped" ? "Stopped" : "Failed"}</span> : null}
     </>} actions={retained
-      ? <>{filter}<Button appearance="compact" variant="secondary" onClick={onDismiss}>Dismiss history</Button></>
-      : archive ? <>{filter}<Button appearance="compact" variant="secondary" onClick={onReturnToConversation}>Back to conversation</Button></>
-      : <>{control}{filter}<DeleteSandboxButton className="close-tab-button danger" sandbox={sandbox} onDelete={onDelete} /></>} />
+      ? <Button appearance="compact" variant="secondary" onClick={onDismiss}>Dismiss history</Button>
+      : archive ? <Button appearance="compact" variant="secondary" onClick={onReturnToConversation}>Back to conversation</Button>
+      : undefined} />
     {task && (customTitle || titleClipped) && <div className="overview-body headless-task-overflow" data-custom-title={customTitle || undefined}>
       <p className="session-recap" dir="auto" aria-hidden={customTitle ? undefined : true}>{task}</p>
     </div>}
@@ -168,6 +167,8 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
           participants={snapshot?.participants} hidden={filters.hidden} />
       </Suspense>
     </div>
+    {writable && conversationID && <ConversationComposer key={conversationID} id={conversationID}
+      drafts={drafts ?? localDrafts.current} voice={voice} />}
     {!readOnly && sandbox.failure ? <p role="alert">{sandbox.failure}</p> : null}
   </div>;
 }

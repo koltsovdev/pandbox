@@ -341,18 +341,21 @@ func TestTelegramScopedCommandsOnBindingAndDisconnect(t *testing.T) {
 		}
 		f.source.current.Participants = append(f.source.current.Participants, conversation.Participant{Role: conversation.Peer})
 		w.installBoundCommands()
-		if len(f.commandWrites) != 2 {
+		if len(f.commandWrites) != 3 {
 			t.Fatalf("registered scopes = %+v", f.commandWrites)
 		}
-		assertCommandWrite(t, f.commandWrites[0], "setMyCommands", testGroup, true)
-		if got := f.commandWrites[1]; got.method != "setMyCommands" || got.Scope.Type != "chat" ||
+		if got := f.commandWrites[0]; got.method != "setMyCommands" || got.Scope != (botCommandScope{Type: "all_group_chats"}) || !slices.Equal(got.Commands, unlinkedOwnerCommands) {
+			t.Fatalf("unexpected unlinked group commands: %+v", got)
+		}
+		assertCommandWrite(t, f.commandWrites[1], "setMyCommands", testGroup, true)
+		if got := f.commandWrites[2]; got.method != "setMyCommands" || got.Scope.Type != "chat" ||
 			got.Scope.ChatID != testOwner || !slices.Equal(got.Commands, unlinkedOwnerCommands) {
 			t.Fatalf("unexpected unlinked private room commands: %+v", got)
 		}
 		for i, commands := range f.commandWrites {
 			for _, word := range []string{"peer", "model_peer", "cancel_peer", "resume"} {
 				got := slices.ContainsFunc(commands.Commands, func(c botCommand) bool { return c.Command == word })
-				if want := i == 0 && word != "resume"; got != want {
+				if want := i == 1 && word != "resume"; got != want {
 					t.Errorf("scope %+v contains %q = %t, want %t", commands.Scope, word, got, want)
 				}
 			}
@@ -362,11 +365,14 @@ func TestTelegramScopedCommandsOnBindingAndDisconnect(t *testing.T) {
 		if err := s.Disconnect(w.ctx, w.owner); err != nil {
 			t.Fatal(err)
 		}
-		if len(f.commandWrites) != 4 {
+		if len(f.commandWrites) != 6 {
 			t.Fatalf("disconnection did not clear the prior scopes: %+v", f.commandWrites)
 		}
-		assertCommandWrite(t, f.commandWrites[2], "deleteMyCommands", testOwner, false)
-		assertCommandWrite(t, f.commandWrites[3], "deleteMyCommands", testGroup, false)
+		if got := f.commandWrites[3]; got.method != "deleteMyCommands" || got.Scope != (botCommandScope{Type: "all_group_chats"}) {
+			t.Fatalf("unbinding did not remove the generic group commands: %+v", got)
+		}
+		assertCommandWrite(t, f.commandWrites[4], "deleteMyCommands", testOwner, false)
+		assertCommandWrite(t, f.commandWrites[5], "deleteMyCommands", testGroup, false)
 	})
 }
 

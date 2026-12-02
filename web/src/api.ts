@@ -1,5 +1,5 @@
 import type { ConversationSnapshot, ConversationSummary, HistoryCursor, HistoryPage } from "./features/conversationHistory/types";
-import type { HistorySource } from "./features/conversationHistory/rows";
+import type { MessageFilterCategory } from "./features/conversationHistory/messageFilterCategories";
 import type { StorageView } from "./features/statistics/types";
 import type { AgentKind, LaunchKind } from "./agents";
 import {
@@ -85,7 +85,7 @@ export interface SandboxLimits {
   apply?: SandboxLimitApplication;
 }
 
-export type OwnerFeedSource = HistorySource;
+export type OwnerFeedSource = MessageFilterCategory["ownerSources"][number];
 
 export interface OwnerView {
   hidden_feed_sources: OwnerFeedSource[];
@@ -526,6 +526,9 @@ export type AgentCatalogEntry = {
   efforts: AgentOption[];
 };
 export type AgentCatalog = Partial<Record<AgentKind, AgentCatalogEntry>>;
+export type AgentSelection = { kind: AgentKind; model: string; effort: string };
+export type RecentConversationConfiguration = { participants: { role: "primary" | "peer"; agent: AgentSelection }[]; succeeded_at?: string };
+export type RecentAgentModel = AgentSelection & { succeeded_at?: string };
 
 /** Activity evidence of one execution. A runtime older than pending_since leaves it absent: activity unknown. */
 export type ExecutionObservation = {
@@ -551,7 +554,7 @@ export interface Session {
   task_description?: string;
   launch_mode?: "interactive" | "headless";
   repository_path?: string;
-  agent_selection?: { kind: AgentKind; model: string; effort: string };
+  agent_selection?: AgentSelection;
   agent_selection_revision?: number;
   view_revision?: number;
   first_work_ready_at?: string;
@@ -962,6 +965,10 @@ export const api = {
     request<{ current: ConversationSummary | null; conversations: ConversationSummary[] }>(`/v1/sessions/${encodeURIComponent(id)}/conversations`, { signal, cache: "no-store" }),
   conversationSnapshot: (id: string, signal?: AbortSignal) =>
     request<{ conversation: ConversationSnapshot }>(`/v1/conversations/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
+  sendConversationMessage: (id: string, text: string, key: string, signal?: AbortSignal) =>
+    request<{ message: { id: string } }>(`/v1/conversations/${encodeURIComponent(id)}/messages`, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ to: "primary", text }), signal,
+    }),
   conversationEventsPage: (id: string, cursor?: HistoryCursor, signal?: AbortSignal) => {
     const query = cursor ? cursor.before === undefined ? `?after_seq=${cursor.after}` : `?before_seq=${cursor.before}` : "";
     return request<HistoryPage>(`/v1/conversations/${encodeURIComponent(id)}/history${query}`, { signal, cache: "no-store" });
@@ -1506,6 +1513,20 @@ export const api = {
   measureStorage: () => request<StorageView>("/v1/settings/storage/refresh", { method: "POST" }),
   resourceHistory: () =>
     request<{ samples: ResourceSnapshot[] }>("/v1/resources/history"),
+  recentConversationConfigurations: (signal?: AbortSignal) =>
+    request<{ configurations: RecentConversationConfiguration[]; models?: RecentAgentModel[] }>("/v1/conversations/recent-configurations", { signal }),
+  createConversation: (
+    repository: string, profile: { id: string; revision: number }, primary: AgentSelection,
+    agentFullAccess: boolean, key: string, signal?: AbortSignal,
+  ) =>
+    request<{ conversation: ConversationSnapshot }>("/v1/conversations", {
+      method: "POST", headers: { "Idempotency-Key": key },
+      body: JSON.stringify({
+        profile_id: profile.id, profile_revision: profile.revision, repository_id: repository,
+        agent_full_access: agentFullAccess, participants: [{ role: "primary", agent: primary }],
+      }),
+      signal,
+    }),
   createSession: (
     repository_id: string | undefined,
     capabilities: string[],
@@ -1514,6 +1535,7 @@ export const api = {
     idempotencyKey: string = newIdentity(),
     signal?: AbortSignal,
     agentFullAccess = false,
+    agentSelection?: AgentSelection,
   ) =>
     request<{ session: Session }>(
       "/v1/sessions",
@@ -1526,6 +1548,7 @@ export const api = {
           profile_id: profile.id,
           profile_revision: profile.revision,
           agent_full_access: agentFullAccess,
+          ...(agentSelection ? { agent_selection: agentSelection } : {}),
           ...(initial_terminal ? { initial_terminal } : {}),
         }),
         signal,

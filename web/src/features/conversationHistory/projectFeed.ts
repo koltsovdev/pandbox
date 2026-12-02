@@ -1,4 +1,5 @@
-import { buildHistoryRows, historySource, textField, type HistoryRow, type HistorySource } from "./rows";
+import { buildHistoryRows, historySource, textField, type HistoryRow } from "./rows";
+import type { HistorySource } from "./messageFilterCategories";
 import { inheritedRoots } from "./historyAnchors";
 import type { HistoryAnchor, HistoryEvent, HistoryPageEdges } from "./types";
 

@@ -6,12 +6,12 @@ export type VoicePhase =
   | "error";
 
 /**
- * The terminal input captured at Start. The controller never selects
- * another terminal: paste goes through the gate captured by this target.
+ * The input captured at Start. Paste goes through the gate of that target.
  */
 export type VoiceTarget<Resource = unknown> = {
   terminalId: string;
   resource: Resource;
+  conversation?: boolean;
   /** Pastes through the captured gate; false once any revision changed. */
   paste: (text: string) => boolean;
   /** Keeps the captured gate open while the microphone prompt has focus. */
@@ -24,6 +24,7 @@ export type VoiceResult = {
   terminalId: string;
   resource: unknown;
   text: string;
+  conversation?: boolean;
 };
 
 export type VoiceSnapshot = {

@@ -114,7 +114,7 @@ func (r *runner) newPayload(request SendRequest, fingerprint string) (MessagePay
 		return MessagePayload{}, ErrUnconfirmed
 	}
 	return MessagePayload{ConversationID: r.conv.ID, MessageID: newMessageID(), Ref: ref, To: request.To, Delivery: request.Delivery,
-		Text: text, Files: files, IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint, CreatedAt: r.now()}, nil
+		Text: text, Files: files, FromWeb: request.FromWeb, IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint, CreatedAt: r.now()}, nil
 }
 
 // payloadRefBytes is the size of a payload's random reference.
@@ -191,6 +191,9 @@ func (r *runner) admitWith(payload MessagePayload, register func()) (Message, er
 	}
 	r.touch()
 	data := map[string]any{"message_id": entry.ID, "to": string(entry.To), "text": payload.Text, "delivery": entry.Delivery}
+	if payload.FromWeb {
+		data["from_web"] = true
+	}
 	if files := attachmentData(payload.Files); files != nil {
 		data["attachments"] = files
 	}

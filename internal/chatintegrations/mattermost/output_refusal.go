@@ -66,7 +66,8 @@ func (w *replayWrites) countRefusal(refusal postContentRefusal) int {
 func (s replaySink) SendEvent(ctx context.Context, current conversation.Conversation, event conversation.Event) delivery.Result {
 	eventCtx := s.scoped(ctx, event.Seq, "event")
 	noticeCtx := s.scoped(ctx, event.Seq, "content-refusal")
-	if s.writes.recovering && !s.writes.replacement && !s.writes.replacementChecked && event.Type != conversation.EventUserInput {
+	silentInput := event.Type == conversation.EventUserInput && event.WebInputText() == ""
+	if s.writes.recovering && !s.writes.replacement && !s.writes.replacementChecked && !silentInput {
 		scope := noticeCtx.Value(replayWriteContextKey{}).(replayWriteScope)
 		receipt, key := scope.receipt("create/")
 		found, err := receipt.readback(noticeCtx, s.worker.client, key, true, s.checkLink)

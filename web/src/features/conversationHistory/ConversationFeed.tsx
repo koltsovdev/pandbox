@@ -1,4 +1,4 @@
-import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
+import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AGENTS, isAgentKind } from "../../agents";
 import { Button } from "../../ui/Button";
@@ -7,7 +7,7 @@ import { JumpToLatest } from "../../ui/JumpToLatest";
 import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
 import { HistoryRowContent } from "./HistoryRow";
 import { filterFeed, projectFeed, type FeedPost } from "./projectFeed";
-import type { HistorySource } from "./rows";
+import type { HistorySource } from "./messageFilterCategories";
 import type { ConversationParticipant } from "./types";
 import type { useConversationHistory } from "./useConversationHistory";
 
@@ -40,17 +40,16 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
   const [focused, setFocused] = useState<string>();
   const [showJump, setShowJump] = useState(false);
   const [seenThrough, setSeenThrough] = useState(0);
-  const [olderGesture, setOlderGesture] = useState(0);
+  const [autoRemaining, setAutoRemaining] = useState(autoLoadPages);
   const viewport = useRef<HTMLDivElement>(null);
   const initialScroll = useRef(false);
-  const autoRemaining = useRef(autoLoadPages);
   const autoRequestBefore = useRef<number | undefined>(undefined);
   const touchStart = useRef<number | undefined>(undefined);
   const olderAnchor = useRef<{ before: number; key: string; offset: number } | undefined>(undefined);
 
   const agents = new Map((participants ?? []).flatMap(({ role, agent }) =>
     isAgentKind(agent.kind) ? [[role, AGENTS[agent.kind].label] as const] : []));
-  const pair = agents.has("peer");
+  const pair = Boolean(participants?.some(participant => participant.role === "peer"));
   const posts = useMemo(() => projectFeed(state.history?.events ?? [], state.history?.anchors, state.history?.edges), [state.history]);
   const rows = useMemo(() => filterFeed(posts, hidden), [posts, hidden]);
   const { formatDateTime } = useDateTime();
@@ -83,6 +82,17 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
     anchorTo: "end",
     followOnAppend: "instant",
     scrollEndThreshold: nearBottomPixels,
+    observeElementRect: (instance, update) => {
+      let previousHeight: number | undefined;
+      return observeElementRect(instance, rect => {
+        // Measure the old viewport before the composer or a notice resizes it.
+        const follow = previousHeight !== undefined && rect.height !== previousHeight &&
+          instance.getTotalSize() - (instance.scrollOffset ?? 0) - previousHeight <= nearBottomPixels;
+        previousHeight = rect.height;
+        update(rect);
+        if (follow) instance.scrollToEnd({ behavior: "instant" });
+      });
+    },
     onChange: instance => {
       setShowJump(initialScroll.current && !instance.isAtEnd());
     },
@@ -112,15 +122,6 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
     const offset = virtual.getOffsetForIndex(index, "start")?.[0];
     if (offset !== undefined) virtual.scrollToOffset(offset + anchor.offset, { behavior: "instant" });
   }, [before, entries, virtual]);
-  useEffect(() => {
-    const requestedBefore = autoRequestBefore.current;
-    if (before !== undefined && requestedBefore !== undefined && before < requestedBefore) {
-      autoRequestBefore.current = undefined;
-      if (rows.some(({ event }) => event.seq < requestedBefore)) autoRemaining.current = autoLoadPages;
-      else autoRemaining.current--;
-    }
-  }, [before, rows]);
-
   const requestOlder = useEffectEvent((cursor: number) => {
     if (cursor !== before || (viewport.current?.scrollTop ?? 0) > nearTopPixels) return;
     autoRequestBefore.current = cursor;
@@ -135,21 +136,30 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
     void state.loadOlder();
   });
 
-  // A save acknowledgement can recreate the set while keeping the same filters.
-  useEffect(() => { autoRemaining.current = autoLoadPages; }, [hiddenSourcesKey]);
+  // A new trip to the top or a filter change starts a fresh batch. A save
+  // acknowledgement can recreate the set while keeping the same filters.
+  useEffect(() => { setAutoRemaining(autoLoadPages); }, [hiddenSourcesKey, nearTop]);
 
   useEffect(() => {
-    if (!nearTop || (viewport.current?.scrollTop ?? 0) > nearTopPixels || before === undefined || !state.history?.older ||
-      state.loadingOlder || autoRemaining.current === 0) return;
+    const atTop = nearTop && (viewport.current?.scrollTop ?? 0) <= nearTopPixels;
+    const requestedBefore = autoRequestBefore.current;
+    if (before !== undefined && requestedBefore !== undefined && before < requestedBefore) {
+      autoRequestBefore.current = undefined;
+      if (atTop) {
+        // Count fetched pages, including pages that only add to a loaded post.
+        setAutoRemaining(remaining => remaining - 1);
+        return;
+      }
+    }
+    if (!atTop || before === undefined || !state.history?.older || state.loadingOlder || autoRemaining === 0) return;
     if (failures === 0) { requestOlder(before); return; }
     const retry = window.setTimeout(() => requestOlder(before), 1000 * 2 ** Math.min(failures - 1, 3));
     return () => window.clearTimeout(retry);
-  }, [nearTop, before, state.history?.older, state.loadingOlder, failures, olderGesture, hiddenSourcesKey]);
+  }, [nearTop, before, state.history?.older, state.loadingOlder, failures, autoRemaining, hiddenSourcesKey]);
 
+  const olderPaused = nearTop && state.history?.older && !state.loadingOlder && autoRemaining === 0;
   function continueOlder() {
-    if (autoRemaining.current !== 0 || !state.history?.older || (viewport.current?.scrollTop ?? 0) > nearTopPixels) return;
-    autoRemaining.current = autoLoadPages;
-    setOlderGesture(current => current + 1);
+    if (olderPaused && (viewport.current?.scrollTop ?? 0) <= nearTopPixels) setAutoRemaining(autoLoadPages);
   }
 
   const setOpen = useCallback((key: string, open: boolean) => {
@@ -167,6 +177,9 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
     ? <div className="history-notice" role="alert">History could not be loaded. <Button appearance="compact" variant="link" onClick={state.retryInitial}>Retry</Button></div>
     : <p className="history-muted" role="status">Loading conversation…</p>;
 
+  const empty = !rows.length && <p className="history-muted">{hidden.size
+    ? "No messages in the loaded history match your filters."
+    : "No messages are available yet."}</p>;
   return <div className="conversation-timeline">
     {state.reconnecting && <p className="history-notice" role="status">Live updates disconnected. Reconnecting…</p>}
     {(state.forwardError || state.streamClosed) && <div className="history-notice" role="alert">
@@ -174,6 +187,13 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
     </div>}
     {state.history.floor > 0 && <p className="history-notice">Earlier events expired from history.</p>}
     <div className="history-scroll-area">
+      {olderPaused && <div className="history-older-action">
+        {empty}
+        <Button appearance="compact" variant="secondary" onClick={() => {
+          viewport.current?.focus({ preventScroll: true });
+          continueOlder();
+        }}>Show earlier messages</Button>
+      </div>}
       <div className="history-viewport" tabIndex={0} role="region" aria-label="Conversation events" ref={viewport}
         onWheel={event => { if (event.deltaY < 0) continueOlder(); }}
         onKeyDown={event => {
@@ -183,7 +203,7 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
         onTouchMove={event => {
           if (touchStart.current !== undefined && (event.touches[0]?.clientY ?? 0) > touchStart.current + 16) continueOlder();
         }}>
-        {!rows.length && <p className="history-muted">{state.history.events.length || hidden.size ? "No events match these filters." : "No events are available yet."}</p>}
+        {!olderPaused && empty}
         <ol className="history-virtual-list" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map(item => {
             const entry = entries[item.index];

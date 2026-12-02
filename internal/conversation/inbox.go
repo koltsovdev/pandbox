@@ -154,6 +154,7 @@ type MessagePayload struct {
 	To             Role   `bson:"to"`
 	From           Role   `bson:"from,omitempty"`
 	Delivery       string `bson:"delivery"`
+	FromWeb        bool   `bson:"from_web,omitempty"`
 	// Text is what the process gets: with attachments, the user's text and
 	// the block of their paths (composedText), composed once at acceptance.
 	Text string `bson:"text"`
