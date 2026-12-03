@@ -19,14 +19,16 @@ func TestEnvironmentConfirmationRetriesOnlyProvenTransientFailures(t *testing.T)
 		wantClass  FailureClass
 		wantCode   string
 		wantCalls  int
+		outcome    profilePublicationOutcome
 	}{
 		{name: "service timeout", serviceErr: context.DeadlineExceeded, wantClass: FailureInfrastructure},
 		{name: "service permission denied", serviceErr: errors.New("permission denied"), wantClass: FailureConfiguration},
 		{name: "safe RPC reply", reply: environment.ProbeResult{Retryable: true, Code: environment.ProbeBusyCode},
-			wantClass: FailureInfrastructure, wantCode: environment.ProbeBusyCode, wantCalls: 1},
+			wantClass: FailureInfrastructure, wantCode: environment.ProbeBusyCode, wantCalls: 1, outcome: profilePublicationDeferred},
 		{name: "RPC timeout", rpcErr: context.DeadlineExceeded, reply: environment.ProbeResult{Retryable: true, Code: environment.ProbeBusyCode},
 			wantClass: FailureConfiguration, wantCode: "sandbox_confirmation_unavailable", wantCalls: 1},
 		{name: "ambiguous RPC", rpcErr: io.ErrUnexpectedEOF, reply: environment.ProbeResult{Published: true, Retryable: true}, wantClass: FailureConfiguration, wantCalls: 1},
+		{name: "explicit stale reply", reply: environment.ProbeResult{Stale: true}, wantClass: FailureConfiguration, wantCode: "sandbox_confirmation_superseded", wantCalls: 1, outcome: profilePublicationStale},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := environment.Profile{ID: "profile", OwnerID: "owner", Revision: 1}
@@ -40,10 +42,15 @@ func TestEnvironmentConfirmationRetriesOnlyProvenTransientFailures(t *testing.T)
 					return tc.reply, tc.rpcErr
 				},
 			}}
-			if published, _ := worker.confirmEnvironmentCandidate(t.Context(), store, profile, environment.Resolution{
+			outcome, _ := worker.confirmEnvironmentCandidate(t.Context(), store, profile, environment.Resolution{
 				EnvironmentFingerprint: "candidate", Services: []environment.Service{{ID: "redis"}},
-			}); published {
-				t.Fatal("a failed candidate was published")
+			})
+			wantOutcome := tc.outcome
+			if wantOutcome == "" {
+				wantOutcome = profilePublicationUnconfirmed
+			}
+			if outcome != wantOutcome {
+				t.Fatalf("publication outcome = %s, want %s", outcome, wantOutcome)
 			}
 			if calls != tc.wantCalls || len(store.preparationFailures) != 1 || store.preparationFailures[0].Class != tc.wantClass {
 				t.Fatalf("calls=%d failures=%+v, want %d calls and %s", calls, store.preparationFailures, tc.wantCalls, tc.wantClass)

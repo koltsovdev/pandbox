@@ -175,10 +175,14 @@ func (w *Worker) reconcileEnvironmentProfile(ctx context.Context, repository env
 			return err
 		}
 
-		if acquired, err := acquire("freezing_inputs"); err != nil || !acquired {
+		const stage = "freezing_inputs"
+		if profilePreparationParked(profile, stage, target) {
+			return nil
+		}
+		if acquired, err := acquire(stage); err != nil || !acquired {
 			return err
 		}
-		claimed, ok, err := repository.ClaimEnvironmentPreparation(ctx, profile, "freezing_inputs", target, w.id, w.now().UTC())
+		claimed, ok, err := repository.ClaimEnvironmentPreparation(ctx, profile, stage, target, w.id, w.now().UTC())
 		if err != nil || !ok {
 			return err
 		}
@@ -432,6 +436,26 @@ func sameEnvironmentBrowser(a, b *environment.BrowserChoice) bool {
 	return a.ID == b.ID && a.Version == b.Version && a.Integrity == b.Integrity
 }
 
+// Avoid reserving a slot for a parked target. The claim still checks the
+// current work and Retry intent before making any mutation.
+func profilePreparationParked(profile environment.Profile, stage, target string) bool {
+	work := profile.Work
+	if work == nil || work.Stage != stage || work.Target != target {
+		return false
+	}
+	retry := profile.RetryRequested && profile.RetryWorkFence == work.Fence
+	return work.Phase == "idle" || work.Phase == "failed" && !retry
+}
+
+type profilePublicationOutcome string
+
+const (
+	profilePublicationDeferred    profilePublicationOutcome = "deferred"
+	profilePublicationUnconfirmed profilePublicationOutcome = "unconfirmed"
+	profilePublicationStale       profilePublicationOutcome = "stale_rejected"
+	profilePublicationSucceeded   profilePublicationOutcome = "published"
+)
+
 func (w *Worker) publishEnvironmentProfile(ctx context.Context, repository environmentProfileWorkerRepository, profile environment.Profile, resolution environment.Resolution, reused *Artifact) error {
 	var artifact Artifact
 	if reused != nil {
@@ -522,42 +546,46 @@ func (w *Worker) publishEnvironmentProfile(ctx context.Context, repository envir
 	resolution.WorkspaceImage = artifact.Image
 	resolution.LocalImage = artifact.LocalImage
 	resolution.ArtifactGeneration = artifact.Generation
-	publicationOutcome := "unconfirmed"
+	publicationOutcome := profilePublicationUnconfirmed
 	defer func() {
+		if publicationOutcome == profilePublicationDeferred {
+			return
+		}
 		level := slog.LevelInfo
-		if publicationOutcome == "unconfirmed" {
+		if publicationOutcome == profilePublicationUnconfirmed {
 			level = slog.LevelWarn
 		}
 		attrs := profileLogIdentity(profile, resolution.EnvironmentFingerprint, artifact)
-		attrs = append(attrs, slog.String("event", "environment_profile_publication"), slog.String("outcome", publicationOutcome))
+		attrs = append(attrs, slog.String("event", "environment_profile_publication"), slog.String("outcome", string(publicationOutcome)))
 		slog.LogAttrs(ctx, level, "Environment profile publication", attrs...)
 	}()
-	var published bool
-	var err error
 	if sameRelease {
 		// Desired is already a stored retention root. Only metadata of an
 		// already-serving image and service set can take this path.
-		var outcome ConfirmOutcome
-		outcome, err = w.confirmExact(ctx, artifact)
+		outcome, err := w.confirmExact(ctx, artifact)
 		if err != nil {
 			return err
 		}
 		if outcome != ArtifactConfirmed {
-			publicationOutcome = "stale_rejected"
+			publicationOutcome = profilePublicationStale
 			return nil
 		}
-		published, err = repository.CompleteEnvironmentResolutionCAS(ctx, profile.ID, profile.Revision, resolution.EnvironmentFingerprint, resolution, w.now().UTC())
+		published, err := repository.CompleteEnvironmentResolutionCAS(ctx, profile.ID, profile.Revision, resolution.EnvironmentFingerprint, resolution, w.now().UTC())
+		if err != nil {
+			return err
+		}
+		if !published {
+			publicationOutcome = profilePublicationStale
+			return nil
+		}
 	} else {
-		published, err = w.confirmEnvironmentCandidate(ctx, repository, profile, resolution)
+		outcome, err := w.confirmEnvironmentCandidate(ctx, repository, profile, resolution)
+		publicationOutcome = outcome
+		if err != nil || outcome != profilePublicationSucceeded {
+			return err
+		}
 	}
-	if err != nil {
-		return err
-	}
-	if !published {
-		publicationOutcome = "stale_rejected"
-		return nil
-	}
-	publicationOutcome = "published"
+	publicationOutcome = profilePublicationSucceeded
 	if profile.Ready == nil || profile.Ready.LocalImage != resolution.LocalImage {
 		// The replaced release may have lost its last root.
 		w.requestRetention(ctx, "profile_published")

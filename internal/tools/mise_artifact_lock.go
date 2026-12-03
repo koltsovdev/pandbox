@@ -11,28 +11,29 @@ import (
 )
 
 func validateMisePythonArtifactLock(lock []byte, selection environment.Tool, platform string) error {
-	complete, err := miseArtifactLockHasSource(lock, "python", selection, platform)
+	issue, err := miseArtifactLockIssue(lock, "python", selection, platform)
 	if err != nil {
 		return err
 	}
-	if !complete {
-		return &MiseCommandError{Stage: "lock", Backend: selection.Backend, Kind: miseFailureUnsupported, Version: selection.Version, TargetPlatform: platform, Err: errors.New("no verified Python artifact was recorded")}
+	if issue != "" {
+		return &MiseCommandError{Stage: "lock", Backend: selection.Backend, Kind: miseFailureUnsupported, Version: selection.Version, TargetPlatform: platform, LockIssue: issue, Err: errors.New("no verified Python artifact was recorded")}
 	}
 	return nil
 }
 
 func validateMiseGitHubCLIArtifactLock(lock []byte, selection environment.Tool, platform string) error {
-	complete, err := miseArtifactLockHasSource(lock, `"aqua:cli/cli"`, selection, platform)
+	issue, err := miseArtifactLockIssue(lock, `"aqua:cli/cli"`, selection, platform)
 	if err != nil {
 		return err
 	}
-	if !complete {
+	if issue != "" {
 		return invalidMiseResponse("lock", selection.Backend, errors.New("no verified GitHub CLI archive was recorded for the target platform"))
 	}
 	return nil
 }
 
-func miseArtifactLockHasSource(lock []byte, table string, selection environment.Tool, platform string) (bool, error) {
+// miseArtifactLockIssue returns a fixed code for the first unusable field.
+func miseArtifactLockIssue(lock []byte, table string, selection environment.Tool, platform string) (string, error) {
 	platformKey := ""
 	switch platform {
 	case "linux/amd64":
@@ -40,10 +41,13 @@ func miseArtifactLockHasSource(lock []byte, table string, selection environment.
 	case "linux/arm64":
 		platformKey = "linux-arm64"
 	default:
-		return false, errors.New("unsupported mise lock platform")
+		return "", errors.New("unsupported mise lock platform")
 	}
 	entry, found := miseArtifactLockEntry(string(lock), table, selection)
-	return found && misePlatformArtifactHasSource(entry, table, platformKey), nil
+	if !found {
+		return "selection_missing", nil
+	}
+	return misePlatformArtifactIssue(entry, table, platformKey), nil
 }
 
 // Select only the exact frozen version/backend before inspecting its platform.
@@ -68,22 +72,33 @@ func miseArtifactLockEntry(lock, table string, selection environment.Tool) (stri
 	return "", false
 }
 
-func misePlatformArtifactHasSource(entry, table, platformKey string) bool {
+func misePlatformArtifactIssue(entry, table, platformKey string) string {
 	platformTable := `[tools.` + table + `."platforms.` + platformKey + `"]`
 	index := strings.Index(entry, platformTable)
 	if index < 0 {
-		return false
+		return "platform_missing"
 	}
 	artifact := entry[index+len(platformTable):]
 	if nextTable := strings.Index(artifact, "\n["); nextTable >= 0 {
 		artifact = artifact[:nextTable]
 	}
 	source, hasURL := miseLockString(artifact, "url")
-	download, urlErr := url.Parse(source)
+	if !hasURL || source == "" {
+		return "url_missing"
+	}
+	download, err := url.Parse(source)
+	if err != nil || download.Scheme != "https" || download.Hostname() == "" {
+		return "url_invalid"
+	}
 	checksum, hasChecksum := miseLockString(artifact, "checksum")
-	_, checksumErr := hex.DecodeString(strings.TrimPrefix(checksum, "sha256:"))
-	return hasURL && urlErr == nil && download.Scheme == "https" && download.Hostname() != "" && hasChecksum &&
-		strings.HasPrefix(checksum, "sha256:") && len(checksum) == len("sha256:")+64 && checksumErr == nil
+	if !hasChecksum || checksum == "" {
+		return "checksum_missing"
+	}
+	digest, hasSHA256 := strings.CutPrefix(checksum, "sha256:")
+	if _, err := hex.DecodeString(digest); !hasSHA256 || len(digest) != 64 || err != nil {
+		return "checksum_invalid"
+	}
+	return ""
 }
 
 func miseLockString(block, key string) (string, bool) {

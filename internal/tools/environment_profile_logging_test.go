@@ -160,6 +160,82 @@ func TestProfilePublicationLoggingFollowsConfirmationAndCAS(t *testing.T) {
 	}
 }
 
+func TestProfilePublicationWaitsSilentlyForConfirmationSlot(t *testing.T) {
+	const event = "environment_profile_publication"
+	const workerID = "worker"
+	logs := captureProfileLogs(t)
+	resolved := environment.Resolution{
+		Platform: "linux/amd64", BaseImage: "base", BuildInputDigest: "inputs", BuildContract: "contract",
+	}
+	var err error
+	resolved.WorkspaceBuildKey, resolved.EnvironmentFingerprint, err = resolved.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := readyWorkspaceArtifact(t, Artifact{Kind: ArtifactWorkspaceEnvironment, BuildKey: resolved.WorkspaceBuildKey,
+		Environment: &resolved, BaseImage: "base", Generation: 4, Platform: resolved.Platform, BuildInputDigest: resolved.BuildInputDigest})
+	pool := &runtimePreparationPool{busy: true}
+	p := environment.Profile{ID: "profile", OwnerID: "owner", Revision: 1, Desired: &resolved}
+	store := &countingProfileClaimStore{profileWorkerStore: &profileWorkerStore{profile: p}}
+	probes := 0
+	reply := environment.ProbeResult{Published: true}
+	w := &Worker{id: workerID, repository: pool, now: time.Now, config: WorkerConfig{
+		EnvironmentProbe: func(_ context.Context, req environment.ProbeRequest) (environment.ProbeResult, error) {
+			probes++
+			if req.Claimant != workerID || req.Fence == 0 || req.Artifact.LocalImage != a.LocalImage {
+				t.Errorf("confirmation did not use the claimed artifact: %+v", req)
+			}
+			return reply, nil
+		},
+	}}
+	publish := func() {
+		t.Helper()
+		if err := w.publishEnvironmentProfile(t.Context(), store, p, resolved, &a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 3 {
+		publish()
+	}
+	if events := profileLogEvents(t, logs, event); len(events) != 0 || pool.requests != 3 || len(pool.stages) != 0 || pool.releases != 0 || store.claims != 0 || probes != 0 {
+		t.Fatalf("queued candidate recorded an attempt: events=%v slot requests=%d updates=%v releases=%d claims=%d probes=%d", events, pool.requests, pool.stages, pool.releases, store.claims, probes)
+	}
+	pool.busy = false
+	publish()
+	if events := profileLogEvents(t, logs, event); len(events) != 1 || events[0]["outcome"] != "published" || store.claims != 1 || probes != 1 {
+		t.Fatalf("available slot did not publish: events=%v claims=%d probes=%d", events, store.claims, probes)
+	}
+	logs.Reset()
+	store.refuse = true
+	publish()
+	if events := profileLogEvents(t, logs, event); len(events) != 0 || store.claims != 2 || probes != 1 {
+		t.Fatalf("declined claim was not deferred: events=%v claims=%d probes=%d", events, store.claims, probes)
+	}
+	p.Work = store.profile.Work
+	p.Work.Phase = "failed"
+	p.RetryRequested, p.RetryWorkFence = true, p.Work.Fence+1
+	for range 3 {
+		publish()
+	}
+	if events := profileLogEvents(t, logs, event); len(events) != 0 || pool.requests != 5 || store.claims != 2 || probes != 1 {
+		t.Fatalf("parked confirmation recorded an attempt: events=%v slot requests=%d claims=%d probes=%d", events, pool.requests, store.claims, probes)
+	}
+	p.RetryWorkFence = p.Work.Fence
+	store.refuse = false
+	publish()
+	if events := profileLogEvents(t, logs, event); len(events) != 1 || events[0]["outcome"] != "published" || store.claims != 3 || probes != 2 {
+		t.Fatalf("matching Retry did not publish: events=%v claims=%d probes=%d", events, store.claims, probes)
+	}
+	logs.Reset()
+	p.Work = nil
+	reply = environment.ProbeResult{Retryable: true, Code: environment.ProbeBusyCode}
+	publish()
+	if events := profileLogEvents(t, logs, event); len(events) != 0 || probes != 3 || store.profile.Work.Phase != "retry_wait" ||
+		len(store.preparationFailures) != 1 || store.preparationFailures[0].Code != environment.ProbeBusyCode {
+		t.Fatalf("settled busy confirmation was not quiet: events=%v probes=%d work=%+v failures=%+v", events, probes, store.profile.Work, store.preparationFailures)
+	}
+}
+
 func captureProfileLogs(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	logs := new(bytes.Buffer)

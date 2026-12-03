@@ -93,6 +93,10 @@ func (s *profileWorkerStore) FinishEnvironmentPreparation(_ context.Context, p e
 		s.profile.Status = "failed"
 		s.profile.Failure = f.Message
 		s.preparationFailures = append(s.preparationFailures, *f)
+		if f.Class == FailureInfrastructure && w.Attempts < ArtifactMaxAttempts && now.Add(5*time.Second).Before(w.Deadline) {
+			s.profile.Work.Phase = "retry_wait"
+			s.profile.Status = "preparing"
+		}
 	}
 	return true, nil
 }
@@ -114,6 +118,97 @@ type failingMiseInput struct {
 
 func (m failingMiseInput) FreezeInput(context.Context, []environment.Tool, string) (MiseFrozenInput, error) {
 	return MiseFrozenInput{}, m.err
+}
+
+type countingProfileClaimStore struct {
+	*profileWorkerStore
+	refuse bool
+	claims int
+}
+
+func (s *countingProfileClaimStore) ClaimEnvironmentPreparation(ctx context.Context, p environment.Profile, stage, target, owner string, now time.Time) (environment.PreparationWork, bool, error) {
+	s.claims++
+	if s.refuse {
+		return environment.PreparationWork{}, false, nil
+	}
+	return s.profileWorkerStore.ClaimEnvironmentPreparation(ctx, p, stage, target, owner, now)
+}
+
+type observedFreezer struct {
+	failingMiseInput
+	calls int
+}
+
+func (m *observedFreezer) FreezeInput(ctx context.Context, tools []environment.Tool, platform string) (MiseFrozenInput, error) {
+	m.calls++
+	return m.failingMiseInput.FreezeInput(ctx, tools, platform)
+}
+
+func TestParkedProfileSkipsFreezingSlotUntilRetryOrNewTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name, phase string
+		retryFence  int64
+		newVersion  bool
+		newBase     bool
+		wantCalls   int
+	}{
+		{name: "failed awaits retry", phase: "failed"},
+		{name: "stale retry fence", phase: "failed", retryFence: 2},
+		{name: "idle ignores retry", phase: "idle", retryFence: 1},
+		{name: "matching retry", phase: "failed", retryFence: 1, wantCalls: 1},
+		{name: "catalog selected a new version", phase: "failed", newVersion: true, wantCalls: 1},
+		{name: "base changed", phase: "failed", newBase: true, wantCalls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			queue := &profileArtifactQueue{artifacts: map[string]Artifact{}}
+			pool := &runtimePreparationPool{profileArtifactQueue: queue}
+			store := &countingProfileClaimStore{profileWorkerStore: &profileWorkerStore{queue: queue, profile: environment.Profile{
+				ID: "profile", Revision: 1, Definition: environment.Definition{Tools: []environment.ToolChoice{
+					{ID: "python", Selector: environment.Selector{Kind: environment.SelectLatest}},
+				}},
+			}}}
+			freezer := &observedFreezer{failingMiseInput: failingMiseInput{err: &MiseCommandError{Stage: "lock", Backend: "core:python", Kind: miseFailureUnsupported}}}
+			worker := &Worker{repository: pool, now: func() time.Time { return now }, config: WorkerConfig{
+				Service: ServiceConfig{BaseImage: "old-base", Platform: "linux/arm64"}, Mise: freezer,
+			}}
+			reconcile := func(version string) error {
+				return worker.reconcileEnvironmentProfile(t.Context(), store, store.profile, map[string]ComponentCatalog{
+					"tools:python": testComponentCatalog("core:python", version, []MiseVersion{{Version: version}}, now),
+				})
+			}
+			if err := reconcile("3.15.2"); err == nil || store.profile.Work == nil || store.profile.Work.Phase != "failed" {
+				t.Fatalf("fixture did not park a failed freeze: work=%+v err=%v", store.profile.Work, err)
+			}
+
+			store.profile.Work.Phase = tc.phase
+			store.profile.RetryRequested = tc.retryFence != 0
+			store.profile.RetryWorkFence = tc.retryFence
+			store.refuse = tc.wantCalls == 0
+			store.claims, freezer.calls = 0, 0
+			pool.requests, pool.releases, pool.stages = 0, 0, nil
+			version, passes := "3.15.2", 3
+			if tc.newVersion {
+				version = "3.15.3"
+			}
+			if tc.newBase {
+				worker.config.Service.BaseImage = "new-base"
+			}
+			if tc.wantCalls != 0 {
+				passes = 1
+			}
+			for range passes {
+				if err := reconcile(version); (err != nil) != (tc.wantCalls != 0) {
+					t.Fatalf("unexpected freeze outcome: %v", err)
+				}
+			}
+			if pool.requests != tc.wantCalls || len(pool.stages) != tc.wantCalls || pool.releases != tc.wantCalls ||
+				store.claims != tc.wantCalls || freezer.calls != tc.wantCalls {
+				t.Fatalf("want %d of each call, got acquires=%d updates=%v releases=%d claims=%d freezes=%d",
+					tc.wantCalls, pool.requests, pool.stages, pool.releases, store.claims, freezer.calls)
+			}
+		})
+	}
 }
 
 func TestIncompleteGitHubCLILockIsRetriedBeforeArtifactAdmission(t *testing.T) {
@@ -139,7 +234,7 @@ func TestIncompleteGitHubCLILockIsRetriedBeforeArtifactAdmission(t *testing.T) {
 			store.profile.Desired != nil, len(store.profile.FrozenInput), len(queue.artifacts), err)
 	}
 	if len(store.preparationFailures) != 1 || store.preparationFailures[0].Class != FailureInfrastructure ||
-		store.preparationFailures[0].Stage != "freezing_inputs" || len(store.failures) != 0 {
+		store.preparationFailures[0].Stage != "freezing_inputs" || store.profile.Work.Phase != "retry_wait" || len(store.failures) != 0 {
 		t.Fatalf("incomplete lock did not use the bounded freeze retry: %+v, profile failures: %v", store.preparationFailures, store.failures)
 	}
 
@@ -253,6 +348,14 @@ func TestExistingExactProfileGetsNewBuildContractWithoutChangingFrozenBindings(t
 	old := *store.profile.Desired
 	old.BuildContract = "previous-workspace-contract"
 	old.WorkspaceBuildKey, old.EnvironmentFingerprint, _ = old.Identity()
+	// The stored freeze target was computed before the input digest was known.
+	oldTarget := old
+	oldTarget.BuildInputDigest = ""
+	target, _, err := oldTarget.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.profile.Work.Target = target
 	store.profile.Desired = &old
 	store.profile.Ready = &old
 	store.profile.Status = "ready"
