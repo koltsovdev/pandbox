@@ -21,6 +21,15 @@
   line-height: 15px;
   text-align: center;
 }
+.ui-tooltip-description {
+  display: block;
+  margin-block-start: 2px;
+  color: var(--color-secondary);
+  font-weight: 400;
+}
+.ui-tooltip-action .ui-tooltip-description {
+  color: color-mix(in srgb, var(--neutral-paper) 75%, var(--neutral-black));
+}
 .ui-tooltip-shortcut { display: flex; justify-content: center; gap: 2px; padding-block: 4px; }
 .ui-tooltip-shortcut kbd {
   padding: 2px 5px;

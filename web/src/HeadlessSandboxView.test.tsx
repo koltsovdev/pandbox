@@ -130,13 +130,17 @@ describe('launch conversation history', () => {
       render(<MantineProvider>
         <HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />
       </MantineProvider>);
-      fireEvent.click(await screen.findByRole('button', { name: /Dictate into this conversation draft/ }));
+      await screen.findByRole('region', { name: 'Conversation events' });
+      const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
+      fireEvent.change(draft, { target: { value: 'Existing draft' } });
+      draft.setSelectionRange(0, 0);
+      fireEvent.click(await screen.findByRole('button', { name: 'Click to record' }));
       voice.grant();
       await voice.flush();
-      fireEvent.click(screen.getByRole('button', { name: 'Stop and transcribe' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Transcribe' }));
       await voice.flush();
       const input = screen.getByRole('textbox', { name: 'Message' });
-      expect(input).toHaveValue('hello\nworld');
+      expect(input).toHaveValue('Existing draft\nhello\nworld');
       expect(send).not.toHaveBeenCalled();
       fireEvent.change(input, { target: { value: 'hello\nedited' } });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
