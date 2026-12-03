@@ -59,6 +59,7 @@ type MiseCommandError struct {
 	Dependency     string
 	Version        string
 	TargetPlatform string
+	LockIssue      string // Fixed code from frozen lock validation.
 	ExitCode       *int
 	Signal         string
 	TimedOut       bool

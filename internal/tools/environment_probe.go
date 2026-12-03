@@ -43,9 +43,9 @@ func BindEnvironmentProbe(req environment.ProbeRequest, desired environment.Reso
 	return desired, nil
 }
 
-func (w *Worker) confirmEnvironmentCandidate(ctx context.Context, repo environmentProfileWorkerRepository, profile environment.Profile, resolution environment.Resolution) (bool, error) {
+func (w *Worker) confirmEnvironmentCandidate(ctx context.Context, repo environmentProfileWorkerRepository, profile environment.Profile, resolution environment.Resolution) (profilePublicationOutcome, error) {
 	if w.config.EnvironmentProbe == nil {
-		return false, errors.New("environment confirmation RPC is unavailable")
+		return profilePublicationUnconfirmed, errors.New("environment confirmation RPC is unavailable")
 	}
 	req := environment.ProbeRequest{
 		ProfileID: profile.ID, OwnerID: profile.OwnerID, Revision: profile.Revision,
@@ -55,15 +55,25 @@ func (w *Worker) confirmEnvironmentCandidate(ctx context.Context, repo environme
 			LocalImage: resolution.LocalImage,
 		},
 	}
+	target := req.Target()
+	if profilePreparationParked(profile, environment.SandboxConfirmationWorkStage, target) {
+		return profilePublicationDeferred, nil
+	}
 	prepared, release, acquired, err := w.acquireProfilePreparation(ctx, profile.ID, environment.StageSandboxConfirmation)
-	if err != nil || !acquired {
-		return false, err
+	if err != nil {
+		return profilePublicationUnconfirmed, err
+	}
+	if !acquired {
+		return profilePublicationDeferred, nil
 	}
 	defer release()
 	now := w.now().UTC()
-	claim, ok, err := repo.ClaimEnvironmentPreparation(prepared, profile, environment.SandboxConfirmationWorkStage, req.Target(), w.id, now)
-	if err != nil || !ok {
-		return false, err
+	claim, ok, err := repo.ClaimEnvironmentPreparation(prepared, profile, environment.SandboxConfirmationWorkStage, target, w.id, now)
+	if err != nil {
+		return profilePublicationUnconfirmed, err
+	}
+	if !ok {
+		return profilePublicationDeferred, nil
 	}
 	req.Claimant, req.Fence = claim.Claimant, claim.Fence
 	probeCtx, cancel := context.WithDeadline(prepared, claim.LeaseUntil.Add(-8*time.Second))
@@ -90,11 +100,12 @@ func (w *Worker) confirmEnvironmentCandidate(ctx context.Context, repo environme
 			}
 		}
 	}
+	outcome := profilePublicationUnconfirmed
 	if failure.Code == "" {
 		var result environment.ProbeResult
 		result, err = w.config.EnvironmentProbe(probeCtx, req)
 		if err == nil && result.Published {
-			return true, nil // The Manager's CAS finished the claim.
+			return profilePublicationSucceeded, nil // The Manager's CAS finished the claim.
 		}
 		failure = Failure{Class: FailureConfiguration, Code: result.Code, Message: result.Reason, Stage: environment.StageSandboxConfirmation}
 		switch {
@@ -104,10 +115,14 @@ func (w *Worker) confirmEnvironmentCandidate(ctx context.Context, repo environme
 			failure.Code = "sandbox_confirmation_unavailable"
 			failure.Message = "The temporary sandbox could not be confirmed. Retry to run another check."
 		case result.Stale:
+			outcome = profilePublicationStale
 			failure.Code = "sandbox_confirmation_superseded"
 			failure.Message = "The candidate changed before confirmation completed."
 		case result.Retryable:
 			failure.Class = FailureInfrastructure
+			if result.Code == environment.ProbeBusyCode {
+				outcome = profilePublicationDeferred
+			}
 		}
 		if failure.Code == "" {
 			failure.Code = "sandbox_confirmation_failed"
@@ -116,6 +131,9 @@ func (w *Worker) confirmEnvironmentCandidate(ctx context.Context, repo environme
 	}
 	finishCtx, finish := context.WithTimeout(context.WithoutCancel(prepared), 2*time.Second)
 	defer finish()
-	_, finishErr := repo.FinishEnvironmentPreparation(finishCtx, profile, claim, &failure, w.now().UTC())
-	return false, errors.Join(err, finishErr)
+	finished, finishErr := repo.FinishEnvironmentPreparation(finishCtx, profile, claim, &failure, w.now().UTC())
+	if err := errors.Join(err, finishErr); err != nil || outcome == profilePublicationDeferred && !finished {
+		return profilePublicationUnconfirmed, err
+	}
+	return outcome, nil
 }

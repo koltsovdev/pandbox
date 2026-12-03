@@ -409,6 +409,15 @@ func profilePreparationFailureLogAttrs(err error) []any {
 			attrs = append(attrs, "backend", mise.Backend)
 		}
 		attrs = append(attrs, miseFailureLogAttrs(err)...)
+		if mise.Stage == "lock" {
+			attrs = append(attrs, "mise_failure_kind", mise.Kind)
+			if mise.HTTPStatus != 0 {
+				attrs = append(attrs, "http_status", mise.HTTPStatus)
+			}
+			if mise.LockIssue != "" {
+				attrs = append(attrs, "mise_lock_issue", mise.LockIssue)
+			}
+		}
 	}
 	return attrs
 }

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,19 +98,22 @@ url = "https://example.invalid/python.tar.gz"
 provenance = "github-attestations"
 `)
 	for _, tc := range []struct {
-		name string
-		lock []byte
+		name, issue string
+		lock        []byte
 	}{
-		{name: "empty lock", lock: []byte("lockfile_version = 3\n\n[tools]\n")},
-		{name: "different version", lock: []byte(strings.ReplaceAll(string(validLock), "3.13.12", "3.13.0"))},
-		{name: "different target platform", lock: []byte(strings.ReplaceAll(string(validLock), "linux-x64", "linux-arm64"))},
-		{name: "missing checksum", lock: []byte(strings.ReplaceAll(string(validLock), "checksum = \"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n", ""))},
+		{name: "empty lock", issue: "selection_missing", lock: []byte("lockfile_version = 3\n\n[tools]\n")},
+		{name: "different version", issue: "selection_missing", lock: []byte(strings.ReplaceAll(string(validLock), "3.13.12", "3.13.0"))},
+		{name: "different target platform", issue: "platform_missing", lock: []byte(strings.ReplaceAll(string(validLock), "linux-x64", "linux-arm64"))},
+		{name: "missing URL", issue: "url_missing", lock: bytes.ReplaceAll(validLock, []byte("url = \"https://example.invalid/python.tar.gz\"\n"), nil)},
+		{name: "invalid URL", issue: "url_invalid", lock: bytes.ReplaceAll(validLock, []byte("https://"), []byte("http://"))},
+		{name: "missing checksum", issue: "checksum_missing", lock: bytes.ReplaceAll(validLock, []byte("checksum = \"sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"\n"), nil)},
+		{name: "invalid checksum", issue: "checksum_invalid", lock: bytes.ReplaceAll(validLock, []byte("sha256:"), []byte("sha512:"))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			selected := append([]environment.Tool(nil), selection...)
 			_, err := (MiseAdapter{Command: fixtureMiseLockCommand{lock: tc.lock}}).FreezeInput(t.Context(), selected, "linux/amd64")
 			var typed *MiseCommandError
-			if !errors.As(err, &typed) || typed.Kind != miseFailureUnsupported || typed.Stage != "lock" || typed.Backend != "core:python" || typed.Version != selected[0].Version || typed.TargetPlatform != "linux/amd64" {
+			if !errors.As(err, &typed) || typed.Kind != miseFailureUnsupported || typed.Stage != "lock" || typed.Backend != "core:python" || typed.Version != selected[0].Version || typed.TargetPlatform != "linux/amd64" || typed.LockIssue != tc.issue {
 				t.Fatalf("unavailable Python artifact was not classified by selection and platform: %+v, %v", typed, err)
 			}
 			if strings.Contains(err.Error(), "example.invalid") || strings.Contains(err.Error(), "012345") {
