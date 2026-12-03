@@ -2996,7 +2996,7 @@ export function SandboxView({
       Date.parse(previous.observed_at);
     if (
       latestPIDSample.runtime_incarnation !== previous.runtime_incarnation ||
-      elapsed > 15_000
+      elapsed > PID_SAMPLE_GAP_MS
     ) {
       if (!resyncAlreadyRequestsHistory) {
         setHistoryCatchupRevision((value) => value + 1);
@@ -3045,7 +3045,7 @@ export function SandboxView({
     currentPIDSample &&
       (confirmedUntil !== undefined
         ? performance.now() >= confirmedUntil
-        : pidAge > 15_000),
+        : pidAge > PID_SAMPLE_GAP_MS),
   );
   const chartData = pidChartData(pidHistory, pidNow);
   if (confirmedUntil !== undefined && !pidStale && currentPIDSample)
@@ -3233,6 +3233,8 @@ export function mergePIDSamples(current: PIDSample[], incoming: PIDSample[]) {
 }
 
 const PID_HISTORY_WINDOW_MS = 3 * 60 * 60 * 1_000;
+// Allow 15 s of jitter around the Manager's 30 s diagnostic collection cadence.
+const PID_SAMPLE_GAP_MS = 45_000;
 
 async function loadPIDHistory(sandboxID: string, signal: AbortSignal) {
   let lastError: unknown;
@@ -3292,7 +3294,7 @@ export function pidChartData(samples: PIDSample[], now?: number) {
     if (
       previous &&
       (sample.runtime_incarnation !== previous.runtime_incarnation ||
-        observed - Date.parse(previous.observed_at) > 15_000)
+        observed - Date.parse(previous.observed_at) > PID_SAMPLE_GAP_MS)
     ) {
       result.push({
         time: (observed + Date.parse(previous.observed_at)) / 2,

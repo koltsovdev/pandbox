@@ -550,7 +550,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	diagnosticsDone := make(chan struct{})
 	go func() {
 		defer close(diagnosticsDone)
-		diagnosticCollector.Run(diagnosticsCtx, 5*time.Second)
+		diagnosticCollector.Run(diagnosticsCtx, observability.DiagnosticCollectionInterval)
 	}()
 	defer func() { cancelDiagnostics(); <-diagnosticsDone }()
 	if recapStore, ok := store.(sessionrecap.Repository); ok {

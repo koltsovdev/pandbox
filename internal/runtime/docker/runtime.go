@@ -185,6 +185,7 @@ type Runtime struct {
 
 	engine            engine
 	installationID    string
+	deploymentOwner   string
 	mutationCtx       context.Context
 	logger            *slog.Logger
 	authorityMu       sync.RWMutex
@@ -916,7 +917,8 @@ func OpenWithMutationContext(mutationCtx context.Context, installationID string,
 		_ = apiClient.Close()
 		return nil, fmt.Errorf("ping Docker: %w", err)
 	}
-	runtime = &Runtime{engine: apiClient, installationID: installationID, mutationCtx: mutationCtx, logger: logger, resourceLabels: resourceLabels}
+	runtime = &Runtime{engine: apiClient, installationID: installationID, deploymentOwner: os.Getenv("PANDBOX_DEPLOYMENT_OWNER"),
+		mutationCtx: mutationCtx, logger: logger, resourceLabels: resourceLabels}
 	return runtime, nil
 }
 
