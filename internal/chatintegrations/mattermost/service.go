@@ -211,7 +211,8 @@ type room struct {
 	inboxOnce         sync.Once
 	inbox             chan post
 	inboxFull         atomic.Bool
-	priorityTasks     sync.Map // source post ID to completion channel
+	inputFailure      inputCatchupFailure // only the inbox reader uses this field
+	priorityTasks     sync.Map            // source post ID to completion channel
 }
 
 func (s *Service) Run(ctx context.Context, owner string) {
@@ -321,9 +322,14 @@ func (w *worker) boundUser() string {
 }
 
 func (w *worker) authorized(userID string) bool {
+	return w.authorizedDelivery(w.ctx, userID)
+}
+
+func (w *worker) authorizedDelivery(ctx context.Context, userID string) bool {
 	w.service.mu.Lock()
 	defer w.service.mu.Unlock()
-	return w.ctx.Err() == nil && w.service.worker == w && w.bound.Matches(w.scope, userID)
+	return (w.ctx.Err() == nil || delivery.FinishingAcceptedOutput(ctx, w.ctx)) &&
+		w.service.worker == w && w.bound.Matches(w.scope, userID)
 }
 
 func (w *worker) room(channelID string) *room {
@@ -420,7 +426,7 @@ func (w *worker) roomMembership(ctx context.Context, channelID, owner string) (b
 			return false, roomMembershipError{err}
 		}
 	}
-	return w.authorized(owner), nil
+	return w.authorizedDelivery(ctx, owner), nil
 }
 
 // Caller holds the room lock. Reject new input when access cannot be proved.

@@ -50,18 +50,6 @@
 .headless-overview .headless-task-overflow[data-custom-title] { max-height: none; }
 .headless-overview .session-recap { max-width: none; }
 
-.conversation-composer {
-  flex: 0 0 auto;
-  display: grid;
-  gap: .4rem;
-  padding-block-start: .6rem;
-  border-top: 1px solid var(--color-divider);
-}
-.conversation-composer textarea { resize: vertical; max-height: 25dvh; }
-.conversation-composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: .55rem; }
-.conversation-composer-actions > small { margin-inline-end: auto; min-width: 0; }
-.conversation-composer .voice-notice, .conversation-composer .voice-popover { top: auto; bottom: calc(100% + .35rem); }
-
 .conversation-feed {
   display: flex;
   min-height: 0;
@@ -228,6 +216,15 @@
   color: var(--color-accent);
 }
 .history-byline .history-delivery-status.ui-button[data-appearance="icon"][data-tone="danger"] { color: var(--color-danger); }
+.history-row-content .history-send-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
+  margin: .3rem 0 0;
+  color: var(--color-danger);
+  font-size: .875rem;
+}
 .history-delivery-steps { max-width: min(16rem, 70vw); margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .history-muted { color: var(--color-secondary); }
 .history-row-content p, .conversation-timeline > p { margin: 0; }

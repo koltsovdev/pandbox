@@ -156,9 +156,6 @@ func (s *Store) Initialize(ctx context.Context) error {
 	if err := s.bootstrapDefaultEnvironmentProfile(ctx); err != nil {
 		return fmt.Errorf("bootstrap default environment profile: %w", err)
 	}
-	if err := s.migratePairIdleSeconds(ctx); err != nil {
-		return fmt.Errorf("migrate pair idle settings to seconds: %w", err)
-	}
 	return nil
 }
 

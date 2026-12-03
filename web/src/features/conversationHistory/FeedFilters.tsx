@@ -3,7 +3,6 @@ import { AGENTS, isAgentKind } from "../../agents";
 import { OptionsMenuCheckbox } from "../../ui/OptionsPopover";
 import { useOwnerView } from "../account/OwnerViewProvider";
 import { messageFilterCategories, type HistorySource, type MessageFilterCategory } from "./messageFilterCategories";
-import { feedAgentLabel } from "./rows";
 import type { ConversationParticipant } from "./types";
 
 export function useFeedFilters(participants?: ConversationParticipant[]) {
@@ -31,9 +30,11 @@ export function FeedFilters({ hidden, onChange, participants }: {
     <div className="ui-options-section-heading" aria-hidden="true">Filter messages</div>
     {categories.map(category => {
       const { id, label } = category;
-      const name = id === "primary" || id === "peer" ? feedAgentLabel(id, pair, agents.get(id), agents) : label;
+      const agentRole = id === "primary" || id === "peer";
+      const agent = agentRole ? agents.get(id) : undefined;
+      const name = pair && agent ? `${label} · ${agent}` : agent ?? (agentRole && !pair ? "Agent" : label);
       return <OptionsMenuCheckbox key={id} label={name} checked={!hidden.has(id)}
-        onChange={event => onChange(category, event.currentTarget.checked)} />;
+        onChange={visible => onChange(category, visible)} />;
     })}
     {error && <p role="alert">{error}</p>}
   </div>;

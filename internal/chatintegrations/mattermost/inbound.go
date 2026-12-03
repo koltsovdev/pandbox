@@ -251,10 +251,15 @@ func (w *worker) sendPost(ctx context.Context, r *room, link Link, source post) 
 		return
 	}
 	if err := w.deliverRoomPost(ctx, r, target, p); err != nil && w.authorized(p.UserID) {
-		if ctx.Err() != nil {
-			w.say(w.ctx, r.id, inputPreparationTimeoutNotice)
+		var preparation inputPreparationError
+		if errors.As(err, &preparation) {
+			text := attachmentNotice(err)
+			if ctx.Err() != nil {
+				text = inputPreparationTimeoutNotice
+			}
+			w.say(w.ctx, r.id, text)
 		} else if !errors.Is(err, errRoomAccessDenied) {
-			w.say(w.ctx, r.id, attachmentNotice(err))
+			w.say(w.ctx, r.id, "Pandbox could not confirm this post. Check the conversation in Pandbox before resending it.")
 		}
 	}
 }
@@ -319,5 +324,5 @@ func (w *worker) deliverRoomPost(ctx context.Context, r *room, target commandTar
 		OwnerID: w.owner, ConversationID: link.ConversationID, To: to,
 		Text: p.Message, Attachments: names, IdempotencyKey: w.key("message", p.ID),
 	}
-	return w.sendRoomInput(r, target, request, title)
+	return w.sendRoomInput(ctx, r, target, request, title)
 }

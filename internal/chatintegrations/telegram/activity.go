@@ -15,7 +15,7 @@ import (
 
 const (
 	activityFooterWidth = 320
-	activityBodyWidth   = textLimit - activityFooterWidth
+	activityBodyWidth   = deliveryTextLimit - activityFooterWidth
 	rememberedTools     = 256
 )
 
@@ -26,29 +26,37 @@ type activityHistory struct {
 	placement     anchorplacement.Placement[conversation.Role, *activityCard]
 	tools         []toolInvocation
 	lastConfirmed uint64
+	messageFilter chatintegrations.OutputMessageFilter
+	lastSkipped   uint64
+	restartRead   bool
+	restartHead   uint64
 	partners      map[string]partnerPost
 	status        map[conversation.Role]agentNotice
 	compacts      chatintegrations.CompactNotices
 	feed          *feedPublication
 	fileWaiting   uint64
 	single        activityPublication
+	plain         plainPublication
+	refusal       plainPublication
+	file          filePublication
 }
 
 type activityCard struct {
-	id              int64
-	body            agentTextBody
-	author          string
-	format          agentTextFormat
-	running         []runningTool
-	orphaned        []runningTool
-	tools           int
-	final           string
-	closed          bool
-	gone            bool
-	thinkingDetails bool
-	replacement     bool
-	editSeq         uint64
-	edit            textPart
+	id                int64
+	body              agentTextBody
+	author            string
+	format            agentTextFormat
+	running           []runningTool
+	orphaned          []runningTool
+	tools             int
+	final             string
+	closed            bool
+	gone              bool
+	thinkingDetails   bool
+	replacement       bool
+	possibleDuplicate bool
+	editSeq           uint64
+	edit              textPart
 }
 
 type activityPublication struct {
@@ -246,26 +254,11 @@ func (s *outputSink) sendToolOutcome(ctx context.Context, current conversation.C
 func (s *outputSink) finishActivityTurn(ctx context.Context, current conversation.Conversation, event conversation.Event) delivery.Result {
 	history, activity := s.activity(), event.AnchorEvent()
 	anchor := history.placement.TurnAnchor(activity)
-	partial := false
-	// An earlier root can still have a tool in flight when Thinking or a
-	// reply opens a new one. Stop displaying it as Running on turn end.
-	for _, key := range history.tools {
-		if key.Role != event.Role || key.Turn != activity.Turn {
-			continue
-		}
-		card, _ := history.placement.ToolAnchor(key)
-		if card == nil || card == anchor || card.closed || card.gone ||
-			!slices.ContainsFunc(card.running, func(tool runningTool) bool { return tool.key.Turn == activity.Turn }) {
-			continue
-		}
-		result := s.closeActivity(ctx, card, "")
-		if result.Outcome != delivery.Delivered && !card.gone {
-			result.PartiallyDelivered = partial
-			return result
-		}
-		partial = partial || result.Outcome == delivery.Delivered
+	previous := s.retireOtherTurnCards(ctx, activity, anchor)
+	if previous.Outcome != delivery.Ignored && previous.Outcome != delivery.Delivered {
+		return previous
 	}
-
+	partial := previous.Outcome == delivery.Delivered
 	var result delivery.Result
 	card := turnCard(event)
 	fold := activity.Status == "completed" || activity.Status == "interrupted"
@@ -293,10 +286,40 @@ func (s *outputSink) finishActivityTurn(ctx context.Context, current conversatio
 		s.refusalAfterPrefix = result.Permanent && partial
 		return result
 	}
-	if open, ok := history.placement.OpenTurn(event.Role); ok && open == activity.Turn {
-		history.placement.EndTurn(event.Role)
+	history.endActivityTurn(activity)
+	return result
+}
+
+func (s *outputSink) retireOtherTurnCards(ctx context.Context, activity anchorplacement.Event[conversation.Role], anchor *activityCard) delivery.Result {
+	history := s.activity()
+	result := delivery.Result{Outcome: delivery.Ignored}
+	// An earlier root can still have a tool in flight when Thinking or a
+	// reply opens a new one. Stop displaying it as Running on turn end.
+	for _, key := range history.tools {
+		if key.Role != activity.Role || key.Turn != activity.Turn {
+			continue
+		}
+		card, _ := history.placement.ToolAnchor(key)
+		if card == nil || card == anchor || card.closed || card.gone ||
+			!slices.ContainsFunc(card.running, func(tool runningTool) bool { return tool.key.Turn == activity.Turn }) {
+			continue
+		}
+		update := s.closeActivity(ctx, card, "")
+		if update.Outcome != delivery.Delivered && !card.gone {
+			update.PartiallyDelivered = result.Outcome == delivery.Delivered
+			return update
+		}
+		if update.Outcome == delivery.Delivered {
+			result = update
+		}
 	}
 	return result
+}
+
+func (history *activityHistory) endActivityTurn(activity anchorplacement.Event[conversation.Role]) {
+	if open, ok := history.placement.OpenTurn(activity.Role); ok && open == activity.Turn {
+		history.placement.EndTurn(activity.Role)
+	}
 }
 
 func (s *outputSink) closeActivity(ctx context.Context, card *activityCard, final string) delivery.Result {
@@ -351,7 +374,11 @@ func renderActivityFooter(body agentTextBody, author string, footer activityFoot
 func (card activityCard) content() agentTextRender {
 	footer := card.footer()
 	footer.orphaned = card.orphaned
-	return renderActivityFooter(card.body, card.author, footer)
+	content := renderActivityFooter(card.body, card.author, footer)
+	if card.possibleDuplicate {
+		content = content.markPossibleDuplicate()
+	}
+	return content
 }
 
 func (s *outputSink) sendActivity(ctx context.Context, role conversation.Role, card *activityCard) (*activityCard, delivery.Result) {
@@ -359,18 +386,21 @@ func (s *outputSink) sendActivity(ctx context.Context, role conversation.Role, c
 	if pending.card == nil || pending.seq != s.eventSeq {
 		*pending = activityPublication{seq: s.eventSeq, card: card}
 	}
-	result := s.createActivity(ctx, role, pending.card, false, &pending.part)
+	result := s.createActivity(ctx, role, pending.card, false, s.isRetainedHead(s.eventSeq), &pending.part)
 	return pending.card, result
 }
 
-func (s *outputSink) createActivity(ctx context.Context, role conversation.Role, card *activityCard, visiblePrefix bool, part *textPart) delivery.Result {
-	if part.state == textPartRefused || part.state == textPartDelivered {
+func (s *outputSink) createActivity(ctx context.Context, role conversation.Role, card *activityCard, visiblePrefix, retainedHead bool, part *textPart) delivery.Result {
+	if part.terminal() {
 		return part.result
 	}
+	marked := part.state == textPartUncertain || retainedHead
+	card.possibleDuplicate = card.possibleDuplicate || marked
 	contentFallback := card.replacement || part.state == textPartUncertain
 	posted, format, result := s.createAgentText(ctx, card.content(), card.format, visiblePrefix, contentFallback)
 	card.format = format
 	result.PartiallyDelivered = result.Outcome != delivery.Delivered && visiblePrefix
+	result = s.finishMarkedCreate(s.eventSeq, marked, result)
 	result = part.observe(result, true)
 	if result.Outcome == delivery.Delivered {
 		card.id = posted.ID

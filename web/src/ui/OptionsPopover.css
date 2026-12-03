@@ -34,7 +34,7 @@
   text-align: start;
   cursor: pointer;
 }
-.ui-options-panel .ui-options-item.form-checkbox { justify-content: start; background: transparent; }
+.ui-options-panel .ui-options-item.ui-options-checkbox { justify-content: start; }
 .ui-options-panel .ui-options-item:is(:hover, :focus-visible, :has(:focus-visible)) { background: var(--color-hover); }
 .ui-options-panel .ui-options-item[data-variant="danger"] { color: var(--color-danger); }
 .ui-options-panel .ui-options-item:disabled, .ui-options-panel [aria-disabled="true"] { opacity: .6; cursor: default; }

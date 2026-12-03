@@ -775,7 +775,7 @@ func TestAPISandboxLifecycle(t *testing.T) {
 				closeConversations.replace(conversationService)
 				handlerConfig.Conversations = nil
 				if serveConversations {
-					engine := conversation.NewService(store, store, sessionService, replacement, slog.New(slog.NewTextHandler(io.Discard, nil)))
+					engine := conversation.NewService(store, sessionService, replacement, slog.New(slog.NewTextHandler(io.Discard, nil)))
 					engine.SetSessionFence(terminalService)
 					recovery, stopRecovery := context.WithTimeout(ctx, 30*time.Second)
 					err := engine.Recover(recovery)
@@ -2623,7 +2623,7 @@ func seedCoreCatalogE2E(t *testing.T, ctx context.Context, s *mongodb.Store, con
 // would stay stopping.
 func e2eConversationEngine(t *testing.T, store *mongodb.Store, sessions *session.Service, executions *execution.Service) *conversation.Service {
 	t.Helper()
-	engine := conversation.NewService(store, store, sessions, executions, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine := conversation.NewService(store, sessions, executions, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	t.Cleanup(engine.Close)
 	return engine
 }

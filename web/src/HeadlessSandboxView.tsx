@@ -14,7 +14,8 @@ import { type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { formatNumber } from "./ui/formatNumber";
 import { FeedFilters, useFeedFilters } from "./features/conversationHistory/FeedFilters";
-import { ConversationComposer, type ConversationDraft } from "./features/conversationHistory/ConversationComposer";
+import { ConversationComposer } from "./features/conversationHistory/ConversationComposer";
+import { outboxFor, type ConversationOutbox } from "./features/conversationHistory/outbox";
 import type { TerminalVoice } from "./Terminal";
 import { useConversationHistory } from "./features/conversationHistory/useConversationHistory";
 import { useSessionConversation } from "./features/conversationHistory/useSessionConversation";
@@ -82,7 +83,7 @@ function IntegrationStatus({ provider, participants, catalog, recap, setting, ed
   </Popover>;
 }
 
-export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, drafts, voice }: {
+export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
   sandbox: Session; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
   historyId?: string; onReturnToConversation?: () => void;
   onRecapChanged?: (value: Session) => void;
@@ -90,10 +91,10 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   onHistoryAvailable?: (sandbox: string) => void;
   conversationListVersion?: number;
   workspaceGeneration?: number;
-  drafts?: Map<string, ConversationDraft>;
+  outboxes?: Map<string, ConversationOutbox>;
   voice?: TerminalVoice;
 }) {
-  const localDrafts = useRef(new Map<string, ConversationDraft>());
+  const localOutboxes = useRef(new Map<string, ConversationOutbox>());
   const title = apiSessionTitle(sandbox);
   const task = sandbox.task_description?.trim();
   const customTitle = Boolean(sandbox.title?.trim());
@@ -107,6 +108,9 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   const resolution = view?.resolution;
   const conversationID = archive ? (resolution?.archiveAvailable ? historyId : undefined) : resolution?.current?.id;
   const history = useConversationHistory(conversationID, !readOnly);
+  // Each conversation's draft and pending sends live here, above the feed and the composer,
+  // so a remount or a conversation switch keeps them.
+  const outbox = conversationID && !archive ? outboxFor(outboxes ?? localOutboxes.current, conversationID) : undefined;
   const snapshot = useConversationSnapshot(conversationID, sandbox.id,
     archive ? undefined : history.history?.events, archive ? 0 : history.connections ?? 0);
   const filters = useFeedFilters(snapshot?.participants);
@@ -163,12 +167,12 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
     <div className="headless-workspace">
       <Suspense fallback={<p>Loading conversation…</p>}>
         <ConversationFeed sandbox={sandbox.id} active={filesAvailable} conversationID={conversationID} problem={view?.problem}
-          emptyMessage={emptyMessage} state={history}
+          emptyMessage={emptyMessage} state={history} outbox={outbox}
           participants={snapshot?.participants} hidden={filters.hidden} />
       </Suspense>
     </div>
-    {writable && conversationID && <ConversationComposer key={conversationID} id={conversationID}
-      drafts={drafts ?? localDrafts.current} voice={voice} />}
+    {writable && conversationID && outbox && <ConversationComposer key={conversationID} id={conversationID}
+      outbox={outbox} ready={Boolean(history.history)} voice={voice} />}
     {!readOnly && sandbox.failure ? <p role="alert">{sandbox.failure}</p> : null}
   </div>;
 }

@@ -1,12 +1,13 @@
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AGENTS, isAgentKind } from "../../agents";
 import { Button } from "../../ui/Button";
 import { DateTime, useDateTime } from "../../ui/DateTime";
 import { JumpToLatest } from "../../ui/JumpToLatest";
 import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
 import { HistoryRowContent } from "./HistoryRow";
-import { filterFeed, projectFeed, type FeedPost } from "./projectFeed";
+import type { ConversationOutbox } from "./outbox";
+import { filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
 import type { HistorySource } from "./messageFilterCategories";
 import type { ConversationParticipant } from "./types";
 import type { useConversationHistory } from "./useConversationHistory";
@@ -15,25 +16,29 @@ const autoLoadPages = 3;
 const nearTopPixels = 180;
 const nearBottomPixels = 100;
 
-export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden }: {
+export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden, outbox }: {
   sandbox: string; active: boolean; conversationID?: string; emptyMessage?: string; problem?: boolean;
   state: ReturnType<typeof useConversationHistory>; participants?: ConversationParticipant[]; hidden: ReadonlySet<HistorySource>;
+  outbox?: ConversationOutbox;
 }) {
   const ownerAvatar = useOwnerAvatar(Boolean(conversationID));
   return <section className="conversation-feed" aria-label="Conversation history">
     {problem && <div className="history-notice" role="alert">Conversations could not be loaded. Retrying…</div>}
     {conversationID
-      ? <ConversationTimeline key={conversationID} state={state} sandbox={sandbox} active={active} participants={participants} hidden={hidden}
-          ownerAvatar={ownerAvatar} />
+      ? <ConversationTimeline key={conversationID} conversationID={conversationID} state={state} sandbox={sandbox} active={active}
+          participants={participants} hidden={hidden} ownerAvatar={ownerAvatar} outbox={outbox} />
       : emptyMessage
         ? <p className="history-muted">{emptyMessage}</p>
         : !problem && <p className="history-muted" role="status">Loading conversation…</p>}
   </section>;
 }
 
-function ConversationTimeline({ state, sandbox, active, participants, ownerAvatar, hidden }: {
-  state: ReturnType<typeof useConversationHistory>; sandbox: string; active: boolean; participants?: ConversationParticipant[];
-  ownerAvatar?: string; hidden: ReadonlySet<HistorySource>;
+const noOutbox = { subscribe: () => () => {}, getSnapshot: () => emptyOutbox };
+const emptyOutbox = { draft: "", sends: [], aliases: new Map<string, string>() };
+
+function ConversationTimeline({ conversationID, state, sandbox, active, participants, ownerAvatar, hidden, outbox }: {
+  conversationID: string; state: ReturnType<typeof useConversationHistory>; sandbox: string; active: boolean;
+  participants?: ConversationParticipant[]; ownerAvatar?: string; hidden: ReadonlySet<HistorySource>; outbox?: ConversationOutbox;
 }) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
   const [expandedCard, setExpandedCard] = useState<string>();
@@ -51,7 +56,13 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
     isAgentKind(agent.kind) ? [[role, AGENTS[agent.kind].label] as const] : []));
   const pair = Boolean(participants?.some(participant => participant.role === "peer"));
   const posts = useMemo(() => projectFeed(state.history?.events ?? [], state.history?.anchors, state.history?.edges), [state.history]);
-  const rows = useMemo(() => filterFeed(posts, hidden), [posts, hidden]);
+  const { sends, aliases } = useSyncExternalStore((outbox ?? noOutbox).subscribe, (outbox ?? noOutbox).getSnapshot);
+  const events = state.history?.events;
+  const rows = useMemo(() => withPendingRows(filterFeed(posts, hidden), events ?? [], conversationID,
+    { sends, aliases, retry: key => outbox?.retry(key), restore: key => outbox?.restore(key) }, !hidden.has("input")),
+  [posts, hidden, events, conversationID, sends, aliases, outbox]);
+  // The history took these sends over: the outbox forgets them before paint.
+  useLayoutEffect(() => { if (events) outbox?.reconcile(events); }, [outbox, events]);
   const { formatDateTime } = useDateTime();
   const entries = useMemo(() => {
     const items: ({ key: string; date: string } | { key: string; row: FeedPost; position: number })[] = [];
@@ -97,6 +108,14 @@ function ConversationTimeline({ state, sandbox, active, participants, ownerAvata
       setShowJump(initialScroll.current && !instance.isAtEnd());
     },
   });
+
+  // A new send shows its row: the feed follows it to the end.
+  const sent = useRef(sends.length);
+  useLayoutEffect(() => {
+    const grew = sends.length > sent.current;
+    sent.current = sends.length;
+    if (grew && initialScroll.current) virtual.scrollToEnd({ behavior: "instant" });
+  }, [sends.length, virtual]);
 
   useLayoutEffect(() => {
     if (initialScroll.current || !rows.length) return;

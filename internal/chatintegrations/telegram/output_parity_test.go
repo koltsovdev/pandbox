@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -222,6 +223,9 @@ func TestTelegramParityOwnerAndMessengerDeliveryNotices(t *testing.T) {
 			switch id {
 			case "owner-input":
 				ownerLookups++
+				if ownerLookups > 2 {
+					return conversation.Message{}, conversation.ErrNotFound
+				}
 				return conversation.Message{ID: id, To: conversation.Primary, State: conversation.MessageFailed}, nil
 			case "messenger-input":
 				messengerLookups++
@@ -237,31 +241,41 @@ func TestTelegramParityOwnerAndMessengerDeliveryNotices(t *testing.T) {
 		w.checkLinkedChat(testGroup)
 		room := w.room(testGroup)
 		w.processMessage(message{ID: 42, From: &user{ID: testOwner}, Chat: chat{ID: testGroup, Type: chatSupergroup}, Text: "input"})
+		<-room.output.Reader.Done
 		sink := testOutputSink(f)
 		sink.marks = &room.output.Reader.Data
 		if ownerLookups != 1 || len(sink.marks.pending) != 0 || sink.marks.messageID("owner-input") != 42 {
 			t.Fatal("an input already finished at read-back must keep its reply target outside the pending marks")
 		}
+		lost := false
+		f.reply = func(input sendMessage) (*http.Response, error) {
+			if input.Reply != nil && !lost {
+				lost = true
+				return nil, io.ErrUnexpectedEOF
+			}
+			return nil, nil
+		}
 		for _, test := range []struct {
 			event conversation.Event
 			want  delivery.Outcome
-		}{{owner, delivery.Delivered}, {messenger, delivery.Deferred}, {messenger, delivery.Delivered},
+		}{{owner, delivery.Unconfirmed}, {owner, delivery.Delivered}, {messenger, delivery.Deferred}, {messenger, delivery.Delivered},
 			{partnerOutcome(3, conversation.EventMessageUnknown, conversation.Primary, "partner-input", ""), delivery.Ignored}} {
 			if got := sink.SendEvent(t.Context(), f.source.current, test.event); got.Outcome != test.want {
 				t.Fatalf("delivery outcome for %d = %+v, want %v", test.event.Seq, got, test.want)
 			}
 		}
 		posts := f.posted
-		if len(posts) != 2 || posts[0].Reply == nil || posts[0].Reply.MessageID != 42 ||
-			!posts[0].Reply.AllowWithoutReply || posts[1].Reply != nil {
+		if len(posts) != 3 || posts[0].Reply == nil || posts[0].Reply.MessageID != 42 ||
+			!posts[0].Reply.AllowWithoutReply || posts[1].Reply == nil || *posts[1].Reply != *posts[0].Reply ||
+			posts[1].Text != possibleDuplicatePrefix+posts[0].Text || posts[2].Reply != nil {
 			t.Fatalf("wrong outcome targets: %+v", posts)
 		}
 		if !strings.Contains(posts[0].Text, "A message to the primary agent was not delivered: its sandbox could not be recovered automatically.") ||
-			posts[1].Text != "A message to the peer has an unknown outcome (process ended): it may have reached the agent and is not sent again. Check before you repeat it." {
+			posts[2].Text != "A message to the peer has an unknown outcome (process ended): it may have reached the agent and is not sent again. Check before you repeat it." {
 			t.Fatalf("cause-specific notices changed: %+v", posts)
 		}
 		t.Logf("Telegram E05 owner: %s", posts[0].Text)
-		t.Logf("Telegram E05 Messenger: %s", posts[1].Text)
+		t.Logf("Telegram E05 Messenger: %s", posts[2].Text)
 	})
 }
 

@@ -49,7 +49,6 @@ type Link struct {
 type Links interface {
 	TelegramLinks(context.Context, string, int64) ([]Link, error)
 	TelegramLink(context.Context, string, int64, int64) (Link, error)
-	InsertTelegramLink(context.Context, Link, uint64) error
 	InsertTelegramConnectedLink(context.Context, Link, uint64) (string, error)
 	MoveTelegramLink(context.Context, Link, string, int64) error
 	TelegramMigrationSource(context.Context, Link, string) (int64, error)

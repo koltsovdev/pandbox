@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Button } from "./Button";
-import { Checkbox } from "./Checkbox";
+import { CheckboxMark } from "./Checkbox";
 import { Switch } from "./Switch";
 import "./OptionsPopover.css";
 
@@ -11,8 +11,17 @@ export function OptionsMenuItem({ variant = "link", ...props }: ComponentProps<t
   return <Button {...props} className={menuItemClass} role="menuitem" tabIndex={-1} variant={variant} />;
 }
 
-export function OptionsMenuCheckbox(props: ComponentProps<typeof Checkbox>) {
-  return <Checkbox {...props} {...menuCheckboxProps} className={menuItemClass} />;
+export function OptionsMenuCheckbox({ label, checked, disabled, onChange }: {
+  label: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return <Button {...menuCheckboxProps} aria-checked={checked} disabled={disabled}
+    className={`${menuItemClass} ui-options-checkbox`} variant="link" onClick={() => onChange(!checked)}>
+    <CheckboxMark checked={checked} />
+    <span>{label}</span>
+  </Button>;
 }
 
 export function OptionsMenuSwitch({ label, ...props }: ComponentProps<typeof Switch> & { label: string }) {

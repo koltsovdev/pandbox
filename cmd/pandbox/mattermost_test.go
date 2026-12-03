@@ -21,7 +21,6 @@ import (
 type mattermostRunStore struct {
 	fakePersistenceStore
 	conversation.Repository
-	conversation.SettingsRepository
 	mattermost.Links
 	started chan struct{}
 	once    sync.Once
