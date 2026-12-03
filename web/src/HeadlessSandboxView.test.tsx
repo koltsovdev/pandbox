@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
+import { MantineProvider } from '@mantine/core';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
@@ -124,8 +125,11 @@ describe('launch conversation history', () => {
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: voice.getUserMedia } });
     vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
     vi.stubGlobal('isSecureContext', true);
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     try {
-      render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />);
+      render(<MantineProvider>
+        <HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />
+      </MantineProvider>);
       fireEvent.click(await screen.findByRole('button', { name: /Dictate into this conversation draft/ }));
       voice.grant();
       await voice.flush();

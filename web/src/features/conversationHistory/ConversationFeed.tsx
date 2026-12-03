@@ -1,5 +1,5 @@
 import { defaultRangeExtractor, observeElementRect, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { AGENTS, isAgentKind } from "../../agents";
 import { Button } from "../../ui/Button";
 import { DateTime, useDateTime } from "../../ui/DateTime";
@@ -16,17 +16,18 @@ const autoLoadPages = 3;
 const nearTopPixels = 180;
 const nearBottomPixels = 100;
 
-export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden, outbox }: {
+export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden, outbox, composerOverlay }: {
   sandbox: string; active: boolean; conversationID?: string; emptyMessage?: string; problem?: boolean;
   state: ReturnType<typeof useConversationHistory>; participants?: ConversationParticipant[]; hidden: ReadonlySet<HistorySource>;
   outbox?: ConversationOutbox;
+  composerOverlay: HTMLDivElement | null;
 }) {
   const ownerAvatar = useOwnerAvatar(Boolean(conversationID));
   return <section className="conversation-feed" aria-label="Conversation history">
     {problem && <div className="history-notice" role="alert">Conversations could not be loaded. Retrying…</div>}
     {conversationID
       ? <ConversationTimeline key={conversationID} conversationID={conversationID} state={state} sandbox={sandbox} active={active}
-          participants={participants} hidden={hidden} ownerAvatar={ownerAvatar} outbox={outbox} />
+          participants={participants} hidden={hidden} ownerAvatar={ownerAvatar} outbox={outbox} composerOverlay={composerOverlay} />
       : emptyMessage
         ? <p className="history-muted">{emptyMessage}</p>
         : !problem && <p className="history-muted" role="status">Loading conversation…</p>}
@@ -34,11 +35,12 @@ export function ConversationFeed({ sandbox, active, conversationID, emptyMessage
 }
 
 const noOutbox = { subscribe: () => () => {}, getSnapshot: () => emptyOutbox };
-const emptyOutbox = { draft: "", sends: [], aliases: new Map<string, string>() };
+const emptyOutbox = { draft: "", draftAttachments: [], sends: [], aliases: new Map<string, string>() };
 
-function ConversationTimeline({ conversationID, state, sandbox, active, participants, ownerAvatar, hidden, outbox }: {
+function ConversationTimeline({ conversationID, state, sandbox, active, participants, ownerAvatar, hidden, outbox, composerOverlay }: {
   conversationID: string; state: ReturnType<typeof useConversationHistory>; sandbox: string; active: boolean;
   participants?: ConversationParticipant[]; ownerAvatar?: string; hidden: ReadonlySet<HistorySource>; outbox?: ConversationOutbox;
+  composerOverlay: HTMLDivElement | null;
 }) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
   const [expandedCard, setExpandedCard] = useState<string>();
@@ -48,6 +50,21 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const [autoRemaining, setAutoRemaining] = useState(autoLoadPages);
   const viewport = useRef<HTMLDivElement>(null);
   const initialScroll = useRef(false);
+  const [inset, setInset] = useState({ height: 0, follow: false });
+  useLayoutEffect(() => {
+    const measure = () => {
+      const height = composerOverlay?.getBoundingClientRect().height ?? 0;
+      const element = viewport.current;
+      // Read the old end position before paddingEnd changes the scroll height.
+      const follow = Boolean(element && element.scrollHeight - element.clientHeight - element.scrollTop <= nearBottomPixels);
+      setInset(previous => previous.height === height ? previous : { height, follow });
+    };
+    measure();
+    if (!composerOverlay || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(composerOverlay, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [composerOverlay]);
   const autoRequestBefore = useRef<number | undefined>(undefined);
   const touchStart = useRef<number | undefined>(undefined);
   const olderAnchor = useRef<{ before: number; key: string; offset: number } | undefined>(undefined);
@@ -90,6 +107,8 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     rangeExtractor,
     estimateSize: index => "date" in entries[index] ? 32 : 72,
     overscan: 6,
+    paddingEnd: inset.height,
+    scrollPaddingEnd: inset.height,
     anchorTo: "end",
     followOnAppend: "instant",
     scrollEndThreshold: nearBottomPixels,
@@ -108,6 +127,10 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
       setShowJump(initialScroll.current && !instance.isAtEnd());
     },
   });
+
+  useLayoutEffect(() => {
+    if (inset.follow && initialScroll.current) virtual.scrollToEnd({ behavior: "instant" });
+  }, [inset, virtual]);
 
   // A new send shows its row: the feed follows it to the end.
   const sent = useRef(sends.length);
@@ -199,7 +222,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const empty = !rows.length && <p className="history-muted">{hidden.size
     ? "No messages in the loaded history match your filters."
     : "No messages are available yet."}</p>;
-  return <div className="conversation-timeline">
+  return <div className="conversation-timeline" style={{ "--conversation-composer-height": `${inset.height}px` } as CSSProperties}>
     {state.reconnecting && <p className="history-notice" role="status">Live updates disconnected. Reconnecting…</p>}
     {(state.forwardError || state.streamClosed) && <div className="history-notice" role="alert">
       {state.forwardError ? "New events could not be loaded." : "Live updates disconnected."} <Button appearance="compact" variant="link" onClick={() => void state.retryForward()}>Retry</Button>
