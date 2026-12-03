@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import { VoiceControl } from "../voice/VoiceControl";
-import type { VoiceController } from "../voice/voiceController";
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import type { VoiceController, VoiceResult } from "../voice/voiceController";
 import { voiceAvailability } from "../voice/voiceSupport";
 import { ComposerField } from "./ComposerField";
 import type { ConversationOutbox } from "./outbox";
@@ -10,35 +9,48 @@ type Props = {
   outbox: ConversationOutbox;
   // ready: the feed can show the pending row a send makes.
   ready: boolean;
-  voice?: { controller: VoiceController; openai: boolean };
+  voice?: { controller: VoiceController; openai: boolean; openIntegrations?: () => void };
 };
 
 // The field never waits for the server: Send moves the text into a pending
 // row of the feed (outbox.ts) and the field is free at once.
 export function ConversationComposer({ id, outbox, ready, voice }: Props) {
   const { draft, draftAttachments, attachmentError } = useSyncExternalStore(outbox.subscribe, outbox.getSnapshot);
-  const input = useRef<HTMLTextAreaElement>(null);
-  const mounted = useRef(false);
+  const acceptsInput = useRef(false);
   useLayoutEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
-  const paste = (transcript: string) => {
-    if (!mounted.current) return false;
+    acceptsInput.current = ready;
+    return () => { acceptsInput.current = false; };
+  }, [ready]);
+  const paste = useCallback((transcript: string) => {
+    if (!acceptsInput.current) return false;
     const current = outbox.getSnapshot().draft;
     outbox.edit(current ? current + "\n" + transcript : transcript);
     return true;
-  };
+  }, [outbox]);
+  const pinSend = useCallback(() => {
+    const revision = outbox.draftRevision;
+    return (transcript: string) => {
+      if (revision !== outbox.draftRevision || !paste(transcript)) return false;
+      outbox.send();
+      return true;
+    };
+  }, [outbox, paste]);
   const voiceTarget = `conversation:${id}`;
+  const canInsert = (result: VoiceResult) =>
+    ready && result.conversation === true && result.terminalId === voiceTarget && result.resource === id;
 
   return <ComposerField value={draft} onChange={text => outbox.edit(text)} onSend={() => outbox.send()}
-    canSend={ready && Boolean(draft.trim() || draftAttachments.length)} label="Message" placeholder="Write a message" inputRef={input}
+    canSend={ready && Boolean(draft.trim() || draftAttachments.length)} label="Message" placeholder="Write a message"
     attachments={{ selected: draftAttachments, add: files => outbox.attach(files),
       remove: id => outbox.removeAttachment(id), file: id => outbox.draftFile(id) }}
     status={attachmentError && <small className="composer-attachment-status" role="alert">{attachmentError}</small>}
-    actions={voice && <VoiceControl controller={voice.controller} availability={voiceAvailability(voice.openai)} conversation
-      ready terminalId={voiceTarget}
-      capture={() => ({ terminalId: voiceTarget, resource: id, conversation: true, paste, holdFocus: () => () => {} })}
-      insert={result => transcript => result.conversation === true && result.resource === id && paste(transcript)}
-      onControlAction={() => input.current?.focus()} onControlPointerDown={() => {}} />} />;
+    voice={voice && {
+      controller: voice.controller,
+      availability: voiceAvailability(voice.openai),
+      openIntegrations: voice.openIntegrations,
+      capture: () => ready ? { terminalId: voiceTarget, resource: id, conversation: true, paste, pinSend, holdFocus: () => () => {} } : null,
+      pinSend,
+      canInsert,
+      insert: result => transcript => canInsert(result) && paste(transcript),
+    }} />;
 }

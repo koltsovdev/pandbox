@@ -1,5 +1,6 @@
 import { APIError } from "../../httpError";
 import { newIdentity } from "../../identity";
+import { openVoiceLevel } from "./voiceLevel";
 import { stopTracks, VoiceRecording } from "./voiceRecording";
 import { SnapshotStore } from "../../snapshotStore";
 import { recordingFileName } from "./voiceSupport";
@@ -10,7 +11,7 @@ export { MAX_RECORDING_BYTES, MAX_RECORDING_MS } from "./voiceRecording";
 export type { VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
 
 const MAX_RESULTS = 3;
-const NOTICE_MS = 4000;
+export const NOTICE_MS = 4000;
 const INSERTED = "Inserted. Review it, then press Enter to send.";
 const INSERTED_IN_DRAFT = "Inserted into the draft. Review it before sending.";
 const SUSPENDED = "Voice input stopped because Pandbox asked you to verify your identity. Try again.";
@@ -41,7 +42,8 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
 
   start(target: VoiceTarget, mimeType: string) {
     if (this.recording) return;
-    const recording = new VoiceRecording(target, mimeType);
+    const level = this.dependencies.openLevel?.();
+    const recording = new VoiceRecording(target, mimeType, level);
     this.recording = recording;
     this.listenForEscape(true);
     this.update({ phase: "permission", startedAt: 0, message: "", notice: "" });
@@ -51,17 +53,26 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
     );
   }
 
-  stop() {
+  stop(delivery: "draft" | "send" = "draft") {
     const recording = this.recording;
     const phase = this.getSnapshot().phase;
     if (!recording || phase === "permission") return this.cancel();
     if (phase !== "recording") return;
+    if (delivery === "send") recording.sendTranscript = recording.target.pinSend?.();
     this.beginTranscribing(recording);
     try {
       recording.recorder?.stop();
     } catch {
       void this.transcribe(recording);
     }
+  }
+
+  readLevel() {
+    return this.recording?.readLevel() ?? 0;
+  }
+
+  get recordingTarget(): Pick<VoiceTarget, "conversation" | "pinSend"> | undefined {
+    return this.recording?.target;
   }
 
   /** Stops tracks, timers and chunks; a late result is discarded. */
@@ -132,7 +143,7 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
   }
 
   private beginTranscribing(recording: VoiceRecording) {
-    recording.stopClock();
+    recording.stopCapture();
     this.listenForEscape(false);
     if (this.getSnapshot().phase !== "transcribing") this.update({ phase: "transcribing" });
   }
@@ -159,6 +170,7 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
     const input = conversation ? text ?? "" : terminalSafeTranscript(text ?? "");
     if (!input.trim()) return this.update({ phase: "error", message: "No speech was recognized." });
     this.update({ phase: "idle", startedAt: 0 });
+    if (recording.sendTranscript?.(input)) return;
     if (recording.target.paste(input)) return this.showNotice(conversation ? INSERTED_IN_DRAFT : INSERTED);
     const result: VoiceResult = { id: newIdentity(), terminalId, resource, text, ...(conversation ? { conversation } : {}) };
     this.update({ results: [result, ...this.getSnapshot().results].slice(0, MAX_RESULTS) });
@@ -217,6 +229,7 @@ export function browserVoiceDependencies(transcribe: VoiceDependencies["transcri
   return {
     getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
     createRecorder: (stream, mimeType) => new MediaRecorder(stream, { mimeType }),
+    openLevel: openVoiceLevel,
     transcribe,
   };
 }

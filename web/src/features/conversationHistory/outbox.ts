@@ -59,9 +59,24 @@ const aliasLimit = 200;
 export class ConversationOutbox extends SnapshotStore<Outbox> {
   private posting = false;
   private readonly files = new Map<string, File>();
+  private revision = 0;
 
   constructor(private readonly id: string, private readonly sandbox: string) {
     super({ draft: "", draftAttachments: [], sends: [], aliases: new Map() });
+  }
+
+  get draftRevision() {
+    return this.revision;
+  }
+
+  protected override update(patch: Partial<Outbox>) {
+    // Track content edits even when a later edit restores the original draft.
+    const { draft, draftAttachments } = this.getSnapshot();
+    const files = patch.draftAttachments;
+    if ((patch.draft !== undefined && patch.draft !== draft) ||
+        (files && (files.length !== draftAttachments.length ||
+          files.some((file, index) => file.id !== draftAttachments[index].id)))) this.revision++;
+    super.update(patch);
   }
 
   edit(draft: string) {

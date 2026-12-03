@@ -95,7 +95,7 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   conversationListVersion?: number;
   workspaceGeneration?: number;
   outboxes?: Map<string, ConversationOutbox>;
-  voice?: TerminalVoice;
+  voice?: TerminalVoice & { openIntegrations?: () => void };
 }) {
   const localOutboxes = useRef(new Map<string, ConversationOutbox>());
   const title = apiSessionTitle(sandbox);
@@ -156,12 +156,17 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
     const shell = overview.current;
     const viewport = window.visualViewport;
     if (!shell || !viewport || !composerOverlay) return;
+    let editing = false;
     const sizeForKeyboard = (target: EventTarget | null) => {
-      if (!(target instanceof HTMLTextAreaElement) || !composerOverlay.contains(target) || viewport.scale !== 1) {
+      const focused = target instanceof HTMLTextAreaElement && composerOverlay.contains(target);
+      const bottom = viewport.height + viewport.offsetTop;
+      // The keyboard can still cover the composer after focus moves to the mic.
+      editing = focused || (editing && bottom < window.innerHeight - 1);
+      if (!editing || viewport.scale !== 1) {
         shell.style.removeProperty("--conversation-visible-height");
         return;
       }
-      const visibleHeight = viewport.height + viewport.offsetTop - shell.getBoundingClientRect().top;
+      const visibleHeight = bottom - shell.getBoundingClientRect().top;
       shell.style.setProperty("--conversation-visible-height", `${Math.max(0, visibleHeight)}px`);
     };
     const sync = () => sizeForKeyboard(document.activeElement);

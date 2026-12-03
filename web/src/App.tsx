@@ -2574,7 +2574,7 @@ function WorkspaceContent({
             conversationListVersion={latestWorkspace.current?.conversationListVersions?.[headless.id]}
             workspaceGeneration={workspaceSnapshotGeneration.current}
             outboxes={conversationOutboxes.current}
-            voice={{ controller: voice, openai: Boolean(integrations.openai) }}
+            voice={{ controller: voice, openai: Boolean(integrations.openai), openIntegrations: () => selectSettings("integrations") }}
             rename={sessionRename}
             onRecapChanged={applySessionMetadata}
           />

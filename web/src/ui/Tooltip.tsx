@@ -1,20 +1,24 @@
 import { Tooltip as MantineTooltip, type TooltipProps } from "@mantine/core";
-import type { ComponentPropsWithRef } from "react";
+import type { ComponentPropsWithRef, ReactNode } from "react";
 import "./Tooltip.css";
 
 type Props = Pick<TooltipProps, "children" | "label" | "opened" | "position" | "middlewares"> & {
   variant?: "action";
   shortcut?: readonly string[];
+  description?: ReactNode;
 };
 
-export function Tooltip({ position = "top", label, variant, shortcut, ...props }: Props) {
+export function Tooltip({ position = "top", label, variant, shortcut, description, ...props }: Props) {
   const action = variant === "action";
   return (
     <MantineTooltip
       {...props}
-      label={shortcut?.length ? <>{label} <span className="ui-tooltip-shortcut">
-        {shortcut.map(key => <kbd key={key}>{key}</kbd>)}
-      </span></> : label}
+      label={description || shortcut?.length ? <>{label}
+        {description && <span className="ui-tooltip-description">{description}</span>}
+        {shortcut?.length ? <span className="ui-tooltip-shortcut">
+          {shortcut.map(key => <kbd key={key}>{key}</kbd>)}
+        </span> : null}
+      </> : label}
       classNames={{ tooltip: action ? "ui-tooltip ui-tooltip-action" : "ui-tooltip" }}
       position={position}
       withArrow={action}

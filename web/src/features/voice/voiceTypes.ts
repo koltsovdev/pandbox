@@ -1,3 +1,5 @@
+import type { VoiceLevel } from "./voiceLevel";
+
 export type VoicePhase =
   | "idle"
   | "permission"
@@ -14,6 +16,8 @@ export type VoiceTarget<Resource = unknown> = {
   conversation?: boolean;
   /** Pastes through the captured gate; false once any revision changed. */
   paste: (text: string) => boolean;
+  /** Pins the draft when sending is requested and returns the guarded send action. */
+  pinSend?: () => (text: string) => boolean;
   /** Keeps the captured gate open while the microphone prompt has focus. */
   holdFocus: () => () => void;
 };
@@ -39,6 +43,7 @@ export type VoiceSnapshot = {
 export type VoiceDependencies = {
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   createRecorder: (stream: MediaStream, mimeType: string) => MediaRecorder;
+  openLevel?: () => VoiceLevel | undefined;
   transcribe: (
     audio: Blob,
     fileName: string,
