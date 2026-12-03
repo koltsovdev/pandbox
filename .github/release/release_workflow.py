@@ -20,7 +20,7 @@ from release_payload import PAYLOAD_PARSE_ERRORS, sha256
 from release_receipts import (
     ArtifactMetadataError, admit_native, artifact_name, job_output, job_summary, native_downloads, pin_native, verify_run,
 )
-from release_registry import PackageWriteRefused, promote_release, verify_promoted
+from release_registry import PackageWriteRefused, PromotionError, promote_release, verify_promoted
 from release_tag import read_tag
 
 
@@ -130,7 +130,7 @@ def main():
         print(f"Release step passed: {args.step}.")
     except (IncompleteDraft, PackageWriteRefused) as error:
         sys.exit(str(error))
-    except ArtifactMetadataError as error:
+    except (ArtifactMetadataError, PromotionError) as error:
         sys.exit(f"Release step failed: {args.step} ({error.code}).")
     except (OSError, HTTPException, ValueError, TypeError, KeyError, subprocess.SubprocessError, *PAYLOAD_PARSE_ERRORS):
         if args.step == "pin-native":
