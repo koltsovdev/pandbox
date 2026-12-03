@@ -116,6 +116,29 @@ it("expires process samples by wall-clock time without inventing zeroes", () => 
   ).toEqual([]);
 });
 
+it("keeps 30 second PID samples continuous and gaps missed samples and runtime changes", () => {
+  const start = Date.parse("2026-09-15T12:00:00Z");
+  const sample = (seconds: number, current: number, incarnation = "runtime-a") => ({
+    sandbox_id: "sandbox",
+    container_id: "container",
+    runtime_incarnation: incarnation,
+    observed_at: new Date(start + seconds * 1_000).toISOString(),
+    pids_current: current,
+    pids_max: 512,
+    pids_unlimited: false,
+  });
+  const chart = pidChartData([
+    sample(0, 10),
+    sample(30, 20),
+    sample(60, 30),
+    sample(120, 40),
+    sample(150, 50, "runtime-b"),
+  ]);
+  expect(chart.map(({ time, Processes }) => [(time - start) / 1_000, Processes])).toEqual([
+    [0, 10], [30, 20], [60, 30], [90, null], [120, 40], [135, null], [150, 50],
+  ]);
+});
+
 function showMFASettings() {
   const manage = screen.getByText("Manage", { exact: true });
   if (!manage.closest("details")?.open) fireEvent.click(manage);

@@ -94,6 +94,70 @@ func TestQuietBudgetUsesProductionSerialization(t *testing.T) {
 	}
 }
 
+func TestWorkspaceStreamPIDFreshnessAtDiagnosticCadence(t *testing.T) {
+	observed := time.Now().UTC()
+	var clock atomic.Pointer[time.Time]
+	now := observed.Add(2 * time.Second)
+	clock.Store(&now)
+	source := &memorySource{
+		sessions: []session.Record{{ID: "s", OwnerID: "owner", Status: session.StateReady}},
+		pidSamples: map[string]observability.PIDSample{
+			"s": {SandboxID: "s", PIDsCurrent: 12, ObservedAt: observed},
+		},
+	}
+	cfg := DefaultConfig()
+	cfg.RefreshEvery, cfg.HeartbeatEvery = time.Hour, time.Hour
+	cfg.Now = func() time.Time { return *clock.Load() }
+	manager, err := NewManager(t.Context(), source, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Close()
+	sub, err := manager.Subscribe(t.Context(), "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sub.Close()
+
+	awaitSample := func() {
+		t.Helper()
+		for nextMessage(t, sub).Kind != "pid_sample" {
+		}
+	}
+	checkHeartbeat := func(elapsed time.Duration, wantMS int64) {
+		t.Helper()
+		at := observed.Add(elapsed)
+		clock.Store(&at)
+		manager.mu.Lock()
+		manager.heartbeatLocked(manager.owners["owner"])
+		manager.mu.Unlock()
+		for {
+			frame := nextMessage(t, sub)
+			if frame.Type != "heartbeat" {
+				continue
+			}
+			if got, ok := frame.FreshForMS["metrics"]; !ok || got != wantMS {
+				t.Fatalf("stream metrics freshness at %s: got %v, want %d ms", elapsed, frame.FreshForMS, wantMS)
+			}
+			return
+		}
+	}
+
+	awaitSample()
+	checkHeartbeat(2*time.Second, 43_000)
+	checkHeartbeat(29*time.Second, 16_000)
+	nextAt := observed.Add(30 * time.Second)
+	clock.Store(&nextAt)
+	source.mu.Lock()
+	source.pidSamples["s"] = observability.PIDSample{SandboxID: "s", PIDsCurrent: 13, ObservedAt: nextAt}
+	source.mu.Unlock()
+	manager.refreshActivity()
+	awaitSample()
+	checkHeartbeat(30*time.Second, 45_000)
+	checkHeartbeat(74*time.Second, 1_000)
+	checkHeartbeat(75*time.Second, 0)
+}
+
 func TestReturnDuringRetentionRequiresFreshSnapshot(t *testing.T) {
 	source := &memorySource{sessions: []session.Record{{ID: "s", Status: session.StateReady}}, terminals: map[string][]terminal.Record{"s": {{ID: "before", SessionID: "s"}}}}
 	cfg := DefaultConfig()
