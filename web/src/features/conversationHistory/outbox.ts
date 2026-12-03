@@ -1,7 +1,10 @@
 import { api } from "../../api";
+import { attachmentPath, MAX_UPLOAD_BYTES } from "../../attachmentFiles";
 import { APIError } from "../../httpError";
 import { newIdentity } from "../../identity";
 import { SnapshotStore } from "../../snapshotStore";
+import { binarySize } from "../../ui/formatNumber";
+import { attachmentName, maxMessageAttachments, uploadName } from "./attachmentNames";
 import type { HistoryEvent } from "./types";
 
 // A send the server has not shown in the history yet.
@@ -25,6 +28,7 @@ export type PendingSend = {
   text: string;
   at: string;
   phase: SendPhase;
+  attachments?: PendingAttachment[];
   messageID?: string;
   problem?: string;
   // uncertain: an attempt had an unknown outcome; a later refusal does not
@@ -32,56 +36,105 @@ export type PendingSend = {
   uncertain?: boolean;
 };
 
+export type DraftAttachment = { id: string; name: string; size: number; image: boolean };
+export type PendingAttachment = DraftAttachment & {
+  file: string;
+  state: "waiting" | "uploading" | "uploaded" | "failed";
+};
+
 type Outbox = {
   draft: string;
+  draftAttachments: readonly DraftAttachment[];
+  attachmentError?: string;
   sends: PendingSend[];
   // aliases: the render key of a stored message that replaced a pending row.
   aliases: ReadonlyMap<string, string>;
 };
 
 const sendTimeoutMs = 15_000;
+const uploadTimeoutMs = 60_000;
 // Kept aliases: enough for the rows a feed shows near its end.
 const aliasLimit = 200;
 
 export class ConversationOutbox extends SnapshotStore<Outbox> {
   private posting = false;
+  private readonly files = new Map<string, File>();
 
-  constructor(private readonly id: string) {
-    super({ draft: "", sends: [], aliases: new Map() });
+  constructor(private readonly id: string, private readonly sandbox: string) {
+    super({ draft: "", draftAttachments: [], sends: [], aliases: new Map() });
   }
 
   edit(draft: string) {
     this.update({ draft });
   }
 
-  // send freezes the draft into a pending row at once and clears the field.
+  attach(files: readonly File[]) {
+    if (!files.length) return;
+    const current = this.getSnapshot().draftAttachments;
+    const withinSize = files.filter(file => file.size <= MAX_UPLOAD_BYTES);
+    const capacity = maxMessageAttachments - current.length;
+    const additions = withinSize.slice(0, capacity).map(file => {
+      const id = newIdentity();
+      this.files.set(id, file);
+      return { id, name: attachmentName(file.name), size: file.size, image: file.type.startsWith("image/") };
+    });
+    const errors = [];
+    if (withinSize.length < files.length) errors.push(`Files must be ${binarySize(MAX_UPLOAD_BYTES)} or smaller.`);
+    if (withinSize.length > capacity) errors.push(`A message can include up to ${maxMessageAttachments} files.`);
+    this.update({ draftAttachments: [...current, ...additions], attachmentError: errors.join(" ") || undefined });
+  }
+
+  removeAttachment(id: string) {
+    const draftAttachments = this.getSnapshot().draftAttachments;
+    if (!draftAttachments.some(attachment => attachment.id === id)) return;
+    this.files.delete(id);
+    this.update({ draftAttachments: draftAttachments.filter(attachment => attachment.id !== id), attachmentError: undefined });
+  }
+
+  draftFile(id: string) {
+    return this.files.get(id);
+  }
+
+  // Freeze the text and file identities in the same row and clear the field.
   send() {
-    const { draft, sends } = this.getSnapshot();
-    if (!draft.trim()) return;
+    const { draft, draftAttachments, sends } = this.getSnapshot();
+    if (!draft.trim() && !draftAttachments.length) return;
     const ref = newIdentity();
+    const attachments = draftAttachments.map((attachment, index): PendingAttachment => ({
+      ...attachment, file: uploadName(ref, index, attachment.name), state: "waiting",
+    }));
     const send: PendingSend = {
       localKey: `${this.id}:local:${ref}`, key: newIdentity(), ref, text: draft,
       at: new Date().toISOString(), phase: "queued",
+      ...(attachments.length ? { attachments } : {}),
     };
-    this.update({ draft: "", sends: [...sends, send] });
+    this.update({ draft: "", draftAttachments: [], attachmentError: undefined, sends: [...sends, send] });
     void this.pump();
   }
 
   retry(localKey: string) {
     const send = this.find(localKey);
     if (!send || (send.phase !== "unconfirmed" && send.phase !== "refused")) return;
-    this.change(localKey, { phase: "queued", problem: undefined });
+    const attachments = send.attachments?.map(attachment =>
+      attachment.state === "failed" ? { ...attachment, state: "waiting" as const } : attachment);
+    this.change(localKey, { phase: "queued", problem: undefined, attachments });
     void this.pump();
   }
 
-  // restore moves a refused send's text back into the field (after what is
-  // there) and drops its row. Its key is never used again.
+  // Restore both parts of a refused draft without replacing current work.
   restore(localKey: string) {
     const send = this.find(localKey);
     if (!send || send.phase !== "refused" || send.uncertain) return;
-    const { draft, sends } = this.getSnapshot();
+    const { draft, draftAttachments, sends } = this.getSnapshot();
+    const restored = send.attachments?.map(({ id, name, size, image }) => ({ id, name, size, image })) ?? [];
+    if (draftAttachments.length + restored.length > maxMessageAttachments) {
+      this.update({ attachmentError: "Remove files from the draft before editing this message." });
+      return;
+    }
     this.update({
-      draft: draft.trim() ? `${draft}\n${send.text}` : send.text,
+      draft: send.text ? (draft.trim() ? `${draft}\n${send.text}` : send.text) : draft,
+      draftAttachments: [...draftAttachments, ...restored],
+      attachmentError: undefined,
       sends: sends.filter(item => item.localKey !== localKey),
     });
   }
@@ -95,6 +148,10 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
     if (!sends.length) return;
     const { waiting: remaining, aliases: next } = matchPendingSends(sends, events, aliases);
     if (remaining.length === sends.length) return;
+    const pending = new Set(remaining);
+    for (const send of sends) {
+      if (!pending.has(send)) this.releaseFiles(send);
+    }
     while (next.size > aliasLimit) next.delete(next.keys().next().value!);
     this.update({ sends: remaining, aliases: next });
     void this.pump();
@@ -111,6 +168,34 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
     return true;
   }
 
+  private releaseFiles(send: PendingSend) {
+    send.attachments?.forEach(attachment => this.files.delete(attachment.id));
+  }
+
+  private changeAttachment(send: PendingSend, id: string, state: PendingAttachment["state"]) {
+    const attachments = this.find(send.localKey)?.attachments;
+    if (attachments) this.change(send.localKey, {
+      attachments: attachments.map(attachment => attachment.id === id ? { ...attachment, state } : attachment),
+    });
+  }
+
+  private async uploadAttachments(send: PendingSend) {
+    for (const attachment of send.attachments ?? []) {
+      if (attachment.state === "uploaded") continue;
+      const file = this.files.get(attachment.id);
+      if (!file) throw new Error("Attachment is no longer available");
+      this.changeAttachment(send, attachment.id, "uploading");
+      try {
+        const response = await api.uploadFile(this.sandbox, attachment.file, file, AbortSignal.timeout(uploadTimeoutMs));
+        if (response.path !== attachmentPath(attachment.file)) throw new Error("Unexpected attachment location");
+        this.changeAttachment(send, attachment.id, "uploaded");
+      } catch (reason) {
+        this.changeAttachment(send, attachment.id, "failed");
+        return reason instanceof APIError && reason.message ? reason.message : "A file could not be uploaded. Retry to send it.";
+      }
+    }
+  }
+
   // pump posts the first send that waits, one POST at a time. An unconfirmed
   // send holds the ones after it until it is resolved.
   private async pump() {
@@ -121,9 +206,20 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
     this.change(head.localKey, { phase: "sending" });
     let patch: Partial<PendingSend>;
     try {
-      const response = await api.sendConversationMessage(this.id, head.text, head.key, head.ref, AbortSignal.timeout(sendTimeoutMs));
-      const messageID = response?.message?.id;
-      patch = messageID ? { phase: "admitted", messageID } : unconfirmed;
+      const uploadProblem = head.attachments && await this.uploadAttachments(head);
+      if (uploadProblem) {
+        patch = { phase: "refused", problem: uploadProblem };
+      } else if (this.find(head.localKey)) {
+        const attachments = head.attachments?.map(({ file }) => ({ file }));
+        const response = await api.sendConversationMessage(
+          this.id, head.text, head.key, head.ref, AbortSignal.timeout(sendTimeoutMs), ...(attachments ? [attachments] : []),
+        );
+        const messageID = response?.message?.id;
+        if (messageID) this.releaseFiles(head);
+        patch = messageID ? { phase: "admitted", messageID } : unconfirmed;
+      } else {
+        patch = {};
+      }
     } catch (reason) {
       patch = refusal(reason) ?? unconfirmed;
     } finally {
@@ -171,10 +267,10 @@ export function matchPendingSends(sends: readonly PendingSend[], events: readonl
   return { waiting, aliases: matched };
 }
 
-export function outboxFor(outboxes: Map<string, ConversationOutbox>, id: string) {
+export function outboxFor(outboxes: Map<string, ConversationOutbox>, id: string, sandbox: string) {
   let outbox = outboxes.get(id);
   if (!outbox) {
-    outbox = new ConversationOutbox(id);
+    outbox = new ConversationOutbox(id, sandbox);
     outboxes.set(id, outbox);
   }
   return outbox;

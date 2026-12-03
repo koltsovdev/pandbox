@@ -48,7 +48,9 @@ export function withPendingRows(rows: FeedPost[], events: readonly HistoryEvent[
     seq: Number.MAX_SAFE_INTEGER,
     event: {
       conversation_id: conversationID, seq: Number.MAX_SAFE_INTEGER, type: "user.input", at: send.at,
-      data: { to: "primary", text: send.text, ...(send.messageID ? { message_id: send.messageID } : {}) },
+      data: { to: "primary", text: send.text, client_ref: send.ref,
+        ...(send.attachments ? { attachments: send.attachments } : {}),
+        ...(send.messageID ? { message_id: send.messageID } : {}) },
     },
     updates: [], tools: [], thinking: [], replies: [],
     local: { send, retry: () => pending.retry(send.localKey), restore: () => pending.restore(send.localKey) },

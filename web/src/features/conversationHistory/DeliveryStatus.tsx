@@ -30,6 +30,10 @@ const localLabels = {
   unconfirmed: "Not confirmed", refused: "Not sent",
 } as const;
 
+function uploadingFiles({ phase, attachments }: LocalSend["send"]) {
+  return phase === "sending" && Boolean(attachments?.some(attachment => attachment.state !== "uploaded"));
+}
+
 // The ticks of a send the history does not show yet: none while it goes
 // out, one once the server took it (the stored row then continues with
 // two on delivery), an alert when its admission is unknown or refused.
@@ -37,8 +41,9 @@ function LocalDeliveryStatus({ local }: { local: LocalSend }) {
   const { phase } = local.send;
   const failed = phase === "unconfirmed" || phase === "refused";
   const Icon = failed ? IconAlertCircle : phase === "admitted" ? IconCheck : IconClock;
-  return <Tooltip position="bottom-end" label={localLabels[phase]}>
-    <Button appearance="icon" variant="secondary" className="history-delivery-status" aria-label={localLabels[phase]}
+  const label = uploadingFiles(local.send) ? "Uploading files" : localLabels[phase];
+  return <Tooltip position="bottom-end" label={label}>
+    <Button appearance="icon" variant="secondary" className="history-delivery-status" aria-label={label}
       data-tone={failed ? "danger" : undefined} data-ticks={phase === "admitted" ? 1 : 0} data-pending="">
       <Icon size={16} aria-hidden="true" />
     </Button>
@@ -50,6 +55,7 @@ function LocalDeliveryStatus({ local }: { local: LocalSend }) {
 // field.
 export function PendingSendNotice({ local }: { local: LocalSend }) {
   const { phase, problem } = local.send;
+  if (uploadingFiles(local.send)) return <p className="history-muted" role="status">Uploading files…</p>;
   if (phase !== "unconfirmed" && phase !== "refused") return null;
   return <p className="history-send-problem" role="alert">
     <span>{problem}</span>

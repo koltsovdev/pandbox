@@ -72,7 +72,7 @@ function VoiceButton({ compact, label, title, disabled, recording, results, onCl
   compact?: boolean; label: string; title: string; disabled: boolean; recording?: boolean; results?: number; onClick?: () => void;
 }) {
   const state = recording ? "voice-recording" : undefined;
-  if (compact) return <Button appearance="icon" variant="secondary" touchTarget className={state} disabled={disabled}
+  if (compact) return <Button appearance="icon" touchTarget className={state} disabled={disabled}
     aria-label={title} title={title} onClick={onClick}><MicrophoneIcon /></Button>;
 
   return <button type="button" className={["terminal-header-action", state].filter(Boolean).join(" ")}

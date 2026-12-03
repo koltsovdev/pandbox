@@ -957,9 +957,10 @@ export const api = {
     request<{ current: ConversationSummary | null; conversations: ConversationSummary[] }>(`/v1/sessions/${encodeURIComponent(id)}/conversations`, { signal, cache: "no-store" }),
   conversationSnapshot: (id: string, signal?: AbortSignal) =>
     request<{ conversation: ConversationSnapshot }>(`/v1/conversations/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
-  sendConversationMessage: (id: string, text: string, key: string, clientRef: string, signal?: AbortSignal) =>
+  sendConversationMessage: (id: string, text: string, key: string, clientRef: string, signal?: AbortSignal,
+    attachments?: readonly { file: string }[]) =>
     request<{ message: { id: string; state: string; client_ref?: string } }>(`/v1/conversations/${encodeURIComponent(id)}/messages`, {
-      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ to: "primary", text, client_ref: clientRef }), signal,
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ to: "primary", text, client_ref: clientRef, attachments }), signal,
     }),
   conversationEventsPage: (id: string, cursor?: HistoryCursor, signal?: AbortSignal) => {
     const query = cursor ? cursor.before === undefined ? `?after_seq=${cursor.after}` : `?before_seq=${cursor.before}` : "";

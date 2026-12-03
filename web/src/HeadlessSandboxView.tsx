@@ -1,15 +1,18 @@
 import { Popover } from "@mantine/core";
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { DeleteSandboxMenuItem } from "./DeleteSandboxButton";
 import { DeletionStatus } from "./DeletionStatus";
 import { AGENTS, isAgentKind } from "./agents";
 import { selectionLabels, useAgentCatalog } from "./agentCatalog";
 import { api, type AgentCatalog, type Session } from './api';
+import { filesFromTransfer, guardFileNavigation, isFileTransfer } from "./attachmentFiles";
 import { SandboxBadge, SessionHeader } from './WorkspaceChrome';
+import { PaperclipIcon } from "./WorkspaceIcons";
 import { integrationUnverified } from './headlessPresentation';
 import { apiSessionTitle, canRenameAPISession } from './sessionTitle';
 import { useRecapSetting } from "./features/recap/useRecapSetting";
 import { Button } from "./ui/Button";
+import { DropOverlay } from "./ui/DropOverlay";
 import { type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { formatNumber } from "./ui/formatNumber";
@@ -110,7 +113,7 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   const history = useConversationHistory(conversationID, !readOnly);
   // Each conversation's draft and pending sends live here, above the feed and the composer,
   // so a remount or a conversation switch keeps them.
-  const outbox = conversationID && !archive ? outboxFor(outboxes ?? localOutboxes.current, conversationID) : undefined;
+  const outbox = conversationID && !archive ? outboxFor(outboxes ?? localOutboxes.current, conversationID, sandbox.id) : undefined;
   const snapshot = useConversationSnapshot(conversationID, sandbox.id,
     archive ? undefined : history.history?.events, archive ? 0 : history.connections ?? 0);
   const filters = useFeedFilters(snapshot?.participants);
@@ -144,7 +147,72 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   const ended = snapshot?.status === "stopped" || snapshot?.status === "failed";
   const writable = !readOnly && !view?.problem && !sandbox.deletion_phase && snapshot && !snapshot.service_controlled &&
     (snapshot.status === "active" || snapshot.status === "provisioning") && Boolean(primary);
-  return <div className="sandbox-overview headless-overview">
+  const dropTarget = writable && conversationID ? outbox : undefined;
+  const overview = useRef<HTMLDivElement>(null);
+  const dropPane = useRef<HTMLDivElement>(null);
+  const [composerOverlay, setComposerOverlay] = useState<HTMLDivElement | null>(null);
+  const [dragTarget, setDragTarget] = useState<Node>();
+  useLayoutEffect(() => {
+    const shell = overview.current;
+    const viewport = window.visualViewport;
+    if (!shell || !viewport || !composerOverlay) return;
+    const sizeForKeyboard = (target: EventTarget | null) => {
+      if (!(target instanceof HTMLTextAreaElement) || !composerOverlay.contains(target) || viewport.scale !== 1) {
+        shell.style.removeProperty("--conversation-visible-height");
+        return;
+      }
+      const visibleHeight = viewport.height + viewport.offsetTop - shell.getBoundingClientRect().top;
+      shell.style.setProperty("--conversation-visible-height", `${Math.max(0, visibleHeight)}px`);
+    };
+    const sync = () => sizeForKeyboard(document.activeElement);
+    const blur = (event: FocusEvent) => sizeForKeyboard(event.relatedTarget);
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    composerOverlay.addEventListener("focusin", sync);
+    composerOverlay.addEventListener("focusout", blur);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+      composerOverlay.removeEventListener("focusin", sync);
+      composerOverlay.removeEventListener("focusout", blur);
+      shell.style.removeProperty("--conversation-visible-height");
+    };
+  }, [composerOverlay]);
+  useEffect(() => {
+    setDragTarget(undefined);
+    if (!dropTarget) return;
+    const releaseFileNavigation = guardFileNavigation();
+    const reset = () => setDragTarget(undefined);
+    const events = ["drop", "dragend"] as const;
+    for (const event of events) window.addEventListener(event, reset, true);
+    window.addEventListener("blur", reset);
+    return () => {
+      for (const event of events) window.removeEventListener(event, reset, true);
+      window.removeEventListener("blur", reset);
+      releaseFileNavigation();
+    };
+  }, [dropTarget]);
+  useEffect(() => {
+    const pane = dropPane.current;
+    if (!dropTarget || !pane || !dragTarget) return;
+    const clearDetachedTarget = () => {
+      if (pane.contains(dragTarget)) return false;
+      setDragTarget(latest => latest === dragTarget ? undefined : latest);
+      return true;
+    };
+    if (clearDetachedTarget()) return;
+    const observer = new MutationObserver(clearDetachedTarget);
+    observer.observe(pane, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [dropTarget, dragTarget]);
+  const trackFileDrag = (event: DragEvent<HTMLDivElement>) => {
+    if (!dropTarget || !isFileTransfer(event.dataTransfer) || !(event.target instanceof Node)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setDragTarget(event.target);
+  };
+  return <div className="sandbox-overview headless-overview" ref={overview}>
     {!readOnly && <DeletionStatus sandbox={sandbox} />}
     <SessionHeader description={recap} repository={sandbox.repository_path || ''}
       headless={{ integration, context: !archive && snapshot?.participants.length ? <ContextMeters participants={snapshot.participants} catalog={catalog} /> : undefined }}
@@ -164,15 +232,28 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
     {task && (customTitle || titleClipped) && <div className="overview-body headless-task-overflow" data-custom-title={customTitle || undefined}>
       <p className="session-recap" dir="auto" aria-hidden={customTitle ? undefined : true}>{task}</p>
     </div>}
-    <div className="headless-workspace">
+    <div className="headless-workspace" ref={dropPane} onDragEnter={trackFileDrag} onDragOver={trackFileDrag}
+      onDragLeave={event => {
+        const source = event.target;
+        setDragTarget(latest => latest === source ? undefined : latest);
+      }}
+      onDrop={event => {
+        if (!dropTarget || !isFileTransfer(event.dataTransfer)) return;
+        event.preventDefault();
+        setDragTarget(undefined);
+        dropTarget.attach(filesFromTransfer(event.dataTransfer).files);
+      }}>
       <Suspense fallback={<p>Loading conversation…</p>}>
         <ConversationFeed sandbox={sandbox.id} active={filesAvailable} conversationID={conversationID} problem={view?.problem}
-          emptyMessage={emptyMessage} state={history} outbox={outbox}
+          emptyMessage={emptyMessage} state={history} outbox={outbox} composerOverlay={composerOverlay}
           participants={snapshot?.participants} hidden={filters.hidden} />
       </Suspense>
+      {dropTarget && conversationID && <div className="headless-composer-overlay" ref={setComposerOverlay}>
+        <ConversationComposer key={conversationID} id={conversationID}
+          outbox={dropTarget} ready={Boolean(history.history)} voice={voice} />
+      </div>}
+      {dropTarget && dragTarget && <DropOverlay label="Drop files to attach" icon={<PaperclipIcon aria-hidden="true" />} />}
     </div>
-    {writable && conversationID && outbox && <ConversationComposer key={conversationID} id={conversationID}
-      outbox={outbox} ready={Boolean(history.history)} voice={voice} />}
     {!readOnly && sandbox.failure ? <p role="alert">{sandbox.failure}</p> : null}
   </div>;
 }

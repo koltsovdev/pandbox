@@ -7,7 +7,8 @@ import { Disclosure, DisclosureIndicator } from "../../ui/Disclosure";
 import { ExpandableContent } from "../../ui/ExpandableContent";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
-import { formatNumber } from "../../ui/formatNumber";
+import { binarySize, formatNumber } from "../../ui/formatNumber";
+import { attachmentDisplayName, attachmentMessageBody } from "./attachmentNames";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
 import { feedAgentLabel, humanize, numberField, objectField, textField, toolDetails, type HistoryRow } from "./rows";
@@ -183,7 +184,7 @@ function PlanCard({ row }: { row: FeedPost }) {
   </Card>;
 }
 
-type FileLink = { name: string; size?: number; seq?: number };
+type FileLink = { name: string; storageName?: string; size?: number; seq?: number; awaitingUpload?: boolean };
 
 function FileDownload({ file, sandbox, conversation, active }: { file: FileLink; sandbox: string; conversation: string; active: boolean }) {
   const [status, setStatus] = useState<"waiting" | "missing" | "failed">();
@@ -196,7 +197,7 @@ function FileDownload({ file, sandbox, conversation, active }: { file: FileLink;
     setStatus("waiting");
     try {
       const content = await (file.seq === undefined
-        ? api.sessionFile(sandbox, file.name, controller.signal)
+        ? api.sessionFile(sandbox, file.storageName ?? file.name, controller.signal)
         : api.conversationFile(conversation, file.seq, controller.signal));
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(content);
@@ -213,21 +214,25 @@ function FileDownload({ file, sandbox, conversation, active }: { file: FileLink;
   }
 
   return <div className="history-file">
-    {!active || status === "missing"
+    {file.awaitingUpload ? <span dir="auto">{file.name}</span>
+      : !active || status === "missing"
       ? <><span dir="auto">{file.name}</span><span className="history-muted">File unavailable</span></>
       : <Button appearance="editor" variant="link" className="history-file-link" onClick={() => void download()} disabled={status === "waiting"}
           aria-label={`Download ${file.name}`}>{status === "waiting" ? "Downloading…" : file.name}</Button>}
-    {file.size !== undefined && <span className="history-muted">{formatNumber(file.size)} bytes</span>}
+    {file.size !== undefined && <span className="history-muted">{binarySize(file.size)}</span>}
     {status === "failed" && <span role="alert">Download failed. Try again.</span>}
   </div>;
 }
 
-function filesFrom(data: HistoryEvent["data"]): FileLink[] {
+function filesFrom(data: HistoryEvent["data"], ref?: string) {
   if (!Array.isArray(data?.attachments)) return [];
   return data.attachments.flatMap(file => {
     if (!file || typeof file !== "object") return [];
-    const name = textField(file, "file");
-    return name ? [{ name, size: numberField(file, "size") }] : [];
+    const storageName = textField(file, "file");
+    if (!storageName) return [];
+    const state = textField(file, "state");
+    return [{ name: attachmentDisplayName(storageName, ref), storageName, size: numberField(file, "size"),
+      awaitingUpload: state !== undefined && state !== "uploaded" }];
   });
 }
 
@@ -241,7 +246,10 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
   const edit = updates.filter(update => update.type === "message.edited").at(-1);
   const data = edit?.data ?? event.data;
   const text = textField(data, "text");
-  const files = filesFrom(data);
+  const files = filesFrom(data, textField(event.data, "client_ref"));
+  const body = event.type === "user.input" && !row.local && Array.isArray(data?.attachments) &&
+    files.length === data.attachments.length
+    ? attachmentMessageBody(text, files.map(file => file.storageName)) : text;
   const sender = textField(event.data, "from");
   const recipient = textField(event.data, "to");
   const from = routingLabel(sender, pair, agents, textField(event.data, "from_agent"));
@@ -250,7 +258,7 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
   return <>
     {from && to ? <div className="history-byline"><strong>{from} → {to}</strong></div>
       : showRecipient && to && <div className="history-muted">To {to}</div>}
-    {text && <CardContent id={row.key} expansion={expansion}><Markdown text={text} /></CardContent>}
+    {body && <CardContent id={row.key} expansion={expansion}><Markdown text={body} /></CardContent>}
     {files.map((file, index) => <FileDownload key={`${file.name}:${index}`} file={file} sandbox={sandbox} conversation={event.conversation_id} active={active} />)}
   </>;
 }

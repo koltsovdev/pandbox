@@ -113,7 +113,6 @@ code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .attachment-status span { overflow: hidden; color: var(--color-text); font-size: .78rem; text-overflow: ellipsis; white-space: nowrap; }
 .attachment-status small { color: var(--color-muted); text-transform: none; }
 .attachment-status button { padding: .3rem .5rem; }
-.terminal-drop-overlay { position: absolute; inset: .5rem; z-index: 5; display: grid; place-items: center; border: 2px dashed var(--color-accent); border-radius: .75rem; color: var(--color-text); background: color-mix(in srgb, var(--color-accent) 22%, var(--color-input)); font-size: 1.1rem; font-weight: 750; pointer-events: none; }
 @media (max-width: 700px) {
   .terminal-control-banner { align-items: stretch; flex-direction: column; }
   .terminal-control-banner button { width: 100%; }
