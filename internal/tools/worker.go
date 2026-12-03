@@ -1586,9 +1586,11 @@ cd /pandbox-probes
 	} else {
 		runner.WriteString("binary=/bundle/codex/node_modules/.bin/codex\n")
 	}
+	// Plain TUI starts a daemon under the probe's temporary CODEX_HOME. Its
+	// socket must fit within SUN_LEN even for a workspace's longer TMPDIR.
 	commands := map[string]string{
 		"managed_exec": "run_probe managed_exec --marker PANDBOX_MANAGED_EXEC_CAPABILITY= env PANDBOX_RUNTIME_AGENT_NODE_MODULES=/opt/pandbox/runtime/node_modules /usr/local/bin/node codex_auth_consumer_probe.mjs \"$binary\" --mode exec\n",
-		"plain_tui":    "run_probe plain_tui --marker PANDBOX_PLAIN_TUI_CAPABILITY= env PANDBOX_RUNTIME_AGENT_NODE_MODULES=/opt/pandbox/runtime/node_modules /usr/local/bin/node codex_auth_consumer_probe.mjs \"$binary\" --mode tui\n",
+		"plain_tui":    "run_probe plain_tui --marker PANDBOX_PLAIN_TUI_CAPABILITY= env TMPDIR=/tmp PANDBOX_RUNTIME_AGENT_NODE_MODULES=/opt/pandbox/runtime/node_modules /usr/local/bin/node codex_auth_consumer_probe.mjs \"$binary\" --mode tui\n",
 		"app_server":   "run_probe app_server --marker PANDBOX_APP_SERVER_CAPABILITY= env PANDBOX_RUNTIME_AGENT_NODE_MODULES=/opt/pandbox/runtime/node_modules /usr/local/bin/node codex_auth_consumer_probe.mjs \"$binary\" --mode app-server\n",
 		"auth_owner":   "run_probe auth_owner --marker PANDBOX_AUTH_OWNER_CAPABILITY= setpriv --reuid=1000 --regid=1000 --clear-groups /usr/local/bin/node codex_auth_owner_probe.mjs \"$binary\"\n",
 		"observer":     "run_probe observer --marker PANDBOX_OBSERVER_CAPABILITY= env PANDBOX_RUNTIME_AGENT_NODE_MODULES=/opt/pandbox/runtime/node_modules setpriv --reuid=1000 --regid=1000 --clear-groups /usr/local/bin/node /opt/pandbox/runtime/codex-artifact-observer-probe.mjs \"$binary\"\n",

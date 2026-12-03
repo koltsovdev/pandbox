@@ -408,6 +408,34 @@ exit 91
 	if strings.Contains(string(commands), "buildx build") || !strings.Contains(string(commands), "image inspect --format {{json .}} "+artifact.Image) || !strings.Contains(string(commands), "create --name pandbox-tool-capability-") || !strings.Contains(string(commands), "--label a.scope=test --label z.owner=worker --platform linux/amd64") || !strings.Contains(string(commands), "cp - pandbox-tool-capability-") || !strings.Contains(string(commands), "start --attach pandbox-tool-capability-") || strings.Contains(string(commands), "--mount") || !strings.Contains(string(commands), "--mode tui") || strings.Contains(string(commands), "--mode exec") || strings.Contains(string(commands), "codex_auth_owner_probe.mjs") {
 		t.Fatalf("unexpected reprobe commands:\n%s", commands)
 	}
+	t.Run("workspace daemon socket", func(t *testing.T) {
+		artifact.Kind, artifact.Environment = ArtifactWorkspaceEnvironment, &environment.Resolution{}
+		evidence.Kind = artifact.Kind
+		encoded, _ := json.Marshal(evidence)
+		artifact.Evidence = string(encoded)
+		if err := os.Truncate(trace, 0); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := (BuildxBuilder{DockerBinary: docker, OwnerScope: "test"}).ReprobeCapabilities(t.Context(), artifact); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(trace)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before, command, found := strings.Cut(string(raw), "run_probe plain_tui --marker PANDBOX_PLAIN_TUI_CAPABILITY= env ")
+		if !found || !strings.Contains(before, ". /opt/pandbox/runtime/process-profile.sh\n") {
+			t.Fatal("the workspace reprobe did not source its process profile before plain TUI")
+		}
+		tmpdir := "/workspace/.pandbox-tmp"
+		if value, ok := strings.CutPrefix(strings.Fields(command)[0], "TMPDIR="); ok {
+			tmpdir = value
+		}
+		socket := filepath.Join(tmpdir, "pandbox-codex-auth-probe-XXXXXX", "codex-state", "app-server-control", "app-server-control.sock")
+		if len(socket) >= 108 {
+			t.Fatalf("plain TUI probe socket is %d bytes and must fit in sockaddr_un: %s", len(socket), socket)
+		}
+	})
 }
 
 func TestWorkerAlternatesCapabilityRetriesWithQueuedBuilds(t *testing.T) {
