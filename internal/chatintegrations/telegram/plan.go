@@ -197,7 +197,7 @@ func renderPlan(author authorLine, items []conversation.PlanItem) agentTextRende
 	const title = "Plan"
 	available := deliveryTextLimit - textWidth(author.prefix()+title+"\n\n")
 	body := plainAgentText(title).append(plainAgentText(renderPlanSteps(available, items)))
-	return composeAgentText(body, string(author), "", time.Time{})
+	return composeAgentText(body, string(author), agentTextBody{}, time.Time{})
 }
 
 // Fit whole literal steps in Telegram's budget, including an omitted-step

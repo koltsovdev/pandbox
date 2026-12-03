@@ -19,6 +19,7 @@ var (
 	errAccessDenied      = errors.New("access to the Telegram chat was denied")
 	errAccessUnknown     = errors.New("could not confirm access to the Telegram chat")
 	errAccessUnreachable = fmt.Errorf("%w: Telegram rejected the membership lookup", errAccessUnknown)
+	errPrivacyNeedsAdmin = fmt.Errorf("%w: Telegram bot privacy mode requires group administrator rights", errAccessDenied)
 )
 
 const textLimit = 4096
@@ -68,7 +69,13 @@ func (w *worker) accessMember(ctx context.Context, chatID int64, owner int64) (c
 	if err != nil {
 		return chatMember{}, accessError(w.observeChatMigration(chatID, err))
 	}
-	if !bot.member() || bot.Status == memberRestricted && !bot.CanSendMessages || !w.config.PrivacyOff && !bot.administrator() {
+	if !bot.member() || bot.Status == memberRestricted && !bot.CanSendMessages {
+		return chatMember{}, errAccessDenied
+	}
+	if !w.config.PrivacyOff && !bot.administrator() {
+		if bot.Status == memberRegular {
+			return chatMember{}, errPrivacyNeedsAdmin
+		}
 		return chatMember{}, errAccessDenied
 	}
 	member, err := w.client.member(ctx, chatID, owner)

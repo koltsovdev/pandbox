@@ -62,9 +62,9 @@ func TestTelegramActivityCountsEachToolOnItsOriginalRoot(t *testing.T) {
 				if want := []int64{0, 1, 1, 0, 0, 1, 2, 1}; !slices.Equal(targets, want) {
 					t.Fatalf("targets = %v, want %v", targets, want)
 				}
-				last := "Done · Execution time: 2.3s"
+				last := "<b>Done</b> · <b>Execution time</b>: 2.3s"
 				if status == "interrupted" {
-					last = "Interrupted · Execution time: 2.3s"
+					last = "<b>Interrupted</b> · <b>Execution time</b>: 2.3s"
 				}
 				for i, expected := range [][]string{
 					{"Working…", "Running shell echo &lt;value&gt; @\u200bowner", `<tg-time unix="1710000000" format="r">`},
@@ -343,7 +343,9 @@ func TestTelegramActivityNearLimitFooterInBothFormats(t *testing.T) {
 				finish.Data = map[string]any{"phase": "completed", "status": "completed", "duration_ms": 2300}
 				f := setupChatFixture(t, anchor, toolEvent(2, "started"), finish)
 				var rendered func() string
+				outcome := "Done · Execution time: 2.3s"
 				if format == "rich" {
+					outcome = "<b>Done</b> · <b>Execution time</b>: 2.3s"
 					writes := useRichActivityFixture(t, f)
 					rendered = func() string {
 						if len(*writes) != 3 || (*writes)[2].MessageID != 1 {
@@ -364,7 +366,7 @@ func TestTelegramActivityNearLimitFooterInBothFormats(t *testing.T) {
 				<-f.worker.room(testGroup).output.Reader.Done
 				got := rendered()
 				if !strings.Contains(got, body) || !strings.Contains(got, heading) ||
-					!strings.Contains(got, "shell · ended without an outcome") || !strings.Contains(got, "Done · Execution time: 2.3s") ||
+					!strings.Contains(got, "shell · ended without an outcome") || !strings.Contains(got, outcome) ||
 					f.links.seq.Load() != 3 {
 					t.Fatal("the footer replaced part of the original body or delivery did not complete")
 				}
