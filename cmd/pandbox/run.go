@@ -9,11 +9,13 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/apiconnections"
 	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
+	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/mattermost"
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/telegram"
 	"github.com/koltsovdev/pandbox/internal/config"
@@ -49,14 +51,11 @@ import (
 // conversationEngine is the conversation engine of a store that keeps
 // conversations (the Mongo store does), nil for one that does not.
 func conversationEngine(store any, sessions *session.Service, executions *execution.Service, logger *slog.Logger) *conversation.Service {
-	conversationStore, ok := store.(interface {
-		conversation.Repository
-		conversation.SettingsRepository
-	})
+	conversationStore, ok := store.(conversation.Repository)
 	if !ok {
 		return nil
 	}
-	return conversation.NewService(conversationStore, conversationStore, sessions, executions, logger)
+	return conversation.NewService(conversationStore, sessions, executions, logger)
 }
 
 // terminalCloseOptions binds what a close needs at construction, before
@@ -701,17 +700,21 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 				telegramService != nil && telegramService.CanOfferChatFileTool(ownerID)
 		})
 	}
-	if mattermostService != nil {
-		chatCtx, cancelChat := context.WithCancel(mutationCtx)
-		chatDone := make(chan struct{})
-		go func() { defer close(chatDone); mattermostService.Run(chatCtx, auth.OwnerID) }()
-		defer func() { cancelChat(); <-chatDone }()
-	}
-	if telegramService != nil {
-		chatCtx, cancelChat := context.WithCancel(mutationCtx)
-		chatDone := make(chan struct{})
-		go func() { defer close(chatDone); telegramService.Run(chatCtx, auth.OwnerID) }()
-		defer func() { cancelChat(); <-chatDone }()
+	if mattermostService != nil || telegramService != nil {
+		chatCtx, stopChats := delivery.WithShutdownDrain(mutationCtx)
+		stopOnShutdown := context.AfterFunc(workCtx, stopChats)
+		var chats sync.WaitGroup
+		defer func() {
+			stopOnShutdown()
+			stopChats()
+			chats.Wait()
+		}()
+		if mattermostService != nil {
+			chats.Go(func() { mattermostService.Run(chatCtx, auth.OwnerID) })
+		}
+		if telegramService != nil {
+			chats.Go(func() { telegramService.Run(chatCtx, auth.OwnerID) })
+		}
 	}
 	timeZoneSettings, _ := store.(httpapi.TimeZoneSettingsStore)
 	recapDefaults, _ := store.(httpapi.RecapDefaultsStore)

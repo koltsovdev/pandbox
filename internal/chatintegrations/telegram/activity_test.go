@@ -213,15 +213,10 @@ func TestTelegramActivityDeletedAnchorRetiresAnUncertainEdit(t *testing.T) {
 							return nil, io.ErrUnexpectedEOF
 						case 2:
 							return botRefusal(400, 400, "Bad Request: message is too long")
-						case 3:
-							waiting := f.worker.room(testGroup).deliveryDelay.Load()
-							if waiting == nil || waiting.class != "unconfirmed delivery" || waiting.seq != seq {
-								t.Errorf("later refusal settled the uncertain replacement: %+v", waiting)
-							}
 						}
 					case strings.Contains(post.Text, "Later output."):
-						if f.links.seq.Load() != seq || len(fallback) != 3 {
-							t.Error("later output escaped before the fallback ACK")
+						if f.links.seq.Load() != seq || len(fallback) != 2 {
+							t.Error("later output escaped before the marked replacement settled")
 						}
 					case strings.Contains(post.Text, "could not deliver conversation event"):
 						t.Error("a refusal notice cannot settle an uncertain replacement")
@@ -230,7 +225,7 @@ func TestTelegramActivityDeletedAnchorRetiresAnUncertainEdit(t *testing.T) {
 				}
 				f.worker.checkLinkedChat(testGroup)
 				<-f.worker.room(testGroup).output.Reader.Done
-				if attempts != 3 || len(fallback) != 3 || fallback[0] != fallback[1] || fallback[0] != fallback[2] ||
+				if attempts != 3 || len(fallback) != 2 || fallback[1] != possibleDuplicatePrefix+fallback[0] ||
 					f.links.seq.Load() != seq+1 {
 					t.Fatalf("edits=%+v fallback=%q seq=%d", *edits, fallback, f.links.seq.Load())
 				}
@@ -306,8 +301,12 @@ func TestTelegramActivityDeletedAnchorReplacementSettlesProvenPayloadRefusals(t 
 						if test.refuseOrdinary && ordinary == 1 {
 							return botRefusal(400, 400, "Bad Request: message is too long")
 						}
-					case post.Text == "Pandbox could not deliver conversation event 2 in full.":
+					case strings.HasSuffix(post.Text, "Pandbox could not deliver conversation event 2 in full."):
 						notices++
+						marked := strings.HasPrefix(post.Text, possibleDuplicatePrefix)
+						if marked != (notices > 1) {
+							t.Error("refusal notice has the wrong duplicate marker")
+						}
 						if notices == 1 {
 							return nil, io.ErrUnexpectedEOF
 						}

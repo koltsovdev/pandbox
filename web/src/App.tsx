@@ -30,7 +30,6 @@ import {
 } from "./connectionDiagnostics";
 import { ExecutionOutputStorage } from "./ExecutionOutputStorage";
 import { ConversationHistoryStorage } from "./ConversationHistoryStorage";
-import { PairSettingsForm } from "./PairSettings";
 import { apiSessionTitle, canRenameAPISession, initialTabTitle } from "./sessionTitle";
 import { HeadlessSandboxView } from "./HeadlessSandboxView";
 import type { RuntimeSource } from "./headlessPresentation";
@@ -117,7 +116,7 @@ import { WorkspaceConnectionStatus, useWorkspaceConnectionBadge } from "./Worksp
 import { VoiceDock } from "./features/voice/VoicePanel";
 import { VoiceController, browserVoiceDependencies } from "./features/voice/voiceController";
 import { acceptCreation, advanceAcceptedCreation, observedCreation, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
-import type { ConversationDraft } from "./features/conversationHistory/ConversationComposer";
+import type { ConversationOutbox } from "./features/conversationHistory/outbox";
 import type { TerminalVoice } from "./Terminal";
 
 const Terminal = lazy(() =>
@@ -387,7 +386,7 @@ function WorkspaceContent({
         ),
       ),
   );
-  const conversationDrafts = useRef(new Map<string, ConversationDraft>());
+  const conversationOutboxes = useRef(new Map<string, ConversationOutbox>());
   useEffect(() => () => voice.dispose(), [voice]);
   // Sign-in or identity verification hides the workspace: voice stops too.
   const accessSuspended = useAccess().phase !== "ready";
@@ -2574,7 +2573,7 @@ function WorkspaceContent({
             onHistoryAvailable={setHistorySandboxID}
             conversationListVersion={latestWorkspace.current?.conversationListVersions?.[headless.id]}
             workspaceGeneration={workspaceSnapshotGeneration.current}
-            drafts={conversationDrafts.current}
+            outboxes={conversationOutboxes.current}
             voice={{ controller: voice, openai: Boolean(integrations.openai) }}
             rename={sessionRename}
             onRecapChanged={applySessionMetadata}
@@ -3854,7 +3853,6 @@ function AccountPanel({
           {closePreferenceError && <p id="account-close-error" className="account-preference-error" role="alert">{closePreferenceError}</p>}
         </SettingsGroup>
       </section>
-      <PairSettingsForm />
       <section className="account-retention" aria-labelledby="account-retention-title">
         <h3 id="account-retention-title">Storage &amp; retention</h3>
         <SettingsGroup>

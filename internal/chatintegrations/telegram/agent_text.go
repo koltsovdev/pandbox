@@ -24,7 +24,7 @@ const (
 	richBlockLimit    = 500
 	richDepthLimit    = 16
 	richColumnLimit   = 20
-	richChromeBlocks  = 2    // Optional author and footer.
+	richChromeBlocks  = 3    // Optional author, footer and recovery notice.
 	richChromeBytes   = 4096 // Markup, escaped labels and an optional timestamp.
 	thinkingTextLimit = 4000
 	maxMarkdownBytes  = 64 << 10
@@ -65,9 +65,32 @@ func (b agentTextBody) fits(width int) bool {
 // agentTextRender is the full replaceable body, including any trusted author and
 // activity footer. Both formats derive from the same Markdown parse.
 type agentTextRender struct {
-	rich     string
-	plain    string
-	entities []agentTextEntity
+	possibleDuplicate bool
+	rich              string
+	plain             string
+	entities          []agentTextEntity
+}
+
+const (
+	possibleDuplicateNotice = "Possible duplicate"
+	possibleDuplicatePrefix = possibleDuplicateNotice + "\n\n"
+	deliveryTextLimit       = textLimit - len(possibleDuplicatePrefix)
+)
+
+func (content agentTextRender) markPossibleDuplicate() agentTextRender {
+	content.possibleDuplicate = true
+	content.rich = "<p>" + possibleDuplicateNotice + "</p>" + content.rich
+	content.plain = possibleDuplicatePrefix + content.plain
+	content.entities = shiftDuplicateEntities(content.entities)
+	return content
+}
+
+func shiftDuplicateEntities(entities []agentTextEntity) []agentTextEntity {
+	shifted := slices.Clone(entities)
+	for i := range shifted {
+		shifted[i].Offset += len(possibleDuplicatePrefix)
+	}
+	return shifted
 }
 
 type agentTextEntity struct {

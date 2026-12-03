@@ -1,0 +1,36 @@
+.conversation-composer {
+  flex: 0 0 auto;
+  display: grid;
+  min-width: 0;
+  gap: .35rem;
+}
+.conversation-composer-field {
+  --composer-control-size: 2rem;
+  display: flex;
+  min-width: 0;
+  align-items: end;
+  padding: .2rem;
+  border: 1px solid var(--color-control);
+  border-radius: .55rem;
+  background: var(--color-input);
+}
+.conversation-composer-field:hover { border-color: var(--color-control-hover); }
+.conversation-composer-field:focus-within { border-color: var(--color-accent); }
+.conversation-composer-field > textarea.form-field-control {
+  flex: 1 1 0;
+  align-self: center;
+  max-height: calc(50vh - var(--composer-control-size));
+  padding: .4rem .55rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+}
+.conversation-composer-field > .ui-button[data-appearance="icon"] { color: var(--color-accent); }
+.conversation-composer-field > .ui-button[data-appearance="icon"]:disabled { color: var(--color-disabled); }
+.conversation-composer-actions { display: flex; align-items: center; justify-content: flex-end; gap: .55rem; }
+.conversation-composer .voice-notice, .conversation-composer .voice-popover { top: auto; bottom: calc(100% + .35rem); }
+
+@media (pointer: coarse), (max-width: 480px) {
+  .conversation-composer-field { --composer-control-size: 48px; }
+}

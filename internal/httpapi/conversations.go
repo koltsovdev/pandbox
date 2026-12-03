@@ -39,9 +39,7 @@ func (api conversationAPI) register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/conversations/{id}/participants/{role}/cancel", api.sessions.authorize("sessions:write", api.cancelTurn))
 	mux.HandleFunc("PATCH /v1/conversations/{id}/participants/{role}/selection", api.sessions.authorize("sessions:write", api.changeParticipantSelection))
 	mux.HandleFunc("PATCH /v1/conversations/{id}/messenger", api.sessions.authorize("sessions:write", api.changeMessenger))
-	settings := outputStorageAPI{auth: api.sessions.auth}
-	mux.HandleFunc("GET /v1/settings/pair", settings.authorize(api.getSettings))
-	mux.HandleFunc("PUT /v1/settings/pair", api.sessions.auth.mutation(settings.authorize(api.saveSettings)))
+
 }
 
 func (api conversationAPI) changeParticipantSelection(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -193,6 +191,8 @@ func (api conversationAPI) sendMessage(w http.ResponseWriter, r *http.Request, o
 		Text        string            `json:"text"`
 		Delivery    string            `json:"delivery"`
 		Attachments []attachmentInput `json:"attachments"`
+		// ClientRef is read the same way for every credential kind.
+		ClientRef string `json:"client_ref"`
 	}
 	if !decodeMessageJSON(w, r, &input) {
 		return
@@ -204,7 +204,7 @@ func (api conversationAPI) sendMessage(w http.ResponseWriter, r *http.Request, o
 	}
 	m, err := api.service.SendMessage(r.Context(), conversation.SendRequest{OwnerID: ownerID, ConversationID: r.PathValue("id"),
 		IdempotencyKey: key, To: input.To, Text: input.Text, Delivery: input.Delivery, Attachments: attachmentNames(input.Attachments),
-		FromWeb: requestAuthKind(r.Context()) == authBrowser})
+		ClientRef: input.ClientRef, FromWeb: requestAuthKind(r.Context()) == authBrowser})
 	if errors.Is(err, conversation.ErrUnconfirmed) {
 		w.Header().Set("Retry-After", "2")
 		writeAPIError(w, http.StatusServiceUnavailable, "conversation_unconfirmed", "The outcome is not known yet; repeat the request with the same Idempotency-Key")

@@ -62,11 +62,6 @@ func (s *Store) TelegramLink(ctx context.Context, owner string, botID, chatID in
 	return link, err
 }
 
-func (s *Store) InsertTelegramLink(ctx context.Context, link telegram.Link, seq uint64) error {
-	_, err := s.InsertTelegramConnectedLink(ctx, link, seq)
-	return err
-}
-
 func (s *Store) InsertTelegramConnectedLink(ctx context.Context, link telegram.Link, seq uint64) (string, error) {
 	if err := s.checkMutation(); err != nil {
 		return "", err

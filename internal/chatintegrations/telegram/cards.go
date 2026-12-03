@@ -147,7 +147,7 @@ var cardPlainText = strings.NewReplacer("@\u200b", "@\u200b", "@", "@\u200b", "\
 func renderCard(prefix string, card outputCard) string {
 	var out strings.Builder
 	out.WriteString(prefix)
-	available := textLimit - textWidth(prefix)
+	available := deliveryTextLimit - textWidth(prefix)
 	fields := slices.Clone(card.fields)
 	// A long tool name cannot crowd out its own input and output.
 	titleLimit := available

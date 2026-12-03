@@ -1,6 +1,6 @@
 import type { ReactNode, SVGProps } from "react";
 
-export { IconChevronDown as ChevronDownIcon } from "@tabler/icons-react";
+export { IconChevronDown as ChevronDownIcon, IconSend as SendIcon } from "@tabler/icons-react";
 
 function Icon({ children, className = "", ...props }: SVGProps<SVGSVGElement> & { children: ReactNode }) {
   return <svg className={`icon ${className}`.trim()} viewBox="0 0 24 24" aria-hidden="true" {...props}>{children}</svg>;

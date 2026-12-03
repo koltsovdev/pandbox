@@ -113,7 +113,7 @@ func (w *worker) presentConnectedRoom(r *room, user int64, confirmed chatintegra
 		return
 	}
 	target := w.linkedChat(r, confirmed)
-	if w.startLinkedRoom(ctx, r, target.link, created) {
+	if w.startLinkedRoom(ctx, r, target.link, target.generation, created) {
 		w.showControl(ctx, r, &r.form, target, chatintegrations.ConnectedTo(name))
 		w.installLinkCommands(ctx, target.link, created.Paired())
 	}

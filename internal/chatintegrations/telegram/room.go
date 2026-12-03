@@ -34,6 +34,7 @@ type room struct {
 	wizardBlockedID string
 	newHintSent     bool
 	output          delivery.RoomOutput[deliveryMarks]
+	freshGeneration string // confirmed by this worker's link insertion, under mu
 	presence        *roomPresence
 	inboxOnce       sync.Once
 	inbox           chan roomUpdate
@@ -305,6 +306,9 @@ func (w *worker) handleMessage(m message, input *roomInput, albumItems ...messag
 	defer r.mu.Unlock()
 	ctx, cancel := w.inputContext(input, 0)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := w.pendingChatMigration(r.id); err != nil {
 		return err
 	}

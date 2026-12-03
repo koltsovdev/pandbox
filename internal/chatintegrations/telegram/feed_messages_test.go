@@ -131,7 +131,7 @@ func TestTelegramFeedPartnerDeletedPostWaitsForStandaloneStatus(t *testing.T) {
 		f.worker.checkLinkedChat(testGroup)
 		<-f.worker.room(testGroup).output.Reader.Done
 		const want = "Primary · Codex\n\nCodex → Claude · delivery unknown: process ended"
-		if f.links.seq.Load() != 4 || len(*edits) != 1 || !slices.Equal(statuses, []string{want, want}) ||
+		if f.links.seq.Load() != 4 || len(*edits) != 1 || !slices.Equal(statuses, []string{want, possibleDuplicatePrefix + want}) ||
 			f.count("accepted by Pandbox", testGroup) != 1 || f.count("Output still flows.", testGroup) != 1 {
 			t.Fatalf("deleted partner post: edits=%+v statuses=%q seq=%d", *edits, statuses, f.links.seq.Load())
 		}
@@ -151,8 +151,8 @@ func TestTelegramFeedPartnerReservesRichBlocksForAddressAndFooter(t *testing.T) 
 			{"last paragraph"},
 			{"Codex → Claude · accepted by Pandbox", "Running shell"},
 		})
-		if blocks := strings.Count((*writes)[2].Rich.HTML, "<p>"); blocks != richBlockLimit {
-			t.Fatalf("edited root has %d blocks, want %d", blocks, richBlockLimit)
+		if blocks := strings.Count((*writes)[2].Rich.HTML, "<p>"); blocks != richBlockLimit-1 {
+			t.Fatalf("edited root has %d blocks with one reserved for recovery, want %d", blocks, richBlockLimit-1)
 		}
 	})
 }
@@ -265,11 +265,13 @@ func TestTelegramFeedSandboxResumeKeepsTheConfirmedPrefix(t *testing.T) {
 func TestTelegramWebInputIsLiteralAndResumesWithoutRepeatingPrefix(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		text := "  /command @channel\n<>& **literal**\n" + strings.Repeat("🚀", textLimit) + "\nEND"
-		event := conversation.Event{Seq: 3, Type: conversation.EventUserInput, Data: map[string]any{"from_web": true, "text": text}}
+		event := conversation.Event{Seq: 3, Type: conversation.EventUserInput, Role: conversation.Peer, Data: map[string]any{"from_web": true, "text": text}}
 		f := setupChatFixture(t,
 			conversation.Event{Seq: 1, Type: conversation.EventUserInput, Data: map[string]any{"from_web": true, "text": "before link"}},
 			conversation.Event{Seq: 2, Type: conversation.EventUserInput, Data: map[string]any{"text": "API or old input"}},
 			event)
+		f.worker.presentation.Store(&installation.ChatPresentation{DisabledMessageSources: installation.ChatMessagePeer | installation.ChatMessageTools | installation.ChatMessageBetweenAgents |
+			installation.ChatMessageSystem})
 		f.links.seq.Store(1)
 		attempts := 0
 		f.reply = func(message sendMessage) (*http.Response, error) {

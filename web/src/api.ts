@@ -116,17 +116,6 @@ export interface ThemeSettings {
 }
 import { newIdentity } from "./identity";
 
-/** Experimental pair mode limits, stored on the server. */
-export interface PairSettings {
-  revision: number;
-  idle_seconds: number;
-  max_message_chars: number;
-  queue_limit: number;
-  messages_per_minute: number;
-}
-export type PairSettingKey = Exclude<keyof PairSettings, "revision">;
-export type PairSettingsLimits = Record<PairSettingKey, { min: number; max: number }>;
-
 export type MattermostChannelHeaderMode = "off" | "without_context" | "full";
 
 export interface MattermostSettings {
@@ -160,12 +149,15 @@ export type TelegramStatusCardMode = "off" | "without_context" | "full";
 
 export type ChatAuthorDisplay = "automatic" | "line" | "bot_only";
 
+export type ChatMessageSource = Extract<MessageFilterCategory, { messengerOptional: true }>["id"];
+
 export interface ChatPresentation {
   thinking_details: boolean;
   author_display: ChatAuthorDisplay;
+  disabled_message_sources?: ChatMessageSource[];
 }
 
-export type MattermostPresentationPatch = Partial<Pick<ChatPresentation, "author_display">>;
+export type MattermostPresentationPatch = Partial<Pick<ChatPresentation, "author_display" | "disabled_message_sources">>;
 
 export interface TelegramSettings {
   bot_id: string;
@@ -965,9 +957,9 @@ export const api = {
     request<{ current: ConversationSummary | null; conversations: ConversationSummary[] }>(`/v1/sessions/${encodeURIComponent(id)}/conversations`, { signal, cache: "no-store" }),
   conversationSnapshot: (id: string, signal?: AbortSignal) =>
     request<{ conversation: ConversationSnapshot }>(`/v1/conversations/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
-  sendConversationMessage: (id: string, text: string, key: string, signal?: AbortSignal) =>
-    request<{ message: { id: string } }>(`/v1/conversations/${encodeURIComponent(id)}/messages`, {
-      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ to: "primary", text }), signal,
+  sendConversationMessage: (id: string, text: string, key: string, clientRef: string, signal?: AbortSignal) =>
+    request<{ message: { id: string; state: string; client_ref?: string } }>(`/v1/conversations/${encodeURIComponent(id)}/messages`, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ to: "primary", text, client_ref: clientRef }), signal,
     }),
   conversationEventsPage: (id: string, cursor?: HistoryCursor, signal?: AbortSignal) => {
     const query = cursor ? cursor.before === undefined ? `?after_seq=${cursor.after}` : `?before_seq=${cursor.before}` : "";
@@ -1462,18 +1454,6 @@ export const api = {
       method: "PUT",
       body: JSON.stringify({ expected_revision, recap_enabled }),
     }),
-  pairSettings: () =>
-    request<{ settings: PairSettings; limits: PairSettingsLimits }>(
-      "/v1/settings/pair",
-    ),
-  savePairSettings: (expected_revision: number, settings: PairSettings) =>
-    request<{ settings: PairSettings; limits: PairSettingsLimits }>(
-      "/v1/settings/pair",
-      {
-        method: "PUT",
-        body: JSON.stringify({ ...settings, expected_revision }),
-      },
-    ),
   mattermostSettings: (signal?: AbortSignal) =>
     request<MattermostSettings>("/api/v1/integrations/mattermost", { signal }),
   saveMattermostSettings: (input: MattermostSettingsInput) =>

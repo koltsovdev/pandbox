@@ -11,6 +11,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/installation"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
@@ -34,6 +35,8 @@ func TestMattermostWebInputQuotesAllPartsAndResumesWithoutRepeatingRoot(t *testi
 	}))
 	defer server.Close()
 	worker := &worker{ctx: t.Context(), client: newClient(server.URL, "bot"), service: New(Dependencies{})}
+	worker.presentation.Store(&installation.ChatPresentation{DisabledMessageSources: installation.ChatMessagePeer | installation.ChatMessageTools | installation.ChatMessageBetweenAgents |
+		installation.ChatMessageSystem})
 	sender := testEventSender(worker, "channel")
 	sender.postLimit = 64
 	sink := replaySink{eventSender: &sender, key: deliveryWriteKey{link: Link{ChannelID: "channel", ConversationID: "room"},
@@ -44,7 +47,7 @@ func TestMattermostWebInputQuotesAllPartsAndResumesWithoutRepeatingRoot(t *testi
 		t.Fatalf("unmarked input was not silent: %+v", got)
 	}
 	text := "/command @channel\n```\n" + strings.Repeat("Long 🧪\n", 15)
-	event = conversation.Event{Seq: 2, Type: conversation.EventUserInput, Data: map[string]any{"text": text, "from_web": true}}
+	event = conversation.Event{Seq: 2, Type: conversation.EventUserInput, Role: conversation.Peer, Data: map[string]any{"text": text, "from_web": true}}
 	if got := sink.SendEvent(t.Context(), current, event); got.Outcome != delivery.Refused || !got.PartiallyDelivered {
 		t.Fatalf("continuation should be retried: %+v", got)
 	}

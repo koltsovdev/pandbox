@@ -563,24 +563,6 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .account-feedback[data-saved] .account-effective-limit { display: block; color: var(--color-muted); }
 .account-feedback:empty { position: absolute; }
 
-.account-pair-settings { scroll-margin-block-start: 4rem; }
-.account-pair-intro { margin: -.2rem 0 .7rem; color: var(--color-secondary); font-size: .8rem; }
-.account-pair-limits .account-row { min-height: 3.6rem; padding-block: .62rem; }
-.account-pair-limits .account-row + .account-row { border-top: 1px solid var(--color-divider); }
-.account-pair-settings .account-number-input {
-  flex: 0 0 5.25rem;
-  width: 5.25rem;
-  min-height: 2.15rem;
-  padding: .3rem .5rem;
-  appearance: textfield;
-  font-size: .875rem;
-  font-variant-numeric: tabular-nums;
-}
-.account-row-copy .account-pair-range, .account-pair-error { color: var(--color-danger); }
-.account-pair-error { margin: .55rem 0 0; font-size: .8rem; }
-.account-pair-footer { display: flex; justify-content: flex-end; align-items: center; gap: .7rem; padding-top: .65rem; }
-.account-pair-footer .account-feedback { margin: 0; font-size: .8rem; }
-.account-pair-footer .account-feedback:not([data-saved]) { color: var(--color-secondary); }
 .account-retention { scroll-margin-block-start: 4rem; }
 .account-retention-form + .account-retention-form { border-top: 1px solid var(--color-divider); }
 .account-retention-form .account-row { flex-wrap: wrap; }

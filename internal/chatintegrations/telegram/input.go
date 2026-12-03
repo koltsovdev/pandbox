@@ -25,13 +25,18 @@ type roomInput struct {
 	unconfirmed    bool
 	preparingFiles bool
 	retryDeadline  time.Time
+	fileAllowance  time.Duration
 	retryNotified  bool
+}
+
+func (input roomInput) deadline() time.Time {
+	return input.retryDeadline.Add(input.fileAllowance)
 }
 
 func (w *worker) inputContext(input *roomInput, allowance time.Duration) (context.Context, context.CancelFunc) {
 	deadline := time.Now().Add(roomActionTimeout + allowance)
-	if !input.retryDeadline.IsZero() && input.retryDeadline.Before(deadline) {
-		deadline = input.retryDeadline
+	if !input.retryDeadline.IsZero() && input.deadline().Before(deadline) {
+		deadline = input.deadline()
 	}
 	return context.WithDeadline(w.ctx, deadline)
 }
@@ -70,8 +75,10 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 					totalBytes += fileBudgetSize(file.Size)
 				}
 			}
+			allowance := fileTransferAllowance(totalBytes)
+			input.fileAllowance = max(input.fileAllowance, allowance)
 			var cancel context.CancelFunc
-			ctx, cancel = w.inputContext(input, fileTransferAllowance(totalBytes))
+			ctx, cancel = w.inputContext(input, allowance)
 			defer cancel()
 			names, refusals, err = w.uploadInputFiles(ctx, files, link, input.generation)
 			if err != nil {
@@ -89,7 +96,7 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 		for _, refusal := range refusals {
 			source := first
 			source.ID = refusal.messageID
-			w.replyToInput(r, source, *input, refusal.text)
+			w.replyToInput(ctx, r, source, *input, refusal.text)
 		}
 	}
 	if strings.TrimSpace(input.request.Text) == "" && len(input.request.Attachments) == 0 {
@@ -224,9 +231,9 @@ func attachmentRefusalText(index int, file attachment, err error) string {
 	}
 	switch {
 	case errors.Is(err, errAttachmentSize):
-		return label + " was not sent: it is larger than 10 MiB."
+		return label + " was not sent: it is larger than 10 MiB. Resend a smaller attachment or upload a smaller file in Pandbox."
 	case errors.Is(err, errAttachmentSource):
-		return label + " was not sent: Pandbox could not verify the Telegram file."
+		return label + " was not sent: Pandbox could not verify the Telegram file. Resend the attachment or upload it in Pandbox."
 	}
 	return ""
 }
@@ -248,13 +255,13 @@ func (w *worker) uploadInputFile(ctx context.Context, sessionID string, chatID i
 
 func attachmentNotice(err error) string {
 	if errors.Is(err, errTooManyAttachments) {
-		return fmt.Sprintf("Pandbox could not send this post. A message can include at most %d files.", conversation.MaxMessageAttachments)
+		return fmt.Sprintf("Pandbox could not send this post. A message can include at most %d files. Resend the attachments in smaller groups or upload them in Pandbox.", conversation.MaxMessageAttachments)
 	}
 	if errors.Is(err, errAttachmentSize) {
-		return fmt.Sprintf("Pandbox could not send this post. Each file must be at most %d MiB.", session.MaxUploadBytes/(1<<20))
+		return fmt.Sprintf("Pandbox could not send this post. Each file must be at most %d MiB. Resend a smaller attachment or upload a smaller file in Pandbox.", session.MaxUploadBytes/(1<<20))
 	}
 	if errors.Is(err, session.ErrInvalidInput) {
-		return "Pandbox could not prepare the attachments because the sandbox cannot accept files right now. Your message was not sent to the agent."
+		return "Pandbox could not prepare the attachments because the sandbox cannot accept files right now. Your message was not sent to the agent. When the sandbox is ready, resend the attachment or upload it in Pandbox."
 	}
-	return "Pandbox could not prepare the attachments. Your post was not sent to the agent."
+	return "Pandbox could not prepare the attachments. Your post was not sent to the agent. Resend the attachment or upload it in Pandbox."
 }

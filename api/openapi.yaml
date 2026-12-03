@@ -2527,41 +2527,6 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
-  /v1/settings/pair:
-    get:
-      operationId: getPairSettings
-      security: [{ cookieAuth: [] }]
-      description: Owner-only pair limits, stored on the server. Service tokens cannot access this setting.
-      responses:
-        "200": { $ref: "#/components/responses/PairSettings" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-    put:
-      operationId: updatePairSettings
-      security: [{ cookieAuth: [] }]
-      description: Revision CAS; expected_revision 0 saves over the defaults. Changes apply to running pairs within 30 seconds.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [expected_revision, idle_seconds, max_message_chars, queue_limit, messages_per_minute]
-              properties:
-                expected_revision: { type: integer, format: int64, minimum: 0 }
-                revision: { type: integer, format: int64, description: Ignored. }
-                idle_seconds: { type: integer, minimum: 0, maximum: 86400 }
-                max_message_chars: { type: integer, minimum: 100, maximum: 24000 }
-                queue_limit: { type: integer, minimum: 1, maximum: 100 }
-                messages_per_minute: { type: integer, minimum: 1, maximum: 120 }
-      responses:
-        "200": { $ref: "#/components/responses/PairSettings" }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "403": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
   /api/v1/integrations/mattermost:
     get:
       operationId: getMattermostIntegration
@@ -2633,7 +2598,7 @@ paths:
   /api/v1/integrations/mattermost/presentation:
     patch:
       operationId: updateMattermostPresentation
-      description: Owner browser session and browser mutation policy required. Updates the supplied chat presentation preferences. Author display applies to new output.
+      description: Owner browser session and browser mutation policy required. Updates the supplied chat presentation preferences. Author display and chat message filters apply to new output.
       security: [{ cookieAuth: [] }]
       requestBody:
         required: true
@@ -2645,6 +2610,7 @@ paths:
               minProperties: 1
               properties:
                 author_display: { type: string, enum: [automatic, line, bot_only] }
+                disabled_message_sources: { $ref: "#/components/schemas/ChatMessageFilter" }
       responses:
         "200":
           description: Effective preferences after the update.
@@ -2777,8 +2743,8 @@ paths:
       operationId: updateTelegramPresentation
       description: >-
         Owner browser session and browser mutation policy required. Updates only
-        the supplied installation preferences. Author display and Thinking details
-        apply to new output.
+        the supplied installation preferences. Author display, Thinking details and
+        chat message filters apply to new output.
         Bot credentials and existing messages are unchanged.
       security: [{ cookieAuth: [] }]
       requestBody:
@@ -2792,6 +2758,7 @@ paths:
               properties:
                 thinking_details: { type: boolean }
                 author_display: { type: string, enum: [line, bot_only] }
+                disabled_message_sources: { $ref: "#/components/schemas/ChatMessageFilter" }
       responses:
         "200":
           description: Effective preferences after the update.
@@ -3282,6 +3249,23 @@ paths:
                 to: { $ref: '#/components/schemas/PairRole' }
                 text: { type: string, maxLength: 100000 }
                 attachments: { $ref: '#/components/schemas/ConversationMessageAttachmentsInput' }
+                client_ref:
+                  type: [string, "null"]
+                  pattern: '^([A-Za-z0-9_-]{16,64})?$'
+                  description: >-
+                    A client's reference for one logical send, to match its own pending row to the stored message before or
+                    without the 202. Optional: absent, null and "" all mean none. When present it is a string of 16 to 64
+                    characters from A-Z, a-z, 0-9, "_" and "-", and it differs from the Idempotency-Key value as sent
+                    (400 invalid_request otherwise; a missing key is 400 idempotency_key_required first). Use two
+                    independent random values, for example two UUIDs: the key is replay material and is never served
+                    back, the reference is. It is part of the request: the same key with another reference, or with
+                    none after one, is 409 idempotency_conflict. It comes back unchanged as client_ref on this message
+                    (202, GET, PATCH, DELETE and the error envelopes that carry the message) and on its user.input event
+                    (history and the event stream), also after an edit, a delivery or a cancel. It is a correlation hint,
+                    not an identity: the server neither enforces nor promises its uniqueness, never merges two messages
+                    by it, and message id stays the identity of a row; two messages with one reference are a client
+                    error. Read the same way for every credential kind. Never posted to Telegram or Mattermost and
+                    never logged.
                 delivery:
                   type: string
                   enum: [steer, interrupt]
@@ -3703,21 +3687,6 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/TimeZoneSettings" }
-    PairSettings:
-      description: Owner pair limits and the accepted range of each value.
-      content:
-        application/json:
-          schema:
-            type: object
-            required: [settings, limits]
-            properties:
-              settings: { $ref: "#/components/schemas/PairSettings" }
-              limits:
-                type: object
-                additionalProperties:
-                  type: object
-                  required: [min, max]
-                  properties: { min: { type: integer }, max: { type: integer } }
   schemas:
     IntegrationIconService:
       type: string
@@ -3738,7 +3707,7 @@ components:
     ChatPresentation:
       type: object
       additionalProperties: false
-      required: [thinking_details, author_display]
+      required: [thinking_details, author_display, disabled_message_sources]
       properties:
         thinking_details:
           type: boolean
@@ -3748,6 +3717,15 @@ components:
           type: string
           enum: [automatic, line, bot_only]
           description: Defaults to automatic for Mattermost and line for Telegram.
+        disabled_message_sources: { $ref: "#/components/schemas/ChatMessageFilter" }
+    ChatMessageFilter:
+      type: array
+      items:
+        type: string
+        enum: [peer, tools, peers, system]
+      uniqueItems: true
+      default: []
+      description: Optional sources omitted from new chat output. The peers category includes messages within a pair and between sandboxes. Thinking follows its agent. Primary and owner or API client messages are always enabled.
     TelegramStatusCardMode:
       type: string
       enum: [off, without_context, full]
@@ -4068,7 +4046,7 @@ components:
         updated_at: { type: string, format: date-time }
         stopped_at: { type: string, format: date-time }
         service_controlled: { type: boolean, description: Present when ordinary message commands are unavailable. }
-        idle_seconds: { type: integer, minimum: 0, maximum: 86400, description: "The idle stop in force (the owner's idle_seconds); absent once the conversation ended." }
+        idle_seconds: { type: integer, minimum: 0, maximum: 86400, description: "The idle timeout for an open conversation. The current server reports 900 seconds." }
         messenger:
           type: string
           enum: [on, unsupported]
@@ -4145,6 +4123,13 @@ components:
         state_reason: { type: [string, "null"], description: "With failed: delivery_failed, conversation_stopped, agent_unavailable or sandbox_recovery_required (the sandbox's automatic recovery stopped and nothing was written; the specific reason is the Session's recovery)." }
         delivery: { type: string, enum: [steer, interrupt] }
         revision: { type: integer, minimum: 1 }
+        client_ref:
+          type: string
+          pattern: '^[A-Za-z0-9_-]{16,64}$'
+          description: >-
+            The client_ref of the send that created the message, unchanged through edits and its outcome. Absent for
+            messages sent without one (older messages, Telegram and Mattermost input, partner and sandbox messages).
+            Only the conversation's owner sees it. A correlation hint, not an identity; see the send request.
         text:
           type: string
           description: >-
@@ -4251,23 +4236,6 @@ components:
       required: [operation]
       properties:
         operation: { $ref: '#/components/schemas/ConversationOperation' }
-    PairSettings:
-      type: object
-      additionalProperties: false
-      required: [revision, idle_seconds, max_message_chars, queue_limit, messages_per_minute]
-      description: Technical guards only; none of them pauses a pair or waits for the user.
-      properties:
-        revision: { type: integer, format: int64, minimum: 0, description: 0 means the defaults are in effect. }
-        idle_seconds:
-          type: integer
-          minimum: 0
-          maximum: 86400
-          description: >-
-            A participant's process stops after this much inactivity (default 900); 0 stops it at the first safe moment.
-            Settings saved in minutes by an earlier release are converted once.
-        max_message_chars: { type: integer, minimum: 100, maximum: 24000 }
-        queue_limit: { type: integer, minimum: 1, maximum: 100, description: "Partner messages accepted while the recipient takes no input (it starts, resumes or its process ends), counted over all of its unconfirmed messages, a user's too; and messages of one agent held back by messages_per_minute. Each agent's inbox holds at most 20 unconfirmed messages beside it." }
-        messages_per_minute: { type: integer, minimum: 1, maximum: 120, description: "Messages of one agent handed to its peer per minute; the rest are delivered later, in order." }
     ThemeSettings:
       type: object
       additionalProperties: false

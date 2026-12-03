@@ -8,7 +8,7 @@ import { ExpandableContent } from "../../ui/ExpandableContent";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
-import { DeliveryStatus } from "./DeliveryStatus";
+import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
 import { feedAgentLabel, humanize, numberField, objectField, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistoryEvent } from "./types";
@@ -459,6 +459,7 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
         {done && <Done event={done} viewport={props.viewport} />}
         {row.anchored && <AnchorStatus row={row} expansion={expansion} />}
       </div>
+      {row.local && <PendingSendNotice local={row.local} />}
     </div>
   </article>;
 });
