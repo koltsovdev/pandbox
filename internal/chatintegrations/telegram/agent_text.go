@@ -48,13 +48,10 @@ func (b agentTextBody) append(next agentTextBody) agentTextBody {
 	const separator = "\n\n"
 	entities := make([]agentTextEntity, 0, len(b.entities)+len(next.entities))
 	entities = append(entities, b.entities...)
-	for _, entity := range next.entities {
-		entity.Offset += b.width + len(separator)
-		entities = append(entities, entity)
-	}
 	return agentTextBody{
 		rich: b.rich + next.rich, plain: b.plain + separator + next.plain,
-		entities: entities, width: b.width + len(separator) + next.width, blocks: b.blocks + next.blocks,
+		entities: appendShiftedEntities(entities, next.entities, b.width+len(separator)),
+		width:    b.width + len(separator) + next.width, blocks: b.blocks + next.blocks,
 	}
 }
 
@@ -101,7 +98,15 @@ type agentTextEntity struct {
 	Language string `json:"language,omitempty"`
 }
 
-func composeAgentText(body agentTextBody, author, footer string, startedAt time.Time) agentTextRender {
+func appendShiftedEntities(dst, src []agentTextEntity, offset int) []agentTextEntity {
+	for _, entity := range src {
+		entity.Offset += offset
+		dst = append(dst, entity)
+	}
+	return dst
+}
+
+func composeAgentText(body agentTextBody, author string, footer agentTextBody, startedAt time.Time) agentTextRender {
 	rich := body.rich
 	plain := body.plain
 	entities := append([]agentTextEntity(nil), body.entities...)
@@ -115,21 +120,31 @@ func composeAgentText(body agentTextBody, author, footer string, startedAt time.
 		rich = "<p><b>" + html.EscapeString(author) + "</b></p>" + rich
 		plain = prefix + plain
 	}
-	if footer = cardPlainText.Replace(strings.TrimSpace(footer)); footer != "" {
-		richFooter := richTextWithBreaks(footer)
+	if footer.width != 0 {
+		richFooter, plainFooter := footer.rich, footer.plain
 		if !startedAt.IsZero() {
 			richFooter += fmt.Sprintf(" · <tg-time unix=\"%d\" format=\"r\">started</tg-time>", startedAt.Unix())
 			// Keep the fallback readable on servers without relative date entities.
-			footer += " · started " + startedAt.UTC().Format("15:04 UTC")
+			plainFooter += " · started " + startedAt.UTC().Format("15:04 UTC")
 		}
 		rich += "<p>" + richFooter + "</p>"
-		plain += "\n\n" + footer
+		plain += "\n\n"
+		entities = appendShiftedEntities(entities, footer.entities, textWidth(plain))
+		plain += plainFooter
 	}
 	return agentTextRender{rich: rich, plain: plain, entities: entities}
 }
 
 func richTextWithBreaks(value string) string {
 	return strings.ReplaceAll(html.EscapeString(value), "\n", "<br>")
+}
+
+func (r *agentBlockRenderer) writeBold(value string) {
+	start := r.width
+	r.open("b")
+	r.writeText(value)
+	r.close("b")
+	r.addStyle("bold", "", start, r.width)
 }
 
 func plainAgentText(value string) agentTextBody {

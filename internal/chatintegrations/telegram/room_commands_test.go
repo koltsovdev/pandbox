@@ -74,6 +74,49 @@ func dispatchRoomCommand(w *worker, m message) <-chan struct{} {
 	return done
 }
 
+func TestTelegramNewGroupCommandWithPrivacyEnabled(t *testing.T) {
+	const generic = "Pandbox could not confirm your access to the chat. Check the chat before resending."
+	for _, tc := range []struct {
+		name, botStatus, notice string
+		ownerLookupFails        bool
+	}{
+		{name: "regular bot", botStatus: memberRegular,
+			notice: "Make the Pandbox bot an administrator in this group, then resend your message. The bot has privacy mode enabled."},
+		{name: "administrator bot and group creator", botStatus: memberAdministrator},
+		{name: "failed owner lookup", botStatus: memberAdministrator, ownerLookupFails: true, notice: generic},
+		{name: "bot removed from group", botStatus: "left", notice: generic},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := setupChatFixture(t)
+				f.links.link = Link{}
+				w := f.worker
+				setupWizardFixture(t, w)
+				w.config.PrivacyOff = false
+				w.config.Username = "pandboxappbot"
+				f.groupStatus, f.ownerStatus = tc.botStatus, memberCreator
+				f.memberLookupUnavailable = tc.ownerLookupFails
+
+				m := telegramCommand(1, time.Now(), "/new@pandboxappbot")
+				m.Chat.Type, m.Chat.Title = chatGroup, "Project group"
+				<-dispatchRoomCommand(w, m)
+				synctest.Wait()
+
+				if tc.notice == "" {
+					if f.count("set the switches, then Next.", testGroup) != 1 || f.count("", testOwner) != 0 {
+						t.Fatalf("expected the group wizard and no direct message, got %+v", f.posted)
+					}
+					return
+				}
+				want := "Message in “Project group”. " + tc.notice
+				if len(f.posted) != 1 || f.posted[0].ChatID != testOwner || f.posted[0].Text != want {
+					t.Fatalf("expected only a direct message %q, got %+v", want, f.posted)
+				}
+			})
+		})
+	}
+}
+
 type priorityCommandFixture struct {
 	*outputSource
 	entered, release chan struct{}

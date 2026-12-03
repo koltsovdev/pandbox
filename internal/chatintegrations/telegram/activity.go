@@ -49,7 +49,7 @@ type activityCard struct {
 	running           []runningTool
 	orphaned          []runningTool
 	tools             int
-	final             string
+	final             agentTextBody
 	closed            bool
 	gone              bool
 	thinkingDetails   bool
@@ -75,6 +75,7 @@ type runningTool struct {
 type activityFooter struct {
 	tools     int
 	line      string
+	final     agentTextBody
 	orphaned  []runningTool
 	startedAt time.Time
 }
@@ -263,7 +264,7 @@ func (s *outputSink) finishActivityTurn(ctx context.Context, current conversatio
 	card := turnCard(event)
 	fold := activity.Status == "completed" || activity.Status == "interrupted"
 	if anchor != nil && !anchor.gone {
-		final := ""
+		var final agentTextBody
 		if fold {
 			final = turnFooter(card)
 		}
@@ -304,7 +305,7 @@ func (s *outputSink) retireOtherTurnCards(ctx context.Context, activity anchorpl
 			!slices.ContainsFunc(card.running, func(tool runningTool) bool { return tool.key.Turn == activity.Turn }) {
 			continue
 		}
-		update := s.closeActivity(ctx, card, "")
+		update := s.closeActivity(ctx, card, agentTextBody{})
 		if update.Outcome != delivery.Delivered && !card.gone {
 			update.PartiallyDelivered = result.Outcome == delivery.Delivered
 			return update
@@ -322,8 +323,8 @@ func (history *activityHistory) endActivityTurn(activity anchorplacement.Event[c
 	}
 }
 
-func (s *outputSink) closeActivity(ctx context.Context, card *activityCard, final string) delivery.Result {
-	if card.closed && card.final == final {
+func (s *outputSink) closeActivity(ctx context.Context, card *activityCard, final agentTextBody) delivery.Result {
+	if card.closed && card.final.plain == final.plain && card.final.rich == final.rich {
 		return delivery.Result{Outcome: delivery.Delivered}
 	}
 	next := *card
@@ -337,7 +338,7 @@ func activityLine(value string, width int) string {
 }
 
 func (c activityCard) footer() activityFooter {
-	footer := activityFooter{tools: c.tools, line: c.final}
+	footer := activityFooter{tools: c.tools, final: c.final}
 	if c.closed || len(c.running) == 0 {
 		return footer
 	}
@@ -358,7 +359,7 @@ func renderActivityFooter(body agentTextBody, author string, footer activityFoot
 	if footer.tools > 0 {
 		lines = append(lines, fmt.Sprintf("Tools · %d", footer.tools))
 	}
-	remaining := activityFooterWidth - 2 - textWidth(strings.Join(lines, "\n")) - textWidth(footer.line) - 2
+	remaining := activityFooterWidth - 2 - textWidth(strings.Join(lines, "\n")) - textWidth(footer.line) - footer.final.width - 2
 	if !footer.startedAt.IsZero() {
 		remaining -= textWidth(" · started 15:04 UTC")
 	}
@@ -366,9 +367,31 @@ func renderActivityFooter(body agentTextBody, author string, footer activityFoot
 	if footer.line != "" {
 		lines = append(lines, footer.line)
 	}
+	content := activityFooterContent(strings.Join(lines, "\n"), footer.final)
+	if footer.final.width != 0 && body.width != 0 {
+		// Adjacent rich paragraphs do not carry an empty line. Keep a
+		// nonbreaking space on the first line of the folded footer.
+		content.rich = "&nbsp;<br>" + content.rich
+	}
 	// The client renders the timestamp relative to the current time. No
 	// background writes can outpace a confirmed outcome or a relink.
-	return composeAgentText(body, author, strings.Join(lines, "\n"), footer.startedAt)
+	return composeAgentText(body, author, content, footer.startedAt)
+}
+
+func activityFooterContent(prefix string, final agentTextBody) agentTextBody {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return final
+	}
+	if final.width != 0 {
+		prefix += "\n"
+	}
+	prefix = cardPlainText.Replace(prefix)
+	width := textWidth(prefix)
+	return agentTextBody{
+		plain: prefix + final.plain, rich: richTextWithBreaks(prefix) + final.rich,
+		entities: appendShiftedEntities(nil, final.entities, width), width: width + final.width,
+	}
 }
 
 func (card activityCard) content() agentTextRender {

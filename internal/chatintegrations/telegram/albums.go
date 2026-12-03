@@ -268,6 +268,8 @@ func (w *worker) reportRefusedInput(r *room, m message, input roomInput, err err
 		if input.preparingFiles {
 			notice = "Telegram is rate-limiting the attachment download. Resend the attachment after the cooldown or upload it in Pandbox."
 		}
+	case errors.Is(err, errPrivacyNeedsAdmin):
+		notice = "Make the Pandbox bot an administrator in this group, then resend your message. The bot has privacy mode enabled."
 	case errors.Is(err, errAccessUnknown), errors.Is(err, errAccessDenied), errors.Is(err, errAccessUnreachable):
 		notice = "Pandbox could not confirm your access to the chat. Check the chat before resending."
 	case (input.preparingFiles || errors.Is(err, errAttachmentSource)) && !errors.Is(err, delivery.ErrLinkChanged):

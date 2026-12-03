@@ -43,7 +43,7 @@ func (s *outputSink) finishFilteredTurn(ctx context.Context, event conversation.
 		return result
 	}
 	if anchor != nil && !anchor.gone && !anchor.closed && len(anchor.running) != 0 {
-		update := s.closeActivity(ctx, anchor, "")
+		update := s.closeActivity(ctx, anchor, agentTextBody{})
 		if !anchor.gone {
 			if update.Outcome != delivery.Delivered {
 				update.PartiallyDelivered = result.Outcome == delivery.Delivered

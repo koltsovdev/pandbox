@@ -95,24 +95,37 @@ func localCommandResult(event conversation.Event) (string, string) {
 	return label, result
 }
 
-func turnFooter(card outputCard) string {
-	var timing string
-	var selection, usage []string
+func turnFooter(card outputCard) agentTextBody {
+	var timing, selection, usage []cardField
 	for _, field := range card.fields {
 		switch field.label {
 		case "Model":
-			selection = append(selection, field.label+": "+activityLine(field.value, 32))
+			field.value = activityLine(field.value, 32)
+			selection = append(selection, field)
 		case "Effort", "Service Tier":
-			selection = append(selection, field.label+": "+activityLine(field.value, 16))
+			field.value = activityLine(field.value, 16)
+			selection = append(selection, field)
 		case "Input Total", "Output Total", "Cached Total":
-			usage = append(usage, field.label+": "+field.value)
+			usage = append(usage, field)
 		case "Execution time":
-			timing = field.label + ": " + field.value
+			timing = append(timing, field)
 		}
 	}
-	return strings.Join([]string{
-		card.title + " · " + timing, strings.Join(selection, " · "), strings.Join(usage, " · "),
-	}, "\n")
+	var footer agentBlockRenderer
+	footer.writeBold(card.title)
+	writeFooterFields(&footer, " · ", timing)
+	writeFooterFields(&footer, "\n", selection)
+	writeFooterFields(&footer, "\n", usage)
+	return footer.body()
+}
+
+func writeFooterFields(footer *agentBlockRenderer, separator string, fields []cardField) {
+	for _, field := range fields {
+		footer.writeText(separator)
+		footer.writeBold(field.label)
+		footer.writeText(": " + field.value)
+		separator = " · "
+	}
 }
 
 func addAdditionalUsage(card *outputCard, usage map[string]any, incomplete any) {
