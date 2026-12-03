@@ -9,20 +9,18 @@ import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
 import { DeliveryStatus } from "./DeliveryStatus";
-import { humanize, numberField, objectField, textField, toolDetails, type HistoryRow } from "./rows";
+import { historyInputAuthor } from "./messageFilterCategories";
+import { feedAgentLabel, humanize, numberField, objectField, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistoryEvent } from "./types";
 import type { FeedPost } from "./projectFeed";
 
-const roleLabels: Record<string, string> = { primary: "Primary", peer: "Peer" };
-
-function roleLabel(value: string | undefined) {
-  return value ? roleLabels[value] : undefined;
-}
-
-function author(event: HistoryEvent) {
-  if (event.type === "user.input") return "Owner or API client";
+function author(event: HistoryEvent, pair: boolean, agents: ReadonlyMap<string, string>) {
+  if (event.type === "user.input") return historyInputAuthor;
   if (event.type.startsWith("sandbox.message")) return "Pandbox";
-  return event.agent === "codex" ? "Codex" : event.agent === "claude" ? "Claude Code" : roleLabel(event.role) ?? "Pandbox";
+  const name = isAgentKind(event.agent) ? AGENTS[event.agent].label : undefined;
+  return event.role === "primary" || event.role === "peer"
+    ? feedAgentLabel(event.role, pair, name, agents)
+    : name ?? "Pandbox";
 }
 
 export type Expansion = {
@@ -233,9 +231,12 @@ function filesFrom(data: HistoryEvent["data"]): FileLink[] {
   });
 }
 
-function MessageCard({ row, sandbox, active, expansion, agents }: {
-  row: HistoryRow; sandbox: string; active: boolean; expansion: Expansion; agents: ReadonlyMap<string, string>;
-}) {
+function routingLabel(role: string | undefined, pair: boolean, agents: ReadonlyMap<string, string>, kind?: string) {
+  const name = isAgentKind(kind) ? AGENTS[kind].label : role ? agents.get(role) : undefined;
+  return role === "primary" || role === "peer" ? feedAgentLabel(role, pair, name, agents) : name;
+}
+
+function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<PostProps, "row" | "sandbox" | "active" | "expansion" | "agents" | "pair">) {
   const { event, updates } = row;
   const edit = updates.filter(update => update.type === "message.edited").at(-1);
   const data = edit?.data ?? event.data;
@@ -243,14 +244,12 @@ function MessageCard({ row, sandbox, active, expansion, agents }: {
   const files = filesFrom(data);
   const sender = textField(event.data, "from");
   const recipient = textField(event.data, "to");
-  const fromAgent = textField(event.data, "from_agent");
-  const toAgent = textField(event.data, "to_agent");
-  const from = isAgentKind(fromAgent) ? AGENTS[fromAgent].label : sender && (agents.get(sender) ?? roleLabel(sender));
-  const to = isAgentKind(toAgent) ? AGENTS[toAgent].label : recipient && (agents.get(recipient) ?? roleLabel(recipient));
-  const recipientLabel = event.type === "user.input" && recipient === "primary" ? undefined : roleLabel(recipient);
+  const from = routingLabel(sender, pair, agents, textField(event.data, "from_agent"));
+  const to = routingLabel(recipient, pair, agents, textField(event.data, "to_agent"));
+  const showRecipient = recipient && (event.type !== "user.input" || recipient !== "primary");
   return <>
     {from && to ? <div className="history-byline"><strong>{from} → {to}</strong></div>
-      : recipientLabel && <div className="history-muted">To {recipientLabel}</div>}
+      : showRecipient && to && <div className="history-muted">To {to}</div>}
     {text && <CardContent id={row.key} expansion={expansion}><Markdown text={text} /></CardContent>}
     {files.map((file, index) => <FileDownload key={`${file.name}:${index}`} file={file} sandbox={sandbox} conversation={event.conversation_id} active={active} />)}
   </>;
@@ -293,7 +292,7 @@ const eventTitles: Record<string, string> = {
   "sandbox.message.refused": "Sandbox message refused",
 };
 
-function Observation({ row, expansion, agents }: { row: HistoryRow; expansion: Expansion; agents: ReadonlyMap<string, string> }) {
+function Observation({ row, expansion, agents, pair }: Pick<PostProps, "row" | "expansion" | "agents" | "pair">) {
   const { event } = row;
   const data = event.data;
   const state = textField(data, "state") ?? textField(data, "status") ?? textField(data, "phase");
@@ -306,12 +305,12 @@ function Observation({ row, expansion, agents }: { row: HistoryRow; expansion: E
     return <p className="history-message-body">{names.length > 1 ? "Pair is ready" : "Ready"}{names.length > 0 ? `: ${names.join(" and ")}.` : "."}</p>;
   }
   if (event.type === "operation.state" && state === "noop" && reason === "target_ended") {
-    return <p className="history-message-body">{author(event)}’s target turn has ended.</p>;
+    return <p className="history-message-body">{author(event, pair, agents)}’s target turn has ended.</p>;
   }
   const tone = state === "failed" || reason === "agent_error" || reason === "start_failed" ? "danger"
     : state === "unknown" || state === "unavailable" || event.type.endsWith(".refused") ? "warning" : undefined;
-  const from = roleLabel(textField(data, "from"));
-  const to = roleLabel(textField(data, "to"));
+  const from = routingLabel(textField(data, "from"), pair, agents);
+  const to = routingLabel(textField(data, "to"), pair, agents);
   return <>
     <div className={tone ? "history-event-notice" : undefined} data-tone={tone}>
       <strong>{eventTitles[event.type] ?? humanize(event.type)}{state && ` · ${humanize(state)}`}</strong>
@@ -330,7 +329,7 @@ function ThinkingText({ event }: { event: HistoryEvent }) {
   </>;
 }
 
-function RowContent({ row, sandbox, active, expansion, agents, fullText }: PostProps & { fullText?: boolean }) {
+function RowContent({ row, sandbox, active, expansion, agents, pair, fullText }: PostProps & { fullText?: boolean }) {
   const { event } = row;
   const { data } = event;
   switch (event.type) {
@@ -364,9 +363,9 @@ function RowContent({ row, sandbox, active, expansion, agents, fullText }: PostP
     }
     case "message":
     case "user.input":
-      return <MessageCard row={row} sandbox={sandbox} active={active} expansion={expansion} agents={agents} />;
+      return <MessageCard row={row} sandbox={sandbox} active={active} expansion={expansion} agents={agents} pair={pair} />;
     default:
-      return <Observation row={row} expansion={expansion} agents={agents} />;
+      return <Observation row={row} expansion={expansion} agents={agents} pair={pair} />;
   }
 }
 
@@ -391,7 +390,7 @@ function Done({ event, viewport }: { event: HistoryEvent; viewport: RefObject<HT
   const boundary = viewport.current ?? undefined;
   return <div className="history-done-anchor"><Tooltip opened={pinned ?? (focused ? true : undefined)} position="bottom-end"
     middlewares={{ shift: { boundary, padding: 4 }, flip: { boundary, fallbackPlacements: ["top-end", "left-start", "left-end"], padding: 4 } }}
-    label={<div className="history-done-details">
+    label={<div className="history-done-details" style={boundary && { maxHeight: Math.max(0, boundary.clientHeight - 28) }}>
     <strong>Done</strong>
     {details.length > 0 && <dl>{details.map(([label, value]) =>
       <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
@@ -427,12 +426,12 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
   const { row, expansion } = props;
   const { event } = row;
   const input = event.type === "user.input";
-  const name = author(event);
+  const name = author(event, props.pair, props.agents);
   const agent = event.agent === "codex" || event.agent === "claude" ? `/agent-icons/${event.agent}.png` : undefined;
   const icon = input ? props.ownerAvatar : agent;
-  const role = !input && props.pair && roleLabel(event.role);
   const outcome = row.outcome ?? (event.type === "agent.turn" ? event : undefined);
   const done = outcome?.data?.status === "completed" ? outcome : undefined;
+  const showDoneLabel = done && row.hideBody && !row.thinking.length && !row.tools.length && !row.replies.length;
   const kind = row.anchored ? "anchor" : input ? "owner" : event.type.startsWith("sandbox.message") ? "messenger"
     : ["agent.text", "message", "agent.turn"].includes(event.type) ? "post" : "notice";
   return <article className="history-row-content" data-kind={kind} aria-label={row.anchored ? `${name} activity` : `${name} event`}>
@@ -441,7 +440,7 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
     </span>}
     <div className="history-post-body">
       <header className="history-byline">
-        <strong>{name}</strong>{role && <span className="history-muted">{role}</span>}
+        <strong>{name}</strong>
         <span className="history-byline-time">
           {(!row.anchored || !row.continuation) && <DateTime value={event.at} style="time" showZone={false} seconds={false} />}
           {!row.hideBody && <DeliveryStatus row={row} />}
@@ -456,6 +455,7 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
           <ol className="history-thread">{row.tools.map(tool => <li key={tool.key}><ToolCard row={tool} expansion={expansion} /></li>)}</ol>
         </Details>}
         {row.replies.map(reply => <RowContent {...props} key={reply.key} row={reply} fullText />)}
+        {showDoneLabel && <p>Done</p>}
         {done && <Done event={done} viewport={props.viewport} />}
         {row.anchored && <AnchorStatus row={row} expansion={expansion} />}
       </div>

@@ -36,6 +36,7 @@ type Links interface {
 	MattermostLink(context.Context, string, string) (Link, error)
 	MattermostLinkGeneration(context.Context, Link) (string, error)
 	InsertMattermostLinkAt(context.Context, Link, uint64) error
+	InsertMattermostConnectedLink(context.Context, Link, uint64, InputPosition) (string, error)
 	MattermostCheckpoint(context.Context, Link) (OutputCheckpoint, error)
 	AdvanceMattermostCheckpoint(context.Context, Link, delivery.Checkpoint, uint64, *OutputThreads) (bool, error)
 	DeleteMattermostLink(context.Context, Link, string) error
@@ -91,7 +92,7 @@ type Conversations interface {
 	ReleaseWaiter(string, <-chan struct{})
 }
 
-type Closer = chatintegrations.HeadlessCloser
+type Closer = chatintegrations.AuthorizedHeadlessCloser
 
 type CloseOperations = chatintegrations.CloseOperations
 
@@ -117,6 +118,7 @@ type ExportReader interface {
 }
 
 type Dependencies struct {
+	Connections       *chatintegrations.RoomConnections
 	Credentials       *credentials.Service
 	Presentation      installation.ChatPresentationStore
 	Links             Links

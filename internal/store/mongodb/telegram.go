@@ -63,11 +63,17 @@ func (s *Store) TelegramLink(ctx context.Context, owner string, botID, chatID in
 }
 
 func (s *Store) InsertTelegramLink(ctx context.Context, link telegram.Link, seq uint64) error {
-	if err := s.checkMutation(); err != nil {
-		return err
-	}
-	_, err := s.database.Collection(TelegramLinksCollection).InsertOne(ctx, telegramDeliveryRecord{Link: link, DeliveredSeq: &seq})
+	_, err := s.InsertTelegramConnectedLink(ctx, link, seq)
 	return err
+}
+
+func (s *Store) InsertTelegramConnectedLink(ctx context.Context, link telegram.Link, seq uint64) (string, error) {
+	if err := s.checkMutation(); err != nil {
+		return "", err
+	}
+	id := bson.NewObjectID()
+	_, err := s.database.Collection(TelegramLinksCollection).InsertOne(ctx, telegramDeliveryRecord{ID: id, Link: link, DeliveredSeq: &seq})
+	return id.Hex(), classifyChatInsert(err)
 }
 
 func telegramLinkFilter(link telegram.Link) bson.M {

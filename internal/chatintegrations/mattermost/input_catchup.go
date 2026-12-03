@@ -37,7 +37,8 @@ func (w *worker) readChannelInput(r *room, event post, store InputPositions) {
 	generation, generationErr := w.roomGeneration(ctx, r, link)
 	cancel()
 	if errors.Is(err, ErrNoLink) {
-		if event.ID != "" && event.RootID == "" && commandWord(event) == "new" {
+		command := commandWord(event)
+		if event.ID != "" && event.RootID == "" && (command == "new" || w.service.deps.Connections != nil && (command == "connect" || command == "disconnect")) {
 			w.onPost(r, event)
 		}
 		return
@@ -158,6 +159,17 @@ func (w *worker) settleChannelPost(r *room, store InputPositions, target command
 		return err
 	}
 	command := commandWord(p)
+	if command == "disconnect" && p.RootID == "" && w.service.deps.Connections != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if err := saveInputPosition(ctx, store, target, previous, next); err != nil {
+			return err
+		}
+		if w.disconnectChat(ctx, r, target) == nil {
+			return delivery.ErrLinkChanged
+		}
+		return nil
+	}
 	if command == "recap" && p.RootID == "" {
 		// Settle the non-idempotent command before applying it. A restart
 		// may lose an interrupted toggle, but will not toggle it back.

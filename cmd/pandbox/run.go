@@ -642,12 +642,20 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	icons.RefreshAgentImages(workCtx)
 	go icons.RunAgentImageRefresh(workCtx)
 	chatPresentation, _ := store.(installation.ChatPresentationStore)
+	var roomConnections *chatintegrations.RoomConnections
+	if chatStore, ok := store.(chatintegrations.RoomConnectionStore); ok && conversationService != nil {
+		roomConnections = &chatintegrations.RoomConnections{
+			Store: chatStore, Sandboxes: sessionService, Fence: terminalService,
+			RetireOrigin: conversationService.RetireMattermostOrigin, Logger: logger,
+		}
+	}
 	if chatStore, ok := store.(interface {
 		mattermost.Links
 		mattermost.CloseOperations
 		mattermost.Profiles
 	}); ok && conversationService != nil {
 		mattermostService = mattermost.New(mattermost.Dependencies{
+			Connections: roomConnections,
 			Credentials: credentialService, Presentation: chatPresentation, Links: chatStore, Conversations: conversationService, Attachments: sessionService, Exports: conversationService, Sandboxes: sessionService,
 			Closer: terminalService, CloseOps: chatStore, Profiles: chatStore, Repositories: repositoryCatalog,
 			RepositoryHistory: sessionService,
@@ -662,6 +670,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		telegram.Profiles
 	}); ok && conversationService != nil {
 		telegramService = telegram.New(telegram.Dependencies{
+			Connections: roomConnections,
 			Credentials: credentialService, Presentation: chatPresentation, Links: chatStore, Conversations: conversationService,
 			Attachments: sessionService, Exports: conversationService,
 			Closer: terminalService, CloseOps: chatStore, Profiles: chatStore,
@@ -670,6 +679,14 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			Integrations: integrationService.Status, Logger: logger, Changed: workspaceManager.Invalidate,
 			ConversationChanged: workspaceManager.InvalidateConversations,
 		})
+	}
+	if roomConnections != nil {
+		if mattermostService != nil {
+			roomConnections.Mattermost = mattermostService
+		}
+		if telegramService != nil {
+			roomConnections.Telegram = telegramService
+		}
 	}
 	var fileTargets []conversation.ChatFileTarget
 	if mattermostService != nil {

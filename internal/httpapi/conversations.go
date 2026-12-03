@@ -185,6 +185,9 @@ func decodeMessageJSON(w http.ResponseWriter, r *http.Request, destination any) 
 }
 
 func (api conversationAPI) sendMessage(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if !api.sessions.writeOriginAllowed(w, r) {
+		return
+	}
 	var input struct {
 		To          conversation.Role `json:"to"`
 		Text        string            `json:"text"`
@@ -200,7 +203,8 @@ func (api conversationAPI) sendMessage(w http.ResponseWriter, r *http.Request, o
 		return
 	}
 	m, err := api.service.SendMessage(r.Context(), conversation.SendRequest{OwnerID: ownerID, ConversationID: r.PathValue("id"),
-		IdempotencyKey: key, To: input.To, Text: input.Text, Delivery: input.Delivery, Attachments: attachmentNames(input.Attachments)})
+		IdempotencyKey: key, To: input.To, Text: input.Text, Delivery: input.Delivery, Attachments: attachmentNames(input.Attachments),
+		FromWeb: requestAuthKind(r.Context()) == authBrowser})
 	if errors.Is(err, conversation.ErrUnconfirmed) {
 		w.Header().Set("Retry-After", "2")
 		writeAPIError(w, http.StatusServiceUnavailable, "conversation_unconfirmed", "The outcome is not known yet; repeat the request with the same Idempotency-Key")
@@ -315,6 +319,9 @@ func writeMessageError(w http.ResponseWriter, r *http.Request, operation string,
 }
 
 func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerID string) {
+	if !api.sessions.writeOriginAllowed(w, r) {
+		return
+	}
 	var input struct {
 		ProfileID       string `json:"profile_id"`
 		ProfileRevision int64  `json:"profile_revision"`
@@ -406,7 +413,20 @@ func (api conversationAPI) recentConfigurations(w http.ResponseWriter, r *http.R
 	if entries == nil {
 		entries = []conversation.RecentConfiguration{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"configurations": entries})
+	result := map[string]any{"configurations": entries}
+	if reader, ok := api.service.(interface {
+		RecentAgentModels(context.Context, string) ([]session.RecentAgentModel, error)
+	}); ok {
+		models, err := reader.RecentAgentModels(r.Context(), ownerID)
+		if err != nil {
+			writeConversationError(w, r, "list recent agent models", err)
+			return
+		}
+		if models != nil {
+			result["models"] = models
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 func (api conversationAPI) get(w http.ResponseWriter, r *http.Request, ownerID string) {

@@ -21,8 +21,10 @@ import (
 
 // Only the external glab distributions are fixtures. Mongo claims, bounded
 // Worker.BuildOne admission, Buildx materialization, UID-1000 smoke verification
-// and publication are production code. A disclosed four-second fixture command
-// makes actual Docker verification overlap observable without large downloads.
+// and publication are production code. A fixture FIFO holds each verification
+// container until a competing admission is denied while that container lives.
+const preparationBenchmarkBarrier = "/tmp/pandbox-preparation-benchmark"
+
 func TestPreparationDockerConcurrencyBenchmark(t *testing.T) {
 	if os.Getenv("PANDBOX_TOOL_WORKER_CRASH_TESTS") != "1" {
 		t.Skip("isolated Docker tools family required")
@@ -65,7 +67,7 @@ func TestPreparationDockerConcurrencyBenchmark(t *testing.T) {
 		t.Fatalf("Docker preparation was not serialized under contention: %+v", measured)
 	}
 	data, _ := json.Marshal(measured)
-	t.Logf("PANDBOX_PREPARATION_DOCKER_BENCHMARK phase=contended fixture_verification_delay_ms=4000 metrics=%s", data)
+	t.Logf("PANDBOX_PREPARATION_DOCKER_BENCHMARK phase=contended fixture_verification_barrier=admission_denied metrics=%s", data)
 }
 
 func preparationBenchmarkArchive(t *testing.T, version string) []byte {
@@ -73,7 +75,11 @@ func preparationBenchmarkArchive(t *testing.T, version string) []byte {
 	var output bytes.Buffer
 	zip := gzip.NewWriter(&output)
 	archive := tar.NewWriter(zip)
-	program := []byte("#!/bin/sh\nsleep 4\nprintf 'glab " + version + "\\n'\n")
+	// The Dockerfile also runs --version, as root. Only the real UID-1000
+	// smoke container can rendezvous with the observer.
+	program := []byte("#!/bin/sh\nset -eu\nif [ \"$(id -u)\" = 1000 ]; then\n" +
+		"mkfifo " + preparationBenchmarkBarrier + "\nread -r result < " + preparationBenchmarkBarrier +
+		"\ntest \"$result\" = release\nfi\nprintf 'glab " + version + "\\n'\n")
 	if err := archive.WriteHeader(&tar.Header{Name: "bin/glab", Mode: 0755, Size: int64(len(program))}); err != nil {
 		t.Fatal(err)
 	}

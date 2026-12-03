@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { MicrophoneIcon } from "../../WorkspaceIcons";
+import { Button } from "../../ui/Button";
 import type { VoiceController } from "./voiceController";
 import { VOICE_PRIVACY_NOTE, type VoiceAvailability } from "./voiceSupport";
 import type { VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
@@ -11,6 +12,7 @@ type Props = {
   availability: VoiceAvailability;
   ready: boolean;
   terminalId: string;
+  conversation?: boolean;
   capture: () => VoiceTarget | null;
   /** Explicit insert into this terminal only when it is the result's original. */
   insert: (result: VoiceResult) => (text: string) => boolean;
@@ -26,11 +28,7 @@ export function VoiceControl(props: Props) {
   useEffect(() => controller.attachControl(), [controller]);
   const active = snapshot.phase !== "idle";
   if (!availability.enabled && !active && !snapshot.results.length)
-    return (
-      <button type="button" className="terminal-header-action" disabled aria-label={availability.reason} title={availability.reason}>
-        <MicrophoneIcon /><span>Voice</span>
-      </button>
-    );
+    return <VoiceButton compact={props.conversation} label="Voice" title={availability.reason} disabled />;
   const start = () => {
     const target = availability.enabled ? props.capture() : null;
     setNotReady(!target);
@@ -41,7 +39,7 @@ export function VoiceControl(props: Props) {
       <PrimaryButton {...props} snapshot={snapshot} start={start} />
       {snapshot.notice || notReady ? (
         <p className="voice-notice" role="status">
-          {notReady && !active ? "The terminal is not ready for input." : snapshot.notice}
+          {notReady && !active ? `The ${props.conversation ? "conversation" : "terminal"} is not ready for input.` : snapshot.notice}
         </p>
       ) : null}
       {active || snapshot.results.length ? (
@@ -51,7 +49,7 @@ export function VoiceControl(props: Props) {
   );
 }
 
-function PrimaryButton({ controller, availability, ready, snapshot, start, onControlAction }: Props & { snapshot: VoiceSnapshot; start: () => void }) {
+function PrimaryButton({ controller, availability, ready, snapshot, start, onControlAction, conversation }: Props & { snapshot: VoiceSnapshot; start: () => void }) {
   const elapsed = useElapsed(snapshot.phase === "recording" ? snapshot.startedAt : 0);
   const primary = {
     recording: { label: `Stop ${elapsed}`, title: "Stop and transcribe", action: () => controller.stop(), disabled: false },
@@ -59,24 +57,26 @@ function PrimaryButton({ controller, availability, ready, snapshot, start, onCon
     transcribing: { label: "Transcribing…", title: "Transcribing", action: () => {}, disabled: true },
   }[snapshot.phase as "recording" | "permission" | "transcribing"] ?? {
     label: "Voice",
-    title: availability.enabled ? `Dictate into this terminal. ${VOICE_PRIVACY_NOTE}` : availability.reason,
+    title: availability.enabled ? `Dictate into this ${conversation ? "conversation draft" : "terminal"}. ${VOICE_PRIVACY_NOTE}` : availability.reason,
     action: start,
     disabled: !availability.enabled || !ready,
   };
-  return (
-    <button
-      type="button"
-      className={`terminal-header-action${snapshot.phase === "recording" ? " voice-recording" : ""}`}
-      disabled={primary.disabled}
-      aria-label={primary.title}
-      title={primary.title}
-      onClick={() => {
-        primary.action();
-        onControlAction();
-      }}
-    >
-      <MicrophoneIcon /><span>{primary.label}</span>
-      {snapshot.results.length ? <b>{snapshot.results.length}</b> : null}
-    </button>
-  );
+  return <VoiceButton compact={conversation} label={primary.label} title={primary.title} disabled={primary.disabled}
+    recording={snapshot.phase === "recording"} results={snapshot.results.length} onClick={() => {
+      primary.action();
+      onControlAction();
+    }} />;
+}
+
+function VoiceButton({ compact, label, title, disabled, recording, results, onClick }: {
+  compact?: boolean; label: string; title: string; disabled: boolean; recording?: boolean; results?: number; onClick?: () => void;
+}) {
+  const state = recording ? "voice-recording" : undefined;
+  if (compact) return <Button appearance="icon" variant="secondary" touchTarget className={state} disabled={disabled}
+    aria-label={title} title={title} onClick={onClick}><MicrophoneIcon /></Button>;
+
+  return <button type="button" className={["terminal-header-action", state].filter(Boolean).join(" ")}
+    disabled={disabled} aria-label={title} title={title} onClick={onClick}>
+    <MicrophoneIcon /><span>{label}</span>{results ? <b>{results}</b> : null}
+  </button>;
 }

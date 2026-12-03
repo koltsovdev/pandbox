@@ -47,9 +47,11 @@ type pairServiceFixture struct {
 	messengerResult   conversation.MessengerChangeResult
 	messengerErr      error
 	// recent answers RecentConfigurations for recentOwner, recentErr fails it.
-	recent      []conversation.RecentConfiguration
-	recentOwner string
-	recentErr   error
+	recent           []conversation.RecentConfiguration
+	recentOwner      string
+	recentErr        error
+	recentModels     []session.RecentAgentModel
+	recentModelOwner string
 }
 
 func newPairServiceFixture() *pairServiceFixture {
@@ -137,6 +139,10 @@ func (f *pairServiceFixture) RecentConfigurations(_ context.Context, owner strin
 	defer f.mu.Unlock()
 	f.recentOwner = owner
 	return f.recent, f.recentErr
+}
+func (f *pairServiceFixture) RecentAgentModels(_ context.Context, owner string) ([]session.RecentAgentModel, error) {
+	f.recentModelOwner = owner
+	return f.recentModels, nil
 }
 func (f *pairServiceFixture) Settings(context.Context, string) (conversation.Settings, error) {
 	return f.settings, nil

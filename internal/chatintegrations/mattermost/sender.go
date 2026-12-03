@@ -194,6 +194,8 @@ func (s *eventSender) send(ctx context.Context, current conversation.Conversatio
 		return s.postMessageRefused(ctx, current, event)
 	case conversation.EventSandboxMessage:
 		return s.postSandboxMessage(ctx, event)
+	case conversation.EventUserInput:
+		return s.postWebInput(ctx, event)
 	case conversation.EventMessageDelivered, conversation.EventMessageDropped, conversation.EventMessageUnknown:
 		return s.postDeliveryOutcome(ctx, current, event)
 	}
@@ -228,9 +230,10 @@ func (s *eventSender) createPost(ctx context.Context, p post, write func(context
 }
 
 type answerThread struct {
-	root    string
-	written bool
-	reserve int
+	root      string
+	written   bool
+	reserve   int
+	codeQuote bool
 	// The first part of a new thread can use different text and props.
 	rootIdentity answerIdentity
 	confirmed    func(post)
@@ -278,9 +281,13 @@ func (s *eventSender) postAnswer(ctx context.Context, identity answerIdentity, t
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
-	width := s.postLimit - identity.prefixWidth()
+	limit := s.postLimit
+	if thread != nil && thread.codeQuote {
+		limit -= len(codeQuoteStart) + len(codeQuoteEnd)
+	}
+	width := limit - identity.prefixWidth()
 	if thread != nil && thread.root == "" {
-		rootWidth := s.postLimit - thread.rootIdentity.prefixWidth()
+		rootWidth := limit - thread.rootIdentity.prefixWidth()
 		rootWidth -= min(thread.reserve, max(0, rootWidth-1))
 		width = min(width, rootWidth)
 	}
@@ -309,6 +316,12 @@ func (s *eventSender) postAnswerPart(ctx context.Context, identity answerIdentit
 		if thread.written {
 			p.Message = text
 			p.authorFallback = ""
+		}
+	}
+	if thread != nil && thread.codeQuote {
+		p.Message = codeQuoteStart + text + codeQuoteEnd
+		if newRoot {
+			p.Message = thread.rootIdentity.prefix + p.Message
 		}
 	}
 	result := s.createPost(ctx, p, s.write, newRoot)

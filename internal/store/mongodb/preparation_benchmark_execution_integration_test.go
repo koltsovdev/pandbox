@@ -32,8 +32,14 @@ func (r *preparationBenchmarkRun) buildUntilComplete(ctx context.Context) error 
 }
 
 func (r *preparationBenchmarkRun) execute(ctx context.Context, cancel context.CancelFunc) time.Duration {
-	observerDone := make(chan struct{})
-	go func() { defer close(observerDone); r.observer.sample(ctx, r.owner) }()
+	observerDone := make(chan error, 1)
+	go func() {
+		err := r.observer.sample(ctx, r.owner, &r.repository.denied)
+		if err != nil {
+			cancel()
+		}
+		observerDone <- err
+	}()
 	var jobs sync.WaitGroup
 	failures := make(chan error, r.drivers)
 	for range r.drivers {
@@ -49,7 +55,9 @@ func (r *preparationBenchmarkRun) execute(ctx context.Context, cancel context.Ca
 	jobs.Wait()
 	elapsed := time.Since(r.started)
 	cancel()
-	<-observerDone
+	if err := <-observerDone; err != nil {
+		r.fixture.t.Errorf("verification barrier: %v", err)
+	}
 	close(failures)
 	for err := range failures {
 		r.fixture.t.Errorf("real preparation failed: %v", err)
@@ -85,8 +93,10 @@ func (r *preparationBenchmarkRun) result(elapsed time.Duration) preparationBench
 	if err != nil || status.ActiveCount != 0 || status.QueuedCount != 0 {
 		r.fixture.t.Fatalf("slots or queue leaked: %+v %v", status, err)
 	}
-	if result.MaxBuilds > min(r.drivers, tools.PreparationConcurrency) || result.SampleCount == 0 {
+	if result.MaxBuilds > min(r.drivers, tools.PreparationConcurrency) ||
+		result.SampleCount == 0 || r.observer.released != len(r.fixture.artifacts) {
 		r.fixture.t.Fatalf("capacity or resource evidence missing: %+v", result)
 	}
+	result.BarrierReleases = r.observer.released
 	return result
 }

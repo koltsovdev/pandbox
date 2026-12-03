@@ -6,6 +6,7 @@ import {
   useReducer,
   useRef,
   useState,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Terminal as XTerm, type ITerminalOptions } from "@xterm/xterm";
@@ -104,6 +105,7 @@ export function Terminal({
   onDisplayReady,
   allowImages = true,
   actionsTargetId,
+  preserveFocusWithin,
   voice,
 }: {
   terminalId?: string;
@@ -114,6 +116,7 @@ export function Terminal({
   onDisplayReady?: () => void;
   allowImages?: boolean;
   actionsTargetId?: string;
+  preserveFocusWithin?: RefObject<HTMLElement | null>;
   /** Voice input; passed for live agent terminals only. */
   voice?: TerminalVoice;
 }) {
@@ -183,7 +186,7 @@ export function Terminal({
       terminal,
       container.current,
     );
-    terminal.focus();
+    if (!preserveFocusWithin?.current?.contains(document.activeElement)) terminal.focus();
     const protocol = location.protocol === "https:" ? "wss:" : "ws:";
     const clientKey = `pandbox.terminal-client.${terminalId}`;
     let clientId: string = newIdentity();
@@ -1330,7 +1333,7 @@ export function Terminal({
       terminal.dispose();
       xterm.current = null;
     };
-  }, [terminalId, output === undefined, allowImages]);
+  }, [terminalId, output === undefined, allowImages, preserveFocusWithin]);
   useEffect(() => {
     if (!xterm.current || output === undefined) return;
     if (output.length < renderedOutput.current) {

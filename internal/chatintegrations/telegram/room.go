@@ -347,6 +347,10 @@ func (w *worker) handleMessage(m message, input *roomInput, albumItems ...messag
 				return err
 			}
 			w.openWizard(ctx, r)
+		} else if command.kind == "connect" && w.service.deps.Connections != nil {
+			w.openConnect(ctx, r, m.From.ID)
+		} else if command.kind == "disconnect" && w.service.deps.Connections != nil {
+			w.say(ctx, r, "This chat is not connected. Send /connect to choose a session.")
 		} else if m.Chat.Type == chatPrivate {
 			w.home(ctx, r, link)
 		}

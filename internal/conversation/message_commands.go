@@ -28,6 +28,7 @@ type SendRequest struct {
 	To             Role
 	Text           string
 	Delivery       string
+	FromWeb        bool
 	// Attachments are the names of uploaded files, in order;
 	// normalize makes them as the upload does.
 	Attachments []string

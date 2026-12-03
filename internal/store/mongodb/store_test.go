@@ -69,6 +69,7 @@ func TestOwnedCollectionNamesMatchDatabaseContract(t *testing.T) {
 		"conversation_retention",
 		"conversation_messages",
 		"conversation_recent_configurations",
+		"recent_agent_models",
 		"mattermost_room_links",
 		"telegram_room_links",
 		"storage_measurements",

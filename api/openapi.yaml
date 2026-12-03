@@ -2850,7 +2850,7 @@ paths:
         when supplied or starts a fresh native conversation. Returns 409 sandbox_busy when the Sandbox is not ready, holds another open conversation or runs an
         agent execution (or one left processes running); 503 sandbox_check_unavailable when that could not be read;
         404 when the owner has no such Sandbox. Requires sessions:write. Repeating the key returns the same
-        conversation, also after it stopped.
+        conversation, also after it stopped. Browser cookie requests require the configured public Origin.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -2867,6 +2867,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/ConversationEnvelope" } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/Error" }
@@ -3258,7 +3259,7 @@ paths:
         Stores a message to a participant before it answers; the process gets it later, one message at a
         time per participant. Requires sessions:write. Repeating the key
         returns the same message in its current state, also after the conversation ended; a 503
-        conversation_unconfirmed is resolved by repeating it.
+        conversation_unconfirmed is resolved by repeating it. Browser cookie requests require the configured public Origin.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
@@ -3294,6 +3295,7 @@ paths:
         "202": { description: Message stored., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationMessageEnvelope" } } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
@@ -3840,6 +3842,19 @@ components:
           type: array
           maxItems: 5
           items: { $ref: '#/components/schemas/RecentConversationConfiguration' }
+        models:
+          type: array
+          maxItems: 24
+          description: Successful creates in conversations and classic agent terminals, newest first and deduplicated by agent and model.
+          items:
+            type: object
+            additionalProperties: false
+            required: [kind, model, effort, succeeded_at]
+            properties:
+              kind: { type: string, enum: [codex, claude] }
+              model: { type: string, minLength: 1, maxLength: 128 }
+              effort: { type: string, minLength: 1, maxLength: 64 }
+              succeeded_at: { type: string, format: date-time }
     RecentConversationConfiguration:
       type: object
       additionalProperties: false
@@ -4052,6 +4067,7 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         stopped_at: { type: string, format: date-time }
+        service_controlled: { type: boolean, description: Present when ordinary message commands are unavailable. }
         idle_seconds: { type: integer, minimum: 0, maximum: 86400, description: "The idle stop in force (the owner's idle_seconds); absent once the conversation ended." }
         messenger:
           type: string

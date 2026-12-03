@@ -48,6 +48,30 @@ describe("voice controller", () => {
     expect(h.controller.getSnapshot().results).toEqual([]);
   });
 
+  it("keeps transcript newlines for the captured conversation draft and later Insert", async () => {
+    const h = harness();
+    const draft = { ...h.target, terminalId: "conversation:one", resource: "one", conversation: true };
+    h.controller.start(draft, "audio/mp4");
+    h.grant();
+    await h.flush();
+    h.controller.stop();
+    await h.flush();
+    expect(h.pasted).toEqual(["hello\nworld"]);
+    expect(h.controller.getSnapshot().notice).toContain("Review it before sending");
+
+    h.controller.start(draft, "audio/mp4");
+    h.grant();
+    await h.flush();
+    h.blockPaste();
+    h.controller.stop();
+    await h.flush();
+    const [result] = h.controller.getSnapshot().results;
+    expect(result).toMatchObject({ terminalId: "conversation:one", resource: "one", conversation: true });
+    const insert = vi.fn(() => true);
+    expect(h.controller.insert(result.id, insert)).toBe(true);
+    expect(insert).toHaveBeenCalledExactlyOnceWith("hello\nworld");
+  });
+
   it("stops recording when access is suspended and keeps retained results", async () => {
     const h = harness();
     h.blockPaste();

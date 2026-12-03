@@ -80,6 +80,7 @@ var collectionNames = [...]string{
 	ConversationRetentionCollection,
 	ConversationMessagesCollection,
 	RecentConfigurationsCollection,
+	RecentAgentModelsCollection,
 	MattermostLinksCollection,
 	TelegramLinksCollection,
 	StorageCollection,
@@ -380,6 +381,7 @@ func collectionValidators() map[string]bson.M {
 		ConversationRetentionCollection: conversationRetentionValidator(),
 		ConversationMessagesCollection:  conversationMessageValidator(),
 		RecentConfigurationsCollection:  recentConfigurationValidator(),
+		RecentAgentModelsCollection:     recentAgentModelValidator(),
 		MattermostLinksCollection:       mattermostLinksValidator(),
 		TelegramLinksCollection:         telegramLinksValidator(),
 		EnvironmentProfilesCollection: jsonSchema([]string{"owner_id", "active", "name", "revision", "definition", "status", "created_at", "updated_at"}, bson.M{
@@ -593,7 +595,9 @@ func collectionValidators() map[string]bson.M {
 					"display_state": bson.M{"enum": bson.A{string(terminal.DisplayLive), string(terminal.DisplayRestoring), string(terminal.DisplayPaused)}}, "display_reason": bson.M{"bsonType": "string"}, "display_cursor": bson.M{"bsonType": bson.A{"int", "long"}, "minimum": 0},
 					"exit_code": bson.M{"bsonType": bson.A{"int", "long"}}, "end_reason": bson.M{"enum": bson.A{string(terminal.EndShellExited), string(terminal.EndStartFailed), string(terminal.EndOutputLimitExceeded), string(terminal.EndUserTerminated), string(terminal.EndRuntimeLost), string(terminal.EndContainerStopped), string(terminal.EndContainerRestarted), string(terminal.EndTerminationUnconfirmed), string(terminal.EndUnknown), string(terminal.EndRuntimeIncompatible)}},
 					"created_at": bson.M{"bsonType": "date"}, "started_at": bson.M{"bsonType": "date"}, "stop_requested_at": bson.M{"bsonType": "date"}, "ended_at": bson.M{"bsonType": "date"}, "closed_at": bson.M{"bsonType": "date"}, "detected_at": bson.M{"bsonType": "date"},
-					"state": bson.M{"enum": bson.A{string(terminal.StateStarting), string(terminal.StateRunning), string(terminal.StateStopping), string(terminal.StateEnded)}},
+					"first_agent_bound_at":   bson.M{"bsonType": "date"},
+					"initial_model_recorded": bson.M{"bsonType": "bool"},
+					"state":                  bson.M{"enum": bson.A{string(terminal.StateStarting), string(terminal.StateRunning), string(terminal.StateStopping), string(terminal.StateEnded)}},
 				},
 			},
 		},
@@ -2664,11 +2668,15 @@ func (s *Store) UpdateTerminalAgent(ctx context.Context, id string, state termin
 		})
 	}
 	filter := bson.M{"_id": id, "state": state, "generation": generation, "runtime_incarnation": runtimeIncarnation, "$or": newer}
-	result, err := s.database.Collection(TerminalsCollection).UpdateOne(ctx, filter, mongo.Pipeline{{{Key: "$set", Value: bson.M{
+	fields := bson.M{
 		"agent":          bson.M{"$literal": metadata},
 		"recap_revision": bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$recap_revision", 0}}, bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"$agent.binding", bson.M{"$literal": metadata.Binding}}}, 0, 1}}}},
 		"recap":          bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"$agent.binding", bson.M{"$literal": metadata.Binding}}}, "$recap", "$$REMOVE"}},
-	}}}})
+	}
+	if state == terminal.StateRunning && metadata.ConfirmedBinding() {
+		fields["first_agent_bound_at"] = bson.M{"$ifNull": bson.A{"$first_agent_bound_at", *metadata.ObservedAt}}
+	}
+	result, err := s.database.Collection(TerminalsCollection).UpdateOne(ctx, filter, mongo.Pipeline{{{Key: "$set", Value: fields}}})
 	return err == nil && result.ModifiedCount == 1, err
 }
 

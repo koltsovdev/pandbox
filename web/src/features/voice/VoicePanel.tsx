@@ -1,6 +1,7 @@
 import { useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../../WorkspaceIcons";
+import { TextArea } from "../../ui/Input";
 import type { VoiceController } from "./voiceController";
 import { VOICE_PRIVACY_NOTE } from "./voiceSupport";
 import type { VoiceResult, VoiceSnapshot } from "./voiceTypes";
@@ -69,6 +70,7 @@ function VoiceStatus({ controller, snapshot, act }: { controller: VoiceControlle
 
 function VoiceResultItem({ controller, result, insert, act }: { controller: VoiceController; result: VoiceResult; insert?: Insert; act: Act }) {
   const [message, setMessage] = useState("");
+  const target = result.conversation ? "conversation" : "terminal";
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(result.text);
@@ -79,14 +81,14 @@ function VoiceResultItem({ controller, result, insert, act }: { controller: Voic
   };
   const insertResult = act(() => {
     if (!insert || !controller.insert(result.id, insert(result)))
-      setMessage("Return to the original live terminal to insert this text.");
+      setMessage(`Return to the original live ${target} to insert this text.`);
   });
   return (
     <div className="voice-result">
-      <small>Not inserted automatically because the terminal changed.</small>
-      <textarea readOnly value={result.text} aria-label="Transcribed text" rows={3} />
+      <small>Not inserted automatically because the {target} changed.</small>
+      <TextArea readOnly value={result.text} aria-label="Transcribed text" rows={3} />
       <div className="voice-result-actions">
-        <button type="button" className="small" disabled={!insert} title={insert ? "Insert into the terminal without sending" : "Open the original terminal to insert"} onClick={insertResult}>Insert</button>
+        <button type="button" className="small" disabled={!insert} title={insert ? `Insert into the ${target} without sending` : `Open the original ${target} to insert`} onClick={insertResult}>Insert</button>
         <button type="button" className="small secondary" onClick={() => void copy()}>Copy</button>
         <button type="button" className="attachment-popover-close" aria-label="Dismiss transcribed text" onClick={act(() => controller.dismiss(result.id))}><CloseIcon /></button>
       </div>

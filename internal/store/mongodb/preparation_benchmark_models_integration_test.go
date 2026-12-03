@@ -24,6 +24,7 @@ type preparationBenchmarkResult struct {
 	PeakCPUPercent           float64 `json:"peak_cpu_percent"`
 	PeakMemoryBytes          int64   `json:"peak_memory_bytes"`
 	ResourceScope            string  `json:"resource_scope"`
+	BarrierReleases          int     `json:"barrier_releases"`
 }
 
 type preparationBenchmarkStore struct {

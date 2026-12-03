@@ -108,6 +108,7 @@ it("orders profiles alphabetically across different server orders", async () => 
 it("has one selected preparation line, no tile detail or footer repeat, and switches selection immediately", async () => {
   render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: "not_connected" } }} onCancel={() => {}} onCreate={() => {}} /></MantineProvider>);
   const readyTile = await screen.findByRole("radio", { name: "Default" });
+  fireEvent.click(screen.getByRole("radio", { name: "Terminal" }));
   expect(within(readyTile).queryByText(/Ready|Not ready|Environment ready/)).toBeNull();
   const queuedTile = screen.getByRole("radio", { name: "Queued profile" });
   expect(within(queuedTile).getByText("Not ready")).toBeVisible();
