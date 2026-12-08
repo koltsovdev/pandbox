@@ -645,6 +645,9 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	icons.RefreshAgentImages(workCtx)
 	go icons.RunAgentImageRefresh(workCtx)
 	chatPresentation, _ := store.(installation.ChatPresentationStore)
+	openAIClient := openai.NewClient(openai.BaseURL)
+	// The web composer and the Telegram bot spend an owner's key under one limit.
+	voiceAdmission := openai.NewAdmission(openai.MaxConcurrentTranscriptions)
 	var roomConnections *chatintegrations.RoomConnections
 	if chatStore, ok := store.(chatintegrations.RoomConnectionStore); ok && conversationService != nil {
 		roomConnections = &chatintegrations.RoomConnections{
@@ -678,6 +681,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			Sandboxes:    sessionService,
 			Repositories: repositoryCatalog, RepositoryHistory: sessionService,
 			Integrations: integrationService.Status, Logger: logger, Changed: workspaceManager.Invalidate,
+			Voice:               openai.OwnerTranscriber{Client: openAIClient, Keys: credentialService, Admission: voiceAdmission},
 			ConversationChanged: workspaceManager.InvalidateConversations,
 		})
 	}
@@ -738,7 +742,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		Integrations:           integrationService,
 		APIConnections:         apiConnections,
 		Credentials:            credentialService,
-		OpenAI:                 openai.NewClient(openai.BaseURL),
+		OpenAI:                 openAIClient,
+		VoiceAdmission:         voiceAdmission,
 		Tools:                  toolCatalog,
 		Profiles:               profileRepository,
 		ProfileCatalog:         profileCatalog,

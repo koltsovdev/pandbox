@@ -12,7 +12,7 @@ import (
 )
 
 func (s *outputSink) sendWebInput(ctx context.Context, event conversation.Event) delivery.Result {
-	title := plainAgentText("Message from the web:")
+	title := titleAgentText("Message from the web:")
 	var parts []agentTextBody
 	for _, text := range splitText(cardPlainText.Replace(event.WebInputText()), deliveryTextLimit-title.width-2) {
 		width := textWidth(text)
@@ -114,7 +114,7 @@ func (s *outputSink) sendPartnerMessage(ctx context.Context, current conversatio
 
 	address := activityLine(chatintegrations.AgentDisplayName(chatintegrations.AnswerAgentSpec(current, event))+
 		" → "+chatintegrations.AgentDisplayName(current.View(to).Spec), feedAddressWidth)
-	header := plainAgentText(address + " · accepted by Pandbox")
+	header := titleAgentText(address + " · accepted by Pandbox")
 	author := string(s.worker.outputAuthorLine(current, event))
 	if history.feed != nil && history.feed.seq == event.Seq {
 		author = history.feed.author
@@ -168,7 +168,7 @@ func (s *outputSink) updatePartnerPost(ctx context.Context, event conversation.E
 	if reason := activityLine(chatintegrations.DeliveryReason(eventString(event, "reason")), partnerReasonWidth); !editOnly && reason != "" {
 		status += ": " + reason
 	}
-	header := plainAgentText(entry.address + " · " + status)
+	header := titleAgentText(entry.address + " · " + status)
 	var result delivery.Result
 	if !entry.card.gone {
 		next := *entry.card
@@ -198,7 +198,7 @@ func (s *outputSink) sendSandboxMessage(ctx context.Context, event conversation.
 	if address == "" {
 		return delivery.Result{Outcome: delivery.Ignored}
 	}
-	title := plainAgentText(address + ":")
+	title := titleAgentText(address + ":")
 	parts := renderAgentTextWithBlockReserve(eventString(event, "text"), deliveryTextLimit, title.width+2, title.blocks)
 	if len(parts) == 0 {
 		parts = []agentTextBody{title}
@@ -219,10 +219,7 @@ func prependFeedAddress(title, body agentTextBody) agentTextBody {
 	body.rich = strings.TrimSuffix(title.rich, "</p>") + " " + paragraph
 	body.plain = title.plain + " " + body.plain
 	body.width += offset
-	body.entities = slices.Clone(body.entities)
-	for i := range body.entities {
-		body.entities[i].Offset += offset
-	}
+	body.entities = appendShiftedEntities(slices.Clone(title.entities), body.entities, offset)
 	return body
 }
 

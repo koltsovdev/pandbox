@@ -248,6 +248,13 @@ func (w *worker) reportRefusedInput(r *room, m message, input roomInput, err err
 	ctx, cancel := context.WithTimeout(w.ctx, requestTimeout)
 	defer cancel()
 	notice := "Pandbox could not send this message because the room is unavailable."
+	notDelivered := func(reason string) string {
+		notice := "Not delivered to " + w.inputTargetName(ctx, input) + ": " + reason
+		if hint := input.transcript.notDeliveredHint(); hint != "" {
+			notice += " " + hint
+		}
+		return notice
+	}
 	var moved chatMigrated
 	_, rateLimited := inputRetryAfter(err)
 	if rateLimited || errors.As(err, &moved) || errors.Is(err, errAccessUnknown) ||
@@ -272,17 +279,22 @@ func (w *worker) reportRefusedInput(r *room, m message, input roomInput, err err
 		notice = "Make the Pandbox bot an administrator in this group, then resend your message. The bot has privacy mode enabled."
 	case errors.Is(err, errAccessUnknown), errors.Is(err, errAccessDenied), errors.Is(err, errAccessUnreachable):
 		notice = "Pandbox could not confirm your access to the chat. Check the chat before resending."
+	case input.preparingFiles && (input.transcribing || errors.Is(err, errVoiceUnavailable)) && !errors.Is(err, delivery.ErrLinkChanged):
+		notice = voicePreparationNotice(err)
+		if reason := chatintegrations.InputRefusal(err); reason != "" {
+			notice = notDelivered(reason + ".")
+		}
 	case (input.preparingFiles || errors.Is(err, errAttachmentSource)) && !errors.Is(err, delivery.ErrLinkChanged):
 		notice = attachmentNotice(err)
 	case errors.Is(err, conversation.ErrInboxFull):
-		notice = "Not delivered to " + w.inputTargetName(ctx, input) + ": the inbox is still full. Send the message again when there is room."
+		notice = notDelivered("the inbox is still full. Send the message again when there is room.")
 	case errors.Is(err, conversation.ErrBacklog):
-		notice = "Not delivered to " + w.inputTargetName(ctx, input) + ": Pandbox is still waiting to save conversation events. Send the message again later."
+		notice = notDelivered("Pandbox is still waiting to save conversation events. Send the message again later.")
 	case errors.Is(err, conversation.ErrRecovering):
-		notice = "Not delivered to " + w.inputTargetName(ctx, input) + ": Pandbox is still restoring the conversation. Send the message again later."
+		notice = notDelivered("Pandbox is still restoring the conversation. Send the message again later.")
 	default:
 		if reason := chatintegrations.InputRefusal(err); reason != "" {
-			notice = "Not delivered to " + w.inputTargetName(ctx, input) + ": " + reason + "."
+			notice = notDelivered(reason + ".")
 		}
 	}
 	w.replyToInput(ctx, r, m, input, notice)
@@ -306,6 +318,11 @@ func (w *worker) inputTargetName(ctx context.Context, input roomInput) string {
 }
 
 func (w *worker) replyToInput(parent context.Context, r *room, source message, input roomInput, text string) {
+	w.replyToInputWithEntities(parent, r, source, input, formattedText{text: text})
+}
+
+func (w *worker) replyToInputWithEntities(parent context.Context, r *room, source message, input roomInput, reply formattedText) {
+	text, entities := reply.text, reply.entities
 	owner := w.bound.Load()
 	if source.From == nil || source.From.ID != owner || source.From.IsBot || source.SenderChat != nil ||
 		!supportedChat(source.Chat, owner) || source.Chat.ID != r.id || source.ID <= 0 {
@@ -315,7 +332,7 @@ func (w *worker) replyToInput(parent context.Context, r *room, source message, i
 	defer cancel()
 	if input.link != (Link{}) && input.generation != "" {
 		err := w.send(ctx, r, sendMessage{
-			ChatID: r.id, ThreadID: source.ThreadID, Text: text, Reply: &replyParameters{MessageID: source.ID},
+			ChatID: r.id, ThreadID: source.ThreadID, Text: text, Entities: entities, Reply: &replyParameters{MessageID: source.ID},
 		}, func(ctx context.Context) error {
 			if w.bound.Load() != owner {
 				return errAccessDenied
@@ -337,7 +354,10 @@ func (w *worker) replyToInput(parent context.Context, r *room, source message, i
 			label = "“" + splitText(title, 160)[0] + "”"
 		}
 	}
-	_ = w.send(ctx, w.room(owner), sendMessage{ChatID: owner, Text: "Message in " + label + ". " + text}, func(ctx context.Context) error {
+	prefix := "Message in " + label + ". "
+	_ = w.send(ctx, w.room(owner), sendMessage{
+		ChatID: owner, Text: prefix + text, Entities: appendShiftedEntities(nil, entities, textWidth(prefix)),
+	}, func(ctx context.Context) error {
 		return w.access(ctx, owner, owner)
 	})
 }

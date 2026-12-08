@@ -126,7 +126,7 @@ func TestToolUnitWorkerCoalescesProfilesOnDocker(t *testing.T) {
 				t.Cleanup(finish)
 				return finish
 			}
-			start := time.Now()
+			createdContainers := watchToolUnitContainerCreates(t, ctx, docker, filter)
 			finish := runWorker(store)
 			original := awaitToolUnitProfiles(t, store, ctx, count, "0.156.1")
 			assertLegacyDrain()
@@ -179,8 +179,7 @@ func TestToolUnitWorkerCoalescesProfilesOnDocker(t *testing.T) {
 				t.Fatal("published unit changed on reconnect")
 			}
 			wrapperAfter, nativeAfter := mirror.count("0.157.0")
-			creates := docker(ctx, "events", "--since", start.Format(time.RFC3339Nano), "--until", time.Now().Format(time.RFC3339Nano),
-				"--filter", "type=container", "--filter", "event=create", "--filter", filter, "--format", `{{index .Actor.Attributes "name"}}`)
+			creates := createdContainers()
 			finalVolumes := strings.Fields(docker(ctx, "volume", "ls", "-q", "--filter", filter))
 			images := docker(ctx, "image", "ls", "-q", "--filter", filter)
 			installs, verifies := strings.Count(creates, "-install-"), strings.Count(creates, "-verify-")
@@ -264,6 +263,46 @@ func assertToolUnitRetirementRemovesOwnedVolume(t *testing.T, store *Store, work
 		t.Fatalf("retention did not remove only the unreferenced volume, got %v", after)
 	}
 	t.Logf("PANDBOX_TOOL_UNIT_RETENTION old_volume=removed current_volume=retained observed_take_seq=%d", candidates[0].TakeSeq)
+}
+
+// watchToolUnitContainerCreates streams the fixture's container create
+// events from now on. The Engine keeps only a short event history, so a
+// concurrent fixture on the same Engine can push them out before a later
+// --since query. The stream receives them live. Stopping it adds that query
+// as well, and events are joined by container ID so a re-created container
+// still counts.
+func watchToolUnitContainerCreates(t *testing.T, ctx context.Context, docker func(context.Context, ...string) string, filter string) func() string {
+	t.Helper()
+	since := time.Now().Format(time.RFC3339Nano)
+	args := []string{"--filter", "type=container", "--filter", "event=create", "--filter", filter,
+		"--format", `{{.Actor.ID}} {{index .Actor.Attributes "name"}}`}
+	streamCtx, cancel := context.WithCancel(ctx)
+	stream := exec.CommandContext(streamCtx, "docker", append([]string{"events", "--since", since}, args...)...)
+	var streamed bytes.Buffer
+	stream.Stdout = &streamed
+	if err := stream.Start(); err != nil {
+		cancel()
+		t.Fatalf("Docker event stream did not start: %v", err)
+	}
+	stop := sync.OnceFunc(func() { cancel(); _ = stream.Wait() })
+	t.Cleanup(stop)
+	return func() string {
+		t.Helper()
+		replayed := docker(ctx, append([]string{"events", "--since", since, "--until", time.Now().Format(time.RFC3339Nano)}, args...)...)
+		stop()
+		names := map[string]string{}
+		for _, line := range strings.Split(streamed.String()+"\n"+replayed, "\n") {
+			if id, name, ok := strings.Cut(strings.TrimSpace(line), " "); ok && id != "" {
+				names[id] = name
+			}
+		}
+		created := make([]string, 0, len(names))
+		for _, name := range names {
+			created = append(created, name)
+		}
+		slices.Sort(created)
+		return strings.Join(created, "\n")
+	}
 }
 
 func toolUnitFixtureDocker(t *testing.T) func(context.Context, ...string) string {

@@ -151,6 +151,23 @@ func plainAgentText(value string) agentTextBody {
 	return plainAgentBody(cardPlainText.Replace(value))
 }
 
+// titleAgentText is a card title: one bold line in both payload forms.
+func titleAgentText(value string) agentTextBody {
+	return titledAgentBody(cardPlainText.Replace(value), "")
+}
+
+// titledAgentBody is a plain paragraph whose leading title is bold. Both
+// parts are already plain card text.
+func titledAgentBody(title, rest string) agentTextBody {
+	body := plainAgentBody(title + rest)
+	if body.width == 0 || strings.TrimSpace(title) == "" {
+		return body
+	}
+	body.rich = "<p><b>" + richTextWithBreaks(title) + "</b>" + richTextWithBreaks(rest) + "</p>"
+	body.entities = []agentTextEntity{{Type: "bold", Length: textWidth(title)}}
+	return body
+}
+
 func plainAgentBody(value string) agentTextBody {
 	if strings.TrimSpace(value) == "" {
 		return agentTextBody{}

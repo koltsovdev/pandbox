@@ -36,8 +36,13 @@ func TestTelegramThinkingDetailsOffKeepsOnePostPerRun(t *testing.T) {
 		if f.links.seq.Load() != 7 || len(*edits) != 0 || len(f.posted) != 3 {
 			t.Fatalf("checkpoint=%d edits=%d posts=%d", f.links.seq.Load(), len(*edits), len(f.posted))
 		}
+		thinking := []agentTextEntity{{Type: "bold", Length: textWidth("Thinking")}}
 		for i, want := range []string{"Thinking", "answer", "Thinking"} {
-			if p := f.posted[i]; p.Text != want || len(p.Entities) != 0 {
+			entities := thinking
+			if want == "answer" {
+				entities = nil
+			}
+			if p := f.posted[i]; p.Text != want || !slices.Equal(p.Entities, entities) {
 				t.Fatalf("post %d = %+v", i, p)
 			}
 		}
@@ -70,7 +75,11 @@ func TestTelegramAuthorLineAndThinkingKeepTheirOriginalPresentationOnEdit(t *tes
 			{solo, "answer"}, {pair, "Thinking\n\nvisible first block"}, {"", "plain answer"}, {"", "Thinking"},
 		} {
 			line := authorLine(want.label)
-			if p := f.posted[i]; p.Text != line.prefix()+want.body || !slices.Equal(p.Entities, line.entities()) {
+			entities := line.entities()
+			if strings.HasPrefix(want.body, "Thinking") {
+				entities = append(entities, agentTextEntity{Type: "bold", Offset: textWidth(line.prefix()), Length: textWidth("Thinking")})
+			}
+			if p := f.posted[i]; p.Text != line.prefix()+want.body || !slices.Equal(p.Entities, entities) {
 				t.Fatalf("post %d = %+v", i, p)
 			}
 		}
@@ -79,7 +88,7 @@ func TestTelegramAuthorLineAndThinkingKeepTheirOriginalPresentationOnEdit(t *tes
 		}
 		edit := (*edits)[0]
 		if edit.MessageID != 2 || edit.Text != pair+"\n\nThinking\n\nvisible first block\n\nvisible second block" ||
-			!slices.Equal(edit.Entities, []agentTextEntity{{Type: "bold", Length: textWidth(pair)}}) {
+			!slices.Equal(edit.Entities, []agentTextEntity{{Type: "bold", Length: textWidth(pair)}, {Type: "bold", Offset: textWidth(pair + "\n\n"), Length: textWidth("Thinking")}}) {
 			t.Fatalf("edit changed original presentation: %+v", edit)
 		}
 	})

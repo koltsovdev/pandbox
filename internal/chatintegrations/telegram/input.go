@@ -24,6 +24,9 @@ type roomInput struct {
 	route          inputRoute
 	unconfirmed    bool
 	preparingFiles bool
+	transcribing   bool
+	transcript     transcriptShown
+	voiceKeyLogged bool
 	retryDeadline  time.Time
 	fileAllowance  time.Duration
 	retryNotified  bool
@@ -57,6 +60,7 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 		var names []string
 		key := fmt.Sprintf("telegram:%d:%d:message:%d", w.config.BotID, r.id, first.ID)
 		var refusals []attachmentRefusal
+		var transcript *voiceResult
 		if first.hasFile() || first.MediaGroup != "" {
 			input.preparingFiles = true
 			if first.Chat.ID != link.ChatID {
@@ -69,6 +73,10 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			input.transcribing, err = w.transcribesVoice(ctx, input, first, rest)
+			if err != nil {
+				return err
+			}
 			var totalBytes int64
 			for _, file := range files {
 				if file.err == nil {
@@ -76,15 +84,28 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 				}
 			}
 			allowance := fileTransferAllowance(totalBytes)
+			if input.transcribing {
+				allowance += voiceAllowance
+			}
 			input.fileAllowance = max(input.fileAllowance, allowance)
 			var cancel context.CancelFunc
 			ctx, cancel = w.inputContext(input, allowance)
 			defer cancel()
-			names, refusals, err = w.uploadInputFiles(ctx, files, link, input.generation)
-			if err != nil {
-				return w.observeChatMigration(r.id, err)
+			if input.transcribing {
+				result, err := w.transcribeVoice(ctx, files[0], *input)
+				if err != nil {
+					return w.observeChatMigration(r.id, err)
+				}
+				transcript = &result
+				text = voiceInputText(text, result)
+				input.transcript = result.shown
+			} else {
+				names, refusals, err = w.uploadInputFiles(ctx, files, link, input.generation)
+				if err != nil {
+					return w.observeChatMigration(r.id, err)
+				}
 			}
-			input.preparingFiles = false
+			input.preparingFiles, input.transcribing = false, false
 			if first.MediaGroup != "" {
 				key = fmt.Sprintf("telegram:%d:%d:album:%s", w.config.BotID, r.id, first.MediaGroup)
 			}
@@ -97,6 +118,9 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 			source := first
 			source.ID = refusal.messageID
 			w.replyToInput(ctx, r, source, *input, refusal.text)
+		}
+		if transcript != nil {
+			w.replyWithTranscript(ctx, r, first, *input, *transcript)
 		}
 	}
 	if strings.TrimSpace(input.request.Text) == "" && len(input.request.Attachments) == 0 {

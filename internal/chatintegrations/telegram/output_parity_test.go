@@ -187,8 +187,8 @@ func TestTelegramParityRichPlanUsesVerifiedReplyRouting(t *testing.T) {
 			t.Fatal(result)
 		}
 		assertFeedWrites(t, *writes, []int64{0, 1}, [][]string{
-			{"<p>Plan</p>", "☐ inspect &lt;values&gt;", "◐ validate", "☑ write"},
-			{"<p>Plan</p>", "☑ inspect &lt;values&gt;"},
+			{"<p><b>Plan</b></p>", "☐ inspect &lt;values&gt;", "◐ validate", "☑ write"},
+			{"<p><b>Plan</b></p>", "☑ inspect &lt;values&gt;"},
 		})
 		if strings.Contains((*writes)[1].Rich.HTML, "Peer ·") {
 			t.Fatal("Bot only added an author line")

@@ -111,7 +111,9 @@ start an agent or a terminal.
   with your own OpenAI API key. In the composer, **Transcribe** adds the text
   to the draft. **Transcribe & Send** sends the transcript with the draft and
   attachments if the draft is unchanged. If you edit the draft while
-  transcribing, the transcript is added for you to review.
+  transcribing, the transcript is added for you to review. In Telegram, a
+  voice message to the bot is transcribed with the same key: the bot replies
+  with the **Transcript** and sends it to the agent as your text message.
 
 - **Telegram and Mattermost bots.** Link your own bot, choose a profile and a
   repository, and talk to an agent from chat. Choose **Pair** when starting a
