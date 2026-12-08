@@ -83,6 +83,21 @@ type PreparationPlan struct {
 	// GitAccess is what workspace materialization actually granted. The
 	// environment guide states only this access.
 	GitAccess []GitAccess `bson:"git_access,omitempty" json:"-"`
+	// GitIdentity is the author workspace materialization wrote into the
+	// sandbox's global Git configuration. Older records lack it.
+	GitIdentity *GitIdentity `bson:"git_identity,omitempty" json:"-"`
+}
+
+// GitIdentity is the commit author and committer of a sandbox.
+type GitIdentity struct {
+	Name  string `bson:"name" json:"-"`
+	Email string `bson:"email" json:"-"`
+}
+
+// MaterializedWorkspace is what workspace materialization granted and wrote.
+type MaterializedWorkspace struct {
+	GitAccess   []GitAccess
+	GitIdentity *GitIdentity
 }
 
 // GitAccess is one Git source whose credential was materialized in the
@@ -334,6 +349,10 @@ func (l Lifecycle) Clone() Lifecycle {
 		step.StartedAt = cloneTime(step.StartedAt)
 	}
 	cloned.Provision.Spec.Preparation.GitAccess = append([]GitAccess(nil), l.Provision.Spec.Preparation.GitAccess...)
+	if identity := l.Provision.Spec.Preparation.GitIdentity; identity != nil {
+		copied := *identity
+		cloned.Provision.Spec.Preparation.GitIdentity = &copied
+	}
 	if l.Provision.NoDispatchProof != nil {
 		proof := *l.Provision.NoDispatchProof
 		cloned.Provision.NoDispatchProof = &proof

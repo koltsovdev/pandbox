@@ -316,6 +316,9 @@ func projectContext(record Record, p projectsetup.Preparation, installation stri
 	for _, access := range record.Lifecycle.Provision.Spec.Preparation.GitAccess {
 		dto.GitAccess = append(dto.GitAccess, appRuntime.ContextGitAccess{Source: access.Source, Host: access.Host, CLI: access.CLI})
 	}
+	if identity := record.Lifecycle.Provision.Spec.Preparation.GitIdentity; identity != nil {
+		dto.GitIdentity = &appRuntime.ContextGitIdentity{Name: identity.Name, Email: identity.Email}
+	}
 	if record.Environment != nil {
 		dto.Platform = record.Environment.Platform
 		for _, tool := range record.Environment.Tools {

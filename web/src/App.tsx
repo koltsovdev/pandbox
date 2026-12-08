@@ -99,6 +99,7 @@ import { RecapDefaultsSettings } from "./features/account/RecapDefaultsSettings"
 import { ReleaseUpdateNotice, ReleaseUpdateSettings } from "./features/account/ReleaseUpdateControls";
 import { ReleaseUpdatesProvider } from "./features/account/ReleaseUpdatesProvider";
 import { SandboxLimitsSettings } from "./features/account/SandboxLimitsSettings";
+import { GitIdentitySettings } from "./features/account/GitIdentitySettings";
 import { useTitleRename, type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { DateTime } from "./ui/DateTime";
@@ -3794,6 +3795,7 @@ function AccountPanel({
       <TimeZoneSettings />
       <RecapDefaultsSettings />
       <SandboxLimitsSettings />
+      <GitIdentitySettings />
       <section aria-labelledby="account-preferences-title">
         <h3 id="account-preferences-title">Sandbox preferences</h3>
         <SettingsGroup>

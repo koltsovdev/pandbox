@@ -65,6 +65,7 @@ type HandlerConfig struct {
 	OutputStorage          OutputStoragePolicy
 	ConversationHistory    ConversationHistory
 	TimeZoneSettings       TimeZoneSettingsStore
+	GitIdentitySettings    GitIdentitySettingsStore
 	WorkspaceLimits        WorkspaceLimitsService
 	RecapDefaults          RecapDefaultsStore
 	ThemeSettings          ThemeSettingsStore
@@ -156,6 +157,9 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 		}
 		if cfg.TimeZoneSettings != nil {
 			timeZoneAPI{store: cfg.TimeZoneSettings, auth: authEndpoints}.register(mux)
+		}
+		if cfg.GitIdentitySettings != nil {
+			gitIdentityAPI{store: cfg.GitIdentitySettings, auth: authEndpoints}.register(mux)
 		}
 		if cfg.WorkspaceLimits != nil {
 			workspaceLimitsAPI{service: cfg.WorkspaceLimits, auth: authEndpoints}.register(mux)

@@ -68,6 +68,17 @@ export interface TimeZoneSettings {
   revision: number;
 }
 
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+// Empty name and email mean nothing is saved and new sandboxes use default.
+export interface GitIdentitySettings extends GitIdentity {
+  revision: number;
+  default: GitIdentity;
+}
+
 export type SandboxLimitIssueCode = "unconfirmed" | "identity_conflict" | "cpu_quota_conflict" | "update_rejected";
 
 export interface SandboxLimitApplication {
@@ -1472,6 +1483,13 @@ export const api = {
     request<TimeZoneSettings>("/v1/settings/time-zone", {
       method: "PUT",
       body: JSON.stringify({ expected_revision, time_zone }),
+    }),
+  gitIdentitySettings: (signal?: AbortSignal) =>
+    request<GitIdentitySettings>("/v1/settings/git-identity", { signal, cache: "no-store" }),
+  saveGitIdentitySettings: (expected_revision: number, name: string, email: string) =>
+    request<GitIdentitySettings>("/v1/settings/git-identity", {
+      method: "PUT",
+      body: JSON.stringify({ expected_revision, name, email }),
     }),
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),

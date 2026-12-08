@@ -484,7 +484,7 @@ func (c *Controller) materializeWorkspace(record Record) error {
 	ctx, cancel := c.provisionContext(record, 10*time.Second)
 	defer cancel()
 	if planner, ok := c.provisioner.(WorkspacePlanner); ok {
-		access, err := planner.MaterializeWorkspace(ctx, record, record.Lifecycle.Provision.Spec.Preparation)
+		materialized, err := planner.MaterializeWorkspace(ctx, record, record.Lifecycle.Provision.Spec.Preparation)
 		if err != nil {
 			if errors.Is(err, ErrPermanentProvisioning) {
 				return c.fail(record, record.Lifecycle.Provision.OperationID, err.Error())
@@ -495,7 +495,8 @@ func (c *Controller) materializeWorkspace(record Record) error {
 			return c.retry(record, record.Lifecycle.Provision.OperationID, StepMaterializeWorkspace, err)
 		}
 		lifecycle := record.Lifecycle.Clone()
-		lifecycle.Provision.Spec.Preparation.GitAccess = access
+		lifecycle.Provision.Spec.Preparation.GitAccess = materialized.GitAccess
+		lifecycle.Provision.Spec.Preparation.GitIdentity = materialized.GitIdentity
 		lifecycle.Provision.Step = StepPrepareRepository
 		return c.continueNow(record, lifecycle.Provision.OperationID, lifecycle)
 	}

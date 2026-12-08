@@ -2448,6 +2448,40 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/settings/git-identity:
+    get:
+      operationId: getGitIdentitySettings
+      security: [{ cookieAuth: [] }]
+      description: Owner-only author and committer that new sandboxes write into their global Git configuration. Empty name and email at revision 0 mean nothing was saved; sandboxes then use the returned default.
+      responses:
+        "200": { $ref: "#/components/responses/GitIdentitySettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: updateGitIdentitySettings
+      security: [{ cookieAuth: [] }]
+      description: Saves the Git identity for new sandboxes using the owner cookie, trusted origin and expected revision. Both values are trimmed; both empty return to the default, and only one empty returns invalid_git_identity with the reason to show. Existing sandboxes keep the identity they received.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, name, email]
+              properties:
+                expected_revision: { type: integer, format: int64, minimum: 0 }
+                name: { type: string, maxLength: 400, example: Pandbox Agent, description: "At most 100 characters with a letter or digit, without angle brackets or control characters." }
+                email: { type: string, maxLength: 400, example: agent@example.com, description: "At most 128 characters with one local part and one domain around @, without spaces, angle brackets or control characters." }
+      responses:
+        "200": { $ref: "#/components/responses/GitIdentitySettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/settings/sandbox-limits:
     get:
       operationId: getSandboxLimits
@@ -3687,6 +3721,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/TimeZoneSettings" }
+    GitIdentitySettings:
+      description: The owner's saved Git identity, empty for the default, with its revision and the default.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/GitIdentitySettings" }
   schemas:
     IntegrationIconService:
       type: string
@@ -4292,6 +4331,22 @@ components:
       properties:
         revision: { type: integer, format: int64, minimum: 0, description: 0 while the default was never saved. }
         time_zone: { type: string, minLength: 1, example: UTC }
+    GitIdentity:
+      type: object
+      additionalProperties: false
+      required: [name, email]
+      properties:
+        name: { type: string, minLength: 1, example: Pandbox Agent }
+        email: { type: string, minLength: 1, example: agent@pandbox.invalid }
+    GitIdentitySettings:
+      type: object
+      additionalProperties: false
+      required: [name, email, revision, default]
+      properties:
+        name: { type: string, description: Empty while the default applies. }
+        email: { type: string, description: Empty while the default applies. }
+        revision: { type: integer, format: int64, minimum: 0, description: 0 while nothing was ever saved. }
+        default: { $ref: "#/components/schemas/GitIdentity" }
     SandboxLimits:
       type: object
       additionalProperties: false
