@@ -197,7 +197,7 @@ func (s *outputSink) startToolActivity(ctx context.Context, current conversation
 	}
 
 	card = &activityCard{
-		body: plainAgentText("Working…"), author: string(s.worker.outputAuthorLine(current, event)),
+		body: titleAgentText("Working…"), author: string(s.worker.outputAuthorLine(current, event)),
 		running: []runningTool{tool}, replacement: card != nil && card.gone,
 	}
 	posted, result := s.sendActivity(ctx, event.Role, card)

@@ -145,6 +145,9 @@ type Dependencies struct {
 	Changed           func(string)
 	Logger            *slog.Logger
 	HTTPTransport     http.RoundTripper
+	// Voice transcribes voice messages with the owner's OpenAI connection.
+	// Nil keeps them as file attachments.
+	Voice VoiceTranscription
 
 	ConversationChanged func(ownerID, sessionID string)
 }

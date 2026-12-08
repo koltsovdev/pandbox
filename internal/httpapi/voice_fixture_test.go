@@ -56,6 +56,7 @@ type voiceFixture struct {
 	keys     *voiceKeys
 	logs     *bytes.Buffer
 	upstream *httptest.Server
+	slots    *openai.Admission
 }
 
 func newVoiceFixture(t *testing.T, upstream http.HandlerFunc) *voiceFixture {
@@ -72,9 +73,10 @@ func newVoiceFixture(t *testing.T, upstream http.HandlerFunc) *voiceFixture {
 	keys := &voiceKeys{values: map[string][]byte{}}
 	logs := &bytes.Buffer{}
 	mux := http.NewServeMux()
-	voiceAPI{auth: authAPI{service: ownerAuth, publicOrigin: voiceOrigin}, credentials: keys, openai: openai.NewClient(server.URL), slots: newVoiceSlots(maxGlobalVoiceJobs)}.register(mux)
+	slots := openai.NewAdmission(openai.MaxConcurrentTranscriptions)
+	voiceAPI{auth: authAPI{service: ownerAuth, publicOrigin: voiceOrigin}, credentials: keys, openai: openai.NewClient(server.URL), slots: slots}.register(mux)
 	logger := slog.New(slog.NewJSONHandler(&lockedWriter{w: logs}, nil))
-	return &voiceFixture{t: t, handler: requestLogging(logger, mux), keys: keys, logs: logs, upstream: server}
+	return &voiceFixture{t: t, handler: requestLogging(logger, mux), keys: keys, logs: logs, upstream: server, slots: slots}
 }
 
 type lockedWriter struct {

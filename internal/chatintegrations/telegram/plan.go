@@ -196,7 +196,7 @@ func planLine(item conversation.PlanItem) string {
 func renderPlan(author authorLine, items []conversation.PlanItem) agentTextRender {
 	const title = "Plan"
 	available := deliveryTextLimit - textWidth(author.prefix()+title+"\n\n")
-	body := plainAgentText(title).append(plainAgentText(renderPlanSteps(available, items)))
+	body := titleAgentText(title).append(plainAgentText(renderPlanSteps(available, items)))
 	return composeAgentText(body, string(author), agentTextBody{}, time.Time{})
 }
 

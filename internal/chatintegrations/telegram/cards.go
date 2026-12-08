@@ -154,12 +154,19 @@ func eventString(event conversation.Event, key string) string {
 	return value
 }
 
-// Plain-text cards carry no entities or link preview. Keep @mentions inert.
+// Cards carry only the bold title entity and no link preview. Keep @mentions inert.
 var cardPlainText = strings.NewReplacer("@\u200b", "@\u200b", "@", "@\u200b", "\x00", "")
 
-func renderCard(prefix string, card outputCard) string {
+// cardAgentText is a card with a bold title. The prefix only reserves the
+// author line's width.
+func cardAgentText(prefix string, card outputCard) agentTextBody {
+	title, fields := renderCard(prefix, card)
+	return titledAgentBody(title, fields)
+}
+
+// renderCard returns the fitted title and the fields that follow it.
+func renderCard(prefix string, card outputCard) (string, string) {
 	var out strings.Builder
-	out.WriteString(prefix)
 	available := deliveryTextLimit - textWidth(prefix)
 	fields := slices.Clone(card.fields)
 	// A long tool name cannot crowd out its own input and output.
@@ -168,7 +175,6 @@ func renderCard(prefix string, card outputCard) string {
 		titleLimit /= 4
 	}
 	title := fitText(cardPlainText.Replace(card.title), titleLimit)
-	out.WriteString(title)
 	available -= textWidth(title)
 	widths := make([]int, 0, len(fields))
 	for i := range fields {
@@ -184,7 +190,7 @@ func renderCard(prefix string, card outputCard) string {
 			out.WriteString(value)
 		}
 	}
-	return out.String()
+	return title, out.String()
 }
 
 func (f cardField) heading() string {
@@ -221,10 +227,8 @@ func fitText(value string, limit int) string {
 
 func (s *outputSink) sendCard(ctx context.Context, current conversation.Conversation, event conversation.Event, card outputCard) delivery.Result {
 	author := s.worker.outputAuthorLine(current, event)
-	prefix := author.prefix()
-	body := strings.TrimPrefix(renderCard(prefix, card), prefix)
 	_, result := s.sendActivity(ctx, event.Role, &activityCard{
-		body: plainAgentText(body), author: string(author), format: agentTextOrdinary,
+		body: cardAgentText(author.prefix(), card), author: string(author), format: agentTextOrdinary,
 	})
 	return result
 }

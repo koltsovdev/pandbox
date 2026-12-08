@@ -214,14 +214,18 @@ func TestTelegramFeedSandboxMessagesKeepNamesAndFitContinuations(t *testing.T) {
 				t.Fatalf("invalid neutral post (width=%d): %q", textWidth(post.Text), post.Text[:min(140, len(post.Text))])
 			}
 		}
-		for _, post := range f.posted[:3] {
+		title := agentTextEntity{Type: "bold", Length: textWidth(strings.TrimSuffix(prefix, " "))}
+		if !slices.Equal(f.posted[0].Entities, []agentTextEntity{title}) {
+			t.Fatalf("the sandbox heading is not the only bold text: %v", f.posted[0].Entities)
+		}
+		for _, post := range f.posted[1:3] {
 			if len(post.Entities) != 0 {
 				t.Fatalf("long plain text has unexpected entities: %v", post.Entities)
 			}
 		}
 		entities := f.posted[3].Entities
-		if len(entities) != 1 || entities[0].Type != "bold" ||
-			entities[0].Offset != textWidth("io → thebe: Here is the ") || entities[0].Length != textWidth("reply") {
+		if len(entities) != 2 || entities[0] != (agentTextEntity{Type: "bold", Length: textWidth("io → thebe:")}) || entities[1].Type != "bold" ||
+			entities[1].Offset != textWidth("io → thebe: Here is the ") || entities[1].Length != textWidth("reply") {
 			t.Fatalf("bold fell outside its text after the sandbox names: %+v", entities)
 		}
 		if f.worker.room(testGroup).activity.placement.Anchor(conversation.Primary) != nil {
@@ -290,7 +294,14 @@ func TestTelegramWebInputIsLiteralAndResumesWithoutRepeatingPrefix(t *testing.T)
 		}
 		var quoted strings.Builder
 		for index, post := range f.posted {
-			if len(post.Entities) != 1 || post.Entities[0].Type != "pre" || textWidth(post.Text) > textLimit ||
+			entities := post.Entities
+			if index == 0 {
+				if len(entities) == 0 || entities[0] != (agentTextEntity{Type: "bold", Length: textWidth("Message from the web:")}) {
+					t.Fatalf("the web title is not bold: %+v", entities)
+				}
+				entities = entities[1:]
+			}
+			if len(entities) != 1 || entities[0].Type != "pre" || textWidth(post.Text) > textLimit ||
 				strings.Contains(post.Text, "@channel") {
 				t.Fatalf("invalid quote: %+v", post.Entities)
 			}
