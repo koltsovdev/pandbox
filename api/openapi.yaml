@@ -1333,7 +1333,7 @@ paths:
   /v1/sessions/{id}/services/{service_id}/retry:
     post:
       operationId: retrySessionService
-      description: Requests one bounded service health recovery without restarting the workspace or Terminal.
+      description: "Requests one bounded recovery of a degraded service without restarting the workspace or Terminal. A service that never started in this sandbox (start_failure present) gets a fresh start: its image, its volume and a new container, then one bounded readiness wait. The session returns with the service recovering."
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
@@ -5125,7 +5125,7 @@ components:
         title: { type: string, minLength: 1, maxLength: 80, description: Optional owner-chosen title of a headless session. }
         task_description: { type: string, maxLength: 200, description: "Immutable client-supplied task label; displayed instead of generated recap." }
         id: { type: string }
-        ready_for_work: { type: boolean, description: Confirmed checkout and project preparation are ready. }
+        ready_for_work: { type: boolean, description: "Confirmed checkout and project preparation are ready: the workspace is usable. It does not promise that every optional service is running; a client that needs a service checks services[].state." }
         project_preparation: { $ref: "#/components/schemas/ProjectPreparation" }
         display_identity: { $ref: "#/components/schemas/SandboxDisplayIdentity" }
         repository_id: { type: string }
@@ -5153,7 +5153,32 @@ components:
               version: { type: string }
               image: { type: string }
               connection: { type: string }
-              state: { type: string, enum: [preparing, ready_at_start, deleting] }
+              state:
+                type: string
+                enum: [preparing, ready_at_start, ready, recovering, degraded, deleting]
+                description: >-
+                  preparing: not yet started in this sandbox. ready_at_start: ready when the sandbox started, from a record
+                  without later health observations. ready: the last health observation succeeded. recovering: an automatic
+                  restart or an explicit retry is running. degraded: unavailable; a service that never started in this sandbox
+                  carries start_failure, and POST .../services/{service_id}/retry tries it again. deleting: the sandbox is being
+                  deleted. Services are optional: a degraded service does not fail the sandbox or clear ready_for_work.
+              start_failure:
+                type: object
+                additionalProperties: false
+                required: [stage, reason_code, message, observed_at]
+                description: >-
+                  Why the service did not start in this sandbox, from its first start or its last retry. It stays while a
+                  retry is recovering and is removed once the service becomes ready. Absent for a service that started and
+                  later failed its health checks.
+                properties:
+                  stage:
+                    type: string
+                    enum: [not_started, exited, not_ready]
+                    description: "not_started: the image, volume or container could not be prepared, or the sandbox's time for service starts ran out, so no start was attempted. exited: the process exited during startup. not_ready: it ran but did not become ready within its bound."
+                  reason_code: { type: string, description: "Stable reason, for example service_image_unavailable, image_platform_mismatch, service_exited, service_health_timeout or service_start_budget_exhausted." }
+                  exit_code: { type: integer, description: Exit code of the process when stage is exited. }
+                  message: { type: string, maxLength: 512, description: Operator-safe bounded text; for an exit it may end with the last redacted log line. }
+                  observed_at: { type: string, format: date-time }
         status: { type: string, enum: [provisioning, ready, running, checking_close, deleting, deleted, failed, incompatible] }
         failure: { type: string, description: Stable operator-safe failure reason. }
         provisioning_phase: { type: string, description: Current durable controller phase; not a progress percentage. }
@@ -5466,6 +5491,10 @@ components:
         reason: { type: string }
         revision: { type: integer, format: int64, minimum: 0 }
         observed_at: { type: string, format: date-time }
+        service_images:
+          type: array
+          description: "The live Worker's service image observations, one per digest. Downloads run outside the preparation slots and do not change the counts."
+          items: { $ref: "#/components/schemas/ServiceImageStatus" }
         queue:
           type: object
           additionalProperties: false
@@ -5685,9 +5714,48 @@ components:
             next_attempt_at: { type: string, format: date-time, description: "Next automatic candidate attempt, including the at most hourly retry of a failed candidate." }
             metadata_fresh: { type: boolean }
         preparation: { $ref: "#/components/schemas/EnvironmentPreparation" }
+        service_images:
+          type: array
+          description: "Display only. The Worker's latest image observation for each service of the release Sandboxes start from. It never decides admission: a profile is admitted without its service images, and Sandbox start checks and downloads the exact image itself."
+          items: { $ref: "#/components/schemas/ServiceImageStatus" }
         archived_at: { type: string, format: date-time }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    ServiceImageStatus:
+      type: object
+      additionalProperties: false
+      required: [id, version, image, state]
+      properties:
+        id: { type: string }
+        version: { type: string }
+        image: { type: string, description: Frozen image reference with its index digest. }
+        state:
+          type: string
+          enum: [available, pulling, waiting_for_download, waiting, blocked, unknown]
+          description: "available: present in the local Docker Engine. pulling: the Worker is downloading it. waiting_for_download: missing while the Worker downloads another image; it downloads one at a time. waiting: a download or check failed, or the registry asked the Worker to wait before any download (reason_code service_registry_wait); it is retried at next_attempt_at. blocked: it needs an operator change, such as Docker credentials or removing a cached image of another platform; the Worker keeps checking. unknown: no current observation by the live Worker, including a report it has not renewed within the longest download plus one refresh."
+        reason_code: { type: string }
+        reason: { type: string }
+        next_attempt_at: { type: string, format: date-time, description: Present only for a scheduled retry. }
+        observed_at: { type: string, format: date-time, description: When the Worker made this observation. }
+        last_start:
+          type: object
+          additionalProperties: false
+          required: [outcome]
+          description: >-
+            The requesting user's own last sandbox start of this service image in the release shown, from sandboxes
+            of this profile and release with the same image digest and mode; at most the eight newest of them are
+            read. It observes a launch and is display only: it never blocks Create and nothing is scheduled for it.
+            Another user's sandboxes and sandboxes of other releases never show here. Absent when it was not read,
+            for example in the preparation queue or when the read failed.
+          properties:
+            outcome:
+              type: string
+              enum: [started, failed, not_checked]
+              description: "started: the service became ready in a sandbox. failed: it did not start; stage and reason_code say how. not_checked: no sandbox of this release has started it yet."
+            stage: { type: string, enum: [not_started, exited, not_ready], description: Present when outcome is failed. }
+            reason_code: { type: string, description: Present when outcome is failed; the same codes as a session service start_failure. }
+            exit_code: { type: integer, description: Exit code when stage is exited. }
+            at: { type: string, format: date-time, description: When the service started or the failure was observed. Absent for not_checked. }
     EnvironmentProfileResponse:
       type: object
       additionalProperties: false

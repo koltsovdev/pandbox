@@ -414,7 +414,7 @@ func (f *roomSettingsFixture) seedRecent(t *testing.T) conversation.RecentConfig
 	t.Helper()
 	now := time.Now()
 	r := environment.Resolution{
-		ResolvedAt: now, ValidUntil: now.Add(time.Hour), Platform: "linux/arm64", BuildContract: "contract", BuildInputDigest: "lock",
+		ResolvedAt: now, ValidUntil: now.Add(time.Hour), Platform: "linux/arm64", BuildContract: environment.LegacyWorkspaceBuildContract, BuildInputDigest: "lock",
 		LocalImage: artifact.LocalImage{EngineID: "engine", ImageID: "sha256:" + strings.Repeat("a", 64), Platform: "linux/arm64"},
 		Tools:      []environment.Tool{{ID: "codex", Version: "1", SourceIdentity: "npm:codex@1"}, {ID: "claude", Version: "1", SourceIdentity: "npm:claude@1"}},
 	}

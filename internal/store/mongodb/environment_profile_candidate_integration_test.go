@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/agents"
-	"github.com/koltsovdev/pandbox/internal/artifact"
+
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/tools"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -52,14 +52,14 @@ func publishCandidateRelease(t *testing.T, ctx context.Context, store *Store, id
 	if err := current.All(ctx, &profiles); err != nil || len(profiles) != 1 {
 		t.Fatalf("profile %s: %v", id, err)
 	}
-	r := environment.Resolution{ResolvedAt: now, Platform: "linux/amd64", BaseImage: "sha256:base", BuildContract: "contract", InstallerIdentity: "mise", BuildInputDigest: strings.Repeat(image[:1], 64), Tools: []environment.Tool{{ID: "go", Version: "1.19.13", Backend: "core:go", SourceIdentity: "go:1.19.13"}}, Services: []environment.Service{}}
+	r := environment.Resolution{ResolvedAt: now, Platform: "linux/amd64", BaseImage: "sha256:base", BuildContract: environment.LegacyWorkspaceBuildContract, InstallerIdentity: "mise", BuildInputDigest: strings.Repeat(image[:1], 64), Tools: []environment.Tool{{ID: "go", Version: "1.19.13", Backend: "core:go", SourceIdentity: "go:1.19.13"}}, Services: []environment.Service{}}
 	r.WorkspaceBuildKey, r.EnvironmentFingerprint, _ = r.Identity()
 	if desired := profiles[0].Desired; desired != nil {
 		r.ObservedDesiredAt = &desired.ResolvedAt
 		r.ObservedDesiredFingerprint = desired.EnvironmentFingerprint
 		r.ObservedDesiredValidUntil = desired.ValidUntil
 	}
-	if applied, err := store.SetEnvironmentDesiredCAS(ctx, id, revision, r, now); err != nil || !applied {
+	if applied, err := store.SetLegacyFixtureTarget(ctx, id, revision, r, now); err != nil || !applied {
 		t.Fatalf("desired at revision %d: %t %v", revision, applied, err)
 	}
 	r.WorkspaceImage = "sha256:" + strings.Repeat(image[:1], 64)
@@ -129,7 +129,7 @@ func (f candidateFixture) published(t *testing.T, id string) (environment.Profil
 		t.Fatal(err)
 	}
 	release := publishCandidateRelease(t, f.ctx, f.store, id, 1, "a", f.now)
-	if applied, err := f.store.CompleteEnvironmentResolutionCAS(f.ctx, id, 1, release.EnvironmentFingerprint, release, f.now); err != nil || !applied {
+	if applied, err := f.store.PublishLegacyFixture(f.ctx, id, 1, release.EnvironmentFingerprint, release, f.now); err != nil || !applied {
 		t.Fatalf("first release: %t %v", applied, err)
 	}
 	return f.read(t, id), admittedRelease(t, f.ctx, f.store, f.owner, id)
@@ -210,7 +210,7 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 
 	t.Run("failed_candidate_keeps_live_release_with_reason", func(t *testing.T) {
 		observed, release := f.withCandidate(t, "failed")
-		if applied, err := store.FailEnvironmentResolutionCAS(ctx, observed, "Node.js 24 could not be verified", f.now); err != nil || !applied {
+		if applied, err := store.failLegacyFixtureResolution(ctx, observed, "Node.js 24 could not be verified", f.now); err != nil || !applied {
 			t.Fatalf("fail candidate: %t %v", applied, err)
 		}
 		if admittedRelease(t, ctx, store, f.owner, "failed") != release {
@@ -236,7 +236,7 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 		f.withCandidate(t, "building")
 		building := publishCandidateRelease(t, ctx, store, "building", 2, "c", f.now.Add(2*time.Second))
 		f.update(t, "building", 2, "building", withNode(liveCandidateDefinition(), environment.Selector{Kind: environment.SelectLatest}))
-		if applied, err := store.CompleteEnvironmentResolutionCAS(ctx, "building", 2, building.EnvironmentFingerprint, building, f.now.Add(2*time.Second)); err != nil || applied {
+		if applied, err := store.PublishLegacyFixture(ctx, "building", 2, building.EnvironmentFingerprint, building, f.now.Add(2*time.Second)); err != nil || applied {
 			t.Fatalf("replaced candidate was published: %t %v", applied, err)
 		}
 	})
@@ -251,7 +251,7 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 		if admittedRelease(t, ctx, store, f.owner, "discard") != release {
 			t.Fatal("discarded candidate did not return to the live release immediately")
 		}
-		if applied, err := store.CompleteEnvironmentResolutionCAS(ctx, "discard", 2, building.EnvironmentFingerprint, building, f.now.Add(time.Second)); err != nil || applied {
+		if applied, err := store.PublishLegacyFixture(ctx, "discard", 2, building.EnvironmentFingerprint, building, f.now.Add(time.Second)); err != nil || applied {
 			t.Fatalf("discarded candidate was published: %t %v", applied, err)
 		}
 		if _, err := store.DiscardEnvironmentCandidateCAS(ctx, f.owner, "discard", 3, f.now); !errors.Is(err, environment.ErrProfileConflict) {
@@ -265,21 +265,12 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 	t.Run("verified_candidate_is_promoted_with_a_new_revision", func(t *testing.T) {
 		_, release := f.withCandidate(t, "promote")
 		candidate := publishCandidateRelease(t, ctx, store, "promote", 2, "d", f.now.Add(3*time.Second))
-		work, claimed, err := store.ClaimEnvironmentPreparation(ctx, f.read(t, "promote"), "service_images", candidate.EnvironmentFingerprint, "worker-a", f.now.Add(3*time.Second))
-		if err != nil || !claimed {
-			t.Fatalf("claim service step: %t %v", claimed, err)
-		}
-		candidate.PreparationOwner, candidate.PreparationFence = work.Claimant, work.Fence
-		if applied, err := store.CompleteEnvironmentResolutionCAS(ctx, "promote", 2, candidate.EnvironmentFingerprint, candidate, f.now.Add(3*time.Second)); err != nil || !applied {
+		if applied, err := store.PublishLegacyFixture(ctx, "promote", 2, candidate.EnvironmentFingerprint, candidate, f.now.Add(3*time.Second)); err != nil || !applied {
 			t.Fatalf("promotion: %t %v", applied, err)
 		}
 		promoted := f.read(t, "promote")
 		if promoted.Revision != 3 || promoted.PendingDefinition != nil || nodeSelector(promoted.Definition).Version != "24" || promoted.PublishedDefinition != withNode(liveCandidateDefinition(), node24).PublicationDefinition() || promoted.Ready.WorkspaceImage != candidate.WorkspaceImage {
 			t.Fatalf("promotion = %+v", promoted)
-		}
-		// The service step finished in the promotion write; a restart has nothing to finish.
-		if promoted.Work == nil || promoted.Work.Phase != "idle" || promoted.Work.Claimant != "" {
-			t.Fatalf("service step outlived the promotion: %+v", promoted.Work)
 		}
 		if next := admittedRelease(t, ctx, store, f.owner, "promote"); next == release || next != promoted.Ready.ReleaseID() {
 			t.Fatalf("admission did not move to the promoted release: %s", next)
@@ -289,7 +280,7 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 		}
 		// A version refresh of the promoted definition does not change the revision.
 		refreshed := publishCandidateRelease(t, ctx, store, "promote", 3, "e", f.now.Add(4*time.Second))
-		if applied, err := store.CompleteEnvironmentResolutionCAS(ctx, "promote", 3, refreshed.EnvironmentFingerprint, refreshed, f.now.Add(4*time.Second)); err != nil || !applied {
+		if applied, err := store.PublishLegacyFixture(ctx, "promote", 3, refreshed.EnvironmentFingerprint, refreshed, f.now.Add(4*time.Second)); err != nil || !applied {
 			t.Fatalf("refresh: %t %v", applied, err)
 		}
 		if p := f.read(t, "promote"); p.Revision != 3 {
@@ -317,7 +308,7 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 		// first release is published without advancing the revision.
 		observed := f.read(t, "racing")
 		release := publishCandidateRelease(t, ctx, store, "racing", 1, "a", f.now)
-		if applied, err := store.CompleteEnvironmentResolutionCAS(ctx, "racing", 1, release.EnvironmentFingerprint, release, f.now); err != nil || !applied {
+		if applied, err := store.PublishLegacyFixture(ctx, "racing", 1, release.EnvironmentFingerprint, release, f.now); err != nil || !applied {
 			t.Fatalf("first release: %t %v", applied, err)
 		}
 		if _, err := store.writeDefinitionEdit(ctx, observed, "racing", withNode(liveCandidateDefinition(), node24), f.now); !errors.Is(err, environment.ErrProfileConflict) {
@@ -345,7 +336,7 @@ func TestDefaultProfileUpgradeIsOneCandidate(t *testing.T) {
 		t.Fatal(err)
 	}
 	ready := publishCandidateRelease(t, ctx, store, environment.DefaultProfileID, 1, "f", now)
-	if applied, err := store.CompleteEnvironmentResolutionCAS(ctx, environment.DefaultProfileID, 1, ready.EnvironmentFingerprint, ready, now); err != nil || !applied {
+	if applied, err := store.PublishLegacyFixture(ctx, environment.DefaultProfileID, 1, ready.EnvironmentFingerprint, ready, now); err != nil || !applied {
 		t.Fatalf("publish previous Default: %t %v", applied, err)
 	}
 	release := admittedRelease(t, ctx, store, "any-owner", environment.DefaultProfileID)
@@ -367,87 +358,4 @@ func TestDefaultProfileUpgradeIsOneCandidate(t *testing.T) {
 			t.Fatal("restart reset the Default candidate's preparation")
 		}
 	}
-}
-
-func TestEnvironmentConfirmationPublicationFencesImageAndGeneration(t *testing.T) {
-	store, ctx := openCandidateStore(t)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	f := candidateFixture{store: store, ctx: ctx, now: now, owner: "owner"}
-	profile, previous := f.published(t, "confirmation")
-	candidate := publishCandidateRelease(t, ctx, store, profile.ID, profile.Revision, "b", now.Add(time.Second))
-	candidate.ArtifactGeneration = 4
-	req := environment.ProbeRequest{Fingerprint: candidate.EnvironmentFingerprint,
-		Artifact: artifact.Ref{BuildKey: candidate.WorkspaceBuildKey, LocalImage: candidate.LocalImage, Generation: candidate.ArtifactGeneration},
-	}
-	work, ok, err := store.ClaimEnvironmentPreparation(ctx, profile, environment.SandboxConfirmationWorkStage, req.Target(), "worker", now.Add(time.Second))
-	if err != nil || !ok {
-		t.Fatalf("confirmation claim: %t %v", ok, err)
-	}
-	candidate.PreparationOwner, candidate.PreparationFence, candidate.PreparationTarget = work.Claimant, work.Fence, work.Target
-	for _, changed := range []artifact.Ref{
-		{BuildKey: req.Artifact.BuildKey, LocalImage: req.Artifact.LocalImage, Generation: req.Artifact.Generation + 1},
-		{BuildKey: req.Artifact.BuildKey, LocalImage: localTestImage("sha256:" + strings.Repeat("c", 64)), Generation: req.Artifact.Generation},
-	} {
-		different := candidate
-		different.LocalImage, different.WorkspaceImage, different.ArtifactGeneration = changed.LocalImage, changed.LocalImage.ImageID, changed.Generation
-		if ok, err := store.CompleteEnvironmentResolutionCAS(ctx, profile.ID, profile.Revision, req.Fingerprint, different, now.Add(2*time.Second)); err == nil || ok {
-			t.Fatalf("the original confirmation allowed different inputs: %t %v", ok, err)
-		}
-		different.PreparationTarget = (environment.ProbeRequest{Fingerprint: req.Fingerprint, Artifact: changed}).Target()
-		if ok, err := store.CompleteEnvironmentResolutionCAS(ctx, profile.ID, profile.Revision, req.Fingerprint, different, now.Add(2*time.Second)); err != nil || ok {
-			t.Fatalf("publication crossed the current confirmation claim: %t %v", ok, err)
-		}
-	}
-	if got := admittedRelease(t, ctx, store, f.owner, profile.ID); got != previous {
-		t.Fatal("the previous release was not available while confirmation was running")
-	}
-	if ok, err := store.CompleteEnvironmentResolutionCAS(ctx, profile.ID, profile.Revision, req.Fingerprint, candidate, now.Add(2*time.Second)); err != nil || !ok {
-		t.Fatalf("exact confirmation was rejected: %t %v", ok, err)
-	}
-	if got := admittedRelease(t, ctx, store, f.owner, profile.ID); got != candidate.ReleaseID() {
-		t.Fatal("the new confirmed release was not admitted")
-	}
-}
-
-// The previous Manager used this closed work.stage enum in PreflightSchema.
-// Verify both in-progress and completed confirmation rows against that
-// validator and exercise the ordinary release consumer used by that Manager.
-func TestEnvironmentConfirmationRollbackReadsPublishedProfile(t *testing.T) {
-	store, ctx := openCandidateStore(t)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	f := candidateFixture{store: store, ctx: ctx, now: now, owner: "owner"}
-	profile, previous := f.published(t, "rollback-probe")
-	candidate := publishCandidateRelease(t, ctx, store, profile.ID, profile.Revision, "b", now.Add(time.Second))
-	candidate.ArtifactGeneration = 2
-	req := environment.ProbeRequest{Fingerprint: candidate.EnvironmentFingerprint,
-		Artifact: artifact.Ref{BuildKey: candidate.WorkspaceBuildKey, LocalImage: candidate.LocalImage, Generation: candidate.ArtifactGeneration},
-	}
-	work, claimed, err := store.ClaimEnvironmentPreparation(ctx, profile, environment.SandboxConfirmationWorkStage, req.Target(), "worker", now.Add(time.Second))
-	if err != nil || !claimed {
-		t.Fatalf("claim confirmation: %t %v", claimed, err)
-	}
-	legacy := collectionValidators()[EnvironmentProfilesCollection]
-	properties := legacy["$jsonSchema"].(bson.M)["properties"].(bson.M)
-	workProperties := properties["work"].(bson.M)["properties"].(bson.M)
-	workProperties["stage"] = bson.M{"enum": bson.A{"freezing_inputs", "service_images"}}
-	assertOldManager := func(want string) {
-		t.Helper()
-		validation, err := store.currentValidators(ctx)
-		if err != nil || !validation[EnvironmentProfilesCollection].enforces(legacy) {
-			t.Fatalf("environment profile validator diverged from the previous Manager: %v", err)
-		}
-		result := &IncompatibleStorageError{Collections: map[string]int64{}, SampleIDs: map[string][]string{}}
-		if err := store.checkDocuments(ctx, EnvironmentProfilesCollection, legacy, result); err != nil || len(result.Collections) != 0 {
-			t.Fatalf("previous Manager rejects stored profile data: %+v, %v", result, err)
-		}
-		if got := admittedRelease(t, ctx, store, f.owner, profile.ID); got != want {
-			t.Fatalf("release available to the previous Manager = %q, want %q", got, want)
-		}
-	}
-	assertOldManager(previous)
-	candidate.PreparationOwner, candidate.PreparationFence, candidate.PreparationTarget = work.Claimant, work.Fence, work.Target
-	if ok, err := store.CompleteEnvironmentResolutionCAS(ctx, profile.ID, profile.Revision, req.Fingerprint, candidate, now.Add(2*time.Second)); err != nil || !ok {
-		t.Fatalf("publish exact candidate: %t %v", ok, err)
-	}
-	assertOldManager(candidate.ReleaseID())
 }

@@ -65,6 +65,7 @@ type MiseCommandError struct {
 	TimedOut       bool
 	HTTPStatus     int
 	Transient      bool
+	Source         string
 	Err            error
 }
 
@@ -86,7 +87,19 @@ func (e *MiseCommandError) Error() string {
 
 func (e *MiseCommandError) Unwrap() error { return e.Err }
 
-var miseHTTPStatus = regexp.MustCompile(`(?i)\b(?:http(?:/[0-9.]+)?\s+|status(?:\s+code)?[:= ]+)\s*([1-5][0-9]{2})\b`)
+var miseHTTPStatus = regexp.MustCompile(`(?i)\b(?:http(?:/[0-9.]+)?\s+|status(?:\s+code)?[:= ]+|HTTP status (?:client|server) error \()\s*([1-5][0-9]{2})\b`)
+
+func miseHTTPCode(stderr []byte) int {
+	if match := miseHTTPStatus.FindSubmatch(stderr); len(match) == 2 {
+		status, _ := strconv.Atoi(string(match[1]))
+		return status
+	}
+	return 0
+}
+
+func retryableMiseHTTP(status int) bool {
+	return status == 429 || status >= 500
+}
 
 func miseContextError(stage, backend string, err error) *MiseCommandError {
 	timedOut := errors.Is(err, context.DeadlineExceeded)
@@ -117,12 +130,10 @@ func classifyMiseProcessError(stage, backend string, err error, stderr []byte) *
 			failure.Dependency = "bash"
 			return failure
 		}
-		if matches := miseHTTPStatus.FindStringSubmatch(text); len(matches) == 2 {
-			if status, parseErr := strconv.Atoi(matches[1]); parseErr == nil {
-				failure.HTTPStatus = status
-				failure.Transient = status == 429 || status >= 500
-				failure.Kind = miseFailureUpstream
-			}
+		if status := miseHTTPCode(stderr); status != 0 {
+			failure.HTTPStatus = status
+			failure.Transient = retryableMiseHTTP(status)
+			failure.Kind = miseFailureUpstream
 		}
 		lower := strings.ToLower(text)
 		for _, phrase := range []string{"temporary failure in name resolution", "connection refused", "connection reset", "connection timed out", "network is unreachable"} {
@@ -133,6 +144,7 @@ func classifyMiseProcessError(stage, backend string, err error, stderr []byte) *
 		}
 		if failure.Transient {
 			failure.Kind = miseFailureUpstream
+			failure.Source = miseUpstreamSource(stderr)
 		}
 		return failure
 	}
@@ -163,4 +175,27 @@ func knownMissingBashDiagnostic(stderr string) bool {
 
 func invalidMiseResponse(stage, backend string, err error) error {
 	return &MiseCommandError{Stage: stage, Backend: backend, Kind: miseFailureResponse, Err: err}
+}
+
+func miseUpstreamSource(output []byte) string {
+	lines := strings.Split(strings.ToLower(string(output)), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := lines[i]
+		if !buildxDependencyFailure([]byte(line)) {
+			continue
+		}
+		switch {
+		case strings.Contains(line, "registry.npmjs.org"):
+			return browserLockSource
+		case strings.Contains(line, "registry-1.docker.io") || strings.Contains(line, "auth.docker.io"):
+			return serviceImageSource
+		case strings.Contains(line, "go.dev") || strings.Contains(line, "golang.org"):
+			return "Go releases"
+		case strings.Contains(line, "python.org"):
+			return "Python releases"
+		case strings.Contains(line, "github.com") || strings.Contains(line, "githubusercontent.com"):
+			return "GitHub releases"
+		}
+	}
+	return ""
 }

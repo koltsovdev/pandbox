@@ -61,6 +61,7 @@ func TestOwnedCollectionNamesMatchDatabaseContract(t *testing.T) {
 		"tool_releases",
 		"tool_catalogs",
 		"tool_artifacts",
+		"tool_units",
 		"tool_worker_state",
 		"environment_profiles",
 		"api_connections",

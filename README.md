@@ -46,7 +46,10 @@ on your host. Your agents still talk to the model providers you connect.
 
 Describe an environment once as a profile: CLI tools and versions from the mise
 registry, plus MongoDB, PostgreSQL, Redis or Playwright Chromium. Pandbox
-builds and checks the images ahead of time.
+installs and verifies tool versions in shared volumes and mounts them read-only
+in each sandbox. It downloads service images in the background. If a service
+cannot start, the workspace still opens and shows the reason. You can retry the
+service in the same sandbox.
 
 <table><tr>
 <td><img src="docs/images/profile-editor.png" alt="Editing a profile with Codex, Claude Code, Go, Node.js, PostgreSQL and Redis, Pandbox UI with demo data"></td>
@@ -54,7 +57,7 @@ builds and checks the images ahead of time.
 </tr></table>
 
 Pick a profile, a GitHub or GitLab repository and an agent, click
-**Create sandbox**, and a fresh workspace starts from the prepared image with
+**Create sandbox**, and a fresh workspace opens with the profile's tools and
 your code checked out.
 
 ![The New sandbox dialog with a repository, a profile with Codex, Claude Code, Go, Node.js, PostgreSQL and Redis, and Full access selected, Pandbox UI with demo data](docs/images/new-sandbox.png)

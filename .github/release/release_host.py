@@ -31,6 +31,10 @@ GITHUB_CORE_RESERVE = 20
 QUOTA_PROBE_SECONDS = 20
 CLEAN_INSTALL_RESERVE = 750
 GITHUB_ASSET_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
+# Docker Hub's registry, token service and blob CDN, as the Engine reaches them.
+DOCKER_HUB_REGISTRY = ("registry-1.docker.io", "auth.docker.io", "index.docker.io", "production.cloudflare.docker.com")
+# Go programs, such as the Engine, reread /etc/hosts at most five seconds later.
+HOSTS_SETTLE_SECONDS = 6
 WORKER_LOOKUP = """
 const dns = require('node:dns').promises;
 Promise.all(process.argv.slice(1).map(async host =>
@@ -485,3 +489,35 @@ def route_assets(engine, work, routes):
          "-keyout", str(key), "-out", str(cert)], env=engine.environment)
     with asset_server(routes, cert, key) as port:
         yield (str(cert), str(port), json.dumps(["https://github.com" + path for path in routes]))
+
+
+@contextmanager
+def registry_blocked(engine, guard, *, hosts=Path("/etc/hosts"), resolve=socket.getaddrinfo, pull=None, sleep=time.sleep):
+    """Docker Hub's registry names resolve to loopback for this host's Engine until exit.
+
+    The original /etc/hosts is restored in finally. guard is an image digest
+    the Engine does not hold: its pull must fail while blocked, and succeed
+    after the restore before the caller goes on. It only guards the block; the
+    caller's evidence is its own target's failure.
+    """
+    if pull is None:
+        def pull():
+            return run(["docker", "--context", CONTEXT, "pull", "--quiet", guard], env=engine.environment,
+                       timeout=engine.remaining(90), success=False).returncode == 0
+    original = hosts.read_bytes()
+    try:
+        hosts.write_bytes(b"".join(b"127.0.0.1 " + name.encode("ascii") + b"\n" for name in DOCKER_HUB_REGISTRY) + original)
+        for name in DOCKER_HUB_REGISTRY:
+            if {entry[4][0] for entry in resolve(name, 443)} != {"127.0.0.1"}:
+                raise ValueError("the Docker Hub registry block did not resolve to loopback")
+        sleep(HOSTS_SETTLE_SECONDS)
+        if pull():
+            raise ValueError("the Engine pulled from Docker Hub while it was blocked")
+        yield
+    finally:
+        hosts.write_bytes(original)
+    for attempt in range(4):
+        sleep(HOSTS_SETTLE_SECONDS)
+        if pull():
+            return
+    raise ValueError("the Engine did not reach Docker Hub after the registry block was removed")

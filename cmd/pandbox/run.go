@@ -22,6 +22,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	"github.com/koltsovdev/pandbox/internal/cryptoutil"
+	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/environmentprobe"
 	"github.com/koltsovdev/pandbox/internal/execution"
 	"github.com/koltsovdev/pandbox/internal/github"
@@ -300,7 +301,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			return fmt.Errorf("verify Docker capabilities: %w", err)
 		}
 	}
-	toolCatalog, err := tools.NewCatalogService(catalogRepository, tools.ServiceConfig{CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL")), BaseImage: immutableBaseImage, Platform: cfg.ToolPlatform, RecipeRevision: tools.CurrentRecipeRevision, MaxQueued: cfg.ToolArtifactQueue})
+	profileCatalog := tools.ServiceConfig{Platform: cfg.ToolPlatform, CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))}
+	toolCatalog, err := tools.NewCatalogService(catalogRepository, tools.ServiceConfig{CatalogSources: profileCatalog.CatalogSources, BaseImage: immutableBaseImage, Platform: cfg.ToolPlatform, RecipeRevision: tools.CurrentRecipeRevision, MaxQueued: cfg.ToolArtifactQueue})
 	if err != nil {
 		return fmt.Errorf("initialize tool catalog: %w", err)
 	}
@@ -317,16 +319,22 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if err := integrationService.SetManagerGeneration(int64(manager.Generation())); err != nil {
 		return fmt.Errorf("configure integration lifecycle authority: %w", err)
 	}
-	workspaceProvisioner := provisioning.Workspace{GitLab: gitLabClient, GitHub: gitHubClient, Credentials: provisioning.EnvironmentProbeCredentials{Source: credentialService}, Runtime: runtime}
+	workspaceProvisioner := provisioning.Workspace{GitLab: gitLabClient, GitHub: gitHubClient, Credentials: credentialService, Runtime: runtime}
 	sessionService, err := session.NewServiceWithMutationContext(mutationCtx, store, runtime, workspaceProvisioner, toolCatalog, logger)
 	if err != nil {
 		return fmt.Errorf("initialize sessions: %w", err)
 	}
 	sessionService.SetAPIConnections(apiConnections)
 	sessionService.SetAgentLaunchReadiness(integrationService)
+	profilesSource, _ := store.(workspace.ProfileRepository)
 	if profiles, ok := store.(session.EnvironmentProfileRepository); ok {
-		sessionService.SetEnvironmentProfiles(profiles, tools.WorkspaceBuildContract())
-
+		var project session.EnvironmentProfileProjector
+		if profilesSource != nil {
+			project = func(ctx context.Context, profiles []environment.Profile, now time.Time) ([]environment.Profile, error) {
+				return profilesSource.ProjectEnvironmentProfiles(ctx, profiles, profileCatalog, now)
+			}
+		}
+		sessionService.SetEnvironmentProfiles(profiles, project)
 	}
 	executionService, err := execution.NewServiceWithMutationContext(mutationCtx, store, sessionService, runtime, cfg.MaxExecutions, logger)
 	if err != nil {
@@ -371,7 +379,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	executionService.SetAgentFailureNotifier(integrationService.NotifyAgentFailure)
 	terminalService.SetAgentFailureNotifier(integrationService.NotifyAgentFailure)
 	if checkStore, ok := store.(interface {
-		session.EnvironmentProfileRepository
+		session.EnvironmentAdmissionRepository
 		SessionByIdempotencyKey(context.Context, string) (session.Record, error)
 	}); ok {
 		integrationService.ConfigureClaudeChecks(sessionService, checkStore)
@@ -393,7 +401,6 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		return fmt.Errorf("initialize sandbox PID history: %w", err)
 	}
 	defer pidHistory.Close()
-	profilesSource, _ := store.(workspace.ProfileRepository)
 	preparationSource, _ := store.(workspace.PreparationSource)
 	conversationsSource, _ := store.(workspace.SessionConversationRepository)
 	var mattermostService *mattermost.Service
@@ -410,12 +417,13 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		}
 		return chatintegrations.ReadConversationLinks(ctx, ownerID, mattermostLinks, telegramLinks)
 	}
-	workspaceManager, err := workspace.NewManager(workCtx, workspace.ServiceSource{
+	workspaceSource := workspace.ServiceSource{
 		Conversations: conversationsSource, ConversationLinks: conversationLinks,
 		Sessions: sessionService, Terminals: terminalService, PIDHistory: pidHistory, Integrations: integrationService,
 		Profiles: profilesSource, Preparation: preparationSource,
-		ProfileCatalog: tools.ServiceConfig{Platform: cfg.ToolPlatform, CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))},
-	}, workspace.DefaultConfig())
+		ProfileCatalog: profileCatalog,
+	}
+	workspaceManager, err := workspace.NewManager(workCtx, workspaceSource, workspace.DefaultConfig())
 	if err != nil {
 		return fmt.Errorf("initialize workspace projection: %w", err)
 	}
@@ -511,14 +519,9 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		return fmt.Errorf("wake session lifecycles: %w", reconcileErr)
 	}
 	if socket := getenv("PANDBOX_ENVIRONMENT_PROBE_SOCKET"); socket != "" {
-		probeStore, ok := store.(environmentprobe.Store)
-		if !ok {
-			return errors.New("environment confirmation store is unavailable")
-		}
-		probe := &environmentprobe.Manager{Scope: probeScope, Store: probeStore, Sessions: sessionService, Runtime: runtime, Logger: logger}
-		closeProbe, err := environmentprobe.Listen(mutationCtx, socket, probe, logger)
+		closeProbe, err := environmentprobe.Listen(mutationCtx, socket, logger)
 		if err != nil {
-			logger.Error("Environment confirmation is unavailable", "reason_code", "sandbox_confirmation_unavailable", "error", err)
+			logger.Error("Environment readiness endpoint is unavailable", "reason_code", "sandbox_confirmation_unavailable", "error", err)
 		} else {
 			defer closeProbe()
 		}
@@ -651,12 +654,11 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if chatStore, ok := store.(interface {
 		mattermost.Links
 		mattermost.CloseOperations
-		mattermost.Profiles
-	}); ok && conversationService != nil {
+	}); ok && conversationService != nil && profilesSource != nil {
 		mattermostService = mattermost.New(mattermost.Dependencies{
 			Connections: roomConnections,
 			Credentials: credentialService, Presentation: chatPresentation, Links: chatStore, Conversations: conversationService, Attachments: sessionService, Exports: conversationService, Sandboxes: sessionService,
-			Closer: terminalService, CloseOps: chatStore, Profiles: chatStore, Repositories: repositoryCatalog,
+			Closer: terminalService, CloseOps: chatStore, Profiles: workspaceSource, Repositories: repositoryCatalog,
 			RepositoryHistory: sessionService,
 			Integrations:      integrationService.Status, Logger: logger, PublicOrigin: cfg.PublicOrigin,
 			Changed: workspaceManager.Invalidate, IconVersion: icons.AgentVersion,
@@ -666,13 +668,12 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if chatStore, ok := store.(interface {
 		telegram.Links
 		telegram.CloseOperations
-		telegram.Profiles
-	}); ok && conversationService != nil {
+	}); ok && conversationService != nil && profilesSource != nil {
 		telegramService = telegram.New(telegram.Dependencies{
 			Connections: roomConnections,
 			Credentials: credentialService, Presentation: chatPresentation, Links: chatStore, Conversations: conversationService,
 			Attachments: sessionService, Exports: conversationService,
-			Closer: terminalService, CloseOps: chatStore, Profiles: chatStore,
+			Closer: terminalService, CloseOps: chatStore, Profiles: workspaceSource,
 			Sandboxes:    sessionService,
 			Repositories: repositoryCatalog, RepositoryHistory: sessionService,
 			Integrations: integrationService.Status, Logger: logger, Changed: workspaceManager.Invalidate,
@@ -738,7 +739,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		OpenAI:                 openai.NewClient(openai.BaseURL),
 		Tools:                  toolCatalog,
 		Profiles:               profileRepository,
-		ProfileCatalog:         tools.ServiceConfig{Platform: cfg.ToolPlatform, CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))},
+		ProfileCatalog:         profileCatalog,
 		Sessions:               sessionService,
 		Executions:             executionService,
 		Terminals:              terminalService,

@@ -246,3 +246,34 @@ func TestCleanupResultReachesWorkspaceWithoutInsuranceRefresh(t *testing.T) {
 		break
 	}
 }
+
+// A Ready profile whose service image is still downloading keeps refreshing;
+// available and blocked images do not change on their own, and an unknown
+// image changes only once a live Worker observes it.
+func TestServiceImagesKeepPreparationRefreshing(t *testing.T) {
+	ready := environment.Profile{ID: "p", Status: "ready"}
+	for _, worker := range []string{"ready", "unavailable", ""} {
+		for state, want := range map[string]bool{
+			tools.ServiceImagePulling: true, tools.ServiceImageWaitingForDownload: true, tools.ServiceImageWaiting: true,
+			tools.ServiceImageUnknown: worker == "ready", tools.ServiceImageAvailable: false, tools.ServiceImageBlocked: false,
+		} {
+			profile := ready
+			profile.ServiceImages = []environment.ServiceImageStatus{{ID: "mongo", State: state}}
+			var queue *tools.PreparationStatus
+			if worker != "" {
+				queue = &tools.PreparationStatus{WorkerState: worker}
+			}
+			if got := preparationActive(Snapshot{EnvironmentProfiles: []environment.Profile{profile}, Preparation: queue}); got != want {
+				t.Errorf("Worker %q, profile with a %s image: active=%t, want %t", worker, state, got, want)
+			}
+			if queue == nil {
+				continue
+			}
+			withImages := *queue
+			withImages.ServiceImages = profile.ServiceImages
+			if got := preparationActive(Snapshot{EnvironmentProfiles: []environment.Profile{ready}, Preparation: &withImages}); got != want {
+				t.Errorf("Worker %q, queue with a %s image: active=%t, want %t", worker, state, got, want)
+			}
+		}
+	}
+}

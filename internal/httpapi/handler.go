@@ -184,7 +184,7 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 			if cfg.Workspace != nil {
 				invalidate = cfg.Workspace.Invalidate
 			}
-			apiConnectionAPI{service: cfg.APIConnections, profiles: profiles, auth: authEndpoints, invalidate: invalidate}.register(mux)
+			apiConnectionAPI{service: cfg.APIConnections, profiles: profiles, profileView: profileAPI{store: cfg.Profiles, catalogConfig: cfg.ProfileCatalog}, auth: authEndpoints, invalidate: invalidate}.register(mux)
 		}
 		if cfg.Integrations != nil {
 			integrationAPI{service: cfg.Integrations, auth: authEndpoints}.register(mux)
