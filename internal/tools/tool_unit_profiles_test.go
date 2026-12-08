@@ -34,7 +34,7 @@ func TestToolCompositionCollisionIsVisibleWithoutRevokingTheServingRelease(t *te
 		jobs[key] = ToolUnitJob{Key: key, Input: input, FrozenDigest: "lock", Verification: verification, Status: ArtifactReady, Published: &unit}
 		profile.UnitDesired.Composition.Keys = append(profile.UnitDesired.Composition.Keys, key)
 	}
-	got := ProjectToolComposition(profile, jobs, nil, WorkerState{HeartbeatAt: now}, now)
+	got := ProjectToolComposition(profile, jobs, nil, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now)
 	if status := got.Preparation; status.State != "failed" || status.ReasonCode != "tool_exports_conflict" || status.CanRetry {
 		t.Fatalf("conflict was hidden or retryable: %+v", status)
 	}
@@ -57,14 +57,14 @@ func TestFailedToolUnitNamesItsComponent(t *testing.T) {
 		UnitDesired: &environment.Resolution{Composition: &environment.ToolComposition{Definition: definition.PublicationDefinition(), Verification: verification, Keys: []string{key}}}}
 	failure := &Failure{Code: "unit_source_unavailable", Message: "The tool source did not provide the locked installation bytes."}
 	failed := map[string]ToolUnitJob{key: {Key: key, Input: input, Verification: verification, Status: ArtifactFailed, Generation: 4, LastFailure: failure}}
-	got := ProjectToolComposition(profile, failed, nil, WorkerState{HeartbeatAt: now}, now).Preparation
+	got := ProjectToolComposition(profile, failed, nil, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation
 	if got.State != "failed" || !got.CanRetry || got.ReasonCode != "unit_source_unavailable" ||
 		got.Reason != "Go 1.26.9 — The tool source did not provide the locked installation bytes." {
 		t.Fatalf("failed unit preparation = %+v", got)
 	}
 	unnamed := failed[key]
 	unnamed.LastFailure = &Failure{Code: failure.Code, Message: "another wording"}
-	if other := ProjectToolComposition(profile, map[string]ToolUnitJob{key: unnamed}, nil, WorkerState{HeartbeatAt: now}, now).Preparation; other.Identity != got.Identity {
+	if other := ProjectToolComposition(profile, map[string]ToolUnitJob{key: unnamed}, nil, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation; other.Identity != got.Identity {
 		t.Fatal("the public reason changed the Retry identity")
 	}
 }

@@ -56,11 +56,11 @@ func TestUnitSourceWaitNamesTheUnitWhoseSourceIsWaiting(t *testing.T) {
 	due := now.Add(10 * time.Minute)
 	waits := map[string]UpstreamWait{"GitHub": {Source: "GitHub releases", Code: "upstream_rate_limited", Reason: "The source asked Pandbox to wait.", Due: due}}
 
-	p := ProjectToolComposition(profile, rows, waits, WorkerState{HeartbeatAt: now}, now).Preparation
+	p := ProjectToolComposition(profile, rows, waits, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation
 	if p.State != "retry_wait" || p.Component != "GitHub CLI 2.106.1" || p.Lookup || p.NextAttemptAt == nil || !p.NextAttemptAt.Equal(due) {
 		t.Fatalf("source wait reported on %q (%s, lookup %v)", p.Component, p.State, p.Lookup)
 	}
-	if p := ProjectToolComposition(profile, rows, nil, WorkerState{HeartbeatAt: now}, now).Preparation; p.State != "queued" || p.Component != "Codex 0.174.0" {
+	if p := ProjectToolComposition(profile, rows, nil, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation; p.State != "queued" || p.Component != "Codex 0.174.0" {
 		t.Fatalf("queued units reported on %q (%s)", p.Component, p.State)
 	}
 }

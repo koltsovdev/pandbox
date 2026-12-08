@@ -732,7 +732,6 @@ check_worker_confirmation_socket() {
 }
 check_worker_confirmation_socket
 
-progress "requesting Default environment preparation"
 set_stage default_preparation
 # The wait command bounds its whole run by --timeout and, when that ends
 # first, prints the last Default observation as one line. The timeout ends
@@ -740,10 +739,28 @@ set_stage default_preparation
 reconcile_window=$((INSTALL_WORK_DEADLINE - $(date +%s) - 20))
 [ "$reconcile_window" -le 600 ] || reconcile_window=600
 [ "$reconcile_window" -ge 10 ] || { INSTALL_REASON_CODE=installation_deadline_exceeded; fail "installation work deadline reached before Default preparation"; }
-if ! reconcile_output=$(bounded_compose_exec pandbox /app/pandbox tools reconcile --wait --require-ready default --timeout "${reconcile_window}s" 2>&1); then
-	printf 'Tool reconciliation failed:\n' >&2
+# The mode follows the state found on entry. A fresh installation requests
+# nothing: Default prepares from the pins shipped in this release, and the
+# wait ends when Default admits sandboxes on a verified release. Existing
+# state, an interrupted first apply included, keeps the strict wait for a
+# requested reconcile.
+if [ "$EXISTING_MANIFEST" -eq 0 ]; then
+	progress "waiting for the Default environment"
+	default_confirmation='Default admits sandboxes on release '
+	default_unconfirmed='Pandbox did not confirm that Default admits sandboxes'
+	default_wait() { bounded_compose_exec pandbox /app/pandbox tools wait --require-admitted default --timeout "${reconcile_window}s"; }
+else
+	progress "requesting Default environment preparation"
+	default_confirmation='Default profile ready at revision '
+	default_unconfirmed='Pandbox did not confirm that Default is ready at the requested revision'
+	default_wait() { bounded_compose_exec pandbox /app/pandbox tools reconcile --wait --require-ready default --timeout "${reconcile_window}s"; }
+fi
+if ! reconcile_output=$(default_wait 2>&1); then
+	printf 'Default preparation did not finish:\n' >&2
 	printf '%s\n' "$reconcile_output" | tail -c 4096 >&2
-	observation=$(printf '%s\n' "$reconcile_output" | grep -E '^Default (is|could) ' | tail -n 1 || true)
+	# The wait's plain line: what Default waits for at the deadline, or why
+	# its preparation failed. A failure line carries its own remedy.
+	observation=$(printf '%s\n' "$reconcile_output" | grep -E '^Default (is|could) |^Default preparation failed: ' | tail -n 1 || true)
 	# The full Worker state and log stay on this machine, in a private file:
 	# stderr may be published, as in hosted CI.
 	diagnostics=$({ optional_compose exec -T --interactive=false pandbox /app/pandbox tools status --output json; optional_compose logs --no-color --tail 100 tool-worker; } 2>&1)
@@ -752,6 +769,7 @@ if ! reconcile_output=$(bounded_compose_exec pandbox /app/pandbox tools reconcil
 	fi
 	# A rerun waits for Default again; a retry time says when that can help.
 	case $observation in
+		'Default preparation failed: '*) instruction=;;
 		*' Pandbox will retry at '*) instruction='Run the installer again after that time.';;
 		?*) instruction='Run the installer again.';;
 		*) instruction=;;
@@ -761,7 +779,7 @@ fi
 tools_status=$(compose exec -T --interactive=false pandbox /app/pandbox tools status --output json)
 # Nested Metadata, Builder and Materializer conditions also carry a status.
 printf '%s' "$tools_status" | jq -e '.status == "ready"' >/dev/null || fail "tool builder is not ready"
-printf '%s' "$reconcile_output" | grep -F 'Default profile ready at revision ' >/dev/null || fail "Default profile was not confirmed Ready"
+printf '%s' "$reconcile_output" | grep -F "$default_confirmation" >/dev/null || fail "$default_unconfirmed"
 if [ "$PRIVATE_GATEWAY" -eq 0 ]; then check_worker_confirmation_socket; fi
 
 record_completed_installation() {

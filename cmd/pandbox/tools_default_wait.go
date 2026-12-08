@@ -25,12 +25,14 @@ type defaultObservation struct {
 }
 
 // waitForDefault waits until Default is ready and the worker has completed
-// the requested revision. When ctx ends first, or a read reports a deadline,
-// it prints the last complete observation and returns the timeout.
+// the requested revision. Without a request (revision 0) it waits until
+// Default admits sandboxes on a verified unit-backed release instead. When
+// ctx ends first, or a read reports a deadline, it prints the last complete
+// observation and returns the timeout.
 func waitForDefault(ctx context.Context, store toolControlStore, service tools.ServiceConfig, revision int64, stdout, stderr io.Writer) error {
 	var last *defaultObservation
 	for {
-		observed, err := observeDefault(ctx, store, service)
+		observed, err := observeDefault(ctx, store, service, revision > 0)
 		if err != nil {
 			// The driver reports a deadline it cannot meet before ctx ends.
 			if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) {
@@ -39,13 +41,7 @@ func waitForDefault(ctx context.Context, store toolControlStore, service tools.S
 			return err
 		}
 		last = &observed
-		preparation := observed.profile.Preparation
-		if preparation != nil && preparation.State == "failed" {
-			return fmt.Errorf("default environment preparation failed: %s", preparation.Reason)
-		}
-		if release := observed.profile.PublishedComposition(); release != nil && preparation != nil && preparation.State == "ready" &&
-			observed.worker.CompletedRevision >= revision {
-			_, err = fmt.Fprintf(stdout, "Default profile ready at revision %d: %s\n", observed.profile.Revision, release.ReleaseID())
+		if done, err := defaultWaitOutcome(observed, revision, stdout, stderr); done {
 			return err
 		}
 		select {
@@ -56,7 +52,37 @@ func waitForDefault(ctx context.Context, store toolControlStore, service tools.S
 	}
 }
 
-func observeDefault(ctx context.Context, store toolControlStore, service tools.ServiceConfig) (defaultObservation, error) {
+// defaultWaitOutcome decides one observation. Without a request, a release
+// Default already admits is checked before a newer candidate's failure, so
+// that failure cannot end a wait whose answer is already usable. A terminal
+// failure is also printed as one plain line, which the installer saves.
+func defaultWaitOutcome(observed defaultObservation, revision int64, stdout, stderr io.Writer) (bool, error) {
+	profile := observed.profile
+	if revision == 0 {
+		if admission, release := profile.Admit(time.Now()); admission.State == environment.AdmissionAdmitted && release != nil && profile.UnitReady != nil {
+			_, err := fmt.Fprintf(stdout, "Default admits sandboxes on release %s.\n", release.ReleaseID())
+			return true, err
+		}
+	}
+	preparation := profile.Preparation
+	if preparation != nil && preparation.State == "failed" {
+		// Both the line and the returned error, which main prints as JSON,
+		// carry only the redacted reason.
+		reason := observationField(preparation.Reason)
+		_, _ = fmt.Fprintf(stderr, "%s\n", boundObservation("Default preparation failed: "+cmp.Or(reason, "no reason was recorded.")))
+		return true, fmt.Errorf("default environment preparation failed: %s", reason)
+	}
+	if release := profile.PublishedComposition(); revision > 0 && release != nil && preparation != nil && preparation.State == "ready" &&
+		observed.worker.CompletedRevision >= revision {
+		_, err := fmt.Fprintf(stdout, "Default profile ready at revision %d: %s\n", profile.Revision, release.ReleaseID())
+		return true, err
+	}
+	return false, nil
+}
+
+// observeDefault reads the Worker's revisions only for a requested
+// reconcile; a fresh wait never compares them.
+func observeDefault(ctx context.Context, store toolControlStore, service tools.ServiceConfig, revisions bool) (defaultObservation, error) {
 	profile, err := store.EnvironmentProfile(ctx, "", environment.DefaultProfileID)
 	if err != nil {
 		return defaultObservation{}, err
@@ -65,9 +91,11 @@ func observeDefault(ctx context.Context, store toolControlStore, service tools.S
 	if err != nil {
 		return defaultObservation{}, err
 	}
-	worker, err := store.WorkerState(ctx)
-	if err != nil {
-		return defaultObservation{}, err
+	var worker tools.WorkerState
+	if revisions {
+		if worker, err = store.WorkerState(ctx); err != nil {
+			return defaultObservation{}, err
+		}
 	}
 	return defaultObservation{profile: projected[0], worker: worker}, nil
 }
@@ -87,21 +115,29 @@ func printDefaultObservation(stderr io.Writer, plain, details string) {
 // defaultObservationLines says in plain words what Default is waiting for,
 // naming only the component the projection itself reports on.
 func defaultObservationLines(last *defaultObservation, revision int64) (string, string) {
+	// A wait without a request claims no revision.
+	var reconcile []string
+	if revision > 0 {
+		completed := ""
+		if last != nil {
+			completed = fmt.Sprintf(", completed %d", last.worker.CompletedRevision)
+		}
+		reconcile = []string{fmt.Sprintf("reconcile requested %d%s", revision, completed)}
+	}
 	if last == nil {
 		return "Default could not be checked: Pandbox could not read its state in time.",
-			fmt.Sprintf("no complete observation; reconcile requested %d", revision)
+			strings.Join(append([]string{"no complete observation"}, reconcile...), "; ")
 	}
 	preparation := last.profile.Preparation
-	reconcile := fmt.Sprintf("reconcile requested %d, completed %d", revision, last.worker.CompletedRevision)
-	if release := last.profile.PublishedComposition(); release != nil && preparation != nil && preparation.State == "ready" {
+	if release := last.profile.PublishedComposition(); revision > 0 && release != nil && preparation != nil && preparation.State == "ready" {
 		id := release.ReleaseID()
 		return "Default is ready, but the builder has not confirmed it yet.",
-			fmt.Sprintf("release %s; %s", id[:min(len(id), 12)], reconcile)
+			strings.Join(append([]string{"release " + id[:min(len(id), 12)]}, reconcile...), "; ")
 	}
 	if preparation == nil {
-		return "Default could not be checked: Pandbox reported no preparation state.", reconcile
+		return "Default could not be checked: Pandbox reported no preparation state.", strings.Join(append([]string{"no preparation state"}, reconcile...), "; ")
 	}
-	return preparationSentence(preparation), strings.Join(append(preparationDetails(preparation), reconcile), "; ")
+	return preparationSentence(preparation), strings.Join(append(preparationDetails(preparation), reconcile...), "; ")
 }
 
 // preparationSentence is the plain line a person reads: what Default waits

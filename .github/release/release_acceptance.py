@@ -10,19 +10,19 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 from release_build import bounded_file, write_new
 from release_ci import NoRedirect
 from release_crypto import approved_anchor
-from release_host import CLEAN_INSTALL_RESERVE, CONTEXT, PORT, PROJECT, acceptance_phase, host_engine, registry_blocked, route_assets
+from release_host import CONTEXT, PORT, PROJECT, acceptance_phase, host_engine, registry_blocked, route_assets
 from release_payload import sha256
 import public_release as release
 import service_profile_smoke as service_smoke
 
 
-BASELINE_VERSION = "v0.1.0"
-BASELINE_SOURCE = "0980f33c557973006fd58573bbb4ef5f0bac5312"
+BASELINE_VERSION = "v0.1.1"
+BASELINE_SOURCE = "14f2fa349017aafff25c63a63725fb82b0f1b97f"
 BASELINE = {
     "install.py": "b32c24690aeaf7529510e2a0e001c386bf11d24647e161cadf2bcc01302bf127",
-    "release-manifest.json": "af712b7fd4f954233c13a658f55f0ccf2dbdbf0df7afece20004a8937ba2a9b4",
-    "release-manifest.signatures.json": "e5fe93cd2e1b3194e103391afc61566c3030c8ea53871da1da015bde076ad7cd",
-    "pandbox-v0.1.0-linux-arm64.tar.gz": "4a9d439008281b42a8543949208aabae36d8a0c256fdb585a7154fe08714d6e1",
+    "release-manifest.json": "cd7eafbf9c156fb16ec241a123ffe8647ddb8626124c3371960e0529f0cc42bf",
+    "release-manifest.signatures.json": "512c0a668028cc748c1efc2ef6f4ee600b1e254281372a4ac3bd10cd3b98caa5",
+    "pandbox-v0.1.1-linux-arm64.tar.gz": "4dca7a81c71e98d69d9acd902b6159ff7b0c22ecbf1564c212c4cc21d8e5ea09",
 }
 ASSET_PATH = "/koltsovdev/pandbox/releases/download"
 # The cold pull: a MongoDB other than the installation's own 7.0.30.
@@ -97,11 +97,11 @@ def archived_baseline(work):
         release.download_release_file(BASELINE_VERSION, path, release.MAX_ARCHIVE_BYTES)
         assets[name] = bounded_file(path, release.MAX_ARCHIVE_BYTES)
         if sha256(assets[name]) != digest:
-            raise ValueError("the archived v0.1.0 acceptance asset changed")
+            raise ValueError(f"the archived {BASELINE_VERSION} acceptance asset changed")
     selected = release.verify_manifest(assets[release.MANIFEST_NAME], assets[release.SIGNATURES_NAME],
                                        [approved_anchor()], BASELINE_VERSION, "linux/arm64")
     if selected.source_sha != BASELINE_SOURCE:
-        raise ValueError("the baseline manifest does not identify the published v0.1.0")
+        raise ValueError(f"the baseline manifest does not identify the published {BASELINE_VERSION}")
     release.verify_archive(selected, destination / selected.archive_name)
     return assets, selected
 
@@ -144,7 +144,7 @@ def assert_release(engine, state, platform, selected, assets):
     return receipt, current
 
 
-def clean_install(engine, work, state, version, bootstrap, *, quota_reserve=CLEAN_INSTALL_RESERVE, asset_route=None):
+def clean_install(engine, work, state, version, bootstrap, *, quota_reserve, asset_route=None):
     with acceptance_phase("installer"):
         path = work / "install.py"
         write_new(path, bootstrap)
@@ -204,7 +204,10 @@ def smoke(signed, platform, *, diagnostics=None):
         state = work / "state"
         routes = asset_routes(signed.tag.version, assets, selected)
         with acceptance_phase("loopback_assets"), route_assets(engine, work, routes) as asset_route:
-            browser, _, _ = clean_install(engine, work, state, signed.tag.version, assets["install.py"], asset_route=asset_route)
+            # The candidate prepares its first Default from the tool
+            # selections it ships, with no version lookup on the GitHub API.
+            browser, _, _ = clean_install(engine, work, state, signed.tag.version, assets["install.py"],
+                                          quota_reserve=None, asset_route=asset_route)
         with acceptance_phase("deployment_identity"):
             assert_release(engine, state, platform, selected, assets)
         service_proofs(engine, browser)
@@ -238,7 +241,8 @@ def markers(engine, container):
 
 def update_restore(engine, work, state, signed, assets_a, selected_a, assets_b, selected_b):
     platform = "linux/arm64"
-    # Keep time for all remaining calls in the same acceptance deadline.
+    # The archived release looks up Default's versions on the GitHub API: wait
+    # for anonymous core quota, keeping time for the remaining calls.
     browser, owner_id, password = clean_install(
         engine, work, state, BASELINE_VERSION, assets_a["install.py"], quota_reserve=1100,
     )
@@ -247,9 +251,11 @@ def update_restore(engine, work, state, signed, assets_a, selected_a, assets_b, 
     insert(engine, container_a, "before-cutoff")
     saved = state / "public/install.py"
     routes = asset_routes(signed.tag.version, assets_b, selected_b)
+    # No quota wait: neither the saved launcher's update nor the checks below
+    # wait for Default. The upgraded Default is left to ordinary discovery.
     with acceptance_phase("loopback_assets"), route_assets(engine, work, routes) as asset_route:
         engine.install(saved, "update", "--version", signed.tag.version, "--state-dir", str(state),
-                       quota_worker=running_image(engine, "tool-worker")["Id"], quota_reserve=450,
+                       worker=running_image(engine, "tool-worker")["Id"], quota_reserve=None,
                        asset_route=asset_route)
     receipt_b, current_b = assert_release(engine, state, platform, selected_b, assets_b)
     container_b, volume_b = mongo(engine)
@@ -272,7 +278,8 @@ def update_restore(engine, work, state, signed, assets_a, selected_a, assets_b, 
         raise ValueError("the sealed backup did not bind the installation and UTC cutoff")
     args = ("restore", "--backup", str(backup), "--state-dir", str(state))
     worker = running_image(engine, "tool-worker")["Id"]
-    refused = engine.install(saved, *args, success=False, quota_worker=worker)
+    # Restore uses the installed, verified archive and local pinned images.
+    refused = engine.install(saved, *args, success=False, worker=worker, quota_reserve=None)
     lines = refused.stderr.splitlines()
     reason = f"Pandbox public operation refused: restore loses records written after {cutoff}. Confirm by repeating: "
     if (b"Pandbox public operation stage: restore_backup_verification" not in lines
@@ -280,7 +287,7 @@ def update_restore(engine, work, state, signed, assets_a, selected_a, assets_b, 
         raise ValueError("restore did not refuse for the sealed data-loss cutoff")
     if markers(engine, container_b) != ["after-cutoff", "before-cutoff"]:
         raise ValueError("refused restore changed the running candidate data")
-    engine.install(saved, *args, "--confirm-loss-after", cutoff, quota_worker=worker)
+    engine.install(saved, *args, "--confirm-loss-after", cutoff, worker=worker, quota_reserve=None)
     receipt, current = assert_release(engine, state, platform, selected_a, assets_a)
     restored, restored_volume = mongo(engine)
     browser.login(password)

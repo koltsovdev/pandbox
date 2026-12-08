@@ -32,6 +32,17 @@ type toolControlStore interface {
 // openToolStore is replaced by tests with an in-memory store.
 var openToolStore = openToolControlStore
 
+// expired reports a step that ran out of time: its own timeout can end
+// before the wait's, and the driver reports a deadline it cannot meet before
+// the context ends.
+func expired(stepCtx context.Context, err error) bool {
+	return stepCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
+}
+
+func defaultServiceConfig(getenv config.Getenv) tools.ServiceConfig {
+	return tools.ServiceConfig{Platform: getenv("PANDBOX_TOOL_PLATFORM"), CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))}
+}
+
 // reconcileCloseReserve is kept from a reconcile --timeout for closing the
 // store, so the whole invocation ends by the caller's deadline. A short
 // timeout keeps at most a quarter of itself.
@@ -40,7 +51,7 @@ const reconcileCloseReserve = 2 * time.Second
 func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, stdout, stderr io.Writer) (bool, error) {
 	started := time.Now()
 	if len(args) == 0 {
-		return true, errors.New("usage: pandbox tools status|reconcile|retry")
+		return true, errors.New("usage: pandbox tools status|reconcile|wait|retry")
 	}
 	// Each subcommand opens the store after parsing its flags, so a reconcile
 	// --timeout also bounds the connection.
@@ -65,6 +76,23 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		defer cancel()
 		_ = store.Close(closeCtx)
 	}()
+	// bound makes --timeout cover the whole invocation: opening the store, the
+	// request, the wait and closing the store. The installer passes what is
+	// left of its own window, so the answer a wait prints is the one it reports.
+	bound := func(timeout time.Duration) (context.Context, context.CancelFunc) {
+		deadline := started.Add(timeout)
+		closeBy = deadline
+		return context.WithDeadline(ctx, deadline.Add(-min(reconcileCloseReserve, timeout/4)))
+	}
+	// openWithin opens the store inside the wait; a Default wait says when
+	// the database was not reached in time.
+	openWithin := func(runCtx context.Context, observeDefault bool) error {
+		err := open(runCtx)
+		if err != nil && observeDefault && expired(runCtx, err) {
+			printDefaultObservation(stderr, "Default could not be checked: Pandbox could not reach its database in time.", "the store was not reached")
+		}
+		return err
+	}
 	switch args[0] {
 	case "status":
 		set := flag.NewFlagSet("pandbox tools status", flag.ContinueOnError)
@@ -159,23 +187,10 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		if *timeout <= 0 {
 			return true, errors.New("--timeout must be positive")
 		}
-		// --timeout bounds the whole invocation: opening the store, the
-		// request, the wait and closing the store. The installer passes what
-		// is left of its own window, so the answer below is the one it reports.
-		deadline := started.Add(*timeout)
-		closeBy = deadline
-		runCtx, cancel := context.WithDeadline(ctx, deadline.Add(-min(reconcileCloseReserve, *timeout/4)))
+		runCtx, cancel := bound(*timeout)
 		defer cancel()
 		observeDefault := *wait && *requireReady == "default"
-		// A step's own timeout can end before runCtx; the driver also reports
-		// a deadline it cannot meet before the context ends.
-		expired := func(stepCtx context.Context, err error) bool {
-			return stepCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
-		}
-		if err := open(runCtx); err != nil {
-			if observeDefault && expired(runCtx, err) {
-				printDefaultObservation(stderr, "Default could not be checked: Pandbox could not reach its database in time.", "the store was not reached")
-			}
+		if err := openWithin(runCtx, observeDefault); err != nil {
 			return true, err
 		}
 		requestCtx, requestCancel := context.WithTimeout(runCtx, 15*time.Second)
@@ -195,8 +210,7 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 			return true, err
 		}
 		if observeDefault {
-			service := tools.ServiceConfig{Platform: getenv("PANDBOX_TOOL_PLATFORM"), CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))}
-			return true, waitForDefault(runCtx, store, service, revision, stdout, stderr)
+			return true, waitForDefault(runCtx, store, defaultServiceConfig(getenv), revision, stdout, stderr)
 		}
 		for {
 			state, stateErr := store.WorkerState(runCtx)
@@ -217,6 +231,29 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 			case <-time.After(time.Second):
 			}
 		}
+	case "wait":
+		// A fresh installation requests nothing: it waits until Default admits
+		// sandboxes on a verified unit-backed release, whatever revision the
+		// Worker is at, and names that release.
+		set := flag.NewFlagSet("pandbox tools wait", flag.ContinueOnError)
+		set.SetOutput(stderr)
+		requireAdmitted := set.String("require-admitted", "", "profile that must admit sandboxes: default")
+		timeout := set.Duration("timeout", 10*time.Minute, "wait deadline")
+		if err := set.Parse(args[1:]); err != nil {
+			return true, err
+		}
+		if *requireAdmitted != "default" || set.NArg() != 0 {
+			return true, errors.New("usage: pandbox tools wait --require-admitted default [--timeout duration]")
+		}
+		if *timeout <= 0 {
+			return true, errors.New("--timeout must be positive")
+		}
+		runCtx, cancel := bound(*timeout)
+		defer cancel()
+		if err := openWithin(runCtx, true); err != nil {
+			return true, err
+		}
+		return true, waitForDefault(runCtx, store, defaultServiceConfig(getenv), 0, stdout, stderr)
 	case "retry":
 		set := flag.NewFlagSet("pandbox tools retry", flag.ContinueOnError)
 		set.SetOutput(stderr)

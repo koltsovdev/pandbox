@@ -54,7 +54,7 @@ func (s readinessProfileStore) EnvironmentProfileForAdmission(ctx context.Contex
 func (s readinessProfileStore) ProjectEnvironmentProfiles(_ context.Context, profiles []environment.Profile, _ tools.ServiceConfig, now time.Time) ([]environment.Profile, error) {
 	for i, p := range profiles {
 		if p.UnitDesired != nil {
-			profiles[i] = tools.ProjectToolComposition(p, s.units, nil, tools.WorkerState{}, now)
+			profiles[i] = tools.ProjectToolComposition(p, s.units, nil, tools.WorkerState{}, tools.ServiceConfig{}, now)
 		}
 	}
 	return profiles, nil

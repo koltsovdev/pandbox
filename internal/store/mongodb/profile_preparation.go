@@ -75,6 +75,14 @@ func (s *Store) ProjectEnvironmentProfiles(ctx context.Context, profiles []envir
 	}
 	result := make([]environment.Profile, 0, len(profiles))
 	for _, profile := range profiles {
+		// The first-target rule reads the stored row, as the Worker does: the
+		// cleanup below must not make an installation look like a first one.
+		if _, _, err := tools.DefaultFirstTarget(profile, config); err != nil {
+			projected := tools.ProjectDefaultPinsFailure(profile, err, now)
+			projected.ServiceImages = tools.ProjectServiceImages(projected, serviceImages, worker, now)
+			result = append(result, projected)
+			continue
+		}
 		profile = profile.WithCompatibleLegacyReady()
 		var artifact *tools.Artifact
 		if profile.Desired != nil {
@@ -93,10 +101,12 @@ func (s *Store) ProjectEnvironmentProfiles(ctx context.Context, profiles []envir
 			}
 		}
 		var projected environment.Profile
+		// Default's shipped first target counts as current, so its first
+		// units report their own progress and failures.
 		if target := profile.UnitDesired; target != nil && target.Composition != nil &&
 			target.Composition.Definition == profile.TargetDefinition().PublicationDefinition() &&
-			(!profile.TargetDefinition().HasLatest() || now.Before(target.ValidUntil)) {
-			projected = tools.ProjectToolComposition(profile, units, unitWaits, worker, now)
+			(!profile.TargetDefinition().HasLatest() || now.Before(target.ValidUntil) || tools.ShippedDefaultTarget(profile, target, config)) {
+			projected = tools.ProjectToolComposition(profile, units, unitWaits, worker, config, now)
 		} else {
 			view := make(map[string]tools.ComponentCatalog)
 			for selector := range preparationSelectors(profile) {

@@ -285,7 +285,7 @@ func TestToolUnitSourceWaitSurvivesWorkerReconnect(t *testing.T) {
 	}
 	profile := environment.Profile{ID: "sibling", Revision: 1, UnitDesired: &environment.Resolution{EnvironmentFingerprint: "sibling-target",
 		Composition: &environment.ToolComposition{Keys: []string{sibling.Key}, Verification: sibling.Verification}}}
-	status := tools.ProjectToolComposition(profile, rows, waits, tools.WorkerState{HeartbeatAt: during}, during).Preparation
+	status := tools.ProjectToolComposition(profile, rows, waits, tools.WorkerState{HeartbeatAt: during}, tools.ServiceConfig{}, during).Preparation
 	if status.State != "retry_wait" || status.Source != outage.Source || status.NextAttemptAt == nil || !status.NextAttemptAt.Equal(now.Add(time.Hour)) {
 		t.Fatalf("the dependent profile hid its shared source wait: %+v", status)
 	}
@@ -578,7 +578,7 @@ func recordSiblingSourceWait(t *testing.T, ctx context.Context, store *Store, jo
 	profile := environment.Profile{ID: "recheck", Revision: 1, UnitDesired: &environment.Resolution{
 		Composition: &environment.ToolComposition{Keys: []string{job.Key}, Verification: job.Verification}}}
 	status := tools.ProjectToolComposition(profile, rows, map[string]tools.UpstreamWait{sibling.Source: {Source: sibling.Source, Due: *wait}},
-		tools.WorkerState{HeartbeatAt: now}, now).Preparation
+		tools.WorkerState{HeartbeatAt: now}, tools.ServiceConfig{}, now).Preparation
 	if status.State != "queued" || status.Source != "" || status.NextAttemptAt != nil {
 		t.Fatalf("the offline verification inherited a source wait: %+v", status)
 	}

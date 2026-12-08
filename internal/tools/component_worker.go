@@ -261,6 +261,15 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 		if isForeground != foreground {
 			continue
 		}
+		pins, shipped, err := DefaultFirstTarget(profile, w.config.Service)
+		if err != nil {
+			// A broken build: no discovery and no writes for Default. Its
+			// projection shows the same error to the owner.
+			if w.defaultPinsReported.CompareAndSwap(false, true) {
+				slog.Error("shipped Default tool pins cannot be used", "event", "default_pins_invalid", "profile", profile.ID, "error", err)
+			}
+			continue
+		}
 		states := map[string]ComponentCatalog{}
 		collect := func(kind, id string, selector environment.Selector) error {
 			key := w.config.Service.ComponentKey(kind, id)
@@ -306,6 +315,11 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 			return nil
 		}
 		resolveProfile := func() error {
+			if shipped {
+				bounded, stop := context.WithTimeout(ctx, 4*time.Minute)
+				defer stop()
+				return w.reconcileShippedDefault(bounded, profile, pins, &unitPass)
+			}
 			definition := profile.TargetDefinition()
 			for _, choice := range definition.Tools {
 				if err := collect("tools", choice.ID, choice.Selector); err != nil {

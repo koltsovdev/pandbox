@@ -14,7 +14,9 @@ import (
 
 const unitExportConflict = "The selected tools provide incompatible executables or environment settings. Edit the profile to choose a compatible set."
 
-func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUnitJob, waits map[string]UpstreamWait, worker WorkerState, now time.Time) environment.Profile {
+// ProjectToolComposition reports a unit target's progress. config supplies
+// the pins that recognise Default's shipped first target.
+func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUnitJob, waits map[string]UpstreamWait, worker WorkerState, config ServiceConfig, now time.Time) environment.Profile {
 	target := profile.UnitDesired
 	p := &environment.Preparation{ProfileRevision: profile.Revision, DesiredFingerprint: target.EnvironmentFingerprint,
 		State: "queued", Stage: "waiting_for_tools", ObservedAt: now}
@@ -53,7 +55,7 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 	}
 	if release := profile.PublishedComposition(); release != nil && release.EnvironmentFingerprint == target.EnvironmentFingerprint &&
 		profile.PendingDefinition == nil && allUnitsReady &&
-		(!profile.Definition.HasLatest() || now.Before(release.ValidUntil) && now.Before(target.ValidUntil)) {
+		(!profile.Definition.HasLatest() || currentRelease(profile, release, config, now) && currentRelease(profile, target, config, now)) {
 		p.State, p.Stage = "ready", "ready"
 		return profile.PublicAt(now)
 	}
@@ -96,6 +98,13 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 	return profile.PublicAt(now)
 }
 
+// currentRelease: a Latest release or target is current while its
+// observation authorizes it, and Default's shipped one until discovery
+// replaces it.
+func currentRelease(profile environment.Profile, r *environment.Resolution, config ServiceConfig, now time.Time) bool {
+	return now.Before(r.ValidUntil) || ShippedDefaultTarget(profile, r, config)
+}
+
 func unitFailureSubject(job ToolUnitJob) string {
 	kind := "tools"
 	if job.Browser != nil {
@@ -133,6 +142,16 @@ func (w *Worker) completeUnitReconcile(ctx context.Context, control WorkerContro
 		if release == nil || release.EnvironmentFingerprint != target.EnvironmentFingerprint {
 			return nil
 		}
+		// The display reads Default's shipped first target as current. An
+		// explicit reconcile asks for more: an upstream observation that
+		// still authorizes both the target and the publication when the
+		// acknowledgement is written.
+		observed := func(now time.Time) bool {
+			return !profile.Definition.HasLatest() || now.Before(release.ValidUntil) && now.Before(target.ValidUntil)
+		}
+		if !observed(w.now().UTC()) {
+			return nil
+		}
 		inspection, stop := context.WithTimeout(ctx, 5*time.Second)
 		verification, _, err := w.builder.(unitBuilder).toolUnitBase(inspection, w.config.Service.BaseImage)
 		stop()
@@ -143,13 +162,16 @@ func (w *Worker) completeUnitReconcile(ctx context.Context, control WorkerContro
 		if err != nil {
 			return err
 		}
-		now := w.now().UTC()
-		if ready := ProjectToolComposition(profile, rows, nil, state, now).Preparation; ready == nil || ready.State != "ready" {
+		if ready := ProjectToolComposition(profile, rows, nil, state, w.config.Service, w.now().UTC()).Preparation; ready == nil || ready.State != "ready" {
 			return nil
 		}
 		available, err := repo.ConfirmToolUnitUse(ctx, release.Composition.Units)
 		if err != nil || !available {
 			return err
+		}
+		now := w.now().UTC()
+		if !observed(now) {
+			return nil
 		}
 		return control.CompleteReconcile(ctx, w.id, state.RequestedRevision, now)
 	}
@@ -157,7 +179,6 @@ func (w *Worker) completeUnitReconcile(ctx context.Context, control WorkerContro
 }
 
 func (w *Worker) reconcileToolComposition(ctx context.Context, profile environment.Profile, catalogs map[string]ComponentCatalog, pass *unitProfilePass) error {
-	repo := w.repository.(unitProfileRepository)
 	now := w.now().UTC()
 	resolution, jobs, err := resolveToolComposition(profile.TargetDefinition(), catalogs, pass.base, now)
 	if errors.Is(err, ErrCatalogPending) {
@@ -166,9 +187,27 @@ func (w *Worker) reconcileToolComposition(ctx context.Context, profile environme
 	if err != nil {
 		return err
 	}
+	return w.applyToolComposition(ctx, profile, resolution, jobs, pass, now)
+}
+
+// reconcileShippedDefault takes Default's first target from the shipped pins
+// instead of the catalogs; from there it is the ordinary path.
+func (w *Worker) reconcileShippedDefault(ctx context.Context, profile environment.Profile, pins DefaultPins, pass *unitProfilePass) error {
+	now := w.now().UTC()
+	resolution, jobs, err := resolveShippedComposition(profile.TargetDefinition(), pins, pass.base, now)
+	if err != nil {
+		return err
+	}
+	return w.applyToolComposition(ctx, profile, resolution, jobs, pass, now)
+}
+
+// applyToolComposition records a resolved target, ensures its units and
+// publishes it once every unit is verified.
+func (w *Worker) applyToolComposition(ctx context.Context, profile environment.Profile, resolution environment.Resolution, jobs []ToolUnitJob, pass *unitProfilePass, now time.Time) error {
+	repo := w.repository.(unitProfileRepository)
 	desired := profile.UnitDesired
 	if desired != nil && desired.Composition != nil && profile.RetryRequested && len(profile.RetryCatalogGenerations) == 0 && profile.RetryFingerprint == desired.EnvironmentFingerprint {
-		snapshot := ProjectToolComposition(profile, pass.rows, nil, WorkerState{}, now)
+		snapshot := ProjectToolComposition(profile, pass.rows, nil, WorkerState{}, w.config.Service, now)
 		if snapshot.Preparation.Identity == profile.RetryIdentity {
 			for _, key := range desired.Composition.Keys {
 				if job := pass.rows[key]; job.Status == ArtifactFailed {
@@ -238,6 +277,18 @@ func (w *Worker) reconcileToolComposition(ctx context.Context, profile environme
 }
 
 func resolveToolComposition(definition environment.Definition, catalogs map[string]ComponentCatalog, base unitProfileBase, now time.Time) (environment.Resolution, []ToolUnitJob, error) {
+	return composeToolResolution(definition, base, now, func(key string, selector environment.Selector) (ComponentRelease, time.Time, int64, error) {
+		release, until, err := ResolveComponentSelector(catalogs[key], selector, now)
+		return release, until, catalogs[key].Revision, err
+	})
+}
+
+// releaseSource gives the release a selector resolves to, the time its
+// observation stops authorizing it (zero when nothing was observed) and the
+// catalog revision it came from.
+type releaseSource func(key string, selector environment.Selector) (ComponentRelease, time.Time, int64, error)
+
+func composeToolResolution(definition environment.Definition, base unitProfileBase, now time.Time, source releaseSource) (environment.Resolution, []ToolUnitJob, error) {
 	local := base.Verification.Base
 	recipe, err := unitRecipeIdentity(local.Platform)
 	if err != nil {
@@ -248,11 +299,13 @@ func resolveToolComposition(definition environment.Definition, catalogs map[stri
 		Tools: []environment.Tool{}, Services: []environment.Service{},
 		Composition: &environment.ToolComposition{Definition: definition.PublicationDefinition(), Verification: base.Verification, Keys: []string{}}}
 	jobs := make([]ToolUnitJob, 0, len(definition.Tools)+1)
+	revisions := map[string]int64{}
 	resolve := func(key string, selector environment.Selector) (ComponentRelease, error) {
-		release, until, err := ResolveComponentSelector(catalogs[key], selector, now)
+		release, until, revision, err := source(key, selector)
 		if !until.IsZero() && (resolution.ValidUntil.IsZero() || until.Before(resolution.ValidUntil)) {
 			resolution.ValidUntil = until
 		}
+		revisions[key] = revision
 		return release, err
 	}
 	jobFor := func(tool, backend string, release ComponentRelease) ToolUnitJob {
@@ -275,7 +328,7 @@ func resolveToolComposition(definition environment.Definition, catalogs map[stri
 		}
 		jobs = append(jobs, jobFor(choice.ID, release.Backend, release))
 		resolution.Tools = append(resolution.Tools, environment.Tool{ID: choice.ID, Backend: release.Backend, Version: release.Version,
-			SourceIdentity: release.SourceIdentity, SourceDigest: release.Integrity, CatalogRev: catalogs[key].Revision})
+			SourceIdentity: release.SourceIdentity, SourceDigest: release.Integrity, CatalogRev: revisions[key]})
 	}
 	if choice := definition.Browser; choice != nil {
 		release, err := resolve("browser:"+choice.ID, choice.Selector)

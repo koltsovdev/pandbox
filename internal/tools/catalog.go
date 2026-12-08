@@ -354,6 +354,8 @@ type ServiceConfig struct {
 	Platform       string
 	RecipeRevision string
 	MaxQueued      int
+	// DefaultPins replaces the pins embedded in this build; nil uses them.
+	DefaultPins func() (DefaultPins, error)
 }
 
 type Service struct {

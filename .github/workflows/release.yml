@@ -276,7 +276,7 @@ jobs:
           pattern: 'release-{signed-${{ needs.sign.outputs.attempt }},promoted-${{ needs.promote.outputs.attempt }}}'
           path: ${{ runner.temp }}/receipts
           digest-mismatch: error
-      - name: Update the archived v0.1.0 installation and restore its cutoff data
+      - name: Update the archived v0.1.1 installation and restore its cutoff data
         id: proof
         env:
           GITHUB_TOKEN: ${{ github.token }}

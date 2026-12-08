@@ -32,14 +32,20 @@ type defaultWaitStore struct {
 	readsBeforeEnd int
 	endErr         error
 	reads          int
+	requests       int
+	workerReads    int
 	closed         bool
 }
 
 func (s *defaultWaitStore) WorkerState(ctx context.Context) (tools.WorkerState, error) {
+	s.mu.Lock()
+	s.workerReads++
+	s.mu.Unlock()
 	return s.worker, ctx.Err()
 }
 
 func (s *defaultWaitStore) RequestToolsReconcile(context.Context) (int64, error) {
+	s.requests++
 	return s.revision, s.requestErr
 }
 
@@ -103,7 +109,10 @@ func runReconcile(t *testing.T, store *defaultWaitStore, args ...string) (string
 	openToolStore = func(context.Context, config.Getenv) (toolControlStore, error) { return store, nil }
 	var stdout, stderr bytes.Buffer
 	started := time.Now()
-	handled, err := runToolsCommand(context.Background(), append([]string{"reconcile"}, args...), func(string) string { return "" }, &stdout, &stderr)
+	if len(args) == 0 || args[0] != "wait" {
+		args = append([]string{"reconcile"}, args...)
+	}
+	handled, err := runToolsCommand(context.Background(), args, func(string) string { return "" }, &stdout, &stderr)
 	elapsed := time.Since(started)
 	if !handled || !store.closed {
 		t.Fatalf("handled %v, store closed %v", handled, store.closed)
@@ -281,5 +290,124 @@ func TestDefaultObservationLinesAreBounded(t *testing.T) {
 		if len(line) > defaultObservationLimit+len("details: ") || strings.ContainsRune(line, '�') {
 			t.Fatalf("line of %d bytes: %q", len(line), line)
 		}
+	}
+}
+
+func runFreshDefaultWait(t *testing.T, store *defaultWaitStore, timeout string) (string, string, error) {
+	t.Helper()
+	stdout, stderr, elapsed, err := runReconcile(t, store, "wait", "--require-admitted", "default", "--timeout", timeout)
+	if limit, _ := time.ParseDuration(timeout); elapsed > limit {
+		t.Fatalf("returned after %s, the timeout is %s", elapsed, timeout)
+	}
+	if store.requests != 0 || store.workerReads != 0 {
+		t.Fatalf("a fresh wait requested %d reconciles and read the Worker's revisions %d times", store.requests, store.workerReads)
+	}
+	return stdout, stderr, err
+}
+
+// A fresh installation requests no reconcile. It is done when Default admits
+// sandboxes on a verified unit-backed release, whatever revision the Worker
+// has completed, and it names that release without claiming a revision.
+func TestFreshDefaultWaitNamesTheAdmittedReleaseWithoutARequest(t *testing.T) {
+	profile := publishedDefault(t, "ready")
+	store := &defaultWaitStore{revision: 9, readsBeforeEnd: -1, profile: profile, worker: tools.WorkerState{RequestedRevision: 5, CompletedRevision: 0}}
+	stdout, stderr, err := runFreshDefaultWait(t, store, "2500ms")
+	if err != nil || stderr != "" || stdout != "Default admits sandboxes on release "+profile.UnitReady.ReleaseID()+".\n" {
+		t.Fatalf("err %v stdout %q stderr %q", err, stdout, stderr)
+	}
+}
+
+// The admitted release is checked before a newer candidate's failure: that
+// failure ends the strict wait, not the fresh one.
+func TestFreshDefaultWaitIsNotFailedByANewerCandidate(t *testing.T) {
+	profile := publishedDefault(t, "failed")
+	profile.Preparation.Reason = "Codex 0.175.0 could not be installed."
+	store := &defaultWaitStore{revision: 3, readsBeforeEnd: -1, profile: profile, worker: tools.WorkerState{RequestedRevision: 3}}
+	if stdout, _, err := runFreshDefaultWait(t, store, "2500ms"); err != nil || !strings.HasPrefix(stdout, "Default admits sandboxes on release ") {
+		t.Fatalf("fresh wait: %v %q", err, stdout)
+	}
+	strict := &defaultWaitStore{revision: 3, readsBeforeEnd: -1, profile: profile, worker: tools.WorkerState{RequestedRevision: 3, CompletedRevision: 3}}
+	if _, _, err := runDefaultWait(t, strict, "2500ms"); err == nil || err.Error() != "default environment preparation failed: Codex 0.175.0 could not be installed." {
+		t.Fatalf("strict wait: %v", err)
+	}
+}
+
+// Without an admitted unit-backed release the fresh wait keeps waiting: a
+// legacy image release does not count, a failure with nothing published ends
+// it, and its last observation claims no reconcile revision.
+func TestFreshDefaultWaitNeedsAUnitBackedRelease(t *testing.T) {
+	legacy := publishedDefault(t, "ready")
+	ready := *legacy.UnitReady
+	ready.Composition, ready.BuildContract = nil, environment.LegacyWorkspaceBuildContract
+	ready.WorkspaceBuildKey, ready.EnvironmentFingerprint, _ = ready.Identity()
+	legacy.UnitReady, legacy.Ready, legacy.PublishedDefinition = nil, &ready, legacy.Definition.PublicationDefinition()
+	if admission := legacy.DecideAdmission(time.Now()); admission.State != environment.AdmissionAdmitted {
+		t.Fatalf("legacy fixture is not admitted: %+v", admission)
+	}
+	legacy.Preparation = &environment.Preparation{State: "queued", Stage: "waiting_for_tools", Component: "Claude Code 2.1.337"}
+	store := &defaultWaitStore{readsBeforeEnd: -1, profile: legacy, worker: tools.WorkerState{CompletedRevision: 7}}
+	_, stderr, err := runFreshDefaultWait(t, store, "2500ms")
+	requireDeadline(t, err)
+	if want := "Default is waiting to install Claude Code 2.1.337.\ndetails: queued at waiting_for_tools\n"; stderr != want {
+		t.Fatalf("stderr %q, want %q", stderr, want)
+	}
+
+	failed := environment.Profile{ID: environment.DefaultProfileID, Preparation: &environment.Preparation{State: "failed", Reason: "GitHub CLI 2.106.1 could not be installed."}}
+	store = &defaultWaitStore{readsBeforeEnd: -1, profile: failed}
+	if _, _, err := runFreshDefaultWait(t, store, "2500ms"); err == nil || err.Error() != "default environment preparation failed: GitHub CLI 2.106.1 could not be installed." {
+		t.Fatalf("failed preparation: %v", err)
+	}
+
+	store = &defaultWaitStore{readsBeforeEnd: 0}
+	_, stderr, err = runFreshDefaultWait(t, store, "2500ms")
+	requireDeadline(t, err)
+	if want := "Default could not be checked: Pandbox could not read its state in time.\ndetails: no complete observation\n"; stderr != want {
+		t.Fatalf("stderr %q, want %q", stderr, want)
+	}
+}
+
+func TestFreshDefaultWaitAcceptsOnlyDefault(t *testing.T) {
+	for _, args := range [][]string{{"wait"}, {"wait", "--require-admitted", "codex"}, {"wait", "--require-admitted", "default", "extra"}, {"wait", "--require-admitted", "default", "--timeout", "0s"}} {
+		var stdout, stderr bytes.Buffer
+		if handled, err := runToolsCommand(context.Background(), args, func(string) string { return "" }, &stdout, &stderr); !handled || err == nil {
+			t.Fatalf("%v: handled %v err %v", args, handled, err)
+		}
+	}
+}
+
+// A terminal failure is one plain line with the projected reason, redacted
+// and bounded, for the installer to save; the error stays as it was.
+func TestDefaultWaitPrintsATerminalFailureInPlainWords(t *testing.T) {
+	failed := environment.Profile{ID: environment.DefaultProfileID, Preparation: &environment.Preparation{State: "failed",
+		Reason: "Codex 0.174.0 could not be installed: see https://user:secret@registry.example/codex"}}
+	want := "Default preparation failed: Codex 0.174.0 could not be installed: see https://[redacted]@registry.example/codex\n"
+	// main prints the returned error as JSON on stderr, so it is redacted too.
+	wantErr := "default environment preparation failed: Codex 0.174.0 could not be installed: see https://[redacted]@registry.example/codex"
+	strict := &defaultWaitStore{revision: 2, readsBeforeEnd: -1, profile: failed, worker: tools.WorkerState{RequestedRevision: 2}}
+	if _, stderr, err := runDefaultWait(t, strict, "2500ms"); err == nil || err.Error() != wantErr || stderr != want || strings.Contains(err.Error()+stderr, "secret") {
+		t.Fatalf("strict wait: err %v stderr %q", err, stderr)
+	}
+	fresh := &defaultWaitStore{readsBeforeEnd: -1, profile: failed}
+	if _, stderr, err := runFreshDefaultWait(t, fresh, "2500ms"); err == nil || err.Error() != wantErr || stderr != want || strings.Contains(err.Error()+stderr, "secret") {
+		t.Fatalf("fresh wait: err %v stderr %q", err, stderr)
+	}
+	unexplained := &defaultWaitStore{readsBeforeEnd: -1, profile: environment.Profile{ID: environment.DefaultProfileID, Preparation: &environment.Preparation{State: "failed"}}}
+	if _, stderr, _ := runFreshDefaultWait(t, unexplained, "2500ms"); stderr != "Default preparation failed: no reason was recorded.\n" {
+		t.Fatalf("no reason: %q", stderr)
+	}
+}
+
+// Through the real projection, a broken bundle reaches that line with the
+// loader's sentence, which names the file and says what to do.
+func TestFreshDefaultWaitSaysWhichPinIsBroken(t *testing.T) {
+	store := &brokenPinsStore{defaultWaitStore: &defaultWaitStore{readsBeforeEnd: -1}}
+	previous := openToolStore
+	t.Cleanup(func() { openToolStore = previous })
+	openToolStore = func(context.Context, config.Getenv) (toolControlStore, error) { return store, nil }
+	var stdout, stderr bytes.Buffer
+	_, err := runToolsCommand(context.Background(), []string{"wait", "--require-admitted", "default", "--timeout", "30s"}, func(string) string { return "" }, &stdout, &stderr)
+	want := "Default preparation failed: This Pandbox build cannot prepare Default: defaultpins/pins.json cannot be read: open pins.json: file does not exist. Install another Pandbox release.\n"
+	if err == nil || stderr.String() != want || store.requests != 0 {
+		t.Fatalf("err %v stderr %q requests %d", err, stderr.String(), store.requests)
 	}
 }
