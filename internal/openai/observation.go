@@ -8,31 +8,30 @@ import (
 	"unicode"
 )
 
-// failureMessages are the owner-facing sentences for a failed transcription.
-// The web API and the chat bots show the same words.
-var failureMessages = map[Outcome]string{
-	OutcomeKeyRejected:      "OpenAI rejected your API key. Reconnect OpenAI in Settings",
+// failureFacts say what went wrong in a failed transcription, in the owner's
+// words. The web API and the chat bots share them; each adds its own remedy,
+// because the place to fix it and the way to retry differ.
+var failureFacts = map[Outcome]string{
+	OutcomeKeyRejected:      "OpenAI rejected your API key",
 	OutcomePermissionDenied: "Your OpenAI key is not allowed to transcribe audio",
-	OutcomeRateLimited:      "OpenAI rate limit reached; wait and try again",
+	OutcomeRateLimited:      "OpenAI rate limit reached",
 	OutcomeQuotaExceeded:    "Your OpenAI quota or billing limit is exhausted",
 	OutcomeAudioTooLarge:    "The recording is too large for OpenAI",
-	OutcomeTimeout:          "OpenAI did not answer in time; try again",
-	OutcomeUnavailable:      "OpenAI did not answer in time; try again",
+	OutcomeTimeout:          "OpenAI did not answer in time",
+	OutcomeUnavailable:      "OpenAI did not answer in time",
 }
 
-// FailedMessage is the sentence for a failure without a known outcome.
-const FailedMessage = "Transcription failed; try again"
-
-// FailureMessage returns the owner-facing sentence for err. It never includes
-// OpenAI's response body.
-func FailureMessage(err error) string {
+// FailureFact returns the outcome of err and what went wrong. A failure
+// without a known outcome has neither. It never includes OpenAI's response
+// body.
+func FailureFact(err error) (Outcome, string) {
 	var failure *Error
 	if errors.As(err, &failure) {
-		if message, ok := failureMessages[failure.Outcome]; ok {
-			return message
+		if fact, ok := failureFacts[failure.Outcome]; ok {
+			return failure.Outcome, fact
 		}
 	}
-	return FailedMessage
+	return "", ""
 }
 
 // HasSpeech reports whether a transcript has a visible character. Spaces,

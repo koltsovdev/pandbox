@@ -21,8 +21,15 @@ const (
 	// voiceAllowance covers the wait for a shared transcription slot and the
 	// OpenAI call.
 	voiceAllowance = openai.AdmissionWait + openai.ResponseTimeout
-	// transcriptNotDelivered follows a delivery refusal after a transcript.
-	transcriptNotDelivered = "The transcript above was not sent. Copy it from the Transcript reply to send it as text."
+	// After a refused delivery the hint depends on what a Transcript reply
+	// holds: a whole transcript can be copied, a shortened one cannot. The reply
+	// may not have arrived, or may have gone to the owner's private chat.
+	transcriptNotDelivered          = "The transcript was not sent. If you received the Transcript reply, you can copy it and send it as text."
+	shortenedTranscriptNotDelivered = "The transcript was not sent. Only the beginning fits in a Transcript reply. Resend the voice message or type the text."
+	// pandboxSettings is where the owner fixes OpenAI. In a chat, "Settings"
+	// alone reads as the messenger's own.
+	pandboxSettings = "Pandbox Settings"
+	resendVoice     = "Resend the voice message or type it."
 )
 
 var errVoiceUnavailable = errors.New("could not read the owner's OpenAI connection")
@@ -35,11 +42,35 @@ type VoiceTranscription interface {
 	Transcribe(ctx context.Context, ownerID string, audio openai.Audio) (openai.Transcript, error)
 }
 
-// voiceResult is a finished transcription: text for the agent, or one notice
-// that says why nothing was sent.
+// voiceResult is a finished transcription: text for the agent with its
+// Transcript reply and what that reply holds, or one notice that says why
+// nothing was sent.
 type voiceResult struct {
 	text   string
+	reply  formattedText
+	shown  transcriptShown
 	notice string
+}
+
+// transcriptShown is what a Transcript reply holds, so that a refused
+// delivery can say how to get the text back.
+type transcriptShown uint8
+
+const (
+	noTranscript transcriptShown = iota
+	fullTranscript
+	shortenedTranscript
+)
+
+// notDeliveredHint follows a delivery refusal after a transcript.
+func (shown transcriptShown) notDeliveredHint() string {
+	switch shown {
+	case fullTranscript:
+		return transcriptNotDelivered
+	case shortenedTranscript:
+		return shortenedTranscriptNotDelivered
+	}
+	return ""
 }
 
 // formattedText is a message body with its Telegram entities.
@@ -127,7 +158,9 @@ func (w *worker) recognizeVoice(ctx context.Context, data []byte) (voiceResult, 
 	case !openai.HasSpeech(transcript.Text):
 		return voiceResult{notice: voiceNotice("No speech was recognized")}, nil
 	}
-	return voiceResult{text: strings.TrimSpace(transcript.Text)}, nil
+	text := strings.TrimSpace(transcript.Text)
+	reply, shown := transcriptNotice(text)
+	return voiceResult{text: text, reply: reply, shown: shown}, nil
 }
 
 // voiceInputText adds the transcript after the caption. A failed
@@ -149,7 +182,7 @@ func (w *worker) replyWithTranscript(ctx context.Context, r *room, source messag
 		w.replyToInput(ctx, r, source, input, result.notice)
 		return
 	}
-	w.replyToInputWithEntities(ctx, r, source, input, transcriptNotice(result.text))
+	w.replyToInputWithEntities(ctx, r, source, input, result.reply)
 }
 
 // voicePreparationNotice explains a voice message that ran out of retries
@@ -179,32 +212,47 @@ func transcriptionNotice(err error) string {
 	case errors.Is(err, openai.ErrBusy):
 		return voiceNotice("Another transcription is running")
 	case errors.Is(err, openai.ErrNotConnected):
-		return voiceNotice("OpenAI is not connected. Connect it in Settings")
+		return voiceNotice("OpenAI is not connected. Connect it in " + pandboxSettings)
 	case errors.Is(err, openai.ErrKeyUnavailable):
 		return voiceNotice("Pandbox could not read your OpenAI connection")
 	}
-	return voiceNotice(openai.FailureMessage(err))
+	switch outcome, fact := openai.FailureFact(err); outcome {
+	case openai.OutcomeKeyRejected:
+		return voiceNotice(fact + ". Reconnect OpenAI in " + pandboxSettings)
+	case openai.OutcomeRateLimited:
+		return voiceNoticeWithRemedy(fact, "Wait a little, then resend the voice message or type it.")
+	default:
+		return voiceNotice(fact)
+	}
 }
 
-func voiceNotice(reason string) string {
-	return "Pandbox could not transcribe this voice message. " + reason +
-		". Your message was not sent to the agent. Resend the voice message or type it."
+// voiceNotice says that nothing was sent, why when it is known, and how to
+// send it again.
+func voiceNotice(reason string) string { return voiceNoticeWithRemedy(reason, resendVoice) }
+
+func voiceNoticeWithRemedy(reason, remedy string) string {
+	notice := "Pandbox could not transcribe this voice message. "
+	if reason != "" {
+		notice += reason + ". "
+	}
+	return notice + "Your message was not sent to the agent. " + remedy
 }
 
 // transcriptNotice is a bold title and the transcript as a code block, so a
-// tap copies it. A long transcript is shortened here only.
-func transcriptNotice(text string) formattedText {
-	body := text
-	note := ""
+// tap copies it, and whether it holds the whole transcript. A long transcript
+// is shortened here only.
+func transcriptNotice(text string) (formattedText, transcriptShown) {
+	body, note, shown := text, "", fullTranscript
 	if parts := splitText(text, maxTranscriptNotice); len(parts) > 1 {
 		body = strings.TrimRightFunc(parts[0], unicode.IsSpace) + "…"
 		note = "\n\nShortened here. Pandbox sends the full transcript to the agent."
+		shown = shortenedTranscript
 	}
 	head := transcriptTitle + "\n"
 	return formattedText{text: head + body + note, entities: []agentTextEntity{
 		{Type: "bold", Length: textWidth(transcriptTitle)},
 		{Type: "pre", Offset: textWidth(head), Length: textWidth(body)},
-	}}
+	}}, shown
 }
 
 // logTranscription records metadata only: never the key, audio or text.

@@ -19,13 +19,16 @@ func TestHasSpeechNeedsAVisibleCharacter(t *testing.T) {
 	}
 }
 
-func TestFailureMessageNamesTheOutcomeOnly(t *testing.T) {
+func TestFailureFactNamesTheOutcomeOnly(t *testing.T) {
 	quota := &Error{Outcome: OutcomeQuotaExceeded, Status: 429}
-	if got := FailureMessage(fmt.Errorf("wrapped: %w", quota)); got != "Your OpenAI quota or billing limit is exhausted" {
-		t.Fatalf("quota: %q", got)
+	if outcome, fact := FailureFact(fmt.Errorf("wrapped: %w", quota)); outcome != OutcomeQuotaExceeded ||
+		fact != "Your OpenAI quota or billing limit is exhausted" {
+		t.Fatalf("quota: %q %q", outcome, fact)
 	}
-	if got := FailureMessage(errors.New("upstream body sk-owner")); got != FailedMessage {
-		t.Fatalf("unknown: %q", got)
+	for _, err := range []error{errors.New("upstream body sk-owner"), &Error{Outcome: OutcomeFailed, Status: 400}} {
+		if outcome, fact := FailureFact(err); outcome != "" || fact != "" {
+			t.Fatalf("unknown failure got a fact: %q %q", outcome, fact)
+		}
 	}
 }
 

@@ -30,31 +30,29 @@ var (
 	errAudioUnsupported    = &apiFailure{http.StatusUnsupportedMediaType, "audio_unsupported", "This audio format is not supported"}
 	errOneAudioPart        = &apiFailure{http.StatusBadRequest, "invalid_request", "Send exactly one multipart audio part"}
 	errUploadInterrupted   = &apiFailure{http.StatusBadRequest, "invalid_request", "The audio upload was interrupted"}
-	errTranscriptionFailed = &apiFailure{http.StatusBadGateway, "transcription_failed", openai.FailedMessage}
+	errTranscriptionFailed = &apiFailure{http.StatusBadGateway, "transcription_failed", "Transcription failed; try again"}
 )
 
 // The browser treats 401 unauthorized and mfa_required as a lost Pandbox
-// session, so no OpenAI outcome maps to either. The sentence comes from
-// openai.FailureMessage, shared with the chat bots.
+// session, so no OpenAI outcome maps to either. The message is the fact from
+// openai.FailureFact, shared with the chat bots, and the web's own remedy.
 var openAIFailureCodes = map[openai.Outcome]struct {
-	status int
-	code   string
+	status       int
+	code, remedy string
 }{
-	openai.OutcomeKeyRejected:      {http.StatusBadGateway, "openai_key_rejected"},
-	openai.OutcomePermissionDenied: {http.StatusBadGateway, "openai_permission_denied"},
-	openai.OutcomeRateLimited:      {http.StatusBadGateway, "openai_rate_limited"},
-	openai.OutcomeQuotaExceeded:    {http.StatusBadGateway, "openai_quota_exceeded"},
-	openai.OutcomeAudioTooLarge:    {http.StatusRequestEntityTooLarge, "audio_too_large"},
-	openai.OutcomeTimeout:          {http.StatusBadGateway, "transcription_timeout"},
-	openai.OutcomeUnavailable:      {http.StatusBadGateway, "transcription_timeout"},
+	openai.OutcomeKeyRejected:      {http.StatusBadGateway, "openai_key_rejected", ". Reconnect OpenAI in Settings"},
+	openai.OutcomePermissionDenied: {http.StatusBadGateway, "openai_permission_denied", ""},
+	openai.OutcomeRateLimited:      {http.StatusBadGateway, "openai_rate_limited", "; wait and try again"},
+	openai.OutcomeQuotaExceeded:    {http.StatusBadGateway, "openai_quota_exceeded", ""},
+	openai.OutcomeAudioTooLarge:    {http.StatusRequestEntityTooLarge, "audio_too_large", ""},
+	openai.OutcomeTimeout:          {http.StatusBadGateway, "transcription_timeout", "; try again"},
+	openai.OutcomeUnavailable:      {http.StatusBadGateway, "transcription_timeout", "; try again"},
 }
 
 func transcriptionFailure(err error) *apiFailure {
-	var failure *openai.Error
-	if errors.As(err, &failure) {
-		if mapped, ok := openAIFailureCodes[failure.Outcome]; ok {
-			return &apiFailure{mapped.status, mapped.code, openai.FailureMessage(err)}
-		}
+	outcome, fact := openai.FailureFact(err)
+	if mapped, ok := openAIFailureCodes[outcome]; ok && fact != "" {
+		return &apiFailure{mapped.status, mapped.code, fact + mapped.remedy}
 	}
 	return errTranscriptionFailed
 }

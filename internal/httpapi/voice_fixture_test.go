@@ -138,13 +138,19 @@ func webmPart(data string) audioPart {
 
 func errorCode(t *testing.T, response *httptest.ResponseRecorder) string {
 	t.Helper()
+	code, _ := apiError(response)
+	return code
+}
+
+func apiError(response *httptest.ResponseRecorder) (code, message string) {
 	var body struct {
 		Error struct {
-			Code string `json:"code"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(response.Body.Bytes(), &body)
-	return body.Error.Code
+	return body.Error.Code, body.Error.Message
 }
 
 func postVoice(ctx context.Context, url string) (*http.Response, error) {

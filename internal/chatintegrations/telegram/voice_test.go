@@ -163,19 +163,24 @@ func TestTelegramVoiceReplyKeepsTheVerifiedRole(t *testing.T) {
 }
 
 func TestTelegramVoiceFailureSendsNothingAndIsNotRetried(t *testing.T) {
+	const failed, notSent = "Pandbox could not transcribe this voice message. ", "Your message was not sent to the agent. "
+	const resend = notSent + "Resend the voice message or type it."
 	for name, test := range map[string]struct {
 		text   string
 		err    error
 		notice string
 	}{
-		"quota":        {err: &openai.Error{Outcome: openai.OutcomeQuotaExceeded, Status: 429}, notice: "Your OpenAI quota or billing limit is exhausted."},
-		"key":          {err: &openai.Error{Outcome: openai.OutcomeKeyRejected, Status: 401}, notice: "Reconnect OpenAI in Settings."},
-		"timeout":      {err: &openai.Error{Outcome: openai.OutcomeTimeout}, notice: "OpenAI did not answer in time; try again."},
-		"unknown":      {err: errors.New("broken"), notice: "Transcription failed; try again."},
-		"no words":     {text: " \n\t", notice: "No speech was recognized."},
-		"busy":         {err: openai.ErrBusy, notice: "Another transcription is running."},
-		"disconnected": {err: openai.ErrNotConnected, notice: "OpenAI is not connected. Connect it in Settings."},
-		"key read":     {err: openai.ErrKeyUnavailable, notice: "Pandbox could not read your OpenAI connection."},
+		"quota":        {err: &openai.Error{Outcome: openai.OutcomeQuotaExceeded, Status: 429}, notice: failed + "Your OpenAI quota or billing limit is exhausted. " + resend},
+		"key":          {err: &openai.Error{Outcome: openai.OutcomeKeyRejected, Status: 401}, notice: failed + "OpenAI rejected your API key. Reconnect OpenAI in Pandbox Settings. " + resend},
+		"rate limit":   {err: &openai.Error{Outcome: openai.OutcomeRateLimited, Status: 429}, notice: failed + "OpenAI rate limit reached. " + notSent + "Wait a little, then resend the voice message or type it."},
+		"timeout":      {err: &openai.Error{Outcome: openai.OutcomeTimeout}, notice: failed + "OpenAI did not answer in time. " + resend},
+		"server error": {err: &openai.Error{Outcome: openai.OutcomeUnavailable, Status: 500}, notice: failed + "OpenAI did not answer in time. " + resend},
+		"rejected":     {err: &openai.Error{Outcome: openai.OutcomeFailed, Status: 400}, notice: failed + resend},
+		"unknown":      {err: errors.New("broken"), notice: failed + resend},
+		"no words":     {text: " \n\t", notice: failed + "No speech was recognized. " + resend},
+		"busy":         {err: openai.ErrBusy, notice: failed + "Another transcription is running. " + resend},
+		"disconnected": {err: openai.ErrNotConnected, notice: failed + "OpenAI is not connected. Connect it in Pandbox Settings. " + resend},
+		"key read":     {err: openai.ErrKeyUnavailable, notice: failed + "Pandbox could not read your OpenAI connection. " + resend},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -188,9 +193,7 @@ func TestTelegramVoiceFailureSendsNothingAndIsNotRetried(t *testing.T) {
 					t.Fatalf("failed transcription was retried or sent: calls=%d inputs=%+v", voice.calls(), f.source.inputs)
 				}
 				posts := f.postedTo(chatID)
-				if len(posts) != 1 || !strings.HasPrefix(posts[0].Text, "Pandbox could not transcribe this voice message. ") ||
-					!strings.Contains(posts[0].Text, test.notice) || !strings.Contains(posts[0].Text, "was not sent to the agent") ||
-					len(posts[0].Entities) != 0 {
+				if len(posts) != 1 || posts[0].Text != test.notice || len(posts[0].Entities) != 0 {
 					t.Fatalf("wrong failure notice: %+v", posts)
 				}
 			})
@@ -259,19 +262,32 @@ func (s refusingInputs) SendMessage(_ context.Context, input conversation.SendRe
 	return conversation.Message{}, conversation.ErrStopped
 }
 
+// A whole transcript can be copied from its reply; a shortened one cannot,
+// so its refusal does not send the owner to a truncated text.
 func TestTelegramVoiceRefusedAfterTranscriptionSaysTheTranscriptWasNotSent(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f, voice, _, _, chatID := voiceFixture(t, chatSupergroup)
-		f.worker.service.deps.Conversations = refusingInputs{f.source}
-		f.worker.handle(mediaUpdate(t, "voice", chatSupergroup, chatID, testOwner))
-		time.Sleep(time.Minute)
-		synctest.Wait()
-		posts := f.postedTo(chatID)
-		if voice.calls() != 1 || len(posts) != 2 || !strings.HasPrefix(posts[0].Text, "Transcript\n") ||
-			!strings.HasSuffix(posts[1].Text, ": the conversation is stopped. "+transcriptNotDelivered) {
-			t.Fatalf("refusal after a transcript was not explained: calls=%d posts=%+v", voice.calls(), posts)
-		}
-	})
+	for name, test := range map[string]struct {
+		text, shown, hint string
+	}{
+		"whole":     {"Deploy the staging branch.", "Deploy the staging branch.", transcriptNotDelivered},
+		"shortened": {strings.Repeat("word ", 1000) + "TAIL", "Shortened here.", shortenedTranscriptNotDelivered},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f, voice, _, _, chatID := voiceFixture(t, chatSupergroup)
+				voice.text = test.text
+				f.worker.service.deps.Conversations = refusingInputs{f.source}
+				f.worker.handle(mediaUpdate(t, "voice", chatSupergroup, chatID, testOwner))
+				time.Sleep(time.Minute)
+				synctest.Wait()
+				posts := f.postedTo(chatID)
+				if voice.calls() != 1 || len(posts) != 2 || !strings.HasPrefix(posts[0].Text, "Transcript\n") ||
+					!strings.Contains(posts[0].Text, test.shown) || strings.Contains(posts[0].Text, "TAIL") ||
+					!strings.HasSuffix(posts[1].Text, ": the conversation is stopped. "+test.hint) {
+					t.Fatalf("refusal after a transcript was not explained: calls=%d posts=%+v", voice.calls(), posts)
+				}
+			})
+		})
+	}
 }
 
 func TestTelegramTranscriptFallbackShiftsItsFormatting(t *testing.T) {
@@ -302,17 +318,18 @@ func TestTelegramTranscriptFallbackShiftsItsFormatting(t *testing.T) {
 }
 
 func TestTranscriptNoticeCountsUTF16AndShortensLongText(t *testing.T) {
-	notice := transcriptNotice("Ship it 🚀 now")
+	notice, shown := transcriptNotice("Ship it 🚀 now")
 	text, entities := notice.text, notice.entities
-	if text != "Transcript\nShip it 🚀 now" || entities[1] != (agentTextEntity{Type: "pre", Offset: 11, Length: 14}) {
-		t.Fatalf("wrong UTF-16 entities: %q %+v", text, entities)
+	if text != "Transcript\nShip it 🚀 now" || entities[1] != (agentTextEntity{Type: "pre", Offset: 11, Length: 14}) || shown != fullTranscript {
+		t.Fatalf("wrong UTF-16 entities: %q %+v %v", text, entities, shown)
 	}
 	long := strings.Repeat("word ", 1000)
-	notice = transcriptNotice(long)
+	notice, shown = transcriptNotice(long)
 	text, entities = notice.text, notice.entities
 	body := strings.TrimRight(splitText(long, maxTranscriptNotice)[0], " ") + "…"
 	if text != "Transcript\n"+body+"\n\nShortened here. Pandbox sends the full transcript to the agent." ||
-		entities[1] != (agentTextEntity{Type: "pre", Offset: 11, Length: textWidth(body)}) || textWidth(text) > 4096 {
+		entities[1] != (agentTextEntity{Type: "pre", Offset: 11, Length: textWidth(body)}) || textWidth(text) > 4096 ||
+		shown != shortenedTranscript {
 		t.Fatalf("long transcript was not shortened inside the code block: width=%d entities=%+v", textWidth(text), entities)
 	}
 }

@@ -250,8 +250,8 @@ func (w *worker) reportRefusedInput(r *room, m message, input roomInput, err err
 	notice := "Pandbox could not send this message because the room is unavailable."
 	notDelivered := func(reason string) string {
 		notice := "Not delivered to " + w.inputTargetName(ctx, input) + ": " + reason
-		if input.transcribed {
-			notice += " " + transcriptNotDelivered
+		if hint := input.transcript.notDeliveredHint(); hint != "" {
+			notice += " " + hint
 		}
 		return notice
 	}

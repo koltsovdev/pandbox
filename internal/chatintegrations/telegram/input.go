@@ -25,7 +25,7 @@ type roomInput struct {
 	unconfirmed    bool
 	preparingFiles bool
 	transcribing   bool
-	transcribed    bool
+	transcript     transcriptShown
 	voiceKeyLogged bool
 	retryDeadline  time.Time
 	fileAllowance  time.Duration
@@ -98,7 +98,7 @@ func (w *worker) sendInput(ctx context.Context, r *room, input *roomInput, first
 				}
 				transcript = &result
 				text = voiceInputText(text, result)
-				input.transcribed = text != ""
+				input.transcript = result.shown
 			} else {
 				names, refusals, err = w.uploadInputFiles(ctx, files, link, input.generation)
 				if err != nil {
