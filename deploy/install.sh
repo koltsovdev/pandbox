@@ -587,6 +587,13 @@ export PANDBOX_PORT="$PORT" PANDBOX_BIND_ADDRESS=127.0.0.1
 [ -z "$PANDBOX_CONFIG_BIND" ] || PANDBOX_BIND_ADDRESS=$PANDBOX_CONFIG_BIND
 export PANDBOX_TOOL_PLATFORM="$TOOL_PLATFORM" PANDBOX_PUBLIC_ORIGIN="$URL"
 compose() { docker compose --env-file /dev/null --project-name "$PROJECT_NAME" --file "$COMPOSE_FILE" --profile managed-mongo --profile managed-proxy "$@" </dev/null; }
+# A diagnostic is optional: it never calls fail, so it cannot replace the
+# failure being reported, and it is skipped near the work deadline.
+optional_compose() {
+ local remaining=$((INSTALL_WORK_DEADLINE - $(date +%s) - 5))
+ [ "$remaining" -ge 5 ] || return 0
+ command "$TIMEOUT_BIN" --signal=TERM --kill-after=2s "$((remaining < 30 ? remaining : 30))s" docker --context "$PINNED_DOCKER_CONTEXT" compose --env-file /dev/null --project-name "$PROJECT_NAME" --file "$COMPOSE_FILE" --profile managed-mongo --profile managed-proxy "$@" </dev/null || true
+}
 bounded_compose_exec() { remaining=$((INSTALL_WORK_DEADLINE - $(date +%s))); [ "$remaining" -gt 0 ] || fail "installation work deadline expired"; command "$TIMEOUT_BIN" --signal=TERM --kill-after=15s "$((remaining < 660 ? remaining : 660))s" docker --context "$PINNED_DOCKER_CONTEXT" compose --env-file /dev/null --project-name "$PROJECT_NAME" --file "$COMPOSE_FILE" exec -T --interactive=false "$@" </dev/null; }
 PANDBOX_DEPLOYMENT_OWNER="$PROJECT_NAME"
 PANDBOX_INSTALL_ATTEMPT="$INSTALL_ATTEMPT_ID"
@@ -727,15 +734,33 @@ check_worker_confirmation_socket
 
 progress "requesting Default environment preparation"
 set_stage default_preparation
-if ! reconcile_output=$(bounded_compose_exec pandbox /app/pandbox tools reconcile --wait --require-ready default --timeout 10m 2>&1); then
+# The wait command bounds its whole run by --timeout and, when that ends
+# first, prints the last Default observation as one line. The timeout ends
+# 20 seconds inside the work window so that line is still read and saved.
+reconcile_window=$((INSTALL_WORK_DEADLINE - $(date +%s) - 20))
+[ "$reconcile_window" -le 600 ] || reconcile_window=600
+[ "$reconcile_window" -ge 10 ] || { INSTALL_REASON_CODE=installation_deadline_exceeded; fail "installation work deadline reached before Default preparation"; }
+if ! reconcile_output=$(bounded_compose_exec pandbox /app/pandbox tools reconcile --wait --require-ready default --timeout "${reconcile_window}s" 2>&1); then
 	printf 'Tool reconciliation failed:\n' >&2
 	printf '%s\n' "$reconcile_output" | tail -c 4096 >&2
-	compose exec -T --interactive=false pandbox /app/pandbox tools status --output json >&2 || true
-	compose logs --no-color --tail 100 tool-worker >&2 || true
-	fail "required tool warmup failed"
+	observation=$(printf '%s\n' "$reconcile_output" | grep -E '^Default (is|could) ' | tail -n 1 || true)
+	# The full Worker state and log stay on this machine, in a private file:
+	# stderr may be published, as in hosted CI.
+	diagnostics=$({ optional_compose exec -T --interactive=false pandbox /app/pandbox tools status --output json; optional_compose logs --no-color --tail 100 tool-worker; } 2>&1)
+	if [ -n "$diagnostics" ] && printf '%s\n' "$diagnostics" | atomic_write "$STATE_DIR/default-preparation-diagnostics.txt" 0600; then
+		printf 'Default preparation diagnostics: %s\n' "$STATE_DIR/default-preparation-diagnostics.txt" >&2
+	fi
+	# A rerun waits for Default again; a retry time says when that can help.
+	case $observation in
+		*' Pandbox will retry at '*) instruction='Run the installer again after that time.';;
+		?*) instruction='Run the installer again.';;
+		*) instruction=;;
+	esac
+	fail "${observation:-required tool warmup failed}${instruction:+ $instruction}"
 fi
 tools_status=$(compose exec -T --interactive=false pandbox /app/pandbox tools status --output json)
-printf '%s' "$tools_status" | grep -q '"status":"ready"' || fail "tool builder is not ready"
+# Nested Metadata, Builder and Materializer conditions also carry a status.
+printf '%s' "$tools_status" | jq -e '.status == "ready"' >/dev/null || fail "tool builder is not ready"
 printf '%s' "$reconcile_output" | grep -F 'Default profile ready at revision ' >/dev/null || fail "Default profile was not confirmed Ready"
 if [ "$PRIVATE_GATEWAY" -eq 0 ]; then check_worker_confirmation_socket; fi
 

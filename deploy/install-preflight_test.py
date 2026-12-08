@@ -92,6 +92,8 @@ elif a[:1]==['inspect']:
  print({'{{.State.Running}}':'false','{{.State.Health.Status}}':'healthy','{{.Image}}':image}.get(t,''))
 elif a==['exec','--user','65532:65532','fixture-container','/usr/local/bin/pandbox-tool-worker','environment-probe','check']:
  assert not os.isatty(0) and os.read(0,1)==b'', 'worker confirmation check inherited stdin'
+ clock=Path(os.environ['TEST_DOCKER_LOG']+'.clock')
+ if os.environ.get('TEST_CLOCK_BEFORE_RECONCILE') and not clock.exists():clock.write_text(os.environ['TEST_CLOCK_BEFORE_RECONCILE'])
 elif a[:1]==['compose']:
  c=a[1:]
  if 'up' in c:runtime.write_text(json.dumps(dict(os.environ)))
@@ -119,12 +121,20 @@ elif a[:1]==['compose']:
   if '-a' not in c:print('fixture-container')
  elif 'exec' in c:
   if 'version' in c:print(json.dumps({'revision':revision},separators=(',',':')))
-  elif 'reconcile' in c:print('Default profile ready at revision 1')
+  elif 'reconcile' in c:
+   if os.environ.get('TEST_CLOCK_AFTER_RECONCILE'):Path(os.environ['TEST_DOCKER_LOG']+'.clock').write_text(os.environ['TEST_CLOCK_AFTER_RECONCILE'])
+   if os.environ.get('TEST_RECONCILE_OBSERVATION'):
+    print(os.environ['TEST_RECONCILE_OBSERVATION'],file=sys.stderr)
+    print('details: retry_wait at resolving_versions; source mise versions; attempt 6',file=sys.stderr)
+    print('{"level":"ERROR","msg":"command failed","error":"wait for default profile: context deadline exceeded"}',file=sys.stderr)
+    sys.exit(1)
+   print('Default profile ready at revision 1')
   elif 'bootstrap-reissue' in c:
    assert owner.read_text() == '1' and c[c.index('--expected-generation')+1] == '1'
    owner.write_text('2')
    print('{"bootstrap_generation":2,"temporary_password":"fixture-final-handoff","expires_at":"2099-01-02T03:04:05Z"}')
-  elif 'status' in c:print('{"status":"ready"}')
+  elif 'status' in c:print(os.environ.get('TEST_TOOLS_STATUS','{"status":"ready"}'))
+ elif 'logs' in c:print(os.environ.get('TEST_WORKER_LOG',''))
 else:print('unexpected fixture operation',a,file=sys.stderr);sys.exit(99)
 '''
 
@@ -273,6 +283,66 @@ class InstallerBoundaries(unittest.TestCase):
         self.assertNotEqual(result.returncode,0)
         self.assertIn('platform',result.stderr)
         self.assertFalse(any('up' in a for a in self.mutations()))
+
+    # `date +%s` runs ahead by the seconds the docker fixture writes to .clock.
+    DATE = '#!/bin/sh\nif [ "$#" -eq 1 ] && [ "$1" = +%s ] && [ -f "$TEST_DOCKER_LOG.clock" ]; then echo $(( $(/usr/bin/date +%s) + $(cat "$TEST_DOCKER_LOG.clock") )); else exec /usr/bin/date "$@"; fi\n'
+    OBSERVATION = ('Default is waiting to look up GitHub CLI versions. The lookup failed on attempt 6. '
+                   'Pandbox will retry at 2026-12-08 04:21:33 UTC.')
+
+    def fail_default_wait(self, **clock):
+        (self.bin/'date').write_text(self.DATE); (self.bin/'date').chmod(0o755)
+        self.env.update(TEST_RECONCILE_OBSERVATION=self.OBSERVATION, **clock)
+        started = time.monotonic()
+        result = self.run_installer(True)
+        elapsed = time.monotonic() - started
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        message = self.OBSERVATION + ' Run the installer again after that time.'
+        self.assertIn('install.sh: ' + message + '\n', result.stderr)
+        status = json.loads((self.state/'install-status.json').read_text())
+        self.assertEqual((status['status'], status['stage'], status['reason_code'], status['message']),
+                         ('failed', 'default_preparation', 'default_preparation_failed', message))
+        operations = [json.loads(line) for line in self.log.read_text().splitlines()]
+        reconcile = next(index for index, operation in enumerate(operations) if 'reconcile' in operation)
+        return operations[reconcile], operations[reconcile+1:], elapsed, result
+
+    # The outer work window is shorter than the 10 minute wait: the command is
+    # given what is left of it, and its last observation is the saved reason.
+    def test_default_wait_ends_inside_the_work_window_with_its_observation(self):
+        reconcile, after, elapsed, _ = self.fail_default_wait(TEST_CLOCK_BEFORE_RECONCILE='400')
+        timeout = reconcile[reconcile.index('--timeout')+1]
+        self.assertRegex(timeout, r'^[0-9]+s$')
+        # 720 s budget, 20 s cleanup reserve, 400 s already spent, 20 s margin.
+        self.assertLessEqual(int(timeout[:-1]), 280)
+        self.assertGreaterEqual(int(timeout[:-1]), 280 - int(elapsed) - 2)
+        self.assertTrue(any('status' in operation for operation in after), after)
+
+    # Near the deadline the optional diagnostics are skipped instead of
+    # replacing the saved reason with the deadline message.
+    def test_expired_default_diagnostics_keep_the_observation(self):
+        _, after, _, _ = self.fail_default_wait(TEST_CLOCK_AFTER_RECONCILE='697')
+        self.assertFalse([operation for operation in after if 'compose' in operation], after)
+        self.assertFalse((self.state/'default-preparation-diagnostics.txt').exists())
+
+    # Installer stderr may be published (hosted CI). The raw Worker state and
+    # log go to a private file; stderr keeps the observation.
+    def test_raw_default_diagnostics_stay_in_a_private_file(self):
+        marker = 'unlisted-field-marker-1980'
+        self.env.update(TEST_TOOLS_STATUS=json.dumps({'status': 'ready', 'unlisted': marker}),
+                        TEST_WORKER_LOG=json.dumps({'event': 'catalog_attempt_result', 'component_id': 'github-cli', 'unlisted': marker}))
+        _, _, _, result = self.fail_default_wait()
+        self.assertNotIn(marker, result.stdout + result.stderr)
+        self.assertIn(self.OBSERVATION, result.stderr)
+        diagnostics = self.state/'default-preparation-diagnostics.txt'
+        self.assertIn('Default preparation diagnostics: ' + str(diagnostics) + '\n', result.stderr)
+        self.assertIn(marker, diagnostics.read_text())
+        self.assertEqual(diagnostics.stat().st_mode & 0o777, 0o600)
+
+    # Metadata, Builder and Materializer carry a nested status of their own.
+    def test_tool_status_requires_the_worker_itself_ready(self):
+        self.env['TEST_TOOLS_STATUS'] = '{"status":"blocked","builder":{"status":"ready"}}'
+        result = self.run_installer(True)
+        self.assertNotEqual(result.returncode, 0, result.stderr)
+        self.assertIn('install.sh: tool builder is not ready\n', result.stderr)
 
     def test_registry_credentials_are_external_configuration(self):
         config=json.loads(self.config.read_text())

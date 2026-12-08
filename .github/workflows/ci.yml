@@ -156,8 +156,56 @@ jobs:
           sudo systemctl stop docker.socket docker.service
           sudo dockerd --config-file "$ENGINE/daemon.json" --mtu 1400 --data-root "$ENGINE/data" \
             --exec-root "$ENGINE/exec" --pidfile "$ENGINE/dockerd.pid" >"$RUNNER_TEMP/dockerd.log" 2>&1 </dev/null &
+          # Bounded read-only captures, on success and on failure: the
+          # anonymous core rate limit (no authorization header), and before
+          # dockerd stops, the reduced Default state and the Worker's catalog
+          # and unit events, printed by field allowlist.
+          core_rate_limit() {
+            timeout 15 curl -q --connect-timeout 5 --max-time 10 -fsS https://api.github.com/rate_limit |
+              jq -c '.resources.core | {limit, remaining, reset_utc: (.reset | todate)}' || echo '{"error":"unavailable"}'
+          }
+          capture() {
+            echo "::group::Default capture (exit status $1)"
+            echo "utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) runner=$RUNNER_NAME core_rate_limit_host=$(core_rate_limit)"
+            manager=$(timeout 10 sudo docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=pandbox || true)
+            worker=$(timeout 10 sudo docker ps -q --filter "label=com.docker.compose.project=$PROJECT" --filter label=com.docker.compose.service=tool-worker || true)
+            if [ -n "$worker" ]; then
+              # The Worker's own network; node is in the Worker image.
+              printf 'core_rate_limit_worker='
+              timeout 20 sudo docker exec "$worker" node -e '
+                fetch("https://api.github.com/rate_limit", {signal: AbortSignal.timeout(10000)}).then(r => r.json())
+                  .then(j => console.log(JSON.stringify({limit: j.resources.core.limit, remaining: j.resources.core.remaining,
+                    reset_utc: new Date(j.resources.core.reset * 1000).toISOString()})))
+                  .catch(() => console.log("{\"error\":\"unavailable\"}"))' || echo '{"error":"unavailable"}'
+            fi
+            if [ -n "$manager" ]; then
+              printf 'tools_status='
+              timeout 30 sudo docker exec "$manager" /app/pandbox tools status --output json 2>/dev/null | jq -c '
+                def safe: if type == "string" then (if test("://") then "[url]" else .[0:200] end) else . end;
+                {status, requested_revision, completed_revision,
+                 default_preparation: (.default_preparation // {} | {state, stage, reason_code, reason: (.reason | safe), attempt, next_attempt_at, source}),
+                 targets: [(.targets // [])[] | {tool, version, status, stage,
+                   last_failure: (if .last_failure then (.last_failure | {class, code, stage, source}) else null end)}]}' || echo '{"error":"unavailable"}'
+            fi
+            if [ -n "$worker" ]; then
+              echo "worker_events:"
+              timeout 30 sudo docker logs "$worker" 2>&1 | jq -Rc '
+                fromjson? | objects
+                | select(.event | IN("catalog_attempt_started", "catalog_attempt_result", "catalog_failure_published", "catalog_refresh_completed",
+                    "catalog_publication_unresolved", "tool_unit_failed", "tool_unit_input_frozen", "tool_unit_installed", "tool_unit_verified",
+                    "environment_profile_preparation_failed", "tool_worker_operation"))
+                | with_entries(select(.key | IN("time", "event", "outcome", "component_id", "tool", "version", "backend", "stage", "mise_stage",
+                    "attempt", "http_status", "error_code", "code", "failure_class", "source", "retryable", "retry", "next_retry_at",
+                    "exit_code", "timed_out", "mise_failure_kind", "mise_lock_issue", "operation", "duration_ms")))
+                | map_values(if type == "string" then (if test("://") then "[url]" else .[0:80] end)
+                    elif type == "object" or type == "array" then "[omitted]" else . end)' | tail -n 60 || true
+            fi
+            echo "::endgroup::"
+          }
+          echo "utc=$(date -u +%Y-%m-%dT%H:%M:%SZ) core_rate_limit_before_install=$(core_rate_limit)"
           finish() {
             status=$?
+            capture "$status" || true
             if [ "$status" != 0 ]; then
               sudo docker ps --all --format '{{.Names}} {{.Status}}' || true
               tail -n 40 "$RUNNER_TEMP/dockerd.log" || true

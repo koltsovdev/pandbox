@@ -29,16 +29,39 @@ type toolControlStore interface {
 	Close(context.Context) error
 }
 
+// openToolStore is replaced by tests with an in-memory store.
+var openToolStore = openToolControlStore
+
+// reconcileCloseReserve is kept from a reconcile --timeout for closing the
+// store, so the whole invocation ends by the caller's deadline. A short
+// timeout keeps at most a quarter of itself.
+const reconcileCloseReserve = 2 * time.Second
+
 func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, stdout, stderr io.Writer) (bool, error) {
+	started := time.Now()
 	if len(args) == 0 {
 		return true, errors.New("usage: pandbox tools status|reconcile|retry")
 	}
-	store, err := openToolControlStore(ctx, getenv)
-	if err != nil {
-		return true, err
+	// Each subcommand opens the store after parsing its flags, so a reconcile
+	// --timeout also bounds the connection.
+	var store toolControlStore
+	var closeBy time.Time
+	open := func(ctx context.Context) error {
+		opened, err := openToolStore(ctx, getenv)
+		if err == nil {
+			store = opened
+		}
+		return err
 	}
 	defer func() {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		if store == nil {
+			return
+		}
+		limit := 10 * time.Second
+		if !closeBy.IsZero() {
+			limit = max(min(limit, time.Until(closeBy)), 0)
+		}
+		closeCtx, cancel := context.WithTimeout(context.Background(), limit)
 		defer cancel()
 		_ = store.Close(closeCtx)
 	}()
@@ -48,6 +71,9 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		set.SetOutput(stderr)
 		output := set.String("output", "human", "human or json")
 		if err := set.Parse(args[1:]); err != nil {
+			return true, err
+		}
+		if err := open(ctx); err != nil {
 			return true, err
 		}
 		state, err := store.WorkerState(ctx)
@@ -104,6 +130,9 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		if len(args) != 1 {
 			return true, errors.New("usage: pandbox tools pinned-bases")
 		}
+		if err := open(ctx); err != nil {
+			return true, err
+		}
 		reader, ok := store.(interface {
 			ArtifactRetentionRoots(context.Context) (tools.RetentionRoots, error)
 		})
@@ -127,50 +156,50 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		if *requireReady != "" && *requireReady != "default" && *requireReady != "codex,gitlab-cli" && *requireReady != "gitlab-cli,codex" {
 			return true, errors.New("--require-ready must be default or codex,gitlab-cli")
 		}
-		requestCtx, requestCancel := context.WithTimeout(ctx, 15*time.Second)
+		if *timeout <= 0 {
+			return true, errors.New("--timeout must be positive")
+		}
+		// --timeout bounds the whole invocation: opening the store, the
+		// request, the wait and closing the store. The installer passes what
+		// is left of its own window, so the answer below is the one it reports.
+		deadline := started.Add(*timeout)
+		closeBy = deadline
+		runCtx, cancel := context.WithDeadline(ctx, deadline.Add(-min(reconcileCloseReserve, *timeout/4)))
+		defer cancel()
+		observeDefault := *wait && *requireReady == "default"
+		// A step's own timeout can end before runCtx; the driver also reports
+		// a deadline it cannot meet before the context ends.
+		expired := func(stepCtx context.Context, err error) bool {
+			return stepCtx.Err() != nil || errors.Is(err, context.DeadlineExceeded)
+		}
+		if err := open(runCtx); err != nil {
+			if observeDefault && expired(runCtx, err) {
+				printDefaultObservation(stderr, "Default could not be checked: Pandbox could not reach its database in time.", "the store was not reached")
+			}
+			return true, err
+		}
+		requestCtx, requestCancel := context.WithTimeout(runCtx, 15*time.Second)
 		revision, err := store.RequestToolsReconcile(requestCtx)
+		requestExpired := expired(requestCtx, err)
 		requestCancel()
 		if err != nil {
+			if observeDefault && requestExpired {
+				// A timed-out update may still have incremented the revision.
+				printDefaultObservation(stderr, "Default could not be checked: Pandbox could not confirm its request in time.",
+					"the worker's reconcile revision could not be confirmed")
+			}
 			return true, err
 		}
 		if !*wait {
 			_, err = fmt.Fprintf(stdout, "Reconcile revision %d accepted.\n", revision)
 			return true, err
 		}
-		waitCtx, cancel := context.WithTimeout(ctx, *timeout)
-		defer cancel()
+		if observeDefault {
+			service := tools.ServiceConfig{Platform: getenv("PANDBOX_TOOL_PLATFORM"), CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))}
+			return true, waitForDefault(runCtx, store, service, revision, stdout, stderr)
+		}
 		for {
-			if *requireReady == "default" {
-				profile, profileErr := store.EnvironmentProfile(waitCtx, "", environment.DefaultProfileID)
-				if profileErr != nil {
-					return true, profileErr
-				}
-				projected, err := store.ProjectEnvironmentProfiles(waitCtx, []environment.Profile{profile}, tools.ServiceConfig{Platform: getenv("PANDBOX_TOOL_PLATFORM"), CatalogSources: tools.CatalogSourcesForEndpoints(getenv("PANDBOX_CODEX_CATALOG_URL"), getenv("PANDBOX_GITLAB_CLI_CATALOG_URL"))}, time.Now())
-				if err != nil {
-					return true, err
-				}
-				profile = projected[0]
-				if profile.Preparation != nil && profile.Preparation.State == "failed" {
-					return true, fmt.Errorf("default environment preparation failed: %s", profile.Preparation.Reason)
-				}
-				if release := profile.PublishedComposition(); release != nil && profile.Preparation != nil && profile.Preparation.State == "ready" {
-					state, stateErr := store.WorkerState(waitCtx)
-					if stateErr != nil {
-						return true, stateErr
-					}
-					if state.CompletedRevision >= revision {
-						_, err = fmt.Fprintf(stdout, "Default profile ready at revision %d: %s\n", profile.Revision, release.ReleaseID())
-						return true, err
-					}
-				}
-				select {
-				case <-waitCtx.Done():
-					return true, fmt.Errorf("wait for default profile: %w", waitCtx.Err())
-				case <-time.After(time.Second):
-				}
-				continue
-			}
-			state, stateErr := store.WorkerState(waitCtx)
+			state, stateErr := store.WorkerState(runCtx)
 			if stateErr != nil {
 				return true, stateErr
 			}
@@ -183,8 +212,8 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 				return true, err
 			}
 			select {
-			case <-waitCtx.Done():
-				return true, fmt.Errorf("wait for tools reconcile: %w", waitCtx.Err())
+			case <-runCtx.Done():
+				return true, fmt.Errorf("wait for tools reconcile: %w", runCtx.Err())
 			case <-time.After(time.Second):
 			}
 		}
@@ -200,6 +229,9 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		}
 		if len(*key) != 64 || *generation < 0 || !uuidPattern.MatchString(strings.TrimSpace(*operationID)) {
 			return true, errors.New("--build-key, --expected-generation and --operation-id are required")
+		}
+		if err := open(ctx); err != nil {
+			return true, err
 		}
 		for {
 			artifact, retryErr := store.RetryArtifact(ctx, *key, *generation, *operationID, config.ToolArtifactQueue)

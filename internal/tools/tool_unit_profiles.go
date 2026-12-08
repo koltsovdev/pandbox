@@ -20,7 +20,7 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 		State: "queued", Stage: "waiting_for_tools", ObservedAt: now}
 	profile.Preparation = p
 	identity := []any{profile.ID, profile.Revision, p.DesiredFingerprint}
-	var active ToolUnitJob
+	var active, sourceRow ToolUnitJob
 	var source UpstreamWait
 	priority := 0
 	checked := *target.Composition
@@ -41,7 +41,7 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 			active, priority = row, 1
 		}
 		if wait := waits[row.AcquisitionSource()]; wait.Due.After(source.Due) {
-			source = wait
+			source, sourceRow = wait, row
 		}
 	}
 	encoded, _ := json.Marshal(identity)
@@ -58,6 +58,7 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 		return profile.PublicAt(now)
 	}
 	p.Stage = first(active.Stage, p.Stage)
+	p.Component = unitFailureSubject(active)
 	if p.Stage == "waiting_for_builder" {
 		p.Stage = "waiting_for_tools"
 	}
@@ -84,7 +85,9 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 			p.State, p.ReasonCode, p.Reason = "unknown", "unit_lease_expired", "The builder is resuming tool preparation."
 		}
 	case !source.Due.IsZero():
+		// The reported delay belongs to the row whose source it is.
 		p.State, p.Source, p.ReasonCode, p.Reason, p.NextAttemptAt = "retry_wait", source.Source, source.Code, source.Reason, &source.Due
+		p.Component = unitFailureSubject(sourceRow)
 	case active.NextAttempt != nil && now.Before(*active.NextAttempt):
 		p.State, p.NextAttemptAt = "retry_wait", active.NextAttempt
 	case worker.HeartbeatAt.IsZero() || now.Sub(worker.HeartbeatAt) > WorkerLiveWindow:
