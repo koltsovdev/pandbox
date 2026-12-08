@@ -114,9 +114,9 @@ start an agent or a terminal.
   transcribing, the transcript is added for you to review.
 
 - **Telegram and Mattermost bots.** Link your own bot, choose a profile and a
-  repository, and talk to an agent from chat. Choose **Pair** (experimental)
-  when starting a session in chat to add an advising peer that reviews the
-  primary agent's work.
+  repository, and talk to an agent from chat. Choose **Pair** when starting a
+  session in chat to add an advising peer that reviews the primary agent's
+  work.
   In **Settings → Integrations**, each Telegram or Mattermost integration has
   its own **Messages in chats** filters: **Peer**, **Tool calls**,
   **Messages between agents**, and **System notices**.

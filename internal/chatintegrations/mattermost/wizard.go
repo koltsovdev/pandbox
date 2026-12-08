@@ -42,9 +42,9 @@ func (w *worker) showWizardStep(ctx context.Context, r *room, draft wizard, text
 }
 
 func wizardStep(draft wizard, text string, choices []choice) controlGroup {
-	header := "**New conversation** (experimental): one agent in a Sandbox."
+	header := "**New conversation**: one agent in a Sandbox."
 	if draft.pair {
-		header = "**New pair** (experimental): a primary agent that changes files and a read-only peer that reviews and argues."
+		header = "**New pair**: a primary agent that changes files and a read-only peer that reviews and argues."
 	}
 	text = header + "\n" + text
 	if draft.messenger.Enabled() {
