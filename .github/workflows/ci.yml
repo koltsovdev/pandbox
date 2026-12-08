@@ -31,6 +31,10 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Race tests and vet
+        # Go 1.26 shares a race context between timers in one synctest bubble.
+        # Remove with Go 1.27 (golang/go#76691).
+        env:
+          GOFLAGS: -cpu=1
         run: make test-race vet
       - name: Build Manager and Tool Worker
         env:
