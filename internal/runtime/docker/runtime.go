@@ -24,9 +24,9 @@ import (
 	"github.com/moby/moby/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
+	"github.com/koltsovdev/pandbox/internal/artifact"
 	"github.com/koltsovdev/pandbox/internal/config"
 	"github.com/koltsovdev/pandbox/internal/diagnostics"
-	"github.com/koltsovdev/pandbox/internal/preparationlimits"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	"github.com/koltsovdev/pandbox/internal/runtimewire"
 )
@@ -1345,6 +1345,14 @@ func (r *Runtime) Create(ctx context.Context, spec appRuntime.SandboxSpec) (appR
 	if err := spec.Validate(); err != nil {
 		return appRuntime.Sandbox{}, err
 	}
+	if len(spec.ToolUnits) != 0 {
+		if err := r.VerifyLocalImage(ctx, spec.LocalImage); err != nil {
+			return appRuntime.Sandbox{}, err
+		}
+		if err := r.verifyToolVolumes(ctx, spec.LocalImage, spec.ToolUnits); err != nil {
+			return appRuntime.Sandbox{}, err
+		}
+	}
 	createOptions, err := buildCreateOptions(spec, r.installationID)
 	if err != nil {
 		return appRuntime.Sandbox{}, err
@@ -1458,13 +1466,6 @@ func buildCreateOptions(spec appRuntime.SandboxSpec, installationID string) (cli
 		sessionLabel: spec.SessionID, roleLabel: role,
 	}
 	resources := containertypes.Resources{CPUShares: 1024, PidsLimit: &pids}
-	if spec.EnvironmentConfirmation {
-		labels[environmentConfirmationLabel] = "true"
-		pids = preparationlimits.PIDs
-		resources.CPUShares = preparationlimits.CPUShares
-		resources.Memory = preparationlimits.Memory
-		resources.MemorySwap = resources.Memory
-	}
 	environment := append([]string{"PATH=" + bootstrapPATH}, spec.Environment...)
 	volumes := map[string]struct{}{"/workspace": {}, "/home/sandbox": {}, "/opt/pandbox/tools": {}}
 	if spec.AgentRuntime && role == appRuntime.RoleWorkspace {
@@ -1473,6 +1474,24 @@ func buildCreateOptions(spec appRuntime.SandboxSpec, installationID string) (cli
 		volumes["/run/pandbox"] = struct{}{}
 	}
 	mounts := []mounttypes.Mount{}
+	if len(spec.ToolUnits) != 0 {
+		launch, err := artifact.ComposeToolLaunch(spec.ToolUnits)
+		if err != nil {
+			return client.ContainerCreateOptions{}, err
+		}
+		encoded, err := json.Marshal(launch)
+		if err != nil {
+			return client.ContainerCreateOptions{}, err
+		}
+		volumes["/run/pandbox"] = struct{}{}
+		environment = append(environment, "PANDBOX_TOOL_LAUNCH="+string(encoded))
+		for _, unit := range spec.ToolUnits {
+			mounts = append(mounts, mounttypes.Mount{
+				Type: mounttypes.TypeVolume, Source: unit.Volume, Target: unit.Root(), ReadOnly: true,
+				VolumeOptions: &mounttypes.VolumeOptions{NoCopy: true},
+			})
+		}
+	}
 	if spec.PrivateHome != nil {
 		if spec.PrivateHome.InstallationID != installationID || !spec.CodexAuthOwner {
 			return client.ContainerCreateOptions{}, appRuntime.ErrSandboxIdentityMismatch

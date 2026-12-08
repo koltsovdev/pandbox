@@ -277,6 +277,8 @@ export interface Preparation {
   max_attempts: number;
   infrastructure_retries: number;
   next_attempt_at?: string;
+  source?: string;
+  solving?: boolean;
   retry_available_at?: string;
   reason_code?: string;
   reason?: string;
@@ -336,6 +338,29 @@ export interface PreparationQueue {
   reason?: string;
   observed_at: string;
   revision: number;
+  // The live Worker's service image observations, one per digest. Service
+  // downloads run outside the preparation slots and never change the counts.
+  service_images?: ServiceImageStatus[];
+}
+// Display only: a profile is admitted without its service images.
+export interface ServiceImageStatus {
+  id: string;
+  version: string;
+  image: string;
+  state: "available" | "pulling" | "waiting_for_download" | "waiting" | "blocked" | "unknown";
+  reason_code?: string;
+  reason?: string;
+  next_attempt_at?: string;
+  observed_at?: string;
+  // The viewer's own last sandbox start of this image in this release.
+  last_start?: ServiceStartMark;
+}
+export interface ServiceStartMark {
+  outcome: "started" | "failed" | "not_checked";
+  stage?: ServiceStartFailure["stage"];
+  reason_code?: string;
+  exit_code?: number;
+  at?: string;
 }
 export interface EnvironmentProfilesSnapshot {
   profiles: EnvironmentProfile[];
@@ -375,6 +400,7 @@ export interface EnvironmentProfile {
   ready?: EnvironmentResolution;
   status: "preparing" | "ready" | "failed";
   failure?: string;
+  service_images?: ServiceImageStatus[];
 }
 export interface MiseTool {
   short: string;
@@ -533,6 +559,25 @@ export type ExecutionObservation = {
   pending_operations?: { boundary: string; started_at: string }[];
 };
 
+// Why a service did not start in this sandbox, from its first start or its
+// last retry. It stays while a retry is recovering.
+export interface ServiceStartFailure {
+  stage: "not_started" | "exited" | "not_ready";
+  reason_code: string;
+  exit_code?: number;
+  message: string;
+  observed_at: string;
+}
+
+export interface SessionService {
+  id: string;
+  version: string;
+  image: string;
+  connection: string;
+  state: "preparing" | "ready_at_start" | "ready" | "recovering" | "degraded" | "deleting" | (string & {});
+  start_failure?: ServiceStartFailure;
+}
+
 export interface Session {
   title?: string;
   session_mode?: "pair" | "solo";
@@ -570,13 +615,7 @@ export interface Session {
   profile_id?: string;
   profile_revision?: number;
   environment?: EnvironmentResolution;
-  services?: {
-    id: string;
-    version: string;
-    image: string;
-    connection: string;
-    state: string;
-  }[];
+  services?: SessionService[];
   status: string;
   failure?: string;
   provisioning_phase?: string;

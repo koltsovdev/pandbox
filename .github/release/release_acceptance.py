@@ -10,9 +10,10 @@ from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_ope
 from release_build import bounded_file, write_new
 from release_ci import NoRedirect
 from release_crypto import approved_anchor
-from release_host import CLEAN_INSTALL_RESERVE, PORT, PROJECT, acceptance_phase, host_engine, route_assets
+from release_host import CLEAN_INSTALL_RESERVE, CONTEXT, PORT, PROJECT, acceptance_phase, host_engine, registry_blocked, route_assets
 from release_payload import sha256
 import public_release as release
+import service_profile_smoke as service_smoke
 
 
 BASELINE_VERSION = "v0.1.0"
@@ -24,13 +25,26 @@ BASELINE = {
     "pandbox-v0.1.0-linux-arm64.tar.gz": "4a9d439008281b42a8543949208aabae36d8a0c256fdb585a7154fe08714d6e1",
 }
 ASSET_PATH = "/koltsovdev/pandbox/releases/download"
+# The cold pull: a MongoDB other than the installation's own 7.0.30.
+COLD_MONGO = "7.0.29"
+# The registry outage: a Redis no other step pulls, and its guard.
+OUTAGE_REDIS = "7.4.5"
+GUARD_BUSYBOX = "1.37.0"
 
 
 class Browser:
     def __init__(self, engine):
         self.engine = engine
         self.origin = f"http://127.0.0.1:{PORT}"
-        self.client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.cookies = http.cookiejar.CookieJar()
+        self.client = build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(self.cookies))
+
+    def api(self):
+        """The owner's session for the public API, as service_profile_smoke reads it."""
+        cookie = "; ".join(f"{item.name}={item.value}" for item in self.cookies)
+        if not cookie:
+            raise ValueError("release acceptance has no owner session for the API")
+        return service_smoke.API(self.origin, cookie, opener=build_opener(ProxyHandler({}), service_smoke.RefuseRedirects))
 
     def request(self, path, payload=None):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -155,6 +169,34 @@ def clean_install(engine, work, state, version, bootstrap, *, quota_reserve=CLEA
         return browser, browser.owner(), password
 
 
+def service_proofs(engine, browser, *, log=print):
+    """On this run's own Engine: a cold service pull, then a registry outage.
+
+    The cold pull opens a sandbox of a tool-less profile only after the
+    Worker, without credentials, has downloaded the absent image. The outage
+    blocks Docker Hub for the Engine, sees the Worker's own failure for the
+    Redis digest and a sandbox open without Redis, then restores the registry
+    and answers PING after Retry in the same sandbox.
+
+    Each proof fails with its own acceptance code, service_cold_pull or
+    service_outage, not the code of the enclosing host_engine phase.
+    """
+    api = browser.api()
+    reader = service_smoke.DockerEngine(context=CONTEXT, env=engine.environment)
+    report = lambda line: log(line, flush=True)
+    with acceptance_phase("service_cold_pull"):
+        mongo = service_smoke.hub_image("mongo", COLD_MONGO)
+        if not service_smoke.run(api, service="mongo", version=COLD_MONGO, expect_image=mongo, await_worker_image=True,
+                                 engine=reader, cold_project=PROJECT, deadline=engine.deadline, log=report):
+            raise ValueError("the cold service pull did not pass")
+    with acceptance_phase("service_outage"):
+        redis = service_smoke.hub_image("redis", OUTAGE_REDIS)
+        guard = service_smoke.hub_image("busybox", GUARD_BUSYBOX)
+        if not service_smoke.run_outage(api, engine=reader, blocked=lambda: registry_blocked(engine, guard), version=OUTAGE_REDIS,
+                                        expect_image=redis, deadline=engine.deadline, log=report):
+            raise ValueError("the service registry outage did not pass")
+
+
 def smoke(signed, platform, *, diagnostics=None):
     with acceptance_phase("signed_candidate"):
         assets, selected = staged_candidate(signed, platform)
@@ -162,11 +204,12 @@ def smoke(signed, platform, *, diagnostics=None):
         state = work / "state"
         routes = asset_routes(signed.tag.version, assets, selected)
         with acceptance_phase("loopback_assets"), route_assets(engine, work, routes) as asset_route:
-            clean_install(engine, work, state, signed.tag.version, assets["install.py"], asset_route=asset_route)
+            browser, _, _ = clean_install(engine, work, state, signed.tag.version, assets["install.py"], asset_route=asset_route)
         with acceptance_phase("deployment_identity"):
             assert_release(engine, state, platform, selected, assets)
+        service_proofs(engine, browser)
         return {"schema": 1, "platform": platform, "engine_id": engine_id, "clean": True,
-                "anonymous_ghcr": True, "result": "pass"}
+                "anonymous_ghcr": True, "service_cold_pull": True, "service_outage": True, "result": "pass"}
 
 
 def mongo(engine):

@@ -42,6 +42,7 @@ def acceptance(root, producers, signed):
         engine = smoke.get("engine_id")
         if (smoke.get("platform") != platform or smoke.get("result") != "pass"
                 or smoke.get("clean") is not True or smoke.get("anonymous_ghcr") is not True
+                or smoke.get("service_cold_pull") is not True or smoke.get("service_outage") is not True
                 or not isinstance(engine, str) or not engine or engine in engines):
             raise ValueError("clean native smoke does not qualify the signed release")
         engines.add(engine)

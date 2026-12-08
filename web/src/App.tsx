@@ -118,6 +118,7 @@ import { VoiceController, browserVoiceDependencies } from "./features/voice/voic
 import { acceptCreation, advanceAcceptedCreation, observedCreation, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
 import type { ConversationOutbox } from "./features/conversationHistory/outbox";
 import type { TerminalVoice } from "./Terminal";
+import { SandboxServices } from "./features/sandbox/SandboxServices";
 
 const Terminal = lazy(() =>
   import("./Terminal").then((module) => ({ default: module.Terminal })),
@@ -2967,8 +2968,6 @@ export function SandboxView({
   const full =
     tabs.filter((tab) => tab.state !== "ended").length >= terminalLimit;
   const [pidHistory, setPIDHistory] = useState<PIDSample[]>([]);
-  const [serviceRetryError, setServiceRetryError] = useState("");
-  useEffect(() => setServiceRetryError(""), [sandbox.id]);
   const [pidHistoryState, setPIDHistoryState] = useState<
     "loading" | "ready" | "unavailable"
   >("loading");
@@ -3113,44 +3112,7 @@ export function SandboxView({
         ) : (
           <p>No open tabs. The sandbox and its files remain available.</p>
         )}
-        {Boolean(sandbox.services?.length) && (
-          <section aria-label="Sandbox services">
-            <h2>Services</h2>
-            {sandbox.services!.map((service) => (
-              <p key={service.id}>
-                <strong>
-                  {service.id} {service.version}
-                </strong>{" "}
-                · {service.state}
-                <br />
-                <code>{service.connection}</code>
-                {service.state === "degraded" && (
-                  <>
-                    <br />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setServiceRetryError("");
-                        void api
-                          .retrySessionService(sandbox.id, service.id)
-                          .catch((error) =>
-                            setServiceRetryError(
-                              error instanceof Error
-                                ? error.message
-                                : "Service retry failed",
-                            ),
-                          );
-                      }}
-                    >
-                      Retry service
-                    </button>
-                  </>
-                )}
-              </p>
-            ))}
-            {serviceRetryError && <p role="alert">{serviceRetryError}</p>}
-          </section>
-        )}
+        <SandboxServices sandbox={sandbox} />
         <article className="process-card" aria-label="Sandbox processes">
           <div className="process-heading">
             <div>

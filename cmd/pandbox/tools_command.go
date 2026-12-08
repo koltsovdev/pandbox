@@ -7,7 +7,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,7 +68,14 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 				DefaultPreparation *environment.Preparation `json:"default_preparation"`
 			}{state, projected[0].Preparation})
 		}
-		_, err = fmt.Fprintf(stdout, "Worker: %s (%s)\nReconcile: %d/%d\nTargets: %s\n", state.Status, state.InstanceID, state.CompletedRevision, state.RequestedRevision, strings.Join(state.TargetBuildKeys, ","))
+		targets := make([]string, 0, len(state.Targets))
+		for _, target := range state.Targets {
+			targets = append(targets, target.BuildKey)
+		}
+		_, err = fmt.Fprintf(stdout, "Worker: %s (%s)\nReconcile: %d/%d\n", state.Status, state.InstanceID, state.CompletedRevision, state.RequestedRevision)
+		if err == nil && len(targets) != 0 {
+			_, err = fmt.Fprintf(stdout, "Targets: %s\n", strings.Join(targets, ","))
+		}
 		if err == nil {
 			condition := func(c *tools.WorkerCondition) string {
 				if c == nil {
@@ -78,7 +87,11 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 		}
 		if err == nil && projected[0].Preparation != nil {
 			p := projected[0].Preparation
-			_, err = fmt.Fprintf(stdout, "Default: %s (%s), attempt %d/%d\n", p.State, p.Stage, p.Attempt, p.MaxAttempts)
+			attempts := fmt.Sprint(p.Attempt)
+			if p.MaxAttempts > 0 {
+				attempts += fmt.Sprintf("/%d", p.MaxAttempts)
+			}
+			_, err = fmt.Fprintf(stdout, "Default: %s (%s), attempt %s\n", p.State, p.Stage, attempts)
 			if err == nil && p.Reason != "" {
 				_, err = fmt.Fprintln(stdout, p.Reason)
 			}
@@ -87,6 +100,21 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 			}
 		}
 		return true, err
+	case "pinned-bases":
+		if len(args) != 1 {
+			return true, errors.New("usage: pandbox tools pinned-bases")
+		}
+		reader, ok := store.(interface {
+			ArtifactRetentionRoots(context.Context) (tools.RetentionRoots, error)
+		})
+		if !ok {
+			return true, errors.New("image retention roots are unavailable")
+		}
+		roots, err := reader.ArtifactRetentionRoots(ctx)
+		if err != nil {
+			return true, err
+		}
+		return true, json.NewEncoder(stdout).Encode(retainedLocalImageIDs(roots))
 	case "reconcile":
 		set := flag.NewFlagSet("pandbox tools reconcile", flag.ContinueOnError)
 		set.SetOutput(stderr)
@@ -122,18 +150,18 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 					return true, err
 				}
 				profile = projected[0]
-				if profile.Status == "failed" {
-					if profile.Desired != nil {
-						artifact, artifactErr := store.Artifact(waitCtx, profile.Desired.WorkspaceBuildKey)
-						if artifactErr == nil && artifact.LastFailure != nil && artifact.LastFailure.Details != "" {
-							return true, fmt.Errorf("default environment preparation failed: %s; build output: %s", profile.Failure, artifact.LastFailure.Details)
-						}
-					}
+				if profile.Preparation != nil && profile.Preparation.State == "failed" {
 					return true, fmt.Errorf("default environment preparation failed: %s", profile.Preparation.Reason)
 				}
-				if profile.ReadyForCreate(time.Now().UTC()) {
-					_, err = fmt.Fprintf(stdout, "Default profile ready at revision %d: %s\n", profile.Revision, profile.Ready.WorkspaceImage)
-					return true, err
+				if release := profile.PublishedComposition(); release != nil && profile.Preparation != nil && profile.Preparation.State == "ready" {
+					state, stateErr := store.WorkerState(waitCtx)
+					if stateErr != nil {
+						return true, stateErr
+					}
+					if state.CompletedRevision >= revision {
+						_, err = fmt.Fprintf(stdout, "Default profile ready at revision %d: %s\n", profile.Revision, release.ReleaseID())
+						return true, err
+					}
 				}
 				select {
 				case <-waitCtx.Done():
@@ -199,10 +227,21 @@ func runToolsCommand(ctx context.Context, args []string, getenv config.Getenv, s
 	}
 }
 
+var localImageID = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
+
+func retainedLocalImageIDs(roots tools.RetentionRoots) []string {
+	pins := []string{}
+	for _, image := range slices.Sorted(maps.Keys(roots.Images)) {
+		if localImageID.MatchString(image) {
+			pins = append(pins, image)
+		}
+	}
+	return pins
+}
+
 func toolsReconcileOutcome(state tools.WorkerState, revision int64) (bool, error) {
-	// Completion is durable and monotonic. TargetBuildKeys and Targets belong to
-	// the latest requested revision, so a later reconcile may replace or clear
-	// them before an older waiter observes its own completed revision.
+	// Completion is durable and monotonic. The projected targets can change
+	// before an older waiter observes its own completed revision.
 	if state.CompletedRevision >= revision {
 		return true, nil
 	}

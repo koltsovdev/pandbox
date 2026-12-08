@@ -32,6 +32,9 @@ if 'compose' in a:
  with open(os.environ['TEST_DOCKER_LOG']+'.logging','a') as f:f.write(json.dumps({'addr':os.environ.get('GRAYLOG_ADDR'),'environment':os.environ.get('GRAYLOG_ENV'),'level':os.environ.get('PANDBOX_LOG_LEVEL')})+'\n')
 with open(os.environ['TEST_DOCKER_LOG'],'a') as f:f.write(json.dumps(a)+'\n')
 if a[:1]==['--context']:a=a[2:]
+if any(value.startswith('moby/buildkit') for value in a):
+ print('fixture BuildKit image is unavailable',file=sys.stderr)
+ sys.exit(1)
 engine='fixture-engine'
 image='sha256:'+'4'*64
 revision=os.environ.get('TEST_SOURCE_SHA','1'*40)
@@ -97,9 +100,13 @@ elif a[:1]==['compose']:
   assert not os.isatty(0), 'machine helper inherited PTY stdin'
   assert os.read(0,1)==b'', 'machine helper consumed user input'
  if 'run' in c:
-  if 'local-artifact' in c:
-   verb=c[c.index('local-artifact')+1]
-   if verb!='cleanup': print(json.dumps({'status':'ready','local_image':{'engine_id':engine,'image_id':image,'platform':'linux/amd64'}}))
+  if '--entrypoint' in c and 'tool-worker' in c:
+   assert c[c.index('--entrypoint')+1]=='docker'
+   if 'info' in c:
+    print(os.environ.get('TEST_WORKER_ENGINE',engine))
+   else:
+    assert 'inspect' in c
+    print(image+' '+os.environ.get('TEST_WORKER_PLATFORM','linux/amd64'))
   elif 'bootstrap-status' in c:
    generation=int(owner.read_text()) if owner.exists() else 0
    state=('password_setup_required' if generation else '') if os.environ.get('TEST_PUBLIC_INSTALL') else 'active'
@@ -107,7 +114,7 @@ elif a[:1]==['compose']:
   elif 'bootstrap' in c:
    owner.write_text('1')
    print('{"bootstrap_generation":1,"temporary_password":"fixture-intermediate-handoff"}')
-  elif 'verify-local-image' in c: print(json.dumps({'engine_id':engine,'image_id':image,'platform':'linux/amd64'}))
+  elif 'runtime' in c and 'verify' in c: print(json.dumps({'status':'ready','local_image':{'engine_id':os.environ.get('TEST_MANAGER_ENGINE',engine),'image_id':image,'platform':'linux/amd64'}}))
  elif 'ps' in c:
   if '-a' not in c:print('fixture-container')
  elif 'exec' in c:

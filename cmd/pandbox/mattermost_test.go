@@ -16,6 +16,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/terminal"
+	"github.com/koltsovdev/pandbox/internal/tools"
 )
 
 type mattermostRunStore struct {
@@ -32,6 +33,10 @@ func (*mattermostRunStore) ListOpenConversations(context.Context) ([]conversatio
 
 func (*mattermostRunStore) ListEnvironmentProfiles(context.Context, string) ([]environment.Profile, error) {
 	return nil, nil
+}
+
+func (*mattermostRunStore) ProjectEnvironmentProfiles(_ context.Context, profiles []environment.Profile, _ tools.ServiceConfig, _ time.Time) ([]environment.Profile, error) {
+	return profiles, nil
 }
 
 func (*mattermostRunStore) LoadTabClose(context.Context, string) (terminal.CloseOperation, error) {

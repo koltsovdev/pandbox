@@ -64,7 +64,8 @@ func wizardSelection(draft wizard) any {
 }
 
 func wizardHasAgent(profile environment.Profile, agent agents.Agent) bool {
-	return slices.ContainsFunc(profile.Ready.Tools, func(tool environment.Tool) bool { return tool.ID == agent.ToolID })
+	_, release := profile.Admit(time.Now())
+	return release != nil && slices.ContainsFunc(release.Tools, func(tool environment.Tool) bool { return tool.ID == agent.ToolID })
 }
 
 func wizardAgentAvailable(profile environment.Profile, status integrations.Status, agent agents.Agent) bool {

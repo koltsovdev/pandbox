@@ -196,10 +196,10 @@ func CancelOutcome(state, agent string) string {
 
 // PreparedProfileStatus explains why a profile cannot be picked before checking integrations.
 func PreparedProfileStatus(profile environment.Profile, now time.Time) string {
-	admission := profile.DecideAdmission(now)
-	hasPreparedAgent := admission.State == environment.AdmissionAdmitted &&
+	admission, release := profile.Admit(now)
+	hasPreparedAgent := release != nil &&
 		slices.ContainsFunc(agents.All(), func(agent agents.Agent) bool {
-			return slices.ContainsFunc(profile.Ready.Tools, func(tool environment.Tool) bool { return tool.ID == agent.ToolID })
+			return slices.ContainsFunc(release.Tools, func(tool environment.Tool) bool { return tool.ID == agent.ToolID })
 		})
 	if hasPreparedAgent {
 		return ""

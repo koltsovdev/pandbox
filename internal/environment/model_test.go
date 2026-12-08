@@ -9,30 +9,22 @@ import (
 	"time"
 )
 
-func TestProfileReadinessSharesLatestDeadlineAndExactAdmission(t *testing.T) {
+func TestCurrentCandidateRespectsLatestDeadline(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	ready := &Resolution{WorkspaceImage: "sha256:" + strings.Repeat("a", 64), LocalImage: artifact.LocalImage{EngineID: "engine", ImageID: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"}, Platform: "linux/amd64", EnvironmentFingerprint: "same", ValidUntil: now.Add(time.Second)}
+	ready := &Resolution{WorkspaceImage: "sha256:" + strings.Repeat("a", 64), LocalImage: artifact.LocalImage{EngineID: "engine", ImageID: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"}, Platform: "linux/amd64", BuildContract: LegacyWorkspaceBuildContract, ValidUntil: now.Add(time.Second)}
+	ready.WorkspaceBuildKey, ready.EnvironmentFingerprint, _ = ready.Identity()
 	profile := Profile{Status: "ready", Definition: Definition{Tools: []ToolChoice{{ID: "go", Selector: Selector{Kind: SelectLatest}}}}, Desired: ready, Ready: ready}
-	if !profile.ReadyForCreate(now) || profile.PublicAt(now).Status != "ready" {
-		t.Fatal("fresh Latest is unavailable")
+	profile.PublishedDefinition = profile.Definition.PublicationDefinition()
+	if !profile.CandidateReady(now) || profile.CandidateReady(now.Add(time.Second)) {
+		t.Fatal("Latest candidate did not respect its deadline")
 	}
-	if profile.ReadyForCreate(now.Add(time.Second)) || profile.PublicAt(now.Add(time.Second)).Status != "preparing" {
-		t.Fatal("expired Latest remains ready")
+	if admission := profile.DecideAdmission(now.Add(time.Second)); admission.State != AdmissionAdmitted || admission.MetadataFresh {
+		t.Fatalf("catalog expiry took away the verified release: %+v", admission)
 	}
 	profile.Definition.Tools[0].Selector = Selector{Kind: SelectExact, Version: "1.19.13"}
-	if !profile.ReadyForCreate(now.Add(7 * 24 * time.Hour)) {
+	profile.PublishedDefinition = profile.Definition.PublicationDefinition()
+	if !profile.CandidateReady(now.Add(7 * 24 * time.Hour)) {
 		t.Fatal("Exact acquired Latest expiry")
-	}
-	profile.Definition.Tools[0].Selector = Selector{Kind: SelectLatest}
-	renewed := *ready
-	renewed.ValidUntil = now.Add(time.Hour)
-	profile.Ready = &renewed
-	if profile.ReadyForCreate(now.Add(time.Minute)) {
-		t.Fatal("old expired Desired was replaced by Ready freshness")
-	}
-	profile.Desired = &renewed
-	if !profile.ReadyForCreate(now.Add(time.Minute)) || profile.Ready.WorkspaceImage != ready.WorkspaceImage {
-		t.Fatal("renewed discovery did not restore same image")
 	}
 }
 

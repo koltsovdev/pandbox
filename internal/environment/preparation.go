@@ -22,6 +22,8 @@ type Preparation struct {
 	MaxAttempts           int64            `json:"max_attempts"`
 	InfrastructureRetries int64            `json:"infrastructure_retries"`
 	NextAttemptAt         *time.Time       `json:"next_attempt_at,omitempty"`
+	Source                string           `json:"source,omitempty"`
+	Solving               bool             `json:"solving,omitempty"`
 	RetryAvailableAt      *time.Time       `json:"retry_available_at,omitempty"`
 	ReasonCode            string           `json:"reason_code,omitempty"`
 	Reason                string           `json:"reason,omitempty"`
