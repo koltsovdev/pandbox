@@ -38,7 +38,11 @@ type prefetchTestRepository struct {
 	published map[string]environment.Resolution
 	report    *ServiceImageReport
 	writeErr  error
-	events    []string
+	// refusals answers that many report writes like a store whose Worker
+	// state another instance still owns; writes counts every attempt.
+	refusals int
+	writes   int
+	events   []string
 	// scans counts the profile listings made by the service image prefetch.
 	scans int
 }
@@ -127,6 +131,11 @@ func (r *prefetchTestRepository) PublishToolComposition(_ context.Context, profi
 func (r *prefetchTestRepository) RecordServiceImageReport(_ context.Context, report ServiceImageReport) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.writes++
+	if r.refusals > 0 {
+		r.refusals--
+		return ErrWorkerOwnership
+	}
 	if r.writeErr != nil {
 		return r.writeErr
 	}
@@ -425,6 +434,62 @@ func TestServiceImageFailuresGetSafeReasonsAndPacedRechecks(t *testing.T) {
 			worker.prefetchServiceImages(t.Context())
 			if inspections != 2 {
 				t.Fatal("the failure was not rechecked at its paced time")
+			}
+		})
+	}
+}
+
+// A report the store refused because this Worker does not own its state
+// yet (the pulling row and the failure, before the first heartbeat claims
+// the state) is published by the next pass once ownership is established,
+// without another download. Any other failed write keeps its pacing: it is
+// tried again on the next change or refresh, not on every pass.
+func TestRefusedServiceImageReportIsPublishedOnceTheWorkerOwnsTheState(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		refuse  func(*prefetchTestRepository)
+		publish time.Duration
+	}{
+		{name: "refused for ownership", refuse: func(r *prefetchTestRepository) { r.refusals = 2 }},
+		{name: "store unavailable", refuse: func(r *prefetchTestRepository) { r.writeErr = errors.New("storage unavailable") }, publish: serviceImageReportRefresh},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now().UTC()
+			repo, images := newPrefetchFixture(t, now, map[string]string{"profile-a": "mongo"})
+			pulls := 0
+			materializer := ServiceImageResolver{
+				EnsureCachedImage: func(context.Context, string, string) (string, error) {
+					return "", &appRuntime.ProvisioningFault{Reason: appRuntime.ServiceImagePrefetchMissing}
+				},
+				EnsureImage: func(context.Context, string, string) (string, error) {
+					pulls++
+					return "", &appRuntime.ProvisioningFault{Reason: "dependency_unavailable", RetryAfter: 10 * time.Minute, Cause: errors.New("HTTP 503")}
+				},
+			}
+			worker := newPrefetchWorker(repo, materializer, func() time.Time { return now })
+			tc.refuse(repo)
+			worker.prefetchServiceImages(t.Context())
+			if pulls != 1 || repo.writes != 2 || repo.report != nil {
+				t.Fatalf("fixture: %d pulls, %d writes, report %+v", pulls, repo.writes, repo.report)
+			}
+			// The store accepts writes again; the failure is unchanged and
+			// its recheck is not due.
+			repo.writeErr = nil
+			worker.prefetchServiceImages(t.Context())
+			if tc.publish > 0 {
+				if repo.writes != 2 || repo.report != nil {
+					t.Fatalf("a failed write was retried on the next pass: %d writes", repo.writes)
+				}
+				now = now.Add(tc.publish)
+				worker.prefetchServiceImages(t.Context())
+			}
+			if pulls != 1 {
+				t.Fatalf("publishing the failure downloaded the image again: %d pulls", pulls)
+			}
+			got := repo.report
+			if got == nil || len(got.Images) != 1 || got.Images[0].Image != images["profile-a"] ||
+				got.Images[0].State != ServiceImageWaiting || got.Images[0].ReasonCode != "service_registry_unavailable" {
+				t.Fatalf("the refused failure report was not published: %+v", got)
 			}
 		})
 	}

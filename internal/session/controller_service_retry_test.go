@@ -309,12 +309,13 @@ func TestRetryChangesNothingWhenTheRecordedContainerCannotBeChecked(t *testing.T
 	}
 }
 
-// A Retry exists only for a service that missed its whole readiness bound.
-// When its recorded container still runs and the readiness check is ended by
+// When a recorded container still runs and the readiness check is ended by
 // its own time limit, the service does not answer: Retry removes that exact
 // container and starts a replacement, as for any completed "not ready", so a
-// hung service is not kept forever. A check with no answer at all keeps the
-// container (the test above).
+// hung service is not kept forever. Its service may not have had its whole
+// readiness bound: a start also settles after its third failed observation
+// (serviceStepFailed). A check with no answer at all keeps the container (the
+// test above).
 func TestRetryReplacesARecordedContainerWhoseCheckTimedOut(t *testing.T) {
 	c, repo, r, now := startFixture(t, fixtureService("mongo", "8.0.29"))
 	r.starts["mongo"] = []appRuntime.ServiceStart{{}}
