@@ -310,8 +310,9 @@ type Provisioner interface {
 
 type WorkspacePlanner interface {
 	BuildPreparationPlan(context.Context, Record) (PreparationPlan, error)
-	// MaterializeWorkspace returns the Git access it granted.
-	MaterializeWorkspace(context.Context, Record, PreparationPlan) ([]GitAccess, error)
+	// MaterializeWorkspace returns the Git access it granted and the Git
+	// identity it wrote.
+	MaterializeWorkspace(context.Context, Record, PreparationPlan) (MaterializedWorkspace, error)
 }
 
 type ImageResolver interface {

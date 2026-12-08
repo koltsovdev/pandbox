@@ -253,6 +253,7 @@ export function authenticatedFetch(
       agent_identity_override: "not_checked_yet",
     });
     if (path === "/v1/settings/time-zone" && !init?.method) return jsonResponse({ time_zone: "UTC", revision: 0 });
+    if (path === "/v1/settings/git-identity" && !init?.method) return jsonResponse({ name: "", email: "", revision: 0, default: { name: "Pandbox Agent", email: "agent@pandbox.invalid" } });
     if (path === "/v1/settings/sandbox-limits" && !init?.method) return jsonResponse({ settings: { revision: 0 }, capacity: null });
     if (path === "/v1/settings/execution-output") return jsonResponse({
       policy: { revision: 0, execution_output_storage_limit_bytes: 2 ** 30, effective_limit_bytes: 2 ** 30, usage_known: true, retained_bytes: 0, status: "applied" },

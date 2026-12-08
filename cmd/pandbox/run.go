@@ -319,7 +319,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if err := integrationService.SetManagerGeneration(int64(manager.Generation())); err != nil {
 		return fmt.Errorf("configure integration lifecycle authority: %w", err)
 	}
-	workspaceProvisioner := provisioning.Workspace{GitLab: gitLabClient, GitHub: gitHubClient, Credentials: credentialService, Runtime: runtime}
+	gitIdentities, _ := store.(provisioning.GitIdentitySource)
+	workspaceProvisioner := provisioning.Workspace{GitLab: gitLabClient, GitHub: gitHubClient, Credentials: credentialService, GitIdentity: gitIdentities, Runtime: runtime}
 	sessionService, err := session.NewServiceWithMutationContext(mutationCtx, store, runtime, workspaceProvisioner, toolCatalog, logger)
 	if err != nil {
 		return fmt.Errorf("initialize sessions: %w", err)
@@ -718,6 +719,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		}
 	}
 	timeZoneSettings, _ := store.(httpapi.TimeZoneSettingsStore)
+	gitIdentitySettings, _ := store.(httpapi.GitIdentitySettingsStore)
 	recapDefaults, _ := store.(httpapi.RecapDefaultsStore)
 	themeSettings, _ := store.(httpapi.ThemeSettingsStore)
 	ownerView, _ := store.(httpapi.OwnerViewSettingsStore)
@@ -749,6 +751,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		OutputStorage:          outputStorage,
 		ConversationHistory:    conversationHistoryOf(store, historyKeeper),
 		TimeZoneSettings:       timeZoneSettings,
+		GitIdentitySettings:    gitIdentitySettings,
 		WorkspaceLimits:        workspaceLimits,
 		RecapDefaults:          recapDefaults,
 		ThemeSettings:          themeSettings,

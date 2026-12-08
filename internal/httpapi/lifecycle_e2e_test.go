@@ -891,6 +891,15 @@ for credential in "$HOME/.netrc" "$HOME/.gitconfig" "$HOME/.config/glab-cli/conf
   test "$(stat -c %u:%g "$credential")" = 1000:1000
   test "$(stat -c %a "$credential")" = 600
 done
+author=$(git var GIT_AUTHOR_IDENT)
+test "${author% * *}" = 'Pandbox Agent <agent@pandbox.invalid>'
+committer=$(git var GIT_COMMITTER_IDENT)
+test "${committer% * *}" = 'Pandbox Agent <agent@pandbox.invalid>'
+git config user.email repo@example.invalid
+test "$(git var GIT_AUTHOR_IDENT | cut -d '>' -f 1)" = 'Pandbox Agent <repo@example.invalid'
+git config --unset user.email
+test "$(git config --get-all remote.origin.fetch)" = '+refs/heads/*:refs/remotes/origin/*'
+git rev-parse --verify -q refs/remotes/origin/handoff/e2e >/dev/null
 printf authenticated-clone-ok`},
 		WorkingDir: "/workspace/repo", Environment: []string{"E2E_EXPECTED_CODEX_VERSION=" + expectedCodexVersion}, Timeout: 15 * time.Second,
 	})
@@ -2315,6 +2324,7 @@ fi
 printf repository_publish > /srv/setup-stage
 git -C /srv/source add .
 git -C /srv/source commit -qm initial
+git -C /srv/source branch handoff/e2e
 git clone -q --bare /srv/source /srv/repo.git
 git --git-dir=/srv/repo.git update-server-info
 if [ "$PREPARE_PROJECT" = 1 ]; then
