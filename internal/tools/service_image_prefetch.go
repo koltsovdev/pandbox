@@ -301,7 +301,13 @@ func (w *Worker) reportServiceImages(ctx context.Context) {
 	if err != nil && ctx.Err() == nil {
 		slog.Warn("Service image observation could not be stored", "error", err)
 	}
-	// A failed write is tried again on the next change or refresh, not on
-	// every pass.
+	// A write refused because this Worker does not own the state yet (its
+	// first heartbeat has not claimed it, or a predecessor's has not aged
+	// out) stays unacknowledged: the next pass, paced as always, publishes
+	// it once ownership is established. Any other failed write is tried
+	// again on the next change or refresh, not on every pass.
+	if errors.Is(err, ErrWorkerOwnership) {
+		return
+	}
 	s.reported, s.reportedAt = images, now
 }

@@ -157,7 +157,12 @@ esac
 			t.Fatal(err)
 		}
 		live := tools.LiveServiceImages(report, state, time.Now().UTC())
-		if admitted.DecideAdmission(time.Now()).State == environment.AdmissionAdmitted && pulls.Load() > 0 && len(live) == 1 {
+		// The pull counter shows the candidate tried the target digest; the
+		// receipt needs that digest's failure itself, not an earlier
+		// "pulling" row without a reason.
+		failed := len(live) == 1 && live[0].Image == pin.Image && live[0].State == tools.ServiceImageWaiting &&
+			live[0].ReasonCode == "service_registry_unavailable"
+		if admitted.DecideAdmission(time.Now()).State == environment.AdmissionAdmitted && pulls.Load() > 0 && failed {
 			ready := admitted.PublishedComposition()
 			if admitted.ID != profile.ID || admitted.Revision != 1 || admitted.PendingDefinition != nil || admitted.RetryRequested ||
 				admitted.Definition.Services[0].Selector.Version != "8.0.29" || ready == nil || len(ready.Services) != 1 || ready.Services[0] != pin {
