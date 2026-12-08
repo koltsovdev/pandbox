@@ -464,6 +464,34 @@ class ServiceProfileSmokeTest(unittest.TestCase):
         self.assertIn('jq --arg project "$PROJECT"', job)
         self.assertIn(".project_name = $project", job)
 
+    # The public job prints the Default capture by allowlist only: a marker in
+    # any other field never reaches the log, while the observed cause does.
+    def test_the_hosted_cold_pull_capture_prints_allowlisted_fields_only(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml"
+        job = workflow.read_text().split("\n  service-cold-pull:\n", 1)[1]
+        status_filter = re.search(r"tools status --output json 2>/dev/null \| jq -c '(.*?)' \|\|", job, re.DOTALL)[1]
+        events_filter = re.search(r"docker logs \"\$worker\" 2>&1 \| jq -Rc '(.*?)' \| tail -n 60", job, re.DOTALL)[1]
+        marker = "unlisted-field-marker-1980"
+        status = {"status": "ready", "requested_revision": 1, "completed_revision": 0, "instance_id": marker,
+                  "default_preparation": {"state": "retry_wait", "stage": "resolving_versions", "reason_code": "subprocess_failed",
+                                          "reason": "see https://example.invalid/" + marker, "identity": marker, "source": "mise versions"},
+                  "targets": [{"tool": "codex", "version": "0.174.0", "status": "queued", "build_key": marker,
+                               "last_failure": {"code": "unit_source_unavailable", "message": marker}}]}
+        events = "\n".join([
+            json.dumps({"event": "catalog_attempt_result", "component_id": "github-cli", "error_code": "subprocess_failed",
+                        "error": marker, "installation_id": marker, "attempt": 6, "nested": {"value": marker}}),
+            json.dumps({"event": "audit", "component_id": marker}),
+            "plain line " + marker,
+        ])
+        printed = ""
+        for program, flags, data in ((status_filter, "-c", json.dumps(status)), (events_filter, "-Rc", events)):
+            result = subprocess.run(["jq", flags, program], input=data, capture_output=True, text=True, check=True)
+            printed += result.stdout
+        self.assertNotIn(marker, printed)
+        self.assertIn('"reason_code":"subprocess_failed"', printed)
+        self.assertIn('"component_id":"github-cli"', printed)
+        self.assertIn('"reason":"[url]"', printed)
+
     def test_waits_end_at_the_callers_deadline(self):
         clock = Clock()
         with self.assertRaises(smoke.SmokeFailure) as failure:

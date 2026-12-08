@@ -167,6 +167,9 @@ type Worker struct {
 
 	toolUnitRetentionCursor    string
 	nextToolUnitRetentionSweep time.Time
+
+	// The shipped pins are part of the build, so their defect is reported once.
+	defaultPinsReported atomic.Bool
 }
 
 func NewWorker(repository WorkerRepository, providers []ReleaseProvider, builder any, config WorkerConfig) (*Worker, error) {

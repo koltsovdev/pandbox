@@ -29,7 +29,16 @@ func (w *Worker) toolUnitDemand(ctx context.Context) (map[string]environment.Pre
 	if err != nil {
 		return nil, err
 	}
-	return ToolUnitDemand(profiles), nil
+	// A stored shipped target of a build whose pins are broken is not
+	// worked on: its units would otherwise be locked live. Other profiles
+	// keep their demand, shared units included.
+	valid := profiles[:0]
+	for _, profile := range profiles {
+		if _, _, err := DefaultFirstTarget(profile, w.config.Service); err == nil {
+			valid = append(valid, profile)
+		}
+	}
+	return ToolUnitDemand(valid), nil
 }
 
 func ToolUnitDemand(profiles []environment.Profile) map[string]environment.PreparationOrder {
@@ -63,8 +72,16 @@ func (w *Worker) freezeNextToolUnit(ctx context.Context) error {
 	bounded, stop := context.WithTimeout(ctx, 4*time.Minute)
 	defer stop()
 	var frozen MiseFrozenInput
+	selection, shipped := w.shippedSelection(job.Input)
 	if job.Browser != nil {
 		_, frozen.BrowserPackage, frozen.BrowserLock, err = w.config.Browser.FreezeRecord(bounded, *job.Browser, *job.BrowserPin)
+	} else if shipped {
+		// The loader validated it already; the shipped bytes stand in for
+		// mise only under the same checks.
+		frozen, err = selection.Frozen, ValidateShippedToolInput(selection)
+		if err != nil {
+			err = &ClassifiedError{Class: FailureConfiguration, Code: DefaultPinsInvalid, Stage: UnitFreeze, Message: err.Error(), Err: err}
+		}
 	} else {
 		input := environment.Tool{ID: job.Input.Tool, Version: job.Input.Version, Backend: job.Input.Backend,
 			SourceIdentity: job.Input.SourceIdentity, SourceDigest: job.Input.Integrity}
@@ -86,8 +103,22 @@ func (w *Worker) freezeNextToolUnit(ctx context.Context) error {
 	if err != nil || !applied {
 		return errors.Join(err, ErrWorkerOwnership)
 	}
-	slog.InfoContext(ctx, "Tool unit inputs frozen", "event", "tool_unit_input_frozen", "key", job.Key, "tool", job.Input.Tool, "version", job.Input.Version)
+	slog.InfoContext(ctx, "Tool unit inputs frozen", "event", "tool_unit_input_frozen", "key", job.Key, "tool", job.Input.Tool, "version", job.Input.Version, "shipped", shipped)
 	return nil
+}
+
+// shippedSelection finds the shipped selection that determined these inputs
+// on public sources. Its bundled lock bytes replace the live freeze, so a
+// first install locks Default's tools without a version lookup.
+func (w *Worker) shippedSelection(input artifact.ToolInputs) (PinnedSelection, bool) {
+	if w.config.Service.CatalogSources["tools"] != "" {
+		return PinnedSelection{}, false
+	}
+	pins, err := w.config.Service.defaultPins()
+	if err != nil {
+		return PinnedSelection{}, false
+	}
+	return pins.ForInputs(input)
 }
 
 func verifyUnitNPMPin(input artifact.ToolInputs, frozen MiseFrozenInput) error {

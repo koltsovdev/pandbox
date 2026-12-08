@@ -99,6 +99,8 @@ type Store struct {
 	// floors are the conversations' event floors (history_events.go).
 	floors eventFloors
 	recaps recapGenerationGates
+	// defaultPins replaces this build's pins in tests; nil uses them.
+	defaultPins func() (tools.DefaultPins, error)
 }
 
 func Open(ctx context.Context, uri string) (*Store, error) {
@@ -2166,8 +2168,8 @@ func (s *Store) WorkerState(ctx context.Context) (tools.WorkerState, error) {
 		if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
 			return state, err
 		}
-		if target := profile.DesiredComposition(); target != nil &&
-			(!profile.TargetDefinition().HasLatest() || time.Now().Before(target.ValidUntil)) {
+		if target := profile.DesiredComposition(); target != nil && (!profile.TargetDefinition().HasLatest() ||
+			time.Now().Before(target.ValidUntil) || tools.ShippedDefaultTarget(profile, target, tools.ServiceConfig{DefaultPins: s.defaultPins})) {
 			units, err := s.ListToolUnits(ctx, target.Composition.Keys)
 			if err != nil {
 				return state, err

@@ -49,6 +49,14 @@ type MiseFrozenInput struct {
 	BrowserLock     []byte            `json:"browser_lock,omitempty"`
 }
 
+// Limits of a frozen input's dependency locks, whether mise wrote them or
+// they ship as Default pins.
+const (
+	maxMiseDependencyLockFiles  = 128
+	maxMiseDependencyLockBytes  = 2 << 20
+	maxMiseDependencyLocksBytes = 8 << 20
+)
+
 var aubeLockReference = regexp.MustCompile(`aube = \{ path = "([^"]+)", digest = "sha256:([0-9a-f]{64})" \}`)
 
 func validMiseDependencyPath(name string) bool {
@@ -79,7 +87,7 @@ func readMiseDependencyLocks(directory string) (map[string][]byte, error) {
 			return err
 		}
 		relative = filepath.ToSlash(relative)
-		if !validMiseDependencyPath(relative) || len(files) >= 128 {
+		if !validMiseDependencyPath(relative) || len(files) >= maxMiseDependencyLockFiles {
 			return errors.New("mise dependency lock path is invalid")
 		}
 		info, err := entry.Info()
@@ -87,7 +95,7 @@ func readMiseDependencyLocks(directory string) (map[string][]byte, error) {
 			return err
 		}
 		total += info.Size()
-		if info.Size() > 2<<20 || total > 8<<20 {
+		if info.Size() > maxMiseDependencyLockBytes || total > maxMiseDependencyLocksBytes {
 			return errors.New("mise dependency locks exceed size limit")
 		}
 		contents, err := os.ReadFile(name)
@@ -131,6 +139,20 @@ func validateMiseDependencyLocks(input MiseFrozenInput) error {
 	return nil
 }
 
+// miseToolsConfig is the config a frozen input carries for selections sorted
+// by id. Shipped Default pins derive theirs with it instead of shipping it.
+func miseToolsConfig(ordered []environment.Tool) ([]byte, error) {
+	var config strings.Builder
+	config.WriteString("[tools]\n")
+	for _, selection := range ordered {
+		if selection.Backend == "" || selection.Version == "" || strings.ContainsAny(selection.Backend, "\r\n\"") || strings.ContainsAny(selection.Version, "\r\n\"") {
+			return nil, fmt.Errorf("invalid frozen mise selection %q", selection.ID)
+		}
+		fmt.Fprintf(&config, "%q = %q\n", selection.Backend, selection.Version)
+	}
+	return []byte(config.String()), nil
+}
+
 // FreezeInput is the only installation-specific boundary used by profile
 // resolution. The profile itself contains exact upstream strings at this point.
 func (m MiseAdapter) FreezeInput(ctx context.Context, selections []environment.Tool, platform string) (MiseFrozenInput, error) {
@@ -150,22 +172,18 @@ func (m MiseAdapter) FreezeInput(ctx context.Context, selections []environment.T
 	}
 	ordered := append([]environment.Tool(nil), selections...)
 	sort.Slice(ordered, func(i, j int) bool { return ordered[i].ID < ordered[j].ID })
-	var config strings.Builder
-	config.WriteString("[tools]\n")
-	for _, selection := range ordered {
-		if selection.Backend == "" || selection.Version == "" || strings.ContainsAny(selection.Backend, "\r\n\"") || strings.ContainsAny(selection.Version, "\r\n\"") {
-			return MiseFrozenInput{}, fmt.Errorf("invalid frozen mise selection %q", selection.ID)
-		}
-		fmt.Fprintf(&config, "%q = %q\n", selection.Backend, selection.Version)
+	config, err := miseToolsConfig(ordered)
+	if err != nil {
+		return MiseFrozenInput{}, err
 	}
-	bundle, err := locker.Lock(ctx, []byte(config.String()), platform)
+	bundle, err := locker.Lock(ctx, config, platform)
 	if err != nil {
 		return MiseFrozenInput{}, err
 	}
 	if len(bundle.Lock) == 0 {
 		return MiseFrozenInput{}, errors.New("mise returned an empty lockfile")
 	}
-	input := MiseFrozenInput{Config: []byte(config.String()), Lock: bundle.Lock, DependencyLocks: bundle.Files}
+	input := MiseFrozenInput{Config: config, Lock: bundle.Lock, DependencyLocks: bundle.Files}
 	for _, selection := range ordered {
 		if selection.ID == "python" && selection.Backend == "core:python" {
 			if err := validateMisePythonArtifactLock(input.Lock, selection, platform); err != nil {

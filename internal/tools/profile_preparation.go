@@ -61,6 +61,7 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 	// failures, so an accepted Retry can schedule every failed dependency.
 	var pending *CatalogRefresh
 	var pendingSource string
+	var pendingKey ComponentCatalogKey
 	priority := func(phase string) int {
 		switch phase {
 		case CatalogFailed:
@@ -93,10 +94,14 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 			if pending == nil || priority(refresh.Phase) > priority(pending.Phase) || laterCooldown {
 				pending = &refresh
 				pendingSource = catalogSourceName(c.Key)
+				pendingKey = c.Key
 			}
 		}
 	}
+	// Everything this projection waits on is a version lookup.
+	p.Lookup = true
 	if pending != nil {
+		p.Component = componentMetadata(pendingKey.ID, pendingKey.Kind).Name
 		// Claims count page chunks. A resumed multi-page scan is still one
 		// source attempt.
 		p.Attempt = pending.Failures

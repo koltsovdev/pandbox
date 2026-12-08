@@ -29,7 +29,6 @@ COMPOSE_ENGINE = "unix:///var/run/docker.sock"
 QUOTA_IMAGE = "curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6"
 GITHUB_CORE_RESERVE = 20
 QUOTA_PROBE_SECONDS = 20
-CLEAN_INSTALL_RESERVE = 750
 GITHUB_ASSET_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 # Docker Hub's registry, token service and blob CDN, as the Engine reaches them.
 DOCKER_HUB_REGISTRY = ("registry-1.docker.io", "auth.docker.io", "index.docker.io", "production.cloudflare.docker.com")
@@ -320,14 +319,20 @@ class Engine:
         item, = json.loads(self.call([kind, "inspect", identity]))
         return item
 
-    def install(self, bootstrap, *args, success=True, clean_state=None, quota_worker=None,
-                quota_reserve=CLEAN_INSTALL_RESERVE, asset_route=None):
+    def install(self, bootstrap, *args, quota_reserve, success=True, clean_state=None, worker=None, asset_route=None):
+        """Run the installer after the GitHub DNS checks.
+
+        quota_reserve is the time this call keeps for the rest of the
+        acceptance while it waits for anonymous GitHub core quota, or None
+        for a call that never waits for Default's version lookups. worker is
+        the running Worker whose resolver is checked, and whose network the
+        quota is read from.
+        """
         verify_github_dns()
-        if quota_worker is not None:
-            verify_github_dns(self, quota_worker)
-        # Restore uses the installed, verified archive and local pinned images.
-        if args[:1] != ("restore",):
-            require_core_quota(self, quota_worker, quota_reserve)
+        if worker is not None:
+            verify_github_dns(self, worker)
+        if quota_reserve is not None:
+            require_core_quota(self, worker, quota_reserve)
         bootstrap = bootstrap.absolute()
         launcher = ["-c", ASSET_LAUNCHER, str(bootstrap), *asset_route] if asset_route else [str(bootstrap)]
         try:
