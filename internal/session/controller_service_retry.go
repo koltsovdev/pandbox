@@ -79,12 +79,14 @@ func (c *Controller) retryServiceStart(record Record, step *FrozenServiceStep, i
 // "not ready" removes that exact container, by its ID, and the image, the
 // volume and a container under the service's name are ensured; Ensure adopts
 // our own replacement left by a pass whose commit was lost. A check its own
-// time limit ended is such a "not ready" here: a Retry exists only for a
-// service that already missed its whole readiness bound, and the service
-// still does not answer, so a hung one is replaced; its data stays on the
-// volume. A check that gives no answer keeps the existing container: nothing
-// is removed, created or started, and the retry settles and can be asked
-// again.
+// time limit ended is such a "not ready" here: the container runs but does
+// not answer within the check's limit, so it is replaced; its data stays on
+// the volume. Its service may not have had its whole readiness bound: a start
+// also settles after its third failed observation (serviceStepFailed), so a
+// Retry can replace a slow service whose observations failed if its check
+// still times out. A check that gives no answer keeps the existing container:
+// nothing is removed, created or started, and the retry settles and can be
+// asked again.
 func (c *Controller) prepareRetry(record Record, step *FrozenServiceStep, index int, spec appRuntime.ServiceResourceSpec, services appRuntime.ServiceResourceRuntime) (bool, *ServiceStartFailure) {
 	observation := c.serviceIdentity(record, index)
 	if step.ContainerID != "" {
