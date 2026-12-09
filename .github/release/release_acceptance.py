@@ -11,7 +11,7 @@ from release_build import bounded_file, write_new
 from release_ci import NoRedirect
 from release_crypto import approved_anchor
 from release_host import CONTEXT, PORT, PROJECT, acceptance_phase, host_engine, registry_blocked, route_assets
-from release_payload import sha256
+from release_oci_layout import sha256
 import public_release as release
 import service_profile_smoke as service_smoke
 

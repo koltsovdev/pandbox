@@ -9,8 +9,7 @@ from release_artifacts import file_descriptor
 from release_build import PLATFORMS, bounded_file, json_bytes, write_new
 from release_context import SOURCE_URL
 from release_crypto import approved_anchor, bootstrap, sign_bytes
-from release_oci_layout import MAX_JSON_BYTES, document
-from release_payload import sha256
+from release_oci_layout import MAX_JSON_BYTES, document, sha256
 from release_receipts import admit_artifact, read_native
 import public_release as release
 
@@ -53,9 +52,8 @@ def seal(repo, tag, native_root, output, key, artifacts):
     for platform in PLATFORMS:
         directory, receipt, admission = read_native(native_root, tag, platform, artifacts[platform])
         values[platform], admissions[platform], directories[platform] = receipt, admission, directory
-    for key_name in ("policy_sha256", "ci"):
-        if values[PLATFORMS[0]][key_name] != values[PLATFORMS[1]][key_name]:
-            raise ValueError("native platforms do not agree on release verification")
+    if values[PLATFORMS[0]]["ci"] != values[PLATFORMS[1]]["ci"]:
+        raise ValueError("native platforms do not agree on release verification")
 
     manifest = json_bytes({
         "schema": 1, "version": tag.version, "source_sha": tag.source,

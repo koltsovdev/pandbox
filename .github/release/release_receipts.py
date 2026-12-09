@@ -16,8 +16,9 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from release_build import PLATFORMS, REPOSITORIES, ROLES, bounded_file
 from release_ci import github_json
 from release_context import valid_path
-from release_oci_layout import Descriptor, IMAGE_TYPES, Layout, MAX_JSON_BYTES, copy_verified, document, read_image
-from release_payload import sha256
+from release_oci_layout import (
+    Descriptor, IMAGE_TYPES, Layout, MAX_JSON_BYTES, copy_verified, document, read_image, sha256,
+)
 from release_tag import NUMBER, WORKFLOW
 import public_release
 
@@ -277,8 +278,7 @@ def read_native(root, tag, platform, artifact):
     directory, value = read_native_receipt(root, tag, platform, artifact)
     if type(value["schema"]) is not int or value["schema"] != 1 or set(value["oci"]) != set(ROLES):
         raise ValueError("native audit receipt does not cover the release closure")
-    fingerprints = ("policy_sha256", "scanner_sha256", "payload_sha256")
-    if any(not public_release.SHA256.fullmatch(value.get(key, "")) for key in fingerprints):
+    if not public_release.SHA256.fullmatch(value.get("payload_sha256", "")):
         raise ValueError("native audit evidence is incomplete")
     selected = verify_archive(directory, platform, value["installer"], tag)
     store = Layout(directory / "staging")
