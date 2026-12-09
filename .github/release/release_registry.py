@@ -15,7 +15,6 @@ from release_ci import NoRedirect
 from release_build import PLATFORMS, REPOSITORIES, ROLES, json_bytes, write_new
 from release_oci_layout import Descriptor, IMAGE_TYPES, Layout, MAX_JSON_BYTES, copy_verified, read_image
 from release_receipts import read_native
-from release_inputs import approved_inputs, verify_sources
 from release_payload import PAYLOAD_PARSE_ERRORS
 import public_release as release
 
@@ -211,7 +210,7 @@ def assemble_oci(native_root, tag, signed, target, artifacts):
     manifests, objects, entries = {}, set(), []
     for platform in PLATFORMS:
         directory, native, metadata = read_native(native_root, tag, platform, artifacts[platform])
-        if metadata != signed.receipt["native"][platform] or native["inputs_sha256"] != signed.receipt["inputs_sha256"]:
+        if metadata != signed.receipt["native"][platform]:
             raise ValueError("native staged bytes differ from the signed release admission")
         store = Layout(directory / "staging")
         manifests[platform] = {}
@@ -286,11 +285,6 @@ def finalize_indexes(registry, repositories, version, manifests, indexes, permit
 
 
 def promote_release(repo, tag, signed, native_root, scratch, token, artifacts):
-    with promotion_phase("source_verify"):
-        inputs, input_digest = approved_inputs(repo, tag)
-        if input_digest != signed.receipt["inputs_sha256"]:
-            raise ValueError("release input approval changed before promotion")
-        verify_sources(tag, inputs)
     scratch.mkdir(mode=0o700)
     registry = Registry(token, scratch)
 

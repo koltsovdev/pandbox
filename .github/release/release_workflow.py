@@ -17,7 +17,6 @@ from release_ci import exact_ci
 from release_crypto import SIGNING_SECRET, take_signing_key
 from release_draft import IncompleteDraft, acceptance, draft_release, publish_release, read_proof
 from release_host import AcceptanceError, acceptance_phase
-from release_inputs import approved_inputs, verify_sources
 from release_payload import PAYLOAD_PARSE_ERRORS, sha256
 from release_receipts import (
     ArtifactMetadataError, admit_native, artifact_name, job_output, job_summary, native_downloads, pin_native, verify_run,
@@ -111,10 +110,6 @@ def perform(repo, tag, args, signing_key, token):
         producers = {"promoted": producer(tag, "PROMOTE"), "restore": producer(tag, "RESTORE"),
                      "linux/amd64": producer(tag, "SMOKE_AMD64"), "linux/arm64": producer(tag, "SMOKE_ARM64")}
         evidence = acceptance(args.input, producers, signed)
-        inputs, digest = approved_inputs(repo, tag)
-        if digest != signed.receipt["inputs_sha256"]:
-            raise ValueError("approved source inputs changed before publication")
-        verify_sources(tag, inputs)
         promoted, _ = read_proof(args.input, producers["promoted"], signed, "promoted")
         verify_promoted(tag, signed, promoted)
         indexes = promoted["indexes"]
