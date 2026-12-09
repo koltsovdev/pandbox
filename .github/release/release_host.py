@@ -17,7 +17,7 @@ from threading import Thread
 import time
 
 from release_build import PLATFORMS
-from release_payload import PAYLOAD_PARSE_ERRORS
+from release_oci_layout import PAYLOAD_PARSE_ERRORS
 from release_receipts import ArtifactMetadataError
 import public_release as release
 

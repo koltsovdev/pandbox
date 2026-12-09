@@ -17,7 +17,6 @@ jobs:
   native:
     name: Native build and audit (${{ matrix.platform }})
     if: github.repository_id == '1478543302' || github.repository_id == '1479775932'
-    environment: release-audit
     permissions:
       contents: read
       actions: read
@@ -64,7 +63,6 @@ jobs:
       - name: Audit the closure before exposing any build bytes
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PANDBOX_RELEASE_AUDIT_POLICY: ${{ secrets.PANDBOX_RELEASE_AUDIT_POLICY }}
           PLATFORM: ${{ matrix.platform }}
         run: |
           python3 -B .github/release/release_native.py audit --platform "$PLATFORM" \

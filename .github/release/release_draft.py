@@ -10,9 +10,8 @@ from release_build import PLATFORMS, bounded_file
 from release_acceptance import BASELINE_SOURCE, BASELINE_VERSION
 from release_draft_checks import discard_starter_assets, draft_assets, verify_draft_assets
 from release_github import GitHubDrafts
-from release_oci_layout import MAX_JSON_BYTES, document
+from release_oci_layout import MAX_JSON_BYTES, document, sha256
 from release_receipts import admit_artifact
-from release_payload import sha256
 import public_release as release
 
 

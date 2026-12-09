@@ -8,7 +8,6 @@ import json
 from release_ci import NoRedirect
 
 API = 'https://api.github.com/repos/koltsovdev/pandbox'
-UPLOADS = 'https://uploads.github.com/repos/koltsovdev/pandbox'
 ASSET_HOSTS = {'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
 MAX_JSON = 2 * 1024 * 1024
 

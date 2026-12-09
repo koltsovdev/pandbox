@@ -13,9 +13,10 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from release_ci import NoRedirect
 from release_build import PLATFORMS, REPOSITORIES, ROLES, json_bytes, write_new
-from release_oci_layout import Descriptor, IMAGE_TYPES, Layout, MAX_JSON_BYTES, copy_verified, read_image
+from release_oci_layout import (
+    Descriptor, IMAGE_TYPES, Layout, MAX_JSON_BYTES, PAYLOAD_PARSE_ERRORS, copy_verified, read_image,
+)
 from release_receipts import read_native
-from release_payload import PAYLOAD_PARSE_ERRORS
 import public_release as release
 
 

@@ -17,7 +17,7 @@ from release_ci import exact_ci
 from release_crypto import SIGNING_SECRET, take_signing_key
 from release_draft import IncompleteDraft, acceptance, draft_release, publish_release, read_proof
 from release_host import AcceptanceError, acceptance_phase
-from release_payload import PAYLOAD_PARSE_ERRORS, sha256
+from release_oci_layout import PAYLOAD_PARSE_ERRORS, sha256
 from release_receipts import (
     ArtifactMetadataError, admit_native, artifact_name, job_output, job_summary, native_downloads, pin_native, verify_run,
 )

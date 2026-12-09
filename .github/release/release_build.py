@@ -11,8 +11,7 @@ import tarfile
 import tempfile
 import time
 
-from release_oci_layout import Layout, read_image, verify_layer
-from release_payload import sha256
+from release_oci_layout import Layout, read_image, sha256, verify_layer
 from release_context import SOURCE_URL, materialize, verify_context
 
 
