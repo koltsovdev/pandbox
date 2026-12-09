@@ -91,11 +91,14 @@ def upstream_references(context):
     return sorted({ref for stage in STAGES for ref in UPSTREAM.findall((context / stage.recipe).read_text())})
 
 
-def notice_bytes(path):
-    data = bounded_file(path, MAX_NOTICE_BYTES)
-    if "\0" in data.decode("utf-8") or not data.strip():
+def notice_text(data):
+    if not 0 < len(data) <= MAX_NOTICE_BYTES or "\0" in data.decode("utf-8") or not data.strip():
         raise ValueError("third-party notices must be nonempty UTF-8 text")
     return data
+
+
+def notice_bytes(path):
+    return notice_text(bounded_file(path, MAX_NOTICE_BYTES))
 
 
 def release_refs(descriptors):

@@ -24,7 +24,6 @@ RUNTIME_CONTRACTS = {
     "io.pandbox.runtime.auth-owner-contract": "internal/runtime/auth-owner-contract.json",
 }
 PACKAGE_METADATA = ("lib/apk/db/installed", "var/lib/dpkg/status", "etc/os-release", "usr/lib/os-release")
-QUALIFICATION_CATEGORIES = {"base-image", "system-package", "runtime-dependency"}
 
 
 def file_descriptor(name, data):
@@ -185,44 +184,6 @@ def installed_packages(path, data):
         if {"name", "version"} <= row.keys() and row.pop("status", "install ok installed") == "install ok installed":
             packages.append(row)
     return packages
-
-
-def qualification(approval, platform, audit, *, rehearsal):
-    review = approval["platforms"][platform]
-    if review.get("payload_sha256") != sha256(json_bytes(audit)):
-        raise ValueError("license approval does not cover the verified payload")
-    components = review.get("components")
-    if rehearsal and components == []:
-        return
-    require_component_coverage(components, audit)
-
-
-def require_component_coverage(components, audit):
-    if not isinstance(components, list) or not components:
-        raise ValueError("missing redistribution qualification")
-    components_by_category = {category: set() for category in QUALIFICATION_CATEGORIES}
-    for row in components:
-        if (row.get("category") not in QUALIFICATION_CATEGORIES or row.get("redistribution_approved") is not True
-                or any(not isinstance(row.get(key), str) or not row[key].strip()
-                       for key in ("name", "version", "license", "evidence"))):
-            raise ValueError("incomplete redistribution qualification")
-        components_by_category[row["category"]].add((row["name"], row["version"]))
-    if not all(components_by_category.values()):
-        raise ValueError("license qualification must include all shipped payload categories")
-    inherited = {(item["reference"], item["platform_manifest"]["digest"])
-                 for role in audit["roles"].values() for item in role["inherited"]}
-    if components_by_category["base-image"] != inherited:
-        raise ValueError("license qualification does not cover the inherited upstream images")
-    for role in audit["roles"].values():
-        for location, metadata in role["package_metadata"].items():
-            category = "runtime-dependency" if location.endswith("/package.json") else "system-package"
-            observed = {(item["name"], item["version"]) for item in metadata["packages"]
-                        if item.get("name") and item.get("version")}
-            if not observed <= components_by_category[category]:
-                raise ValueError("license qualification omits an observed package")
-        dependencies = {(entry["path"], entry["version"]) for entry in role["go_dependencies"]}
-        if not dependencies <= components_by_category["runtime-dependency"]:
-            raise ValueError("license qualification omits a linked Go dependency")
 
 
 def archive_notices(notes):

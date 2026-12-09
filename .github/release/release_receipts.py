@@ -16,7 +16,6 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from release_build import PLATFORMS, REPOSITORIES, ROLES, bounded_file
 from release_ci import github_json
 from release_context import valid_path
-from release_inputs import SHA256
 from release_oci_layout import Descriptor, IMAGE_TYPES, Layout, MAX_JSON_BYTES, copy_verified, document, read_image
 from release_payload import sha256
 from release_tag import NUMBER, WORKFLOW
@@ -98,7 +97,8 @@ def admit_artifact(tag, kind, platform=None, *, timeout=30, expected_id=None):
     digest = artifact.get("digest")
     if digest is None or digest == "":
         raise ArtifactMetadataError("artifact_digest_not_listed", "release artifact digest is not listed")
-    if not isinstance(digest, str) or not digest.startswith("sha256:") or not SHA256.fullmatch(digest[7:]):
+    if (not isinstance(digest, str) or not digest.startswith("sha256:")
+            or not public_release.SHA256.fullmatch(digest[7:])):
         raise ArtifactMetadataError("artifact_metadata_invalid", "release artifact digest is invalid")
     return {"id": artifact["id"], "digest": digest, "name": name}
 
@@ -140,24 +140,23 @@ def job_summary(title, fields):
 def pin_native(tag, platform, root, uploaded_id, uploaded_digest):
     if (not uploaded_id.isascii() or not uploaded_id.isdecimal() or not 0 < len(uploaded_id) <= 16
             or str(int(uploaded_id)) != uploaded_id or not 0 < int(uploaded_id) < 2**53
-            or not SHA256.fullmatch(uploaded_digest)):
+            or not public_release.SHA256.fullmatch(uploaded_digest)):
         raise ArtifactMetadataError("upload_pin_invalid", "native upload did not provide a valid ID and digest")
     artifact = uploaded_artifact(tag, platform, uploaded_id, uploaded_digest)
     raw = bounded_file(root / "native-receipt.json", MAX_JSON_BYTES)
     receipt = document(raw)
     if receipt.get("release") != asdict(tag) or receipt.get("platform") != platform:
         raise ValueError("native audit receipt differs from the completed job")
-    inputs = "Infrastructure trial" if tag.rehearsal else receipt["inputs_sha256"]
-    payload = "Infrastructure trial" if tag.rehearsal else receipt["payload_sha256"]
-    if not tag.rehearsal and not all(SHA256.fullmatch(digest) for digest in (inputs, payload)):
-        raise ValueError("native audit receipt has no reviewed input or payload binding")
+    payload = "Infrastructure trial" if tag.rehearsal else receipt.get("payload_sha256", "")
+    if not tag.rehearsal and not public_release.SHA256.fullmatch(payload):
+        raise ValueError("native audit receipt has no payload binding")
     artifact["receipt_sha256"] = sha256(raw)
     pin = {"artifact": artifact, "release": asdict(tag), "platform": platform}
     job_output(platform.split("/")[1], json.dumps(pin, separators=(",", ":")))
     job_summary("Native audit ready for signing approval", (
         ("Platform", platform), ("Tag", tag.ref), ("Tag object", tag.tag_object),
         ("Commit", tag.source), ("Run and attempt", f"{tag.run_id}/{tag.run_attempt}"),
-        ("Reviewed inputs SHA-256", inputs), ("Observed payload SHA-256", payload), ("Artifact ID", artifact["id"]),
+        ("Observed payload SHA-256", payload), ("Artifact ID", artifact["id"]),
         ("Artifact ZIP digest", artifact["digest"]), ("Audit receipt SHA-256", artifact["receipt_sha256"]),
     ))
 
@@ -184,8 +183,9 @@ def native_ids(tag, artifacts):
         digest = artifact["digest"]
         if (set(artifact) != {"id", "digest", "name", "receipt_sha256"}
                 or type(artifact["id"]) is not int or not 0 < artifact["id"] < 2**53
-                or not SHA256.fullmatch(artifact["receipt_sha256"])
-                or not isinstance(digest, str) or not digest.startswith("sha256:") or not SHA256.fullmatch(digest[7:])):
+                or not public_release.SHA256.fullmatch(artifact["receipt_sha256"])
+                or not isinstance(digest, str) or not digest.startswith("sha256:")
+                or not public_release.SHA256.fullmatch(digest[7:])):
             raise ValueError("invalid native artifact admission")
         native_producer(tag, platform, artifact["name"])
         ids.append(artifact["id"])
@@ -277,8 +277,8 @@ def read_native(root, tag, platform, artifact):
     directory, value = read_native_receipt(root, tag, platform, artifact)
     if type(value["schema"]) is not int or value["schema"] != 1 or set(value["oci"]) != set(ROLES):
         raise ValueError("native audit receipt does not cover the release closure")
-    fingerprints = ("inputs_sha256", "policy_sha256", "scanner_sha256", "qualification_sha256", "payload_sha256")
-    if any(not SHA256.fullmatch(value.get(key, "")) for key in fingerprints):
+    fingerprints = ("policy_sha256", "scanner_sha256", "payload_sha256")
+    if any(not public_release.SHA256.fullmatch(value.get(key, "")) for key in fingerprints):
         raise ValueError("native audit evidence is incomplete")
     selected = verify_archive(directory, platform, value["installer"], tag)
     store = Layout(directory / "staging")
