@@ -238,34 +238,44 @@ func (r *Runtime) verifyServiceContainer(inspected client.ContainerInspectResult
 }
 
 func (r *Runtime) observeServiceReady(ctx context.Context, spec appRuntime.ServiceResourceSpec) (bool, error) {
-	if err := r.checkMutation(ctx); err != nil {
+	containerID, running, err := r.observeServiceRunning(ctx, spec)
+	if err != nil || !running {
 		return false, err
 	}
-	if err := validateServiceSpec(spec); err != nil {
-		return false, err
-	}
-	name := serviceContainerName(spec.SessionID, spec.Manifest.ID)
-	inspected, err := r.engine.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
-	if err != nil {
-		return false, err
-	}
-	if err := r.verifyServiceContainerImage(ctx, inspected, spec); err != nil {
-		return false, err
-	}
-	if inspected.Container.State == nil {
-		return false, errors.New("service container state is unavailable")
-	}
-	if !inspected.Container.State.Running {
-		if _, err := r.engine.ContainerStart(ctx, inspected.Container.ID, client.ContainerStartOptions{}); err != nil {
-			return false, err
-		}
-		return false, nil
-	}
-	check, err := r.runServiceCheck(ctx, inspected.Container.ID, spec)
+	check, err := r.runServiceCheck(ctx, containerID, spec)
 	if err != nil {
 		return false, err
 	}
 	return !check.running && check.exitCode == 0, nil
+}
+
+// observeServiceRunning starts a stopped service container and reports
+// whether it was already running.
+func (r *Runtime) observeServiceRunning(ctx context.Context, spec appRuntime.ServiceResourceSpec) (string, bool, error) {
+	if err := r.checkMutation(ctx); err != nil {
+		return "", false, err
+	}
+	if err := validateServiceSpec(spec); err != nil {
+		return "", false, err
+	}
+	name := serviceContainerName(spec.SessionID, spec.Manifest.ID)
+	inspected, err := r.engine.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	if err != nil {
+		return "", false, err
+	}
+	if err := r.verifyServiceContainerImage(ctx, inspected, spec); err != nil {
+		return "", false, err
+	}
+	if inspected.Container.State == nil {
+		return "", false, errors.New("service container state is unavailable")
+	}
+	if !inspected.Container.State.Running {
+		if _, err := r.engine.ContainerStart(ctx, inspected.Container.ID, client.ContainerStartOptions{}); err != nil {
+			return "", false, err
+		}
+		return inspected.Container.ID, false, nil
+	}
+	return inspected.Container.ID, true, nil
 }
 
 // serviceCheck is one finished readiness command. Output is the raw,
@@ -511,6 +521,7 @@ var (
 	_ appRuntime.ServiceStartObserver   = (*Runtime)(nil)
 	_ appRuntime.ServiceDiagnoser       = (*Runtime)(nil)
 	_ appRuntime.ServiceInstanceProbe   = (*Runtime)(nil)
+	_ appRuntime.ServiceRunningObserver = (*Runtime)(nil)
 )
 
 func serviceResult(err error, sandbox appRuntime.Sandbox) (appRuntime.ProvisioningResult, error) {
@@ -555,6 +566,19 @@ func (r *Runtime) ObserveServiceReady(ctx context.Context, spec appRuntime.Servi
 	ready, err := r.observeServiceReady(ctx, spec)
 	observed, err := serviceResult(err, appRuntime.Sandbox{})
 	if err == nil && !ready {
+		observed.Outcome = appRuntime.OutcomePending
+	}
+	return observed, err
+}
+
+// ObserveServiceRunning starts a stopped service container and confirms a
+// running one without its readiness command.
+func (r *Runtime) ObserveServiceRunning(ctx context.Context, spec appRuntime.ServiceResourceSpec) (value appRuntime.ProvisioningResult, err error) {
+	ctx, wrap := providerAttempt(ctx)
+	defer func() { err = wrap(err) }()
+	_, running, err := r.observeServiceRunning(ctx, spec)
+	observed, err := serviceResult(err, appRuntime.Sandbox{})
+	if err == nil && !running {
 		observed.Outcome = appRuntime.OutcomePending
 	}
 	return observed, err

@@ -227,9 +227,16 @@ func (c *Controller) observeService(record Record) error {
 	return c.commitAndNotify(record, lifecycle.Provision.OperationID, LifecyclePatch{Lifecycle: immediate(lifecycle, c.now)})
 }
 
+// serviceProbeInterval spaces the readiness commands of a healthy service.
+// Each one starts a client such as mongosh, which costs up to a CPU-second.
+const serviceProbeInterval = time.Minute
+
 // A Ready workspace keeps its Terminal and process grants while the existing
-// controller observes its sidecar services. Three unsuccessful semantic probes
-// bound automatic recovery; an explicit retry clears the durable failure count.
+// controller observes its sidecar services. Every observation starts a
+// stopped service again. A healthy one runs its readiness command once per
+// serviceProbeInterval, measured from its last confirmation; a recovering one
+// runs it every time. Three unsuccessful observations bound automatic
+// recovery; an explicit retry clears the durable failure count.
 func (c *Controller) observeServiceHealth(record Record, lifecycle *Lifecycle) {
 	if record.Environment == nil || len(lifecycle.Provision.Spec.ServiceSteps) == 0 {
 		return
@@ -250,13 +257,29 @@ func (c *Controller) observeServiceHealth(record Record, lifecycle *Lifecycle) {
 			step.Health = "degraded"
 			continue
 		}
+		observe := services.ObserveServiceReady
+		running, between := services.(appRuntime.ServiceRunningObserver)
+		between = between && step.Health == "ready" && !step.ObservedAt.IsZero()
+		if between {
+			// A confirmation stamped ahead of the clock (the wall clock stepped
+			// back) is due now, not when the clock catches up with it.
+			elapsed := c.now().Sub(step.ObservedAt)
+			between = elapsed >= 0 && elapsed < serviceProbeInterval
+		}
+		if between {
+			observe = running.ObserveServiceRunning
+		}
 		probeCtx, cancel := context.WithTimeout(c.ctx, 5*time.Second)
-		ready, probeErr := services.ObserveServiceReady(probeCtx, spec)
+		ready, probeErr := observe(probeCtx, spec)
 		cancel()
 		if probeErr != nil {
 			c.logger.Warn("service health probe failed", "session_id", record.ID, "service_id", step.ID, "error", probeErr)
 		}
 		if ready.Outcome == appRuntime.OutcomeConfirmed && probeErr == nil {
+			if between {
+				// A running service keeps its last confirmation.
+				continue
+			}
 			step.Health = "ready"
 			step.ObservedAt = ready.ObservedAt
 			step.HealthFailures = 0
