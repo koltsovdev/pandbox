@@ -6,6 +6,7 @@ import { SettingsRow } from "./ui/SettingsRow";
 import { Switch } from "./ui/Switch";
 import { AGENTS, AGENT_KINDS, isAgentKind, isAgentTab, canLaunchAgent } from "./agents";
 import { DeleteSandboxButton, DeleteSandboxMenuItem } from "./DeleteSandboxButton";
+import { aboutSandbox, AboutSandboxActions } from "./features/about-sandbox/AboutSandbox";
 import { useTabClose, useCloseQuestion } from "./useTabClose";
 import { TabCloseDialog } from "./TabCloseDialog";
 import { sandboxDeletionNotice } from "./features/sandbox/deletionNotice";
@@ -414,9 +415,12 @@ function WorkspaceContent({
   const integrationsFromWorkspace = useRef(false);
   const [tools, setTools] = useState<ToolCatalog[]>([]);
   const [newSandbox, setNewSandboxOpen] = useState(false);
+  // The profile New sandbox opens with when About sandbox asks for one.
+  const [newSandboxProfile, setNewSandboxProfile] = useState<string>();
   const newSandboxRevision = useRef(0);
-  const setNewSandbox = useCallback((opened: boolean) => {
+  const setNewSandbox = useCallback((opened: boolean, profile?: string) => {
     newSandboxRevision.current++;
+    setNewSandboxProfile(opened ? profile : undefined);
     setNewSandboxOpen(opened);
   }, []);
   const [retryLaunch, setRetryLaunch] = useState<SandboxLaunchSelection>();
@@ -2452,8 +2456,15 @@ function WorkspaceContent({
     return true;
   };
   const modalOpen = newSandbox || Boolean(openIn) || Boolean(closeReport) || Boolean(tabCloseQuestion);
+  const aboutActions = {
+    openProfile: () => { selectSettings("profiles"); },
+    newSandboxWithProfile: (profile: string) => {
+      setRetryLaunch(undefined);
+      setNewSandbox(true, profile);
+    },
+  };
   return (
-    <>
+    <AboutSandboxActions.Provider value={aboutActions}>
       <WorkspaceConnectionStatus state={connectionBadge} />
       <WorkspaceSidebar
         owner={owner}
@@ -2561,6 +2572,7 @@ function WorkspaceContent({
         ) : sandbox?.incompatibility ? (
           <RetainedSandboxView
             sandbox={sandbox}
+            workspace={workspaceCoordinator}
             rename={sessionRename}
             repositories={knownRepositories}
             onDelete={() => void deleteSandbox(sandbox)}
@@ -2569,6 +2581,7 @@ function WorkspaceContent({
           <HeadlessSandboxView
             key={headless.id}
             sandbox={headless}
+            workspace={workspaceCoordinator}
             retained={retainedHeadless}
             historyId={route.kind === "sandbox" ? route.historyId : undefined}
             onReturnToConversation={() => navigate({ kind: "sandbox", sandboxId: headless.id })}
@@ -2635,6 +2648,7 @@ function WorkspaceContent({
           <TabView
             tab={tab}
             sandbox={sandbox}
+            workspace={workspaceCoordinator}
             repositories={knownRepositories}
             now={agentNow}
             rename={rename}
@@ -2669,6 +2683,7 @@ function WorkspaceContent({
         opened={newSandbox}
         integrations={integrations}
         retryLaunch={retryLaunch}
+        profileID={newSandboxProfile}
         onCancel={() => {
           restoreAfterNewSandboxClose.current = true;
           setRetryLaunch(undefined);
@@ -2787,17 +2802,19 @@ function WorkspaceContent({
         {error && <div className="toast"><ErrorText text={error} /></div>}
         <ThemeStatus />
       </div>
-    </>
+    </AboutSandboxActions.Provider>
   );
 }
 
 function RetainedSandboxView({
   sandbox,
+  workspace,
   repositories,
   rename,
   onDelete,
 }: {
   sandbox: Session;
+  workspace?: WorkspaceCoordinator;
   repositories: Repository[];
   rename: RenameController;
   onDelete: () => void;
@@ -2812,7 +2829,7 @@ function RetainedSandboxView({
       <header className="topbar">
         <div className="retained-session-title">
           <p className="eyebrow">Sandbox</p>
-          <SessionTitleMenu id={sandbox.id} title={title} rename={renamer}
+          <SessionTitleMenu id={sandbox.id} title={title} rename={renamer} about={aboutSandbox(sandbox, workspace)}
             deleteAction={close => <DeleteSandboxMenuItem sandbox={sandbox} onDelete={() => { close(); onDelete(); }} />} />
           {sandbox.launch_mode === "headless" && sandbox.title && sandbox.task_description &&
             <p className="session-recap" dir="auto">{sandbox.task_description}</p>}
@@ -2861,6 +2878,7 @@ function RetainedSandboxView({
 function TabView({
   tab,
   sandbox,
+  workspace,
   repositories,
   now,
   rename,
@@ -2870,6 +2888,7 @@ function TabView({
 }: {
   tab: TerminalResource;
   sandbox?: Session;
+  workspace?: WorkspaceCoordinator;
   repositories: Repository[];
   now: number;
   rename: ReturnType<typeof useTerminalRename>;
@@ -2909,6 +2928,7 @@ function TabView({
         key={tab.id}
         tab={tab}
         sandbox={sandbox}
+        workspace={workspace}
         repository={repository}
         now={now}
         rename={rename}

@@ -141,6 +141,14 @@ type Record struct {
 	Checkout                      *Checkout `bson:"checkout,omitempty" json:"-"`
 	RepositoryOrigin              string    `bson:"repository_origin,omitempty" json:"-"`
 	ExcludeFromRecentRepositories bool      `bson:"exclude_from_recent_repositories,omitempty" json:"-"`
+
+	// RepositoryWebURL, CheckoutBranch and CheckoutCommit come from the
+	// frozen preparation plan: the repository's page, the branch the
+	// workspace is cloned from, and the commit the clone checked out.
+	// Sandboxes whose preparation recorded none of them show none.
+	RepositoryWebURL string `bson:"-" json:"repository_web_url,omitempty"`
+	CheckoutBranch   string `bson:"-" json:"checkout_branch,omitempty"`
+	CheckoutCommit   string `bson:"-" json:"checkout_commit,omitempty"`
 }
 
 type ServiceProjection struct {
@@ -911,6 +919,19 @@ func (s *Service) List(ctx context.Context, ownerID string) ([]Record, error) {
 	return records, err
 }
 
+// fullCommitID accepts a lowercase SHA-1 or SHA-256 Git object ID.
+func fullCommitID(value string) bool {
+	if len(value) != 40 && len(value) != 64 {
+		return false
+	}
+	for _, char := range value {
+		if (char < '0' || char > '9') && (char < 'a' || char > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func publicRecord(record Record) Record {
 	if record.LaunchMode == "" {
 		record.LaunchMode = LaunchInteractive
@@ -918,6 +939,15 @@ func publicRecord(record Record) Record {
 	record.Recap = record.VisibleRecap()
 	record.AgentSelection = cloneAgentSelection(record.AgentSelection)
 	record.RepositoryPath = SafeRepositoryPath(record.RepositoryPath)
+	if plan := record.Lifecycle.Provision.Spec.Preparation; record.RepositoryID != "" {
+		record.RepositoryWebURL = plan.RepositoryWebURL
+		if plan.CloneURL != "" {
+			record.CheckoutBranch = plan.DefaultBranch
+			if fullCommitID(plan.Commit) {
+				record.CheckoutCommit = plan.Commit
+			}
+		}
+	}
 	record.ReadyForWork = record.IsReadyForWork()
 	if record.Lifecycle.ProjectPreparation != nil {
 		value := record.Lifecycle.ProjectPreparation.Clone()

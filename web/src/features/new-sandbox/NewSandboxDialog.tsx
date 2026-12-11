@@ -56,6 +56,7 @@ export function NewSandboxDialog({
   opened,
   integrations,
   retryLaunch,
+  profileID: requestedProfile,
   onCancel,
   onClosed,
   onCreate,
@@ -66,6 +67,8 @@ export function NewSandboxDialog({
   opened: boolean;
   integrations: IntegrationStatus;
   retryLaunch?: SandboxLaunchSelection;
+  /** Open with this profile selected instead of the draft's. */
+  profileID?: string;
   catalog?: ToolCatalog[];
   onCancel: () => void;
   onClosed?: () => void;
@@ -149,7 +152,7 @@ export function NewSandboxDialog({
   useEffect(() => {
     if (!opened) return;
     const draft = loadDraft(ownerID);
-    const profileID = draft?.profile?.id ?? "default";
+    const profileID = requestedProfile ?? draft?.profile?.id ?? "default";
     const restoredKind = isAgentKind(draft?.launch) ? draft.launch : undefined;
     setRepository(draft?.repository ?? "");
     setRepositoryQuery("");
@@ -165,7 +168,7 @@ export function NewSandboxDialog({
     setSubmitAfterConfirm(undefined);
     setConfirmationProblem("");
     setEditor(null);
-  }, [opened, ownerID, retryLaunch]);
+  }, [opened, ownerID, retryLaunch, requestedProfile]);
   useEffect(() => {
     if (opened) {
       if (!suspended && !confirming && !editor) title.current?.focus({ preventScroll: true });

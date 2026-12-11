@@ -607,6 +607,9 @@ export interface Session {
   task_description?: string;
   launch_mode?: "interactive" | "headless";
   repository_path?: string;
+  repository_web_url?: string;
+  checkout_branch?: string;
+  checkout_commit?: string;
   agent_selection?: AgentSelection;
   agent_selection_revision?: number;
   view_revision?: number;
