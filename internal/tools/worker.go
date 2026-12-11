@@ -170,6 +170,8 @@ type Worker struct {
 
 	// The shipped pins are part of the build, so their defect is reported once.
 	defaultPinsReported atomic.Bool
+	// preparationLog limits failures other records own to one log per change.
+	preparationLog preparationLog
 }
 
 func NewWorker(repository WorkerRepository, providers []ReleaseProvider, builder any, config WorkerConfig) (*Worker, error) {

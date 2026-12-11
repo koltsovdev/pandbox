@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -211,8 +212,18 @@ func (w *Worker) refreshPreparationRegistry(ctx context.Context) time.Time {
 }
 
 func (w *Worker) prepareProfiles(ctx context.Context, class int) {
-	if err := w.reconcileComponentProfiles(ctx, class == foregroundProfilePreparation); err != nil && !errors.Is(err, context.Canceled) {
-		slog.Warn("profile reconciliation failed", "error", err)
+	err := w.reconcileComponentProfiles(ctx, class == foregroundProfilePreparation)
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) {
+		if err == nil {
+			w.preparationLog.forget(fmt.Sprint("pass:", class))
+		}
+		return
+	}
+	// A pass-wide failure repeats every pass; log it when it changes.
+	failure := classifyPreparationError(err)
+	if w.preparationLog.changed(fmt.Sprint("pass:", class), failure.Stage+"/"+failure.Code) {
+		attrs := []any{"event", "environment_profile_pass_failed", "outcome", "failed", "error_code", failure.Code, "stage", failure.Stage, "failure_owner", failure.Owner}
+		slog.Warn("profile reconciliation failed", append(attrs, preparationCauseAttrs(failure.Err)...)...)
 	}
 }
 

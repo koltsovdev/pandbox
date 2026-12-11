@@ -63,4 +63,25 @@ func TestUnitSourceWaitNamesTheUnitWhoseSourceIsWaiting(t *testing.T) {
 	if p := ProjectToolComposition(profile, rows, nil, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation; p.State != "queued" || p.Component != "Codex 0.174.0" {
 		t.Fatalf("queued units reported on %q (%s)", p.Component, p.State)
 	}
+	// failed_at belongs to the named unit, not to the active one.
+	codexFailed, githubFailed := now.Add(-2*time.Minute), now.Add(-time.Minute)
+	for key, row := range rows {
+		row.LastFailure = &Failure{Code: "unit_failed", Message: "failed", OccurredAt: codexFailed}
+		if row.Input.Tool == "github-cli" {
+			row.LastFailure.OccurredAt = githubFailed
+		}
+		rows[key] = row
+	}
+	if p := ProjectToolComposition(profile, rows, waits, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation; p.FailedAt == nil || !p.FailedAt.Equal(githubFailed) {
+		t.Fatalf("source wait failed_at=%v", p.FailedAt)
+	}
+	for key, row := range rows {
+		if row.Input.Tool == "github-cli" {
+			row.LastFailure = nil
+			rows[key] = row
+		}
+	}
+	if p := ProjectToolComposition(profile, rows, waits, WorkerState{HeartbeatAt: now}, ServiceConfig{}, now).Preparation; p.FailedAt != nil {
+		t.Fatalf("source wait took another unit's failure time: %v", p.FailedAt)
+	}
 }

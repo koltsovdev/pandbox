@@ -47,7 +47,10 @@ func TestComponentDiscoveryPartialFailureKeepsIndependentLatest(t *testing.T) {
 	if !errors.As(err, &denied) || denied.Failure.HTTPStatus != 403 || denied.Failure.Code != "upstream_denied" || denied.Failure.Retryable || second.Continuation.Page != 1 || !reflect.DeepEqual(second.Continuation.Releases, first.Releases) {
 		t.Fatalf("second=%+v error=%v", second, err)
 	}
-	if calls.Load() != 6 {
+	if second.Latest == nil || second.Latest.Release.Version != "8.0.4" {
+		t.Fatalf("denied page withheld the verified alias: %+v", second.Latest)
+	}
+	if calls.Load() != 8 {
 		t.Fatalf("upstream calls=%d", calls.Load())
 	}
 	t.Log("component-provider-partial: PASS; Latest verified before page2; HTTP403 retained cursor and exact data")

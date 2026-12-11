@@ -62,7 +62,7 @@ func (s *Store) PublishToolComposition(ctx context.Context, profile environment.
 		filter["unit_desired.valid_until"] = bson.M{"$exists": false}
 	}
 	set := bson.M{"unit_ready": release, "updated_at": now, "retry_requested": false}
-	unset := bson.M{"preparation_requested_at": "", "preparation_retry_at": ""}
+	unset := bson.M{"preparation_requested_at": "", "preparation_retry_at": "", "preparation_failure": ""}
 	revision := bson.M{"state_revision": 1}
 	if profile.PendingDefinition != nil {
 		set["definition"] = *profile.PendingDefinition

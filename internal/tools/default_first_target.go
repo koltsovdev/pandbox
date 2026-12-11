@@ -115,7 +115,7 @@ func ProjectDefaultPinsFailure(profile environment.Profile, err error, now time.
 func resolveShippedComposition(definition environment.Definition, pins DefaultPins, base unitProfileBase, now time.Time) (environment.Resolution, []ToolUnitJob, error) {
 	selections, err := pins.Tools(base.Verification.Base.Platform)
 	if err != nil {
-		return environment.Resolution{}, nil, err
+		return environment.Resolution{}, nil, preparationError("default_pins_unusable", preparationStageResolving, "", err)
 	}
 	shipped := make(map[string]PinnedSelection, len(selections))
 	for _, selection := range selections {
@@ -124,7 +124,7 @@ func resolveShippedComposition(definition environment.Definition, pins DefaultPi
 	return composeToolResolution(definition, base, now, func(key string, _ environment.Selector) (ComponentRelease, time.Time, int64, error) {
 		selection, ok := shipped[key]
 		if !ok {
-			return ComponentRelease{}, time.Time{}, 0, errors.New("no shipped selection for " + strings.TrimPrefix(key, "tools:"))
+			return ComponentRelease{}, time.Time{}, 0, preparationError("default_pins_unusable", preparationStageResolving, key, errors.New("no shipped selection for "+strings.TrimPrefix(key, "tools:")))
 		}
 		return selection.Release(), time.Time{}, 0, nil
 	})

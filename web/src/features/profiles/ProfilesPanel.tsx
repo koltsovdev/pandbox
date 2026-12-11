@@ -1,6 +1,6 @@
 import { VisuallyHidden } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { EnvironmentProfile, PreparationQueue } from "../../api";
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
@@ -9,7 +9,7 @@ import { SettingsGroup } from "../../ui/SettingsGroup";
 import { useAPIConnectionList } from "../api-connections/useAPIConnectionList";
 import { EnvironmentSummary, startEditor, editorDirty, type Editor } from "../new-sandbox/ProfileEditor";
 import { ProfileDialog } from "../new-sandbox/ProfileDialog";
-import { preparationStageLabel, PreparationStatus, ReleaseAttemptDetails, releaseAttempt, ReleaseStatus } from "../new-sandbox/PreparationStatus";
+import { preparationAction, preparationFailed, PreparationHelp, preparationReason, preparationStageLabel, PreparationStatus, ReleaseAttemptDetails, releaseAttempt, ReleaseStatus } from "../new-sandbox/PreparationStatus";
 import { metadata, profileComponentName } from "../new-sandbox/components";
 import { profileListOrder } from "../new-sandbox/profileOrdering";
 import { useEnvironmentProfiles } from "../new-sandbox/useEnvironmentProfiles";
@@ -61,6 +61,25 @@ function shortFailure(reason: string) {
   return `${lastSpace > shortFailureLimit / 2 ? prefix.slice(0, lastSpace) : prefix}…`;
 }
 
+// PreparationProblem keeps Retry beside the reason and the help that follows it.
+function PreparationProblem({ profile, id, text, retry, onEdit }: {
+  profile: EnvironmentProfile;
+  id: string;
+  text: string;
+  retry: ReactNode;
+  onEdit: () => void;
+}) {
+  const help = id + "-help";
+  return <div>
+    <div className="profile-list-failure">
+      <span id={id} role="status">{text}</span>
+      {preparationAction(profile.preparation) && <Button appearance="list" variant="link" aria-describedby={`${id} ${help}`} onClick={onEdit}>Edit profile</Button>}
+      {retry}
+    </div>
+    <PreparationHelp profile={profile} id={help} className="profile-update-summary" />
+  </div>;
+}
+
 function ProfileRow({ profile, queue, onEdit, onRetry, titleRef }: {
   profile: EnvironmentProfile;
   queue?: PreparationQueue;
@@ -83,7 +102,7 @@ function ProfileRow({ profile, queue, onEdit, onRetry, titleRef }: {
   const tone = update === "running" ? "updating" : ready ? "ready" : failed ? "failed" : preparing ? "preparing" : "unavailable";
   const percentage = active ? preparationPercentage(profile.preparation) : null;
   const displayed = useAnimatedProgress(percentage, profile.preparation?.identity);
-  const reason = profile.preparation?.reason?.trim() || profile.failure?.trim() || "Environment preparation could not be completed";
+  const reason = preparationReason(profile.preparation) || profile.failure?.trim() || "Environment preparation could not be completed";
   const changes = update ? updatedComponentVersions(profile) : undefined;
   const target = profile.preparation?.desired_fingerprint ?? profile.desired?.environment_fingerprint;
   const preparation = profile.preparation;
@@ -123,11 +142,16 @@ function ProfileRow({ profile, queue, onEdit, onRetry, titleRef }: {
   const waitingID = waiting ? id + "-waiting" : undefined;
   const pausedAttempt = update === "blocked" ? releaseAttempt(profile) : null;
   const pausedID = pausedAttempt && (pausedAttempt.reason || pausedAttempt.nextAttempt) ? id + "-paused" : undefined;
-  const description = [statusID, pausedID, summaryID, waitingID].filter(Boolean).join(" ");
   const retry = profile.preparation?.can_retry && <Button appearance="list" variant="link" onClick={() => {
     title.current?.focus();
     onRetry();
   }}>Retry</Button>;
+  // Retry never stands alone: a failed check or update shows its reason too,
+  // also while Retry cools down or a requested Retry is pending.
+  const problem = failed || Boolean(retry) || preparationFailed(preparation);
+  const problemID = failed ? statusID : id + "-problem";
+  const problemText = failed ? status : shortFailure(reason);
+  const description = [statusID, pausedID, summaryID, waitingID, problem && !failed && problemID].filter(Boolean).join(" ");
 
   return <article className="profiles-item" aria-label={profile.name} data-tone={tone}
     data-update={update} data-progressing={active || undefined}>
@@ -146,7 +170,6 @@ function ProfileRow({ profile, queue, onEdit, onRetry, titleRef }: {
             </span>
             {displayed !== null && <span aria-hidden="true">{` · ${displayed}%`}</span>}
           </span>}
-          {update === "failed" && retry}
         </div>
         {pausedID && pausedAttempt && <div className="profile-update-attempt" id={pausedID}>
           <ReleaseAttemptDetails {...pausedAttempt} />
@@ -154,15 +177,12 @@ function ProfileRow({ profile, queue, onEdit, onRetry, titleRef }: {
         {summaryID && <p className="profile-update-summary" id={summaryID}>{summary.join(" · ")}</p>}
         {waitingID && <p className="profile-update-summary" id={waitingID}>{waiting}</p>}
         {ready && <ServiceNotices profile={profile} onEdit={onEdit} />}
-        {state === "retry_wait" && !(expanded && (update || source)) && preparation?.next_attempt_at &&
+        {state === "retry_wait" && !problem && !(expanded && (update || source)) && preparation?.next_attempt_at &&
           <p className="profile-update-summary">{source ? "Next try at " : "Next attempt at "}<DateTime value={preparation.next_attempt_at} style="time" seconds={false} /></p>}
         {active && <progress className="profile-list-progress" aria-label={`${profile.name}: ${update ? "update" : "build"} progress`} max={100}
           value={displayed ?? undefined} aria-valuenow={percentage ?? undefined}
           aria-valuetext={percentage === null ? undefined : `${percentage}%`} />}
-        {update !== "failed" && (failed || retry) && <div className="profile-list-failure">
-          {failed && <span id={statusID} role="status">{status}</span>}
-          {retry}
-        </div>}
+        {problem && <PreparationProblem profile={profile} id={problemID} text={problemText} retry={retry} onEdit={onEdit} />}
       </div>
     </div>
     <div className="profile-row-details" id={id + "-details"} hidden={!expanded}>
@@ -173,7 +193,8 @@ function ProfileRow({ profile, queue, onEdit, onRetry, titleRef }: {
         {ready && <ServiceImageDetails profile={profile} />}
       </div>}
       <Button appearance="list" variant="inset-link" onClick={onEdit}>Edit</Button>
-      {expanded && update && <ReleaseStatus profile={profile} details={{ changes: descriptions, rebuilding, attemptShown: Boolean(pausedID) }} />}
+      {expanded && update && <ReleaseStatus profile={profile} details={{ changes: descriptions, rebuilding, attemptShown: Boolean(pausedID || problem) }} />}
+      {expanded && ready && problem && problemText !== reason && <p className="profiles-release">{reason}</p>}
       {expanded && !ready && <div className="profile-row-preparation">
         {failed ? <p className="profiles-release">{reason}</p> : <PreparationStatus profile={profile} />}
       </div>}

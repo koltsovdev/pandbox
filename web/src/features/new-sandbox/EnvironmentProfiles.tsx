@@ -1,5 +1,5 @@
 import { useAPIConnectionList } from "../api-connections/useAPIConnectionList";
-import {PreparationStatus, releaseLabel, ReleaseStatus} from "./PreparationStatus";
+import {preparationFailed, PreparationHelp, preparationReason, PreparationStatus, releaseLabel, ReleaseStatus} from "./PreparationStatus";
 import { useId, useState, type MouseEventHandler } from "react";
 import type { EnvironmentProfile, PreparationQueue } from "../../api";
 import { composition } from "./components";
@@ -47,6 +47,9 @@ export function ProfileCards({
   if (!all && selected && !items.some((item) => item.id === selected.id))
     items = [items[0], selected].filter(Boolean);
   const collapsedPair = !all && items.length === 2;
+  // A failed check of a ready profile shows its reason, also while Retry cools
+  // down or a requested Retry is pending.
+  const failedCheck = preparationFailed(selected?.preparation);
   // Manual Retry follows the server's can_retry, also while an older release is
   // admitted and only the candidate failed.
   const retry = selected?.preparation?.can_retry ? (
@@ -169,9 +172,12 @@ export function ProfileCards({
           />
         )}
       </div>
-      {selected?.status === "ready" && (releaseLabel(selected) || retry) && (
+      {selected?.status === "ready" && (releaseLabel(selected) || retry || failedCheck) && (
         <div className="design-profile-release">
-          <ReleaseStatus profile={selected} />
+          {releaseLabel(selected) ? <ReleaseStatus profile={selected} /> : <div>
+            <p role="status">{preparationReason(selected.preparation) || "Environment preparation could not be completed"}</p>
+            <PreparationHelp profile={selected} />
+          </div>}
           {retry}
         </div>
       )}

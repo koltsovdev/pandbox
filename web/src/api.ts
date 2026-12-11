@@ -293,6 +293,11 @@ export interface Preparation {
   retry_available_at?: string;
   reason_code?: string;
   reason?: string;
+  // Display name of the component the reason is about, e.g. "PostgreSQL".
+  component?: string;
+  // How the profile selects that component's version.
+  selector_kind?: "latest" | "exact";
+  failed_at?: string;
   can_retry: boolean;
   observed_at: string;
   percentage: number | null;

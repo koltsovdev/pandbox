@@ -231,16 +231,19 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 	}
 	catalog, ok := w.repository.(ComponentCatalogRepository)
 	if !ok {
-		return errors.New("component repository unavailable")
+		return preparationError("repository_unavailable", preparationStageListing, "", nil)
 	}
 	profiles, err := repository.ListDesiredEnvironmentProfiles(ctx)
 	if err != nil {
-		return err
+		return preparationStoreError(preparationStageListing, "", err)
 	}
 	var unitPass unitProfilePass
 	unitPass.base.Verification, unitPass.base.ABI, err = w.builder.(unitBuilder).toolUnitBase(ctx, w.config.Service.BaseImage)
 	if err != nil {
-		return err
+		if ctx.Err() != nil {
+			return err
+		}
+		return preparationError("unit_base_unavailable", preparationStageUnitBase, "", err)
 	}
 	keys := map[string]struct{}{}
 	for _, profile := range profiles {
@@ -252,13 +255,13 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 	}
 	unitPass.rows, err = w.repository.(unitProfileRepository).ListToolUnits(ctx, slices.Collect(maps.Keys(keys)))
 	if err != nil {
-		return err
+		return preparationStoreError(preparationStageListing, "", err)
 	}
 	unitPass.ensured = map[string]bool{}
 	observedCatalogs := make(map[string]ComponentCatalog)
 	for _, profile := range profiles {
 		isForeground := !profile.PreparationOrder().RequestedAt.IsZero()
-		if isForeground != foreground {
+		if isForeground != foreground || preparationBackingOff(profile, w.now()) {
 			continue
 		}
 		pins, shipped, err := DefaultFirstTarget(profile, w.config.Service)
@@ -278,7 +281,7 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 			if !observed {
 				loaded, err := catalog.ReadComponentCatalog(ctx, key)
 				if err != nil && !errors.Is(err, ErrComponentCatalogAbsent) {
-					return err
+					return preparationStoreError(preparationStageResolving, kind+":"+id, err)
 				}
 				state = loaded
 				observedCatalogs[catalogID] = state
@@ -307,14 +310,16 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 				requested, err := catalog.RequestComponentCatalog(ctx, key, request, w.now().UTC())
 				delete(observedCatalogs, catalogID)
 				if err != nil {
-					return err
+					return preparationStoreError(preparationStageResolving, kind+":"+id, err)
 				}
 				state = requested
 			}
 			states[kind+":"+id] = state.ForSelector(selector)
 			return nil
 		}
-		resolveProfile := func() error {
+		// resolveProfile reports whether the attempt recorded its target (or
+		// found it recorded); a pending catalog is no outcome.
+		resolveProfile := func() (bool, error) {
 			if shipped {
 				bounded, stop := context.WithTimeout(ctx, 4*time.Minute)
 				defer stop()
@@ -323,17 +328,17 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 			definition := profile.TargetDefinition()
 			for _, choice := range definition.Tools {
 				if err := collect("tools", choice.ID, choice.Selector); err != nil {
-					return err
+					return false, err
 				}
 			}
 			for _, choice := range definition.Services {
 				if err := collect("services", choice.ID, choice.Selector); err != nil {
-					return err
+					return false, err
 				}
 			}
 			if browser := definition.Browser; browser != nil {
 				if err := collect("browser", browser.ID, browser.Selector); err != nil {
-					return err
+					return false, err
 				}
 			}
 			// Catalog Retry joins newer work, but a stale accepted intent must
@@ -348,13 +353,18 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 					}
 				}
 				if consumed {
+					// The store fences on the target's fingerprint. A legacy
+					// profile can still carry only the Desired one, and an empty
+					// fingerprint would require Desired to be absent.
 					fingerprint := ""
 					if profile.UnitDesired != nil {
 						fingerprint = profile.UnitDesired.EnvironmentFingerprint
+					} else if profile.Desired != nil {
+						fingerprint = profile.Desired.EnvironmentFingerprint
 					}
 					applied, err := repository.MarkEnvironmentRetryScheduledCAS(ctx, profile.ID, profile.Revision, profile.RetrySequence, fingerprint, w.now().UTC())
 					if err != nil || !applied {
-						return err
+						return false, preparationStoreError(preparationStageRetry, "", err)
 					}
 					profile.RetryRequested = false
 				}
@@ -363,11 +373,8 @@ func (w *Worker) reconcileComponentProfiles(ctx context.Context, foreground bool
 			defer stop()
 			return w.reconcileToolComposition(bounded, profile, states, &unitPass)
 		}
-		if err := resolveProfile(); err != nil {
-			attrs := []any{"event", "environment_profile_preparation_failed", "outcome", "failed", "profile", profile.ID, "error", err}
-			attrs = append(attrs, profilePreparationFailureLogAttrs(err)...)
-			slog.Warn("profile preparation attempt failed", attrs...)
-		}
+		recorded, err := resolveProfile()
+		w.finishPreparationAttempt(ctx, profile, recorded, err)
 
 	}
 	return nil

@@ -375,3 +375,77 @@ func checkDefaultProfileUpgradeIsOneCandidate(t *testing.T, previous environment
 		}
 	}
 }
+
+// The worker's preparation failure record is fenced on the revision, the
+// Retry intent and the record it read; a Retry or a target edit ends it.
+func TestProfilePreparationFailureRecordIsFencedAndCleared(t *testing.T) {
+	store, ctx := openCandidateStore(t)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	definition := environment.Definition{Tools: []environment.ToolChoice{}, Services: []environment.ServiceChoice{{ID: "postgres", Selector: environment.Selector{Kind: environment.SelectLatest}}}}
+	if err := store.CreateEnvironmentProfile(ctx, environment.Profile{ID: "failing", OwnerID: "owner", Name: "failing", Revision: 1, Definition: definition, CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	read := func() environment.Profile {
+		t.Helper()
+		p, err := store.EnvironmentProfile(ctx, "owner", "failing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	before := read()
+	record := environment.PreparationFailure{Definition: before.TargetDefinition().PublicationDefinition(), RetrySequence: before.RetrySequence, Code: "service_identity_incomplete",
+		Stage: "resolving_versions", Component: "services:postgres", Message: "The saved version of this service has no image digest.", Attempts: 1, FailedAt: now, NextAttemptAt: now.Add(time.Minute)}
+	if ok, err := store.RecordProfilePreparationFailureCAS(ctx, before, record, false); err != nil || !ok {
+		t.Fatalf("record=%v,%v", ok, err)
+	}
+	saved := read()
+	if saved.PreparationFailureFor() == nil || *saved.PreparationFailure != record || saved.Revision != before.Revision || saved.StateRevision != before.StateRevision+1 {
+		t.Fatalf("saved=%+v revision=%d state=%d", saved.PreparationFailure, saved.Revision, saved.StateRevision)
+	}
+	// A reader that has not seen this record cannot replace it.
+	second := record
+	second.Attempts, second.FailedAt = 2, now.Add(time.Minute)
+	if ok, err := store.RecordProfilePreparationFailureCAS(ctx, before, second, false); err != nil || ok {
+		t.Fatalf("stale record write=%v,%v", ok, err)
+	}
+	// A Retry moves the sequence: the old record no longer holds the profile
+	// back, and the failed attempt it starts consumes that Retry.
+	if _, err := store.profileCollection().UpdateOne(ctx, bson.M{"_id": "failing"}, bson.M{"$set": bson.M{"retry_requested": true}, "$inc": bson.M{"retry_sequence": int64(1)}}); err != nil {
+		t.Fatal(err)
+	}
+	retried := read()
+	if retried.PreparationFailureFor() != nil {
+		t.Fatal("record outlived the Retry")
+	}
+	afterRetry := record
+	afterRetry.RetrySequence = retried.RetrySequence
+	if ok, err := store.RecordProfilePreparationFailureCAS(ctx, retried, afterRetry, true); err != nil || !ok {
+		t.Fatalf("record after retry=%v,%v", ok, err)
+	}
+	if consumed := read(); consumed.RetryRequested || consumed.PreparationFailureFor() == nil {
+		t.Fatalf("Retry not consumed: requested=%t record=%+v", consumed.RetryRequested, consumed.PreparationFailure)
+	}
+	// Success clears exactly the record that was read.
+	current := read()
+	if ok, err := store.ClearProfilePreparationFailureCAS(ctx, current); err != nil || !ok || read().PreparationFailure != nil {
+		t.Fatalf("clear=%v,%v", ok, err)
+	}
+	if ok, err := store.ClearProfilePreparationFailureCAS(ctx, current); err != nil || ok {
+		t.Fatalf("second clear=%v,%v", ok, err)
+	}
+	// An edit that changes the target ends a record and fences older writers.
+	current = read()
+	if ok, err := store.RecordProfilePreparationFailureCAS(ctx, current, afterRetry, false); err != nil || !ok {
+		t.Fatalf("record before edit=%v,%v", ok, err)
+	}
+	pinned := environment.Definition{Tools: []environment.ToolChoice{}, Services: []environment.ServiceChoice{{ID: "postgres", Selector: environment.Selector{Kind: environment.SelectExact, Version: "17.2"}}}}
+	edited, err := store.UpdateEnvironmentProfileCAS(ctx, "owner", "failing", read().Revision, "failing", pinned, now)
+	if err != nil || edited.PreparationFailure != nil || read().PreparationFailure != nil {
+		t.Fatalf("edit kept the record: %+v %v", edited.PreparationFailure, err)
+	}
+	if ok, err := store.RecordProfilePreparationFailureCAS(ctx, current, second, false); err != nil || ok {
+		t.Fatalf("pre-edit writer recorded=%v,%v", ok, err)
+	}
+	t.Log("profile-preparation-failure-record: PASS; fenced on revision, Retry and the read record; Retry consumed; cleared by success and by a target edit")
+}
