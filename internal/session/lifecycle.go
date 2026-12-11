@@ -439,6 +439,9 @@ type LifecyclePatch struct {
 type LifecycleRepository interface {
 	InsertSessionIntent(context.Context, Record, int) (LifecycleWriteOutcome, error)
 	RequestSessionDeletion(context.Context, string, string, bool, time.Time) (LifecycleWriteOutcome, error)
+	// RequestServiceRetry admits a degraded service in an open sandbox owned by
+	// the caller and fenced to this generation. The write advances the revision.
+	RequestServiceRetry(ctx context.Context, ownerID, id, serviceID string, generation int64, now time.Time) (Record, error)
 	ClaimSessionLifecycle(context.Context, string, int64, int64, time.Time) (Record, LifecycleWriteOutcome, error)
 	CommitSessionLifecycle(context.Context, string, int64, int64, string, LifecyclePatch, time.Time) (Record, LifecycleWriteOutcome, error)
 	ListDueSessionIDs(context.Context, time.Time, LifecycleCursor, int) ([]DueSession, error)

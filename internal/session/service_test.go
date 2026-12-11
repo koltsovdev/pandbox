@@ -1008,6 +1008,33 @@ func (r *sessionRepo) RequestSessionDeletion(_ context.Context, id, operationID 
 	r.records[id] = record
 	return LifecycleApplied, nil
 }
+func (r *sessionRepo) RequestServiceRetry(_ context.Context, ownerID, id, serviceID string, generation int64, now time.Time) (Record, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	record, ok := r.records[id]
+	if !ok || record.OwnerID != ownerID {
+		return Record{}, ErrNotFound
+	}
+	if !serviceRetryOpen(record) || record.Lifecycle.OwnerGeneration != generation || record.Lifecycle.SchemaVersion != LifecycleSchemaVersion {
+		return Record{}, ErrInvalidInput
+	}
+	lifecycle := record.Lifecycle.Clone()
+	for index := range lifecycle.Provision.Spec.ServiceSteps {
+		step := &lifecycle.Provision.Spec.ServiceSteps[index]
+		if step.ID == serviceID && step.Health == "degraded" {
+			step.Health, step.HealthFailures = "recovering", 0
+			lifecycle.NextAttemptAt, lifecycle.Retry = &now, RetryState{}
+			lifecycle.Revision++
+			record.Lifecycle = lifecycle
+			record.ViewRevision++
+			record.UpdatedAt = now
+			r.records[id] = record
+			return record, nil
+		}
+	}
+	return Record{}, ErrInvalidInput
+}
+
 func (r *sessionRepo) ClaimSessionLifecycle(_ context.Context, id string, revision, generation int64, now time.Time) (Record, LifecycleWriteOutcome, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

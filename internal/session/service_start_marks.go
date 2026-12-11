@@ -15,10 +15,8 @@ const (
 // the same profile and release. A service matches by ID, image digest and
 // mode; the latest start or failure wins. A record of another release, an
 // older one finishing late included, never marks this one. Only a sandbox
-// where Retry is open now marks it (serviceRetryOpen, the condition Retry
-// itself checks): the mark points the viewer to Retry in that sandbox. A
-// sandbox still starting, failed, incompatible, closing or deleted marks
-// nothing.
+// that meets the sandbox state requirements of mongodb.Store.RequestServiceRetry
+// contributes a mark. The mark points the viewer to Retry in that sandbox.
 func MarkServiceStarts(statuses []environment.ServiceImageStatus, profileID string, release *environment.Resolution, records []Record) []environment.ServiceImageStatus {
 	if release == nil || len(statuses) == 0 {
 		return statuses
