@@ -110,6 +110,7 @@ func (w Workspace) BuildPreparationPlan(ctx context.Context, record session.Reco
 		return session.PreparationPlan{}, fmt.Errorf("%w: GitHub clone URL is not on github.com", session.ErrPermanentProvisioning)
 	}
 	plan.RepositoryPath = session.SafeRepositoryPath(repository.PathWithNamespace)
+	plan.RepositoryWebURL = repositoryWebURL(cloneURL, plan.RepositoryPath)
 	if record.Checkout != nil {
 		if !sameHTTPSAuthority(cloneURL.Host, w.repositoryAuthority(ref.Source)) || plan.RepositoryPath == "" {
 			return session.PreparationPlan{}, fmt.Errorf("%w: selected %s repository identity is invalid", session.ErrPermanentProvisioning, name)
@@ -118,6 +119,17 @@ func (w Workspace) BuildPreparationPlan(ctx context.Context, record session.Reco
 	}
 	plan.CloneURL, plan.DefaultBranch = repository.CloneURL, repository.DefaultBranch
 	return plan, nil
+}
+
+// repositoryWebURL is the repository's page: GitLab and GitHub serve it at
+// the clone URL without ".git". It is empty unless that path ends with the
+// repository path, and it keeps only the clone URL's host and path.
+func repositoryWebURL(clone *url.URL, path string) string {
+	page, ok := strings.CutSuffix(clone.Path, ".git")
+	if !ok || path == "" || !strings.HasSuffix(page, "/"+path) {
+		return ""
+	}
+	return (&url.URL{Scheme: "https", Host: clone.Host, Path: page}).String()
 }
 
 func sameHTTPSAuthority(left, right string) bool {

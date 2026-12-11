@@ -8,6 +8,9 @@ import { useDateTime } from "./ui/DateTime";
 import { useTitleRename, type RenameController } from "./ui/InlineTitleEditor";
 import { useRecapSetting } from "./features/recap/useRecapSetting";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
+import { aboutSandbox } from "./features/about-sandbox/AboutSandbox";
+import { SandboxBadge } from "./SandboxBadge";
+import type { WorkspaceCoordinator } from "./workspaceStream";
 import "./features/recap/recap.css";
 import {
   Fragment,
@@ -24,7 +27,6 @@ import {
 import { ActivityIndicator, SessionActivityIndicator, tabPresentation } from "./AgentStatus";
 import { api, type Owner, type OwnerView, type Repository, type Session, type TerminalResource } from "./api";
 import type { PendingCreation } from "./features/new-sandbox/preferences";
-import { useOwnerTheme } from "./features/account/OwnerThemeProvider";
 import { ThemeToggle } from "./features/account/ThemeControls";
 import { useOwnerView } from "./features/account/OwnerViewProvider";
 import { SidebarViewOptions } from "./features/account/SidebarViewOptions";
@@ -38,14 +40,7 @@ export function useTerminalRename(onChanged: (tab: TerminalResource) => void, sc
   return useTitleRename(requestTabTitle, onChanged, scope);
 }
 
-export function SandboxBadge({ sandbox, className = "" }: { sandbox: Session; className?: string }) {
-  const { sandboxNameStyle } = useOwnerTheme();
-  const identity = sandbox.display_identity;
-  if (sandboxNameStyle === "text") return <span className="sandbox-name-text">{identity?.name ?? "Sandbox"}</span>;
-  if (!identity) return <strong className={`sandbox-badge ${className}`}>SANDBOX</strong>;
-  const style = { "--sandbox-color": identity.background, "--sandbox-ink": identity.foreground } as CSSProperties;
-  return <strong className={`sandbox-badge ${className}`} style={style}>{identity.name}</strong>;
-}
+export { SandboxBadge };
 
 function repositoryLabel(sandbox: Session, repositories: Repository[]) {
   if (sandbox.repository_path) return sandbox.repository_path;
@@ -319,9 +314,10 @@ export function MobileMenuButton({ open, disabled, buttonRef, connectionBadge, o
   return <button ref={buttonRef} className="mobile-menu-button workspace-menu-button" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={open} disabled={disabled} onClick={onOpen}><MenuIcon /><WorkspaceConnectionBadge state={connectionBadge ?? null} /></button>;
 }
 
-export function TerminalHeader({ tab, sandbox, repository, now, rename, closing, error, actionsId, onClose, onForceClose, onRecapChanged }: {
+export function TerminalHeader({ tab, sandbox, workspace, repository, now, rename, closing, error, actionsId, onClose, onForceClose, onRecapChanged }: {
   tab: TerminalResource;
   sandbox?: Session;
+  workspace?: WorkspaceCoordinator;
   repository: string;
   now: number;
   rename: RenameController;
@@ -340,7 +336,8 @@ export function TerminalHeader({ tab, sandbox, repository, now, rename, closing,
   const description = sandbox?.task_description || (showRecap && tab.recap_enabled !== false ? tab.recap?.summary : undefined);
   return <SessionHeader description={description} descriptionBelow={showRecap && Boolean(onRecapChanged)}
     repository={repository} error={error || (cleanupUnconfirmed ? "Process cleanup is not confirmed. You can retry Force close." : undefined)}
-    title={<SessionTitleMenu id={tab.id} title={tab.title} rename={rename} recap={showRecap && onRecapChanged ? setting : undefined} />} metadata={<>
+    title={<SessionTitleMenu id={tab.id} title={tab.title} rename={rename} recap={showRecap && onRecapChanged ? setting : undefined}
+      about={sandbox && aboutSandbox(sandbox, workspace)} />} metadata={<>
         {sandbox ? <SandboxBadge sandbox={sandbox} className="header-sandbox-badge" /> : null}
         {isAgentTab(tab) ? <><span>Model: {view.model}</span><span>Effort: {view.effort === "default" ? "Default" : view.effort}</span></> : null}
         <span className={`runtime-status${view.stale ? " stale" : ""}`}><ActivityIndicator tab={tab} now={now} /><span>{isAgentTab(tab) ? view.label : tab.state === "running" ? "Terminal" : view.label}</span></span>

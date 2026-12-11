@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ChevronDownIcon } from "../WorkspaceIcons";
 import { InlineTitleEditor, type RenameController } from "./InlineTitleEditor";
 import { OptionsMenuItem, OptionsMenuSwitch, OptionsPopover } from "./OptionsPopover";
@@ -13,13 +13,16 @@ type SessionTitleMenuProps = {
   messenger?: ReactNode;
   filters?: ReactNode;
   filtersActive?: boolean;
+  // Renders the read-only "About sandbox" window while the menu has it open.
+  about?: (onClose: () => void) => ReactNode;
   deleteAction?: (close: () => void) => ReactNode;
 };
 
-export function SessionTitleMenu({ id, title, titleRef, rename, recap, messenger, filters, filtersActive, deleteAction }: SessionTitleMenuProps) {
+export function SessionTitleMenu({ id, title, titleRef, rename, recap, messenger, filters, filtersActive, about, deleteAction }: SessionTitleMenuProps) {
   const editing = rename?.state?.id === id;
   const wasEditing = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
+  const [aboutOpen, setAboutOpen] = useState(false);
   useLayoutEffect(() => {
     if (wasEditing.current && !editing && document.activeElement === document.body) button.current?.focus();
     wasEditing.current = editing;
@@ -37,12 +40,13 @@ export function SessionTitleMenu({ id, title, titleRef, rename, recap, messenger
       onChange={event => { if (!recap.busy) void recap.change(event.currentTarget.checked); }} />}
     {messenger}
     {filters}
+    {about && <OptionsMenuItem onClick={() => { close(); setAboutOpen(true); }}>About sandbox</OptionsMenuItem>}
     {deleteAction?.(close)}
   </>;
   return <>
     <div className="header-title-line">
       {editing && rename && <InlineTitleEditor controller={rename} />}
-      {canRename || recap || messenger || filters || deleteAction ? <OptionsPopover menu label="Session options" align={editing ? "end" : "start"}
+      {canRename || recap || messenger || filters || about || deleteAction ? <OptionsPopover menu label="Session options" align={editing ? "end" : "start"}
         className="session-title-options" panelClassName="session-title-menu" wrapTrigger={editing ? undefined : heading} triggerRef={button}
         trigger={{ className: editing ? "session-title-trigger session-title-edit-trigger" : "session-title-trigger",
           variant: "link", "aria-label": editing ? "Session options" : undefined, "data-filtered": filtersActive, children: <>{!editing && text}
@@ -52,5 +56,6 @@ export function SessionTitleMenu({ id, title, titleRef, rename, recap, messenger
       </OptionsPopover> : !editing && heading(text)}
     </div>
     {recap?.error && <small className="rename-error" role="alert">{recap.error}</small>}
+    {aboutOpen && about?.(() => setAboutOpen(false))}
   </>;
 }

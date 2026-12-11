@@ -274,8 +274,8 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .app-shell .activity-indicator.needs-input { color: var(--color-muted); }
 .app-shell .activity-indicator.error { color: var(--color-danger); }
 .app-shell .activity-indicator.lifecycle { color: var(--color-muted); }
-.app-shell .sandbox-badge { display: inline-flex !important; width: fit-content; max-width: 100%; align-items: center; margin-top: .12rem; padding: .13rem .38rem; border-radius: .28rem; color: var(--sandbox-ink) !important; background: var(--sandbox-color); font-size: .61rem !important; font-weight: 800; letter-spacing: .035em; line-height: 1.25; text-transform: uppercase !important; }
-.app-shell .sandbox-name-text { color: var(--color-secondary); font-size: .76rem; font-weight: 400; }
+.app-shell .sandbox-badge, .about-sandbox .sandbox-badge { display: inline-flex !important; width: fit-content; max-width: 100%; align-items: center; margin-top: .12rem; padding: .13rem .38rem; border-radius: .28rem; color: var(--sandbox-ink) !important; background: var(--sandbox-color); font-size: .61rem !important; font-weight: 800; letter-spacing: .035em; line-height: 1.25; text-transform: uppercase !important; }
+.app-shell .sandbox-name-text, .about-sandbox .sandbox-name-text { color: var(--color-secondary); font-size: .76rem; font-weight: 400; }
 .app-shell .sandbox-title-badge { margin-top: 0; margin-left: -.5rem; padding: .22rem .5rem; border-radius: .36rem; font-size: .7rem !important; letter-spacing: .06em; line-height: 1.2; }
 .app-shell .sandbox-heading .sandbox-title-badge { position: relative; left: -.5rem; margin-left: 0; }
 .app-shell .sidebar-footer { display: flex; flex: 0 0 auto; justify-content: flex-end; padding-top: .3rem; border-top: 1px solid var(--color-divider); }

@@ -86,6 +86,9 @@ type PreparationPlan struct {
 	// GitIdentity is the author workspace materialization wrote into the
 	// sandbox's global Git configuration. Older records lack it.
 	GitIdentity *GitIdentity `bson:"git_identity,omitempty" json:"-"`
+	// RepositoryWebURL is the repository's page on its source, derived from
+	// the resolved clone URL; nothing but its host and path is kept.
+	RepositoryWebURL string `bson:"repository_web_url,omitempty" json:"-"`
 }
 
 // GitIdentity is the commit author and committer of a sandbox.

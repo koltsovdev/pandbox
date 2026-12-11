@@ -5196,6 +5196,9 @@ components:
         display_identity: { $ref: "#/components/schemas/SandboxDisplayIdentity" }
         repository_id: { type: string }
         repository_path: { type: string, maxLength: 1024, description: Safe authorized namespace/project metadata captured during preparation; no credentials or URL parameters. }
+        repository_web_url: { type: string, format: uri, description: "The repository's page on GitLab or GitHub, recorded during preparation: only the host and path of the clone URL, with no credentials or URL parameters. Absent without a repository or when preparation did not record it." }
+        checkout_branch: { type: string, description: "The branch the workspace is cloned from, recorded during preparation. Absent without a repository clone or when preparation did not record it. It is not the workspace's current branch." }
+        checkout_commit: { type: string, pattern: "^[0-9a-f]{40}([0-9a-f]{24})?$", description: "Full commit ID the clone checked out, recorded once the checkout is confirmed. Absent before that, without a repository clone, or when preparation did not record it. It is not the workspace's current HEAD." }
         launch_mode: { type: string, enum: [interactive, headless], default: interactive, description: Immutable Create mode; omitted historical records are interactive. Headless forbids Terminal creation. }
         agent_selection: { $ref: "#/components/schemas/AgentSelection" }
         agent_selection_revision: { type: integer, format: int64, minimum: 0 }

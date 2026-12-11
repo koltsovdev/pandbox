@@ -25,6 +25,8 @@ import { useConversationHistory } from "./features/conversationHistory/useConver
 import { useSessionConversation } from "./features/conversationHistory/useSessionConversation";
 import { contextMeasurement, useConversationSnapshot } from "./features/conversationHistory/useConversationSnapshot";
 import type { ConversationIntegration, ConversationParticipant } from "./features/conversationHistory/types";
+import { aboutSandbox } from "./features/about-sandbox/AboutSandbox";
+import type { WorkspaceCoordinator } from "./workspaceStream";
 import "./features/conversationHistory/ConversationFeed.css";
 
 const ConversationFeed = lazy(() => import("./features/conversationHistory/ConversationFeed")
@@ -87,8 +89,8 @@ function IntegrationStatus({ provider, participants, catalog, recap, setting, ed
   </Popover>;
 }
 
-export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
-  sandbox: Session; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
+export function HeadlessSandboxView({ sandbox, workspace, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
+  sandbox: Session; workspace?: WorkspaceCoordinator; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
   historyId?: string; onReturnToConversation?: () => void;
   onRecapChanged?: (value: Session) => void;
   rename?: RenameController;
@@ -227,6 +229,7 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
       headless={{ integration, context: !archive && snapshot?.participants.length ? <ContextMeters participants={snapshot.participants} catalog={catalog} /> : undefined }}
       title={<SessionTitleMenu id={sandbox.id} title={title} titleRef={setTitleElement} rename={renamer}
         recap={editableRecap ? recapSetting : undefined} messenger={messenger} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
+        about={aboutSandbox(sandbox, workspace, snapshot?.participants.map(participant => ({ role: participant.role, ...currentSelection(participant) })), snapshot)}
         deleteAction={readOnly ? undefined : close => <DeleteSandboxMenuItem sandbox={sandbox}
           onDelete={() => { close(); onDelete(); }} />} />} metadata={<>
       <SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />
