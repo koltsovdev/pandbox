@@ -13,7 +13,7 @@ export async function resolveCreationRepository(pending: PendingCreation) {
 export async function requestCreation(pending: PendingCreation, signal: AbortSignal): Promise<CreationReceipt> {
   const { draft, headless, classic, key, repositorySource } = pending;
   if (headless) {
-    const result = await api.createConversation(draft.repository, draft.profile, headless, draft.agentFullAccess, key, signal);
+    const result = await api.createConversation(draft.repository, draft.profile, headless, draft.agentFullAccess, key, signal, pending.messenger);
     const conversation = result?.conversation;
     if (!conversation?.session_id || !conversation.id) throw new Error("Conversation creation was not confirmed");
     return { sessionId: conversation.session_id };

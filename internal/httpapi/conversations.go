@@ -83,8 +83,8 @@ func (api conversationAPI) changeMessenger(w http.ResponseWriter, r *http.Reques
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	if !input.Mode.Enabled() || !input.Expected.Enabled() {
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Mode and expected must be all or project")
+	if !input.Mode.Known() || !input.Expected.Known() {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Mode and expected must be off, project or all")
 		return
 	}
 	result, err := api.service.ChangeMessenger(r.Context(), ownerID, r.PathValue("id"), input.Mode, input.Expected)
@@ -375,6 +375,7 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 }
 
 func (api conversationAPI) createResponse(w http.ResponseWriter, r *http.Request, request conversation.CreateRequest) {
+	request.CreationOrigin = sandboxCreationOrigin(r.Context())
 	c, err := api.service.Create(r.Context(), request)
 	switch {
 	case errors.Is(err, conversation.ErrInvalidInput):

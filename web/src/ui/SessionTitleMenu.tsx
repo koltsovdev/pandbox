@@ -10,12 +10,13 @@ type SessionTitleMenuProps = {
   titleRef?: Ref<HTMLSpanElement>;
   rename?: RenameController;
   recap?: { enabled: boolean; busy: boolean; error: string; change: (enabled: boolean) => Promise<void> };
+  messenger?: ReactNode;
   filters?: ReactNode;
   filtersActive?: boolean;
   deleteAction?: (close: () => void) => ReactNode;
 };
 
-export function SessionTitleMenu({ id, title, titleRef, rename, recap, filters, filtersActive, deleteAction }: SessionTitleMenuProps) {
+export function SessionTitleMenu({ id, title, titleRef, rename, recap, messenger, filters, filtersActive, deleteAction }: SessionTitleMenuProps) {
   const editing = rename?.state?.id === id;
   const wasEditing = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -34,13 +35,14 @@ export function SessionTitleMenu({ id, title, titleRef, rename, recap, filters, 
     {recap && <OptionsMenuSwitch label="Recap" checked={recap.enabled} aria-disabled={recap.busy}
       onClick={event => { if (recap.busy) event.preventDefault(); }}
       onChange={event => { if (!recap.busy) void recap.change(event.currentTarget.checked); }} />}
+    {messenger}
     {filters}
     {deleteAction?.(close)}
   </>;
   return <>
     <div className="header-title-line">
       {editing && rename && <InlineTitleEditor controller={rename} />}
-      {canRename || recap || filters || deleteAction ? <OptionsPopover menu label="Session options" align={editing ? "end" : "start"}
+      {canRename || recap || messenger || filters || deleteAction ? <OptionsPopover menu label="Session options" align={editing ? "end" : "start"}
         className="session-title-options" panelClassName="session-title-menu" wrapTrigger={editing ? undefined : heading} triggerRef={button}
         trigger={{ className: editing ? "session-title-trigger session-title-edit-trigger" : "session-title-trigger",
           variant: "link", "aria-label": editing ? "Session options" : undefined, "data-filtered": filtersActive, children: <>{!editing && text}

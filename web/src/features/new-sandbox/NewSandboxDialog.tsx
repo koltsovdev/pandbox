@@ -16,6 +16,7 @@ import {api} from "../../api";
 import type {
   AgentSelection,
   IntegrationStatus,
+  MessengerMode,
   Repository,
   RepositorySource,
   ToolCatalog,
@@ -32,6 +33,7 @@ import { ProfileDialog } from "./ProfileDialog";
 import { useAPIAgentSelection } from "./useAPIAgentSelection";
 import { useEnvironmentProfiles } from "./useEnvironmentProfiles";
 import { FullAccessConfirmation } from "./FullAccessConfirmation";
+import { messengerOptions } from "../messenger/messenger";
 import {
   useCodexConnection,
   type CodexConnectionAction,
@@ -44,8 +46,8 @@ import {
   type SandboxDraft,
 } from "./preferences";
 import "./design.css";
-export type SandboxSubmission = { draft: SandboxDraft; headless?: AgentSelection; classic?: AgentSelection };
-export type SandboxLaunchSelection = { mode: "headless" | "classic"; agent?: AgentSelection };
+export type SandboxSubmission = { draft: SandboxDraft; headless?: AgentSelection; classic?: AgentSelection; messenger?: MessengerMode };
+export type SandboxLaunchSelection = { mode: "headless" | "classic"; agent?: AgentSelection; messenger?: MessengerMode };
 
 const openWithOptions = [{value: "harness", label: "Harness"}, {value: "terminal", label: "Terminal"}] as const;
 
@@ -100,6 +102,8 @@ export function NewSandboxDialog({
   const [fullAccessFor, setFullAccessFor] = useState(
     defaults?.agentFullAccess && isAgentKind(defaults.launch) ? defaults.launch : null,
   );
+  // Unset until the owner picks one: the last create's position is the default.
+  const [messengerChoice, setMessengerChoice] = useState<MessengerMode>();
   const warningRevision = 1;
   const [confirmed, setConfirmed] = useState(false),
     [confirming, setConfirming] = useState<AgentKind | null>(null),
@@ -154,6 +158,7 @@ export function NewSandboxDialog({
     setPreferredKind(restoredKind);
     setClassicTerminal(retryLaunch?.mode === "classic");
     setFullAccessFor(draft?.agentFullAccess && restoredKind ? restoredKind : null);
+    setMessengerChoice(retryLaunch?.messenger);
     setConfirmed(false);
     setConfirming(null);
     setRemember(false);
@@ -194,6 +199,10 @@ export function NewSandboxDialog({
   const claudeGuidance = harness && !canLaunchAgent(integrations, "claude") &&
     (agent === "claude" || (!agent && selected?.definition.tools.some(tool => tool.id === "claude")));
   const fullAccess = Boolean(agent && fullAccessFor === agent);
+  // This project needs a repository: without one the position is Off, never widened to All.
+  const wantedMessenger = messengerChoice ?? apiAgent.lastMessenger ?? "off";
+  const messenger = wantedMessenger === "project" && !repository ? "off" : wantedMessenger;
+  const conversationMode = harness && !classicTerminal;
   const setFullAccess = (enabled: boolean) => setFullAccessFor(enabled ? agent ?? null : null);
   const preference = useMemo<SandboxDraft>(
     () => ({
@@ -264,7 +273,7 @@ export function NewSandboxDialog({
     });
     setConfirmationProblem("");
     if (invalid) return;
-    const submission = { draft: preference, ...(selection ? classicTerminal ? { classic: selection } : { headless: selection } : {}) };
+    const submission = { draft: preference, ...(selection ? classicTerminal ? { classic: selection } : { headless: selection, messenger } : {}) };
     if (
       agent &&
       fullAccess &&
@@ -450,15 +459,25 @@ export function NewSandboxDialog({
                           ))}
                         </div>
                       </fieldset>
-                      {harness && <p className="design-hint">
-                        {classicTerminal ? "Classic terminal" : "Default mode"} ·{" "}
-                        <Button appearance="editor" variant="link" onClick={() => {
-                          apiAgent.pinSelection();
-                          setClassicTerminal(current => !current);
-                        }}>
-                          {classicTerminal ? "Switch to default mode" : "Switch to classic terminal"}
-                        </Button>
-                      </p>}
+                      {/* At desktop the messenger shares the mode line; on a phone they stack. */}
+                      {harness && <div className="design-mode-row">
+                        {conversationMode && <div className="design-messenger">
+                          <span aria-hidden="true">Messenger</span>
+                          {/* This project needs a repository: without one it is not offered. */}
+                          <RadioChoices label="Messenger" appearance="segments" value={messenger} onChange={setMessengerChoice}
+                            disabled={!selection} options={messengerOptions.filter(({ value }) => value !== "project" || repository)} />
+                          <p className="design-hint">Lets the agent message other sandboxes.</p>
+                        </div>}
+                        <p className="design-hint">
+                          {classicTerminal ? "Classic terminal" : "Default mode"} ·{" "}
+                          <Button appearance="editor" variant="link" onClick={() => {
+                            apiAgent.pinSelection();
+                            setClassicTerminal(current => !current);
+                          }}>
+                            {classicTerminal ? "Switch to default mode" : "Switch to classic terminal"}
+                          </Button>
+                        </p>
+                      </div>}
                       <div
                         className="design-codex-guidance"
                         hidden={!codexGuidance || connection.canLaunch}
@@ -476,6 +495,7 @@ export function NewSandboxDialog({
                               saveDraft(ownerID, preference);
                               onCodexAction(connection.action!, {
                                 mode: classicTerminal ? "classic" : "headless", agent: apiAgent.retainedSelection,
+                                ...(messengerChoice ? { messenger: messengerChoice } : {}),
                               });
                             }}
                           >

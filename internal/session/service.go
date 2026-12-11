@@ -90,6 +90,7 @@ type Record struct {
 	RepositoryID             string                           `bson:"repository_id,omitempty" json:"repository_id,omitempty"`
 	RepositoryPath           string                           `bson:"repository_path,omitempty" json:"repository_path,omitempty"`
 	LaunchMode               string                           `bson:"launch_mode,omitempty" json:"launch_mode"`
+	CreationOrigin           CreationOrigin                   `bson:"creation_origin,omitempty" json:"-"`
 	AgentSelection           *AgentSelection                  `bson:"agent_selection,omitempty" json:"agent_selection,omitempty"`
 	AgentSelectionRevision   int64                            `bson:"agent_selection_revision,omitempty" json:"agent_selection_revision"`
 	AgentSelectionUpdateBase *int64                           `bson:"agent_selection_update_base,omitempty" json:"-"`
@@ -248,6 +249,13 @@ type Checkout struct {
 	Mode string `bson:"mode" json:"mode"`
 }
 
+type CreationOrigin string
+
+const (
+	CreationOriginWeb CreationOrigin = "web"
+	CreationOriginAPI CreationOrigin = "api"
+)
+
 type CreateRequest struct {
 	TaskDescription string
 	OwnerID         string
@@ -260,8 +268,11 @@ type CreateRequest struct {
 	ReleaseID       string
 	AgentFullAccess bool
 	LaunchMode      string
-	AgentSelection  *AgentSelection
-	RecapEnabled    *bool
+	// CreationOrigin is server metadata. Replays keep the origin of the
+	// original admission, regardless of how a client authenticates a retry.
+	CreationOrigin CreationOrigin
+	AgentSelection *AgentSelection
+	RecapEnabled   *bool
 	// ReportPreWriteFailure lets callers distinguish a safe retry from an
 	// ambiguous create. It has no effect on the persisted intent or key.
 	ReportPreWriteFailure bool `json:"-"`
@@ -698,6 +709,7 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (_ Record, 
 	record := Record{TaskDescription: request.TaskDescription, ID: id, OwnerID: request.OwnerID, RepositoryID: request.RepositoryID, LaunchMode: request.LaunchMode, AgentSelection: cloneAgentSelection(request.AgentSelection), ViewRevision: 1, Capabilities: capabilities, Tools: selectedTools, IdempotencyKey: request.IdempotencyKey, RequestFingerprint: fingerprint, Status: StateProvisioning, SandboxImage: image, ProfileID: request.ProfileID, ProfileRevision: request.ProfileRevision, Environment: selectedEnvironment, APIConnectionIDs: apiConnectionIDs, InitialTerminal: cloneInitialTerminal(request.InitialTerminal), Lifecycle: NewLifecycle(id, now), CreatedAt: now, UpdatedAt: now}
 	record.RecapEnabled = recapEnabled
 	record.Checkout, record.RepositoryOrigin = request.Checkout, request.RepositoryOrigin
+	record.CreationOrigin = request.CreationOrigin
 	record.ExcludeFromRecentRepositories = request.ExcludeFromRecentRepositories
 	record.Messenger, record.MessengerScope = request.Messenger, request.MessengerScope
 	record.ReleaseID = selectedEnvironment.ReleaseID()

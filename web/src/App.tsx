@@ -1978,6 +1978,7 @@ function WorkspaceContent({
       initialTitle: initialTabTitle(submission.draft.launch, repository),
       draft: submission.draft,
       ...(submission.headless ? { headless: submission.headless } : {}),
+      ...(submission.headless && submission.messenger ? { messenger: submission.messenger } : {}),
       ...(submission.classic ? { classic: submission.classic } : {}),
       ...(selected ? { repositorySource: selected.source } : {}),
       state: "submitting",
@@ -2083,7 +2084,8 @@ function WorkspaceContent({
             await refresh();
             if (returnToDraft && newSandboxRevision.current === dialogRevision && isCurrentRoute(revision) && accessSnapshot().phase === "ready") {
               const agent = creation.headless ?? creation.classic;
-              setRetryLaunch(agent ? {mode: creation.classic ? "classic" : "headless", agent} : undefined);
+              setRetryLaunch(agent ? {mode: creation.classic ? "classic" : "headless", agent,
+                ...(creation.messenger ? { messenger: creation.messenger } : {})} : undefined);
               setNewSandbox(true);
             }
             return;

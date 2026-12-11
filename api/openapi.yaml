@@ -290,8 +290,9 @@ paths:
         conversation_activity contains the open Conversation's working bit. A null bit means its metadata could not be read,
         while a null conversation_activity means standalone execution activity. execution_observation carries diagnostics for the current activity source.
         Headless session resources may include session_integration (api,
-        mattermost, telegram, or unknown). A missing or unknown value does not
-        confirm an API session.
+        mattermost, telegram, none, or unknown). API requires a recorded API
+        creation origin. None means there is no verified messenger link and
+        no recorded API origin. Unknown means the link could not be verified.
         Ephemeral heartbeats every five seconds carry per-source fresh_for_ms
         without changing sequence. Snapshot lifetimes are evaluated at delivery
         and anchored to client monotonic receipt time.
@@ -3457,9 +3458,15 @@ paths:
       operationId: changeConversationMessenger
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
       description: >-
-        Requires sessions:write. Switch an active, supported conversation's sandbox between all and
-        project. Project requires a repository. A change requires the current sandbox mode to match expected.
-        The wanted mode already in force succeeds with changed=false. A 503 outcome may have committed.
+        Requires sessions:write. Switch an active, supported conversation's sandbox between off, project
+        and all. Project requires a repository. A change requires the current sandbox mode to match expected.
+        The wanted mode already in force succeeds with changed=false. Between all and project the running
+        agent keeps its process. Switching on or off needs the primary agent idle, or ready without a turn,
+        an unsettled start or background work: its process ends and its next start resumes the same agent
+        conversation with the tools and instructions of the new position. Switching on also needs the
+        sandbox runtime's support. Switching off waits for messages to other sandboxes that still wait for
+        their answer; once off is confirmed the sandbox neither sends nor is listed to other sandboxes.
+        A 503 outcome may have committed.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -3471,8 +3478,8 @@ paths:
               additionalProperties: false
               required: [mode, expected]
               properties:
-                mode: { type: string, enum: [all, project] }
-                expected: { type: string, enum: [all, project] }
+                mode: { type: string, enum: [off, project, all] }
+                expected: { type: string, enum: [off, project, all] }
             example: { mode: project, expected: all }
       responses:
         "200":
@@ -3484,7 +3491,7 @@ paths:
                 additionalProperties: false
                 required: [mode, changed]
                 properties:
-                  mode: { type: string, enum: [all, project] }
+                  mode: { type: string, enum: [off, project, all] }
                   changed: { type: boolean }
               example: { mode: project, changed: true }
         "400": { $ref: '#/components/responses/Error' }
@@ -3493,8 +3500,12 @@ paths:
         "404": { $ref: '#/components/responses/Error' }
         "409":
           description: >-
-            messenger_stale, messenger_unavailable, messenger_unsupported, messenger_repository_required,
-            conversation_not_active or conversation_stopped.
+            messenger_stale, messenger_unsupported, messenger_repository_required, messenger_sends_pending,
+            conversation_not_active or conversation_stopped. Switching on or off is also refused while the
+            primary agent is busy: participant_turn_running, participant_start_unsettled, participant_ending,
+            participant_retiring, operation_in_progress, participant_input_pending, participant_turn_unknown,
+            participant_not_ready, participant_stream_pending, participant_work_pending or
+            checking_background_work (with Retry-After); error.reason is then the agent's state.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

@@ -154,14 +154,23 @@ func (r *runner) sandboxMessenger(sandbox session.Record) (messengerProjection, 
 	if !mode.Enabled() {
 		return messengerProjection{}, true
 	}
+	has, err := r.runtimeHasMessenger()
+	if err != nil {
+		return messengerProjection{}, false
+	}
+	return projectMessenger(mode, has), true
+}
+
+// runtimeHasMessenger asks the sandbox's runtime whether it has the
+// messenger's tools.
+func (r *runner) runtimeHasMessenger() (bool, error) {
 	ctx, cancel := context.WithTimeout(r.ctx, lookupTimeout)
 	defer cancel()
 	has, err := r.service.executions.RuntimeHas(ctx, r.conv.OwnerID, r.conv.SessionID, appRuntime.CapabilitySandboxMessengerV1)
 	if err != nil {
 		r.service.logger.Warn("conversation could not ask the sandbox's runtime for the messenger", "conversation_id", r.conv.ID, "error", err)
-		return messengerProjection{}, false
 	}
-	return projectMessenger(mode, has), true
+	return has, err
 }
 
 // messengerSender reports whether a request of role's current process is
@@ -175,7 +184,7 @@ func (r *runner) messengerUnavailable(role Role) execution.PeerDecision {
 	if role == Primary && r.messengerNeedsSync && !r.closing() {
 		return execution.PeerDecision{Code: "store_unavailable", Message: "The messenger position could not be confirmed. Try again later."}
 	}
-	return execution.PeerDecision{Code: "messenger_unavailable", Message: "This agent cannot write to other sandboxes: only the primary agent of an active conversation whose sandbox was created with the messenger can."}
+	return execution.PeerDecision{Code: "messenger_unavailable", Message: "This agent cannot write to other sandboxes: only the primary agent of an active conversation whose sandbox has the messenger on can."}
 }
 
 // outsideSend returns the bound request of an ID, nil when there is none.

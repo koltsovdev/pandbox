@@ -24,6 +24,20 @@ export function OptionsMenuCheckbox({ label, checked, disabled, onChange }: {
   </Button>;
 }
 
+export function OptionsMenuRadio({ label, checked, disabled, busy, onSelect }: {
+  label: ReactNode;
+  checked: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+  onSelect: () => void;
+}) {
+  return <Button role="menuitemradio" tabIndex={-1} aria-checked={checked} disabled={disabled} aria-disabled={busy || undefined}
+    className={`${menuItemClass} ui-options-radio`} variant="link" onClick={() => { if (!busy && !checked) onSelect(); }}>
+    <span className="ui-options-radio-mark" aria-hidden="true" data-checked={checked || undefined} />
+    <span>{label}</span>
+  </Button>;
+}
+
 export function OptionsMenuSwitch({ label, ...props }: ComponentProps<typeof Switch> & { label: string }) {
   return <label className={menuItemClass}><span>{label}</span>
     <Switch {...props} {...menuCheckboxProps} aria-label={label} />
@@ -40,7 +54,7 @@ function useMenuNavigation({ active, open, panel, button, setOpen, close }: {
 }) {
   const startAtEnd = useRef(false);
   const options = () => Array.from(panel.current?.querySelectorAll<HTMLElement>(
-    ":is([role='menuitem'], [role='menuitemcheckbox']):not(:disabled)"
+    ":is([role='menuitem'], [role='menuitemcheckbox'], [role='menuitemradio']):not(:disabled)"
   ) ?? []);
 
   useLayoutEffect(() => {
