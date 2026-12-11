@@ -152,6 +152,14 @@ type ServiceStartObserver interface {
 	ObserveServiceStart(context.Context, ServiceResourceSpec) (ServiceStart, error)
 }
 
+// ServiceRunningObserver serves the health observer of a running sandbox
+// between readiness checks: like ObserveServiceReady it starts a stopped
+// service and reports it pending, but it confirms a running one without
+// running its readiness command.
+type ServiceRunningObserver interface {
+	ObserveServiceRunning(context.Context, ServiceResourceSpec) (ProvisioningResult, error)
+}
+
 // ServiceInstanceProbe checks one recorded service container, by the ID in
 // the spec, without starting or removing it. A missing or stopped one, or a
 // check that finished with a non-zero code, is not ready; an error is no
