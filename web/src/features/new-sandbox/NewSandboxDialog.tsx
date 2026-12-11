@@ -10,7 +10,7 @@ import {
   connectionConfirmation,
   diagnoseConnection,
 } from "../../connectionDiagnostics";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { FocusTrap, Portal } from "@mantine/core";
 import {api} from "../../api";
 import type {
@@ -129,6 +129,19 @@ export function NewSandboxDialog({
   };
   const connectionList = useAPIConnectionList(opened);
   const data = useEnvironmentProfiles(opened, selectedID, select);
+  // The pinned footer covers the end of the scroll area. Its height, kept as
+  // scroll padding, keeps a focused control above it.
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
+  const [footerHeight, setFooterHeight] = useState(0);
+  useLayoutEffect(() => {
+    if (!footer) return;
+    const measure = () => setFooterHeight(footer.getBoundingClientRect().height);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(footer, { box: "border-box" });
+    return () => observer.disconnect();
+  }, [footer]);
   useEffect(() => {
     if (!opened) return;
     const draft = loadDraft(ownerID);
@@ -314,7 +327,7 @@ export function NewSandboxDialog({
                 }
               }}
             >
-              <div className="design-scroll" ref={scroll}>
+              <div className="design-scroll" ref={scroll} style={{ "--new-sandbox-footer-height": `${footerHeight}px` } as CSSProperties}>
                 <header className="design-header">
                   <button
                     type="button"
@@ -477,7 +490,7 @@ export function NewSandboxDialog({
                         )}
                       </div>
                     </section>
-                    <footer className="design-footer new-sandbox-footer">
+                    <footer className="design-footer new-sandbox-footer" ref={setFooter}>
                       <p
                         className="design-hint"
                         role="status"
