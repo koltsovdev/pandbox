@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/koltsovdev/pandbox)](https://github.com/koltsovdev/pandbox/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-[![Go 1.26.11+](https://img.shields.io/badge/Go-1.26.11%2B-00ADD8)](go.mod)
+[![Go 1.26.12+](https://img.shields.io/badge/Go-1.26.12%2B-00ADD8)](go.mod)
 [![Docker Compose v2](https://img.shields.io/badge/Docker_Compose-v2-2496ED)](deploy/README.md#install-a-public-release)
 
 **Run Codex and Claude Code on your own server. Check in from your phone, or
@@ -158,7 +158,7 @@ agent inside each sandbox, MongoDB, and Docker Compose with Buildx.
 
 ## Development
 
-Install Go 1.26.11 or newer, Node.js 22.12 or newer, npm, and GNU patch for the
+Install Go 1.26.12 or newer, Node.js 22.12 or newer, npm, and GNU patch for the
 bundled xterm.js changes. Run these commands from the repository root:
 
 ```sh
