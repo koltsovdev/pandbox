@@ -98,7 +98,7 @@ func (s *Store) RequestComponentCatalog(ctx context.Context, key tools.Component
 		}
 		next.FailedTargets = kept
 		if len(next.FailedTargets) > tools.CatalogMaxFailedTargets {
-			return tools.ComponentCatalog{}, errors.New("component catalog failed-target limit reached")
+			return tools.ComponentCatalog{}, fmt.Errorf("%w: failed targets", tools.ErrCatalogTargetLimit)
 		}
 		next.Refresh = tools.CatalogRefresh{Phase: tools.CatalogQueued, Generation: current.Refresh.Generation + 1, Fence: current.Refresh.Fence, StartedAt: now.UTC(), ServedAt: now.UTC(), Deadline: now.Add(tools.CatalogRequestBudget).UTC(), Continuation: tools.CatalogContinuation{Visited: []string{}, Releases: []tools.ComponentRelease{}, Exact: request.Exact}}
 		if request.Action == "retry" {
@@ -111,7 +111,7 @@ func (s *Store) RequestComponentCatalog(ctx context.Context, key tools.Component
 			return tools.ComponentCatalog{}, sizeErr
 		}
 		if len(encoded) > 8<<20 {
-			return tools.ComponentCatalog{}, errors.New("component catalog target-state size limit reached")
+			return tools.ComponentCatalog{}, fmt.Errorf("%w: target state size", tools.ErrCatalogTargetLimit)
 		}
 		if absent {
 			_, err = collection.InsertOne(ctx, next)
@@ -311,7 +311,14 @@ func (s *Store) PublishComponentCatalogChunk(ctx context.Context, claim tools.Co
 		return false, err
 	}
 	if chunk.Complete && chunk.Failure == nil && !chunk.ExactOnly {
-		releases, err = tools.MergeComponentReleases(nil, chunk.Continuation.Releases)
+		// A complete scan replaces the saved releases. One that ended at the
+		// provider's history ceiling saw only the newest window, so releases
+		// verified earlier (exact pins, older scans) are kept beside it.
+		var saved []tools.ComponentRelease
+		if chunk.Continuation.HistoryLimited {
+			saved = current.Releases
+		}
+		releases, err = tools.MergeComponentReleases(saved, chunk.Continuation.Releases)
 		if err != nil {
 			return false, err
 		}
@@ -363,6 +370,7 @@ func (s *Store) PublishComponentCatalogChunk(ctx context.Context, claim tools.Co
 	current.Refresh.Phase = tools.CatalogQueued
 	if chunk.Complete && chunk.Failure == nil && !chunk.ExactOnly {
 		current.Complete = true
+		current.HistoryLimited = chunk.Continuation.HistoryLimited
 		current.FullScanAt = &now
 		current.Refresh.Phase = tools.CatalogIdle
 	} else if published && !chunk.ExactOnly {

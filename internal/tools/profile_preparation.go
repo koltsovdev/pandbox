@@ -10,7 +10,7 @@ import (
 
 // ProjectProfilePreparation reports progress resolving a profile’s tool and service versions.
 func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, catalogs map[string]ComponentCatalog, state WorkerState, now time.Time) (result environment.Profile) {
-	defer func() { result = result.PublicAt(now) }()
+	defer func() { result = ProjectPreparationFailure(result, now).PublicAt(now) }()
 	p := &environment.Preparation{ProfileRevision: profile.Revision, State: "queued", Stage: "resolving_versions", MaxAttempts: ArtifactMaxAttempts, ObservedAt: now, CatalogGenerations: map[string]int64{}}
 	profile.Preparation = p
 	fingerprint := ""
@@ -62,6 +62,7 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 	var pending *CatalogRefresh
 	var pendingSource string
 	var pendingKey ComponentCatalogKey
+	var pendingSelector environment.SelectorKind
 	priority := func(phase string) int {
 		switch phase {
 		case CatalogFailed:
@@ -95,6 +96,7 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 				pending = &refresh
 				pendingSource = catalogSourceName(c.Key)
 				pendingKey = c.Key
+				pendingSelector = selectors[key].Kind
 			}
 		}
 	}
@@ -102,6 +104,9 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 	p.Lookup = true
 	if pending != nil {
 		p.Component = componentMetadata(pendingKey.ID, pendingKey.Kind).Name
+		// An exact pin already skips the latest lookup: the owner is told to
+		// choose another version instead of to pin one.
+		p.SelectorKind = string(pendingSelector)
 		// Claims count page chunks. A resumed multi-page scan is still one
 		// source attempt.
 		p.Attempt = pending.Failures
@@ -118,6 +123,9 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 			p.Reason = pending.Failure.Message
 			if pending.Failure.OccurredAt.After(lastProgress) {
 				lastProgress = pending.Failure.OccurredAt
+			}
+			if failedAt := pending.Failure.OccurredAt; !failedAt.IsZero() {
+				p.FailedAt = &failedAt
 			}
 		}
 		if !lastProgress.IsZero() {
@@ -159,6 +167,9 @@ func ProjectProfilePreparation(profile environment.Profile, artifact *Artifact, 
 			p.ReasonCode = "codex_plain_tui_unverified"
 		}
 		p.Reason = profile.Failure
+		if failedAt := profile.UpdatedAt; !failedAt.IsZero() {
+			p.FailedAt = &failedAt
+		}
 		available := profile.UpdatedAt.Add(ArtifactRetryCooldown)
 		p.RetryAvailableAt = &available
 		p.CanRetry = !profile.RetryRequested && !now.Before(available)

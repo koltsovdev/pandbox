@@ -5628,6 +5628,9 @@ components:
         can_retry: { type: boolean }
         observed_at: { type: string, format: date-time, description: Manager observation time for the complete preparation snapshot. }
         percentage: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        failed_at: { type: string, format: date-time, description: "When the reported failure last happened." }
+        component: { type: string, description: "Product name of the one component this preparation reports on, for example PostgreSQL." }
+        selector_kind: { type: string, enum: [latest, exact], description: "How the profile selects that component: latest, or an exact version that needs no lookup." }
     EnvironmentSelector:
       oneOf:
         - type: object

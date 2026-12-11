@@ -71,6 +71,9 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 	}
 	if active.LastFailure != nil {
 		p.ReasonCode, p.Reason = active.LastFailure.Code, active.LastFailure.Message
+		if failedAt := active.LastFailure.OccurredAt; !failedAt.IsZero() {
+			p.FailedAt = &failedAt
+		}
 	}
 	switch {
 	case priority == 3:
@@ -90,12 +93,18 @@ func ProjectToolComposition(profile environment.Profile, rows map[string]ToolUni
 		// The reported delay belongs to the row whose source it is.
 		p.State, p.Source, p.ReasonCode, p.Reason, p.NextAttemptAt = "retry_wait", source.Source, source.Code, source.Reason, &source.Due
 		p.Component = unitFailureSubject(sourceRow)
+		// The failure time belongs to the unit this wait names.
+		p.FailedAt = nil
+		if sourceRow.LastFailure != nil && !sourceRow.LastFailure.OccurredAt.IsZero() {
+			failedAt := sourceRow.LastFailure.OccurredAt
+			p.FailedAt = &failedAt
+		}
 	case active.NextAttempt != nil && now.Before(*active.NextAttempt):
 		p.State, p.NextAttemptAt = "retry_wait", active.NextAttempt
 	case worker.HeartbeatAt.IsZero() || now.Sub(worker.HeartbeatAt) > WorkerLiveWindow:
 		p.State, p.ReasonCode, p.Reason = "unknown", "worker_unavailable", "The builder is not responding; checking preparation state."
 	}
-	return profile.PublicAt(now)
+	return ProjectPreparationFailure(profile, now).PublicAt(now)
 }
 
 // currentRelease: a Latest release or target is current while its
@@ -178,32 +187,35 @@ func (w *Worker) completeUnitReconcile(ctx context.Context, control WorkerContro
 	return ErrCatalogPending
 }
 
-func (w *Worker) reconcileToolComposition(ctx context.Context, profile environment.Profile, catalogs map[string]ComponentCatalog, pass *unitProfilePass) error {
+// reconcileToolComposition reports whether the target is recorded. A pending
+// catalog is no outcome: nothing failed and nothing was decided.
+func (w *Worker) reconcileToolComposition(ctx context.Context, profile environment.Profile, catalogs map[string]ComponentCatalog, pass *unitProfilePass) (bool, error) {
 	now := w.now().UTC()
 	resolution, jobs, err := resolveToolComposition(profile.TargetDefinition(), catalogs, pass.base, now)
 	if errors.Is(err, ErrCatalogPending) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	return w.applyToolComposition(ctx, profile, resolution, jobs, pass, now)
 }
 
 // reconcileShippedDefault takes Default's first target from the shipped pins
 // instead of the catalogs; from there it is the ordinary path.
-func (w *Worker) reconcileShippedDefault(ctx context.Context, profile environment.Profile, pins DefaultPins, pass *unitProfilePass) error {
+func (w *Worker) reconcileShippedDefault(ctx context.Context, profile environment.Profile, pins DefaultPins, pass *unitProfilePass) (bool, error) {
 	now := w.now().UTC()
 	resolution, jobs, err := resolveShippedComposition(profile.TargetDefinition(), pins, pass.base, now)
 	if err != nil {
-		return err
+		return false, err
 	}
 	return w.applyToolComposition(ctx, profile, resolution, jobs, pass, now)
 }
 
 // applyToolComposition records a resolved target, ensures its units and
-// publishes it once every unit is verified.
-func (w *Worker) applyToolComposition(ctx context.Context, profile environment.Profile, resolution environment.Resolution, jobs []ToolUnitJob, pass *unitProfilePass, now time.Time) error {
+// publishes it once every unit is verified. It reports whether the target is
+// recorded: written now, or already recorded unchanged.
+func (w *Worker) applyToolComposition(ctx context.Context, profile environment.Profile, resolution environment.Resolution, jobs []ToolUnitJob, pass *unitProfilePass, now time.Time) (bool, error) {
 	repo := w.repository.(unitProfileRepository)
 	desired := profile.UnitDesired
 	if desired != nil && desired.Composition != nil && profile.RetryRequested && len(profile.RetryCatalogGenerations) == 0 && profile.RetryFingerprint == desired.EnvironmentFingerprint {
@@ -212,14 +224,14 @@ func (w *Worker) applyToolComposition(ctx context.Context, profile environment.P
 			for _, key := range desired.Composition.Keys {
 				if job := pass.rows[key]; job.Status == ArtifactFailed {
 					if err := repo.RetryToolUnit(ctx, job, now); err != nil {
-						return err
+						return false, preparationStoreError(preparationStageRetry, "tools:"+job.Input.Tool, err)
 					}
 				}
 			}
 		}
 		_, err := w.repository.(environmentProfileWorkerRepository).MarkEnvironmentRetryScheduledCAS(ctx, profile.ID, profile.Revision,
 			profile.RetrySequence, profile.RetryFingerprint, now)
-		return err
+		return false, preparationStoreError(preparationStageRetry, "", err)
 	}
 	if desired != nil && desired.EnvironmentFingerprint == resolution.EnvironmentFingerprint &&
 		desired.ValidUntil.Equal(resolution.ValidUntil) && desired.Composition != nil &&
@@ -228,7 +240,7 @@ func (w *Worker) applyToolComposition(ctx context.Context, profile environment.P
 	} else {
 		applied, err := repo.SetToolCompositionDesired(ctx, profile, resolution, now)
 		if err != nil || !applied {
-			return err
+			return false, preparationStoreError(preparationStageTarget, "", err)
 		}
 		profile.UnitDesired = &resolution
 	}
@@ -237,7 +249,7 @@ func (w *Worker) applyToolComposition(ctx context.Context, profile environment.P
 			continue
 		}
 		if err := repo.EnsureToolUnit(ctx, job, now); err != nil {
-			return err
+			return true, preparationStoreError(preparationStageUnits, "tools:"+job.Input.Tool, err)
 		}
 		pass.ensured[job.Key] = true
 	}
@@ -246,7 +258,7 @@ func (w *Worker) applyToolComposition(ctx context.Context, profile environment.P
 		row := pass.rows[job.Key]
 		unit := row.ReadyUnit()
 		if unit == nil || row.Verification != pass.base.Verification {
-			return nil
+			return true, nil
 		}
 		units = append(units, *unit)
 		if row.Codex != nil {
@@ -258,27 +270,33 @@ func (w *Worker) applyToolComposition(ctx context.Context, profile environment.P
 	resolution.Composition = &composition
 	if !composition.Ready() {
 		// The public view derives the collision from these same unit manifests.
-		return nil
+		return true, nil
 	}
 	// Service images do not gate publication. The prefetch reports their
 	// state beside this pass, and session start keeps its own recheck.
 	if ready := profile.PublishedComposition(); ready != nil && ready.ReleaseID() == resolution.ReleaseID() &&
 		ready.ValidUntil.Equal(resolution.ValidUntil) && profile.PendingDefinition == nil {
-		return nil
+		return true, nil
 	}
 	// Desired has already rooted these keys. Take the exact generations
 	// before publishing the profile, fencing an in-flight retention scan.
 	ok, err := repo.ConfirmToolUnitUse(ctx, units)
 	if err != nil || !ok {
-		return err
+		return true, preparationStoreError(preparationStagePublishing, "", err)
 	}
 	_, err = repo.PublishToolComposition(ctx, profile, resolution, w.now().UTC())
-	return err
+	return true, preparationStoreError(preparationStagePublishing, "", err)
 }
 
 func resolveToolComposition(definition environment.Definition, catalogs map[string]ComponentCatalog, base unitProfileBase, now time.Time) (environment.Resolution, []ToolUnitJob, error) {
 	return composeToolResolution(definition, base, now, func(key string, selector environment.Selector) (ComponentRelease, time.Time, int64, error) {
 		release, until, err := ResolveComponentSelector(catalogs[key], selector, now)
+		var classified *PreparationError
+		if errors.As(err, &classified) && classified.Component == "" {
+			named := *classified
+			named.Component = key
+			err = &named
+		}
 		return release, until, catalogs[key].Revision, err
 	})
 }
@@ -292,7 +310,7 @@ func composeToolResolution(definition environment.Definition, base unitProfileBa
 	local := base.Verification.Base
 	recipe, err := unitRecipeIdentity(local.Platform)
 	if err != nil {
-		return environment.Resolution{}, nil, err
+		return environment.Resolution{}, nil, preparationError("platform_unsupported", preparationStageResolving, "", err)
 	}
 	resolution := environment.Resolution{ResolvedAt: now, Platform: local.Platform, LocalImage: local, BaseImage: local.ImageID,
 		WorkspaceImage: local.ImageID, BuildContract: base.Verification.Runtime, InstallerIdentity: recipe,
@@ -353,12 +371,15 @@ func composeToolResolution(definition environment.Definition, base unitProfileBa
 			return environment.Resolution{}, nil, err
 		}
 		if release.IndexDigest == "" || release.PlatformDigest == "" {
-			return environment.Resolution{}, nil, errors.New("service catalog identity is incomplete")
+			return environment.Resolution{}, nil, preparationError("service_identity_incomplete", preparationStageResolving, "services:"+choice.ID, nil)
 		}
 		resolution.Services = append(resolution.Services, environment.Service{ID: choice.ID, Version: release.Version,
 			Image: "docker.io/library/" + choice.ID + "@" + release.IndexDigest, PlatformDigest: release.PlatformDigest, MongoMode: choice.MongoMode})
 	}
 	resolution.WorkspaceBuildKey, resolution.EnvironmentFingerprint, err = resolution.Identity()
 	resolution.BuildInputDigest = resolution.WorkspaceBuildKey
-	return resolution, jobs, err
+	if err != nil {
+		return resolution, jobs, preparationError("resolution_identity_failed", preparationStageResolving, "", err)
+	}
+	return resolution, jobs, nil
 }

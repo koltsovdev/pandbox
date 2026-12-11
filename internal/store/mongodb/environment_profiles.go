@@ -70,7 +70,7 @@ func editTarget(current environment.Profile, definition environment.Definition) 
 }
 
 // preparationFields belong to the target being prepared; a new target clears them.
-var preparationFields = []string{"desired", "frozen_input", "unit_desired", "work", "retry_identity", "retry_catalog_generations", "retry_work_fence", "retry_artifact_generation", "retry_fingerprint", "preparation_requested_at", "preparation_retry_at"}
+var preparationFields = []string{"desired", "frozen_input", "unit_desired", "work", "retry_identity", "retry_catalog_generations", "retry_work_fence", "retry_artifact_generation", "retry_fingerprint", "preparation_requested_at", "preparation_retry_at", "preparation_failure"}
 
 func restartPreparation(set, unset bson.M) {
 	set["status"], set["failure"], set["retry_requested"] = "preparing", "", false
@@ -360,7 +360,8 @@ func (s *Store) RequestEnvironmentRetryCAS(ctx context.Context, ownerID, id stri
 	} else {
 		filter["desired"] = bson.M{"$exists": false}
 	}
-	update := bson.M{"$set": bson.M{"retry_requested": true, "retry_identity": expectedPreparation, "retry_artifact_generation": preparation.ArtifactGeneration, "retry_fingerprint": preparation.DesiredFingerprint, "retry_catalog_generations": preparation.CatalogGenerations, "retry_work_fence": preparation.WorkFence, "preparation_retry_at": now.UTC(), "updated_at": now.UTC()}, "$inc": bson.M{"retry_sequence": 1}}
+	update := bson.M{"$set": bson.M{"retry_requested": true, "retry_identity": expectedPreparation, "retry_artifact_generation": preparation.ArtifactGeneration, "retry_fingerprint": preparation.DesiredFingerprint, "retry_catalog_generations": preparation.CatalogGenerations, "retry_work_fence": preparation.WorkFence, "preparation_retry_at": now.UTC(), "updated_at": now.UTC()}, "$inc": bson.M{"retry_sequence": 1},
+		"$unset": bson.M{"preparation_failure": ""}}
 	var profile environment.Profile
 	err = s.profileCollection().FindOneAndUpdate(ctx, filter, update, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&profile)
 	if err != nil {
@@ -371,6 +372,55 @@ func (s *Store) RequestEnvironmentRetryCAS(ctx context.Context, ownerID, id stri
 		return profile, environment.ErrProfileConflict
 	}
 	return profile, err
+}
+
+// The tools Worker persists its preparation failures through these methods.
+var _ tools.ProfilePreparationFailureRepository = (*Store)(nil)
+
+// preparationFailureFence matches the profile revision, its Retry intent and
+// the failure record the worker read, so a concurrent edit, Retry or newer
+// record wins over this write.
+func preparationFailureFence(profile environment.Profile) bson.M {
+	filter := bson.M{"_id": profile.ID, "revision": profile.Revision, "active": true}
+	fenceEnvironmentRetryIntent(filter, profile)
+	if previous := profile.PreparationFailure; previous != nil {
+		filter["preparation_failure.definition"] = previous.Definition
+		filter["preparation_failure.retry_sequence"] = previous.RetrySequence
+		filter["preparation_failure.attempts"] = previous.Attempts
+		filter["preparation_failure.failed_at"] = previous.FailedAt.UTC()
+	} else {
+		filter["preparation_failure"] = bson.M{"$exists": false}
+	}
+	return filter
+}
+
+// RecordProfilePreparationFailureCAS saves the worker's failed attempt and its
+// next attempt time. consumeRetry also ends the profile-owned Retry that
+// started this attempt.
+func (s *Store) RecordProfilePreparationFailureCAS(ctx context.Context, profile environment.Profile, failure environment.PreparationFailure, consumeRetry bool) (bool, error) {
+	if err := s.checkMutation(); err != nil {
+		return false, err
+	}
+	failure.FailedAt, failure.NextAttemptAt = failure.FailedAt.UTC().Truncate(time.Millisecond), failure.NextAttemptAt.UTC().Truncate(time.Millisecond)
+	set := bson.M{"preparation_failure": failure}
+	if consumeRetry {
+		set["retry_requested"] = false
+	}
+	result, err := s.profileCollection().UpdateOne(ctx, preparationFailureFence(profile), bson.M{"$set": set, "$inc": bson.M{"state_revision": 1}})
+	return err == nil && result.MatchedCount == 1, err
+}
+
+// ClearProfilePreparationFailureCAS removes the record after a real outcome:
+// the target was recorded or found recorded.
+func (s *Store) ClearProfilePreparationFailureCAS(ctx context.Context, profile environment.Profile) (bool, error) {
+	if err := s.checkMutation(); err != nil {
+		return false, err
+	}
+	if profile.PreparationFailure == nil {
+		return false, nil
+	}
+	result, err := s.profileCollection().UpdateOne(ctx, preparationFailureFence(profile), bson.M{"$unset": bson.M{"preparation_failure": ""}, "$inc": bson.M{"state_revision": 1}})
+	return err == nil && result.MatchedCount == 1, err
 }
 
 func (s *Store) MarkEnvironmentRetryScheduledCAS(ctx context.Context, id string, revision, sequence int64, fingerprint string, now time.Time) (bool, error) {

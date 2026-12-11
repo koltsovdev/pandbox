@@ -1,4 +1,4 @@
-import type { EnvironmentProfile, EnvironmentResolution, PreparationQueue } from "../../api";
+import type { EnvironmentProfile, EnvironmentResolution, Preparation, PreparationQueue } from "../../api";
 import { DateTime, formatDateTime, useDateTime } from "../../ui/DateTime";
 
 const stages: Record<string, string> = {
@@ -123,4 +123,59 @@ export function ReleaseStatus({ profile, details }: {
   }
   const label = releaseLabel(profile, timeZone);
   return label ? <p className="profiles-release" role="status" aria-live="polite">{label}</p> : null;
+}
+
+// Codes where the version lookup itself is refused or unusable. A pinned
+// version needs no lookup, so pinning one is what the owner can do.
+const pinVersionCodes = new Set(["invalid_metadata", "unsupported_platform", "catalog_incomplete", "upstream_denied"]);
+// Codes where the chosen version itself cannot be used.
+const otherVersionCodes = new Set(["service_identity_incomplete", "invalid_version_selector"]);
+
+// preparationReason names the component, unless the reason already starts with it.
+export function preparationReason(preparation?: Preparation): string | undefined {
+  const reason = preparation?.reason?.trim();
+  const component = preparation?.component?.trim();
+  if (!reason || !component || reason.startsWith(component)) return reason || undefined;
+  return `${component}: ${reason}`;
+}
+
+// preparationAction is what the owner can do in Edit profile. Other failures
+// are retried by Pandbox or by Retry. A version that is already pinned can
+// only be replaced.
+export function preparationAction(preparation?: Preparation): string | undefined {
+  const code = preparation?.reason_code ?? "";
+  if (otherVersionCodes.has(code) || pinVersionCodes.has(code) && preparation?.selector_kind === "exact") {
+    return "Edit the profile to choose another version.";
+  }
+  if (!pinVersionCodes.has(code)) return undefined;
+  const component = preparation?.component?.trim();
+  return `Pin a ${component ? `${component} ` : ""}version to skip this check.`;
+}
+
+// preparationFailed: the last attempt failed. The server retries some failures
+// on its own (retry_wait) and keeps failed_at while it waits.
+export function preparationFailed(preparation?: Preparation): boolean {
+  return preparation?.state === "failed" || preparation?.state === "retry_wait" && Boolean(preparation.failed_at);
+}
+
+// PreparationHelp follows a preparation failure: whether sandboxes still start
+// from the current release, what the owner can do, and when Pandbox or Retry
+// can try again.
+export function PreparationHelp({ profile, id, className }: { profile: EnvironmentProfile; id?: string; className?: string }) {
+  const preparation = profile.preparation;
+  const action = preparationAction(preparation);
+  const admitted = profile.admission?.state === "admitted";
+  const next = preparation?.next_attempt_at;
+  const failedAt = preparation?.failed_at;
+  const retryAt = !preparation?.can_retry && preparation?.retry_available_at;
+  const cooling = retryAt && Date.parse(retryAt) > Date.now() ? retryAt : undefined;
+  const attempt = preparation?.attempt ?? 0;
+  if (!admitted && !action && !next && !failedAt && !cooling) return null;
+  return <p id={id} className={className}>
+    {[admitted && "Sandboxes still start from the current release.", action].filter(Boolean).join(" ")}
+    {next ? <> {attempt > 1 && `${attempt} attempts failed. `}Next attempt at <DateTime value={next} style="time" seconds={false} />.</>
+      : failedAt && <> {attempt > 1 ? `${attempt} attempts failed, the last at ` : "Failed "}<DateTime value={failedAt} seconds={false} />.
+        {preparation?.state === "retry_wait" && " Trying again now."}</>}
+    {cooling && <> Retry available at <DateTime value={cooling} style="time" seconds={false} />.</>}
+  </p>;
 }

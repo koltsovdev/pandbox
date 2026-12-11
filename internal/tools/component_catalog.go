@@ -77,7 +77,7 @@ func (c ServiceConfig) ComponentKey(kind, id string) ComponentCatalogKey {
 	if platform == "" {
 		platform = DefaultPlatform
 	}
-	source := map[string]string{"tools": "mise-v1", "services": "docker-hub-v1", "browser": "npm-playwright-v1"}[kind]
+	source := map[string]string{"tools": "mise-v1", "services": dockerHubCatalogSource, "browser": "npm-playwright-v1"}[kind]
 	if configured := c.CatalogSources[kind]; configured != "" {
 		source = configured
 	}
@@ -139,6 +139,9 @@ type CatalogContinuation struct {
 	LatestAlias     *ComponentRelease  `bson:"latest_alias,omitempty" json:"-"`
 	AliasObservedAt time.Time          `bson:"alias_observed_at,omitempty" json:"-"`
 	Exact           string             `bson:"exact,omitempty" json:"-"`
+	// HistoryLimited records that the provider's anonymous pagination ceiling
+	// ended the scan: releases cover only the newest window of tags.
+	HistoryLimited bool `bson:"history_limited,omitempty" json:"-"`
 }
 
 type CatalogRefresh struct {
@@ -181,9 +184,12 @@ type ComponentCatalog struct {
 	Releases      []ComponentRelease     `bson:"releases" json:"-"`
 	Latest        *ComponentLatest       `bson:"latest,omitempty" json:"latest,omitempty"`
 	Complete      bool                   `bson:"complete" json:"complete"`
-	PublishedAt   *time.Time             `bson:"published_at,omitempty" json:"published_at,omitempty"`
-	FullScanAt    *time.Time             `bson:"full_scan_at,omitempty" json:"full_scan_at,omitempty"`
-	Refresh       CatalogRefresh         `bson:"refresh" json:"refresh"`
+	// HistoryLimited: the last complete scan ended at the provider's history
+	// ceiling, so Releases cover only the newest window plus saved releases.
+	HistoryLimited bool           `bson:"history_limited,omitempty" json:"-"`
+	PublishedAt    *time.Time     `bson:"published_at,omitempty" json:"published_at,omitempty"`
+	FullScanAt     *time.Time     `bson:"full_scan_at,omitempty" json:"full_scan_at,omitempty"`
+	Refresh        CatalogRefresh `bson:"refresh" json:"refresh"`
 }
 
 func (c ComponentCatalog) Fresh(now time.Time) bool {
@@ -313,8 +319,12 @@ var ErrCatalogPending = errors.New("component catalog refresh is pending")
 
 // Admission authority belongs to the original observation, never reconcile time.
 func ResolveComponentSelector(c ComponentCatalog, selector environment.Selector, now time.Time) (ComponentRelease, time.Time, error) {
+	component := ""
+	if c.Key.Kind != "" {
+		component = c.Key.Kind + ":" + c.Key.ID
+	}
 	if err := selector.Validate(); err != nil {
-		return ComponentRelease{}, time.Time{}, err
+		return ComponentRelease{}, time.Time{}, preparationError("invalid_version_selector", preparationStageResolving, component, err)
 	}
 	if selector.Kind == environment.SelectLatest {
 		if c.Fresh(now) {
@@ -329,15 +339,16 @@ func ResolveComponentSelector(c ComponentCatalog, selector environment.Selector,
 	}
 	refresh := c.ForSelector(selector).Refresh
 	if refresh.Phase == CatalogFailed && (refresh.Failure == nil || !refresh.Failure.Retryable) {
-		return ComponentRelease{}, time.Time{}, errors.New("selected component version could not be resolved")
+		return ComponentRelease{}, time.Time{}, catalogPreparationError(component, refresh.Failure)
 	}
 	return ComponentRelease{}, time.Time{}, ErrCatalogPending
 }
 
-// ScheduledRefreshDue recovers retryable failures parked by older workers.
-// Current transient failures stay in retry_wait and keep their generation.
+// ScheduledRefreshDue recovers retryable failures parked by older workers and
+// the permanent failures a migration below reopens. Current transient failures
+// stay in retry_wait and keep their generation.
 func (r CatalogRefresh) ScheduledRefreshDue(now time.Time) bool {
-	if r.Phase != CatalogFailed || r.Failure == nil || !r.Failure.Retryable {
+	if r.Phase != CatalogFailed || r.Failure == nil || !r.Failure.Retryable && !migratedCatalogFailure(*r.Failure) {
 		return false
 	}
 	at := r.Failure.OccurredAt.Add(upstreamRetryDelay(r.Failures, r.Failure.RetryAfter, 0))
@@ -348,4 +359,19 @@ func (r CatalogRefresh) ScheduledRefreshDue(now time.Time) bool {
 		at = *r.ScheduledRefreshAt
 	}
 	return !r.Failure.OccurredAt.IsZero() && !now.Before(at)
+}
+
+// catalogFailureMigrations reopen permanent failures that older workers
+// recorded and current adapters no longer treat as permanent. Each predicate
+// lives with its adapter and documents when it can be removed. Failure backoff
+// bounds any repeat.
+var catalogFailureMigrations = []func(CatalogFailure) bool{dockerHubCeilingDenialMigration}
+
+func migratedCatalogFailure(f CatalogFailure) bool {
+	for _, migrated := range catalogFailureMigrations {
+		if migrated(f) {
+			return true
+		}
+	}
+	return false
 }

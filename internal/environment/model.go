@@ -318,6 +318,8 @@ type Profile struct {
 	RetryWorkFence          int64            `bson:"retry_work_fence,omitempty" json:"-"`
 	PreparationRequestedAt  time.Time        `bson:"preparation_requested_at,omitempty" json:"-"`
 	PreparationRetryAt      time.Time        `bson:"preparation_retry_at,omitempty" json:"-"`
+	// PreparationFailure is the worker's backoff record for this target.
+	PreparationFailure *PreparationFailure `bson:"preparation_failure,omitempty" json:"-"`
 
 	Preparation *Preparation `bson:"-" json:"preparation,omitempty"`
 	ID          string       `bson:"_id" json:"id"`
