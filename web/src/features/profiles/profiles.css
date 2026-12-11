@@ -12,6 +12,7 @@
 .profiles-save-notice { margin: 0 0 .8rem; color: var(--color-success); font-size: .85rem; }
 
 .profiles-loading { margin: 0; padding: .85rem; font-size: .875rem; }
+.profiles-system { margin-bottom: 1.5rem; }
 .profiles-item + .profiles-item { border-top: 1px solid var(--color-divider); }
 .profile-list-row {
   display: grid;
@@ -243,3 +244,16 @@
 }
 @keyframes profiles-spin { to { transform: rotate(1turn); } }
 @keyframes profiles-wait { to { background-position: 100% 0; } }
+
+.profile-system-mark {
+  padding: .1rem .34rem;
+  border-radius: .3rem;
+  background: var(--color-subtle);
+  color: var(--color-secondary);
+  font-size: .73rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.profile-list-heading .profile-system-mark { margin-bottom: .4rem; }
+.design-card-top .profile-system-mark { margin-inline-end: auto; }
+.design-create-based-on { align-self: flex-start; }
