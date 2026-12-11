@@ -873,50 +873,21 @@ func (s *Service) Get(ctx context.Context, ownerID, id string) (Record, error) {
 	return publicRecord(record), nil
 }
 
-// serviceRetryOpen is a sandbox whose failed service its owner can retry
-// now: ready, with no deletion requested or running. A profile's start marks
-// come only from such sandboxes, because their notice points to that Retry.
+// serviceRetryOpen mirrors the sandbox state required by
+// mongodb.Store.RequestServiceRetry for profile start marks.
 func serviceRetryOpen(record Record) bool {
 	return record.Status == StateReady && record.Lifecycle.PendingDelete == nil && record.Lifecycle.Delete == nil
 }
 
 func (s *Service) RetryService(ctx context.Context, ownerID, id, serviceID string) (Record, error) {
-	record, err := s.repository.SessionByID(ctx, id)
-	if err != nil {
-		return Record{}, err
-	}
-	if record.OwnerID != ownerID {
-		return Record{}, ErrNotFound
-	}
-	if !serviceRetryOpen(record) {
-		return Record{}, ErrInvalidInput
-	}
 	controller, err := s.lifecycleController()
 	if err != nil {
 		return Record{}, err
 	}
-	lifecycle := record.Lifecycle.Clone()
-	selected := false
-	for index := range lifecycle.Provision.Spec.ServiceSteps {
-		step := &lifecycle.Provision.Spec.ServiceSteps[index]
-		if step.ID == serviceID && step.Health == "degraded" {
-			step.Health = "recovering"
-			step.HealthFailures = 0
-			selected = true
-		}
-	}
-	if !selected {
-		return Record{}, ErrInvalidInput
-	}
-	lifecycle = immediate(lifecycle, controller.now)
-	updated, applied, err := controller.commit(record, "", LifecyclePatch{Lifecycle: lifecycle})
+	updated, err := controller.admitServiceRetry(ctx, ownerID, id, serviceID)
 	if err != nil {
 		return Record{}, err
 	}
-	if !applied {
-		return Record{}, ErrOperationPending
-	}
-	controller.Notify(id)
 	return publicRecord(updated), nil
 }
 

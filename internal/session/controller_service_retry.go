@@ -18,6 +18,23 @@ var (
 // starts.
 const serviceRetryPoll = 2 * time.Second
 
+const serviceRetryAdmissionTimeout = 5 * time.Second
+
+func (c *Controller) admitServiceRetry(ctx context.Context, ownerID, id, serviceID string) (Record, error) {
+	if err := ctx.Err(); err != nil {
+		return Record{}, err
+	}
+	writeCtx, cancel := context.WithTimeout(c.ctx, serviceRetryAdmissionTimeout)
+	defer cancel()
+	updated, err := c.repository.RequestServiceRetry(writeCtx, ownerID, id, serviceID, c.generation, c.now().UTC())
+	if err != nil {
+		return Record{}, err
+	}
+	c.notifyChange(updated.OwnerID)
+	c.Notify(id)
+	return updated, nil
+}
+
 // retryingService is a service that never started in this sandbox and whose
 // explicit retry runs.
 func retryingService(step FrozenServiceStep) bool {

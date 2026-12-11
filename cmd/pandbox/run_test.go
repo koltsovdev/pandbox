@@ -532,6 +532,9 @@ func (*fakePersistenceStore) InsertSessionIntent(context.Context, session.Record
 func (*fakePersistenceStore) RequestSessionDeletion(context.Context, string, string, bool, time.Time) (session.LifecycleWriteOutcome, error) {
 	return session.LifecycleApplied, nil
 }
+func (*fakePersistenceStore) RequestServiceRetry(context.Context, string, string, string, int64, time.Time) (session.Record, error) {
+	return session.Record{}, session.ErrNotFound
+}
 func (*fakePersistenceStore) ClaimSessionLifecycle(context.Context, string, int64, int64, time.Time) (session.Record, session.LifecycleWriteOutcome, error) {
 	return session.Record{}, session.LifecycleNotFound, nil
 }

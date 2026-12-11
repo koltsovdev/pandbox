@@ -6,9 +6,11 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os/exec"
 
 	"github.com/koltsovdev/pandbox/internal/artifact"
+	"github.com/koltsovdev/pandbox/internal/diagnostics"
 	"github.com/koltsovdev/pandbox/internal/environment"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	runtimeagent "github.com/koltsovdev/pandbox/runtime-agent"
@@ -86,6 +88,10 @@ tar -xf - -C /s
 	if err := checkToolUnitProof(output, checks); err != nil {
 		return ToolUnitResult{}, err
 	}
+	if job.Input.Tool == "claude" {
+		logClaudeProbeHomeCleanup(ctx, Artifact{BuildKey: job.Key, Generation: job.Generation, Claimant: job.Claimant,
+			Image: job.Verification.Base.ImageID, Platform: job.Input.Platform, Version: job.Input.Version}, output)
+	}
 	if job.Input.Tool == "codex" {
 		output, err := b.unitDocker(ctx, nil, "exec", "--workdir", "/s/pandbox-probes", name, "/bin/sh", "-ceu", unitCodexProbes,
 			"unit-codex-probes", unit.Root()+"/bin/codex")
@@ -102,6 +108,37 @@ tar -xf - -C /s
 		result.ProbeProfile = CodexProbeProfileV3
 	}
 	return result, b.discardToolUnit(ctx, attempt, false)
+}
+
+// logClaudeProbeHomeCleanup records how the accepted Claude probe removed its
+// temporary HOME. A failed removal does not change the verdict, so this event
+// is where a process still writing into HOME after the probe becomes visible.
+func logClaudeProbeHomeCleanup(ctx context.Context, a Artifact, output []byte) {
+	var checks []WorkspaceCheck
+	if json.Unmarshal(output, &checks) != nil {
+		return
+	}
+	for _, check := range checks {
+		if check.ID != "installed:claude" || check.Status != CapabilityVerified {
+			continue
+		}
+		cleanup, outcome, level := "unreported", "unknown", slog.LevelInfo
+		switch check.ProbeHomeCleanup {
+		case "removed":
+			cleanup, outcome = "removed", "completed"
+		case "failed":
+			cleanup, outcome, level = "failed", "failed", slog.LevelWarn
+		}
+		attrs := []slog.Attr{slog.String("event", "claude_probe_home_cleanup"), slog.String("outcome", outcome),
+			slog.String("probe_home_cleanup", cleanup), slog.Int("probe_home_stopped_processes", check.ProbeHomeStoppedProcesses),
+			slog.String("worker_id", diagnostics.ID(a.Claimant)), slog.String("artifact_key", diagnostics.ID(a.BuildKey)),
+			slog.Int64("artifact_generation", a.Generation), slog.String("image_id", diagnostics.ID(a.Image)),
+			slog.String("platform", diagnostics.ID(a.Platform)), slog.String("claude_version", diagnostics.ID(a.Version))}
+		if cleanup == "failed" {
+			attrs = append(attrs, slog.String("reason_code", diagnostics.ID(check.ProbeHomeCleanupCode)))
+		}
+		slog.LogAttrs(ctx, level, "Claude probe HOME cleanup", attrs...)
+	}
 }
 
 func toolUnitChecks(job ToolUnitJob) []WorkspaceCheck {

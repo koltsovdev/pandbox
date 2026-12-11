@@ -27,6 +27,15 @@ export function claudeProbeFailure(error) {
  failure.diagnostic=error.diagnostic;
  return failure;
 }
+// The probe's verdict reports how its temporary HOME was removed. Only these
+// metadata fields reach the installed:claude evidence, which the tool worker
+// logs as claude_probe_home_cleanup; no path or stderr text is carried.
+export function probeHomeCleanup(report) {
+ if (report?.status!=='removed' && report?.status!=='failed') return {};
+ const stopped=Number.isSafeInteger(report.stopped_processes) && report.stopped_processes>=0 ? report.stopped_processes : 0;
+ const code=/^(E[A-Z0-9]{1,30}|unknown)$/.test(report.code ?? '') ? report.code : 'unknown';
+ return { probe_home_cleanup: report.status, probe_home_stopped_processes: stopped, ...(report.status==='failed' ? { probe_home_cleanup_code: code } : {}) };
+}
 export const goFixture = {
  'go.mod': 'module pandbox.local/go-probe\ngo 1.16\n',
  'main.go': 'package main\nimport "fmt"\nfunc main() { fmt.Println("go-native-ok", nativeAbs(-7)) }\n',
@@ -210,7 +219,7 @@ export function verifyWorkspace(profile, checks, report = line => console.error(
           const roles=JSON.parse(output);
           const required=['auth_status','credentials','headless','resume','hooks','history','recap','plain_tui'];
           if(required.some(role=>roles[role]?.status!=='verified'))throw new Error('Claude behavior is not supported by this version');
-          evidence={steps:required,uid:process.getuid(),duration_ms:Math.max(1,Date.now()-began)};
+          evidence={steps:required,uid:process.getuid(),duration_ms:Math.max(1,Date.now()-began),...probeHomeCleanup(roles.home_cleanup)};
         }
       }
       else if (check.id?.startsWith('installed:') && !['installed:go','installed:node','installed:codex','installed:claude','installed:gitlab-cli','installed:github-cli','installed:python'].includes(check.id)) {
