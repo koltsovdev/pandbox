@@ -1,13 +1,15 @@
-import { memo, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { AGENTS, isAgentKind } from "../../agents";
 import { api, APIError } from "../../api";
+import { Attachments } from "../../ui/Attachments";
+import type { AttachmentFile, UploadState } from "../../ui/attachmentTypes";
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
 import { Disclosure, DisclosureIndicator } from "../../ui/Disclosure";
 import { ExpandableContent } from "../../ui/ExpandableContent";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
-import { binarySize, formatNumber } from "../../ui/formatNumber";
+import { formatNumber } from "../../ui/formatNumber";
 import { attachmentDisplayName, attachmentMessageBody } from "./attachmentNames";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
@@ -184,45 +186,24 @@ function PlanCard({ row }: { row: FeedPost }) {
   </Card>;
 }
 
-type FileLink = { name: string; storageName?: string; size?: number; seq?: number; awaitingUpload?: boolean };
+type FileLink = { name: string; storageName?: string; size?: number; seq?: number; upload?: UploadState };
 
-function FileDownload({ file, sandbox, conversation, active }: { file: FileLink; sandbox: string; conversation: string; active: boolean }) {
-  const [status, setStatus] = useState<"waiting" | "missing" | "failed">();
-  const request = useRef<AbortController | undefined>(undefined);
-  useEffect(() => () => request.current?.abort(), []);
+const missingFile = (error: unknown) => error instanceof APIError && (error.status === 404 || error.status === 400);
 
-  async function download() {
-    const controller = new AbortController();
-    request.current = controller;
-    setStatus("waiting");
-    try {
-      const content = await (file.seq === undefined
-        ? api.sessionFile(sandbox, file.storageName ?? file.name, controller.signal)
-        : api.conversationFile(conversation, file.seq, controller.signal));
-      if (controller.signal.aborted) return;
-      const url = URL.createObjectURL(content);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = file.name;
-      link.click();
-      URL.revokeObjectURL(url);
-      setStatus(undefined);
-    } catch (err) {
-      if (controller.signal.aborted) return;
-      setStatus(err instanceof APIError && (err.status === 404 || err.status === 400) ? "missing" : "failed");
-    }
-  }
-
-  return <div className="history-file">
-    {file.awaitingUpload ? <span dir="auto">{file.name}</span>
-      : !active || status === "missing"
-      ? <><span dir="auto">{file.name}</span><span className="history-muted">File unavailable</span></>
-      : <Button appearance="editor" variant="link" className="history-file-link" onClick={() => void download()} disabled={status === "waiting"}
-          aria-label={`Download ${file.name}`}>{status === "waiting" ? "Downloading…" : file.name}</Button>}
-    {file.size !== undefined && <span className="history-muted">{binarySize(file.size)}</span>}
-    {status === "failed" && <span role="alert">Download failed. Try again.</span>}
-  </div>;
+function Files({ files, sandbox, conversation, active }: { files: readonly FileLink[]; sandbox: string; conversation: string; active: boolean }) {
+  if (!files.length) return null;
+  return <Attachments isMissing={missingFile} files={files.map((file, index): AttachmentFile => ({
+    key: `${file.seq ?? file.storageName ?? file.name}:${index}`,
+    name: file.name, size: file.size, upload: file.upload, unavailable: !active,
+    fetch: signal => file.seq === undefined
+      ? api.sessionFile(sandbox, file.storageName ?? file.name, signal)
+      : api.conversationFile(conversation, file.seq, signal),
+  }))} />;
 }
+
+// Only "uploading" is in progress; any other state but "uploaded" is not uploaded.
+const uploadState = (state: string | undefined): UploadState | undefined =>
+  state === undefined || state === "uploaded" ? undefined : state === "uploading" || state === "failed" ? state : "waiting";
 
 function filesFrom(data: HistoryEvent["data"], ref?: string) {
   if (!Array.isArray(data?.attachments)) return [];
@@ -232,7 +213,7 @@ function filesFrom(data: HistoryEvent["data"], ref?: string) {
     if (!storageName) return [];
     const state = textField(file, "state");
     return [{ name: attachmentDisplayName(storageName, ref), storageName, size: numberField(file, "size"),
-      awaitingUpload: state !== undefined && state !== "uploaded" }];
+      upload: uploadState(state) }];
   });
 }
 
@@ -259,7 +240,7 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
     {from && to ? <div className="history-byline"><strong>{from} → {to}</strong></div>
       : showRecipient && to && <div className="history-muted">To {to}</div>}
     {body && <CardContent id={row.key} expansion={expansion}><Markdown text={body} /></CardContent>}
-    {files.map((file, index) => <FileDownload key={`${file.name}:${index}`} file={file} sandbox={sandbox} conversation={event.conversation_id} active={active} />)}
+    <Files files={files} sandbox={sandbox} conversation={event.conversation_id} active={active} />
   </>;
 }
 
@@ -362,12 +343,11 @@ function RowContent({ row, sandbox, active, expansion, agents, pair, fullText }:
       return <p className="history-notice">Agent output was lost{data?.reason ? ` · ${humanize(String(data.reason))}` : ""}.</p>;
     case "agent.file.export": {
       const name = textField(data, "name");
-      return <Card title="File export">
-        <div className="history-file-row">
-          <p>Shared a file.</p>
-          {name && <FileDownload file={{ name, size: numberField(data, "size"), seq: event.seq }} sandbox={sandbox} conversation={event.conversation_id} active={active} />}
-        </div>
-      </Card>;
+      return <>
+        <p className="history-message-body">Shared a file.</p>
+        <Files files={name ? [{ name, size: numberField(data, "size"), seq: event.seq }] : []}
+          sandbox={sandbox} conversation={event.conversation_id} active={active} />
+      </>;
     }
     case "message":
     case "user.input":
