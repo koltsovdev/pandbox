@@ -67,7 +67,7 @@ func TestEnvironmentProfileOwnerCASAndPublication(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	profile := environment.Profile{ID: "profile-1", OwnerID: "owner-a", Name: "Chat Wars", Revision: 1, Definition: environment.DefaultDefinition(), CreatedAt: now, UpdatedAt: now}
-	profile.Definition.ComponentOrder = []string{"tools:gitlab-cli", "tools:github-cli", "tools:codex", "tools:claude"}
+	profile.Definition.ComponentOrder = []string{"tools:gitlab-cli", "tools:github-cli", "tools:codex", "tools:claude", "tools:python"}
 	if err := store.CreateEnvironmentProfile(ctx, profile); err != nil {
 		t.Fatal(err)
 	}

@@ -47,6 +47,7 @@ var defaultPinBackends = map[string]string{
 	"codex":      "npm:@openai/codex",
 	"github-cli": "aqua:cli/cli",
 	"gitlab-cli": "gitlab:gitlab-org/cli",
+	"python":     "core:python",
 }
 
 var defaultPinPlatforms = map[string]string{"linux/amd64": "linux-amd64", "linux/arm64": "linux-arm64"}
@@ -302,7 +303,8 @@ func (s PinnedSelection) validateFrozen() error {
 	}
 	// The platform table of this selection's lock entry: the archive mise
 	// installs on this platform, its checksum and its provenance.
-	table, platform := strconv.Quote(s.Backend), strings.Replace(defaultPinPlatforms[s.Platform], "amd64", "x64", 1)
+	table := miseLockTable(s.Backend)
+	platform, _ := misePlatformKey(s.Platform)
 	entry, _ := miseArtifactLockEntry(string(s.Frozen.Lock), table, tool)
 	_, archive, found := strings.Cut(entry, "[tools."+table+`."platforms.`+platform+`"]`)
 	if next := strings.Index(archive, "\n["); next >= 0 {
@@ -321,6 +323,12 @@ func (s PinnedSelection) validateFrozen() error {
 	case "gitlab-cli":
 		if !found || misePlatformArtifactIssue(entry, table, platform) != "" || url != s.SourceURL || checksum != "sha256:"+s.Integrity {
 			return mismatch(errors.New("mise.lock does not record the GitLab CLI archive and checksum of this selection"))
+		}
+	case "python":
+		// As for gh: the live freeze checks the archive, a shipped Python
+		// must also carry the attestation the generator's mise verified.
+		if validateMisePythonArtifactLock(s.Frozen.Lock, tool, s.Platform, nil) != nil || provenance != "github-attestations" {
+			return mismatch(errors.New("mise.lock records no attested Python archive for this platform"))
 		}
 	}
 	input := artifact.ToolInputs{Platform: s.Platform, Backend: s.Backend, Tool: s.Tool, Version: s.Version, SourceIdentity: s.SourceIdentity, Integrity: s.Integrity}
@@ -409,7 +417,7 @@ func bindDefaultPinLocks(selection PinnedSelection, frozen MiseFrozenInput) erro
 	if strings.Count(string(frozen.Lock), "[[tools.") != 1 {
 		return errors.New("mise.lock does not hold exactly one tool")
 	}
-	if _, found := miseArtifactLockEntry(string(frozen.Lock), strconv.Quote(selection.Backend), tool); !found {
+	if _, found := miseArtifactLockEntry(string(frozen.Lock), miseLockTable(selection.Backend), tool); !found {
 		return errors.New("mise.lock holds another tool or version")
 	}
 	if err := validateMiseDependencyLocks(frozen); err != nil {
@@ -462,6 +470,16 @@ func bindDefaultPinLocks(selection PinnedSelection, frozen MiseFrozenInput) erro
 		}
 	}
 	return nil
+}
+
+// miseLockTable is a backend's table name in mise.lock: mise writes a core
+// plugin under its short name ([[tools.python]]) and any other backend
+// quoted ([[tools."aqua:cli/cli"]]).
+func miseLockTable(backend string) string {
+	if name, core := strings.CutPrefix(backend, "core:"); core {
+		return name
+	}
+	return strconv.Quote(backend)
 }
 
 // DefaultPinTools lists the Default tool ids the pins cover, sorted.

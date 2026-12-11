@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,21 +20,21 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
-func TestWorkerCompletesReconcileForFourToolDefault(t *testing.T) {
+func TestWorkerCompletesReconcileForTheShippedDefault(t *testing.T) {
 	for _, scenario := range []string{"current", "stale verifier", "expired publication"} {
-		t.Run(scenario, func(t *testing.T) { checkFourToolDefaultReconcile(t, scenario) })
+		t.Run(scenario, func(t *testing.T) { checkShippedDefaultReconcile(t, scenario) })
 	}
 }
 
-func checkFourToolDefaultReconcile(t *testing.T, scenario string) {
+func checkShippedDefaultReconcile(t *testing.T, scenario string) {
 	t.Helper()
 	store, ctx, _ := catalogIntegrationStore(t)
 	profile, err := store.EnvironmentProfile(ctx, "", environment.DefaultProfileID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(profile.Definition.Tools) != 4 {
-		t.Fatalf("expected the shipped four-tool Default, got %+v", profile.Definition.Tools)
+	if !slices.Equal(profile.Definition.Tools, environment.DefaultDefinition().Tools) {
+		t.Fatalf("expected the shipped Default, got %+v", profile.Definition.Tools)
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	base := artifact.LocalImage{EngineID: "fixture", ImageID: "sha256:" + strings.Repeat("a", 64), Platform: "linux/amd64"}
@@ -149,7 +150,7 @@ esac
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("published four-tool Default did not complete reconcile revision %d (completed %d)", revision, state.CompletedRevision)
+			t.Fatalf("published Default did not complete reconcile revision %d (completed %d)", revision, state.CompletedRevision)
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
@@ -158,8 +159,8 @@ esac
 		t.Fatal(err)
 	}
 	state, err := store.WorkerState(ctx)
-	if err != nil || len(state.Targets) != 4 || len(state.TargetBuildKeys) != 0 {
-		t.Fatalf("expected four projected targets and no legacy image keys, got %+v, err=%v", state, err)
+	if err != nil || len(state.Targets) != len(environment.DefaultDefinition().Tools) || len(state.TargetBuildKeys) != 0 {
+		t.Fatalf("expected one projected target per Default tool and no legacy image keys, got %+v, err=%v", state, err)
 	}
 }
 

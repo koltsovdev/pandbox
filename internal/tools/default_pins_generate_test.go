@@ -36,7 +36,7 @@ func (f pinSourceFake) Run(_ context.Context, args []string) ([]byte, error) {
 	switch args[0] {
 	case "registry":
 		return []byte(`[{"short":"claude","backends":["aqua:anthropics/claude-code"]},{"short":"codex","backends":["aqua:openai/codex","npm:@openai/codex"]},
-			{"short":"github-cli","backends":["aqua:cli/cli"]},{"short":"glab","backends":["gitlab:gitlab-org/cli"]}]`), nil
+			{"short":"github-cli","backends":["aqua:cli/cli"]},{"short":"glab","backends":["gitlab:gitlab-org/cli"]},{"short":"python","backends":["core:python"]}]`), nil
 	case "ls-remote":
 		return json.Marshal([]MiseVersion{{Version: "0.0.1"}, {Version: version}})
 	case "latest":

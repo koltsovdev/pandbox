@@ -237,7 +237,7 @@ def diagnostic_fields(value):
     for key in ("timed_out", "artifact_selected"):
         if type(value.get(key)) is bool:
             fields[key] = value[key]
-    if value.get("tool") in ("codex", "claude", "gitlab-cli", "github-cli", "workspace"):
+    if value.get("tool") in ("codex", "claude", "gitlab-cli", "github-cli", "python", "workspace"):
         fields["tool"] = value["tool"]
     version = value.get("version")
     if isinstance(version, str) and re.fullmatch(r"[0-9]{1,6}(\.[0-9]{1,6}){2}", version):

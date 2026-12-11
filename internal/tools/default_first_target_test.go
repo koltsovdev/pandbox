@@ -61,7 +61,8 @@ func TestShippedFirstTargetUsesTheWorkersRecipeAndABI(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !resolution.ValidUntil.IsZero() || len(jobs) != 4 || len(resolution.Tools) != 4 || len(resolution.Composition.Keys) != 4 ||
+		tools := len(environment.DefaultDefinition().Tools)
+		if !resolution.ValidUntil.IsZero() || len(jobs) != tools || len(resolution.Tools) != tools || len(resolution.Composition.Keys) != tools ||
 			resolution.Composition.Definition != environment.DefaultDefinition().PublicationDefinition() || !pins.ShippedTarget(resolution) {
 			t.Fatalf("%s: shipped target %+v with %d jobs", platform, resolution, len(jobs))
 		}

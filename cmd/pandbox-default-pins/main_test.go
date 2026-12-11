@@ -16,7 +16,7 @@ func TestDigestsPrintTheStoredDigestOfEachSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
-	if len(lines) != 8 {
+	if len(lines) != 10 {
 		t.Fatalf("%d lines: %s", len(lines), stdout.String())
 	}
 	if lines[2] != `{"platform":"linux/amd64","tool":"github-cli","version":"2.106.1","frozen_digest":"28a7bf38b3ab73b47a159da18bb3fc6177d914d334e9814afa209a6b1082bfa0"}` {

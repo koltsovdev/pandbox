@@ -42,6 +42,16 @@
       "installer_identity": "mise:2026.9.16:sha256:9ad8d3d9fae9769bb9b388921934cebfa1f509d9ce74d7b4c6b05ac4313a867d"
     },
     {
+      "tool": "python",
+      "platform": "linux/amd64",
+      "backend": "core:python",
+      "version": "3.15.2",
+      "source_identity": "core:python@3.15.2",
+      "integrity": "",
+      "source_url": "",
+      "installer_identity": "mise:2026.9.16:sha256:9ad8d3d9fae9769bb9b388921934cebfa1f509d9ce74d7b4c6b05ac4313a867d"
+    },
+    {
       "tool": "claude",
       "platform": "linux/arm64",
       "backend": "npm:@anthropic-ai/claude-code",
@@ -79,6 +89,16 @@
       "source_identity": "https://gitlab.com/api/v4/projects/gitlab-org%2Fcli/releases?per_page=100#v1.135.0",
       "integrity": "00420e2354523f5e587e45ee3b396a545d4cca3ab9f1c04b35b2ef5117c271e9",
       "source_url": "https://gitlab.com/gitlab-org/cli/-/releases/v1.135.0/downloads/glab_1.135.0_linux_arm64.tar.gz",
+      "installer_identity": "mise:2026.9.16:sha256:8ec6b648184928d8d48a43af445d2a781897cf4c4d508442b4ddd3392abb11c9"
+    },
+    {
+      "tool": "python",
+      "platform": "linux/arm64",
+      "backend": "core:python",
+      "version": "3.15.2",
+      "source_identity": "core:python@3.15.2",
+      "integrity": "",
+      "source_url": "",
       "installer_identity": "mise:2026.9.16:sha256:8ec6b648184928d8d48a43af445d2a781897cf4c4d508442b4ddd3392abb11c9"
     }
   ]

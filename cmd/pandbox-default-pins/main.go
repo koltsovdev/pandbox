@@ -5,7 +5,7 @@
 //	pandbox-default-pins generate -mise PATH -out DIR [-version tool=version]...
 //	pandbox-default-pins digests [-dir DIR]
 //
-// generate resolves the four Default tools through the pinned mise and the
+// generate resolves the Default tools through the pinned mise and the
 // public providers as a Worker does, freezes them for linux/amd64 and
 // linux/arm64, writes the bundle into DIR, which must be new or empty, and
 // reads it back through the loader. Use a temporary directory outside

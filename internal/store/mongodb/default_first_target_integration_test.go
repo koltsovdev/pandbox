@@ -68,7 +68,7 @@ func (r *firstTargetRepository) frozenFromBundle(t *testing.T, pins tools.Defaul
 			return false
 		}
 	}
-	return len(rows) == 4
+	return len(rows) == len(environment.DefaultDefinition().Tools)
 }
 
 func (r *firstTargetRepository) ListDesiredEnvironmentProfiles(ctx context.Context) ([]environment.Profile, error) {
@@ -86,8 +86,12 @@ func (r *firstTargetRepository) RequestComponentCatalog(ctx context.Context, key
 }
 
 // countingMise has no registry, so the Worker's own registry refresh asks
-// for no catalog; every lock call is counted and refused.
-type countingMise struct{ locks atomic.Int64 }
+// for no catalog; every lock call is counted and refused, or answered by
+// lock through the real adapter when a test sets it.
+type countingMise struct {
+	locks atomic.Int64
+	lock  tools.InstallerCommand
+}
 
 func (*countingMise) Registry(context.Context) ([]tools.MiseRegistryEntry, error) {
 	return nil, errors.New("no registry in this test")
@@ -97,8 +101,11 @@ func (*countingMise) Versions(context.Context, tools.MiseRegistryEntry) (tools.M
 	return tools.MiseVersionSnapshot{}, errors.New("no versions in this test")
 }
 
-func (m *countingMise) FreezeInput(context.Context, []environment.Tool, string) (tools.MiseFrozenInput, error) {
+func (m *countingMise) FreezeInput(ctx context.Context, selections []environment.Tool, platform string) (tools.MiseFrozenInput, error) {
 	m.locks.Add(1)
+	if m.lock != nil {
+		return tools.MiseAdapter{Command: m.lock}.FreezeInput(ctx, selections, platform)
+	}
 	return tools.MiseFrozenInput{}, errors.New("no live lock in this test")
 }
 
@@ -331,7 +338,7 @@ func TestStoredShippedTargetIsNotLockedLiveOnABrokenBuild(t *testing.T) {
 		}
 		units, err := f.store.toolUnits().CountDocuments(f.ctx, bson.M{"_id": bson.M{"$in": target.Composition.Keys}})
 		keys = target.Composition.Keys
-		return err == nil && units == 4
+		return err == nil && units == int64(len(environment.DefaultDefinition().Tools))
 	})
 	// The state a stop before the freeze leaves: the target and its queued rows.
 	if _, err := f.store.toolUnits().UpdateMany(f.ctx, bson.M{"_id": bson.M{"$in": keys}}, bson.M{
@@ -342,7 +349,7 @@ func TestStoredShippedTargetIsNotLockedLiveOnABrokenBuild(t *testing.T) {
 	rows := func() map[string]tools.ToolUnitJob {
 		t.Helper()
 		units, err := f.store.ListToolUnits(f.ctx, keys)
-		if err != nil || len(units) != 4 {
+		if err != nil || len(units) != len(environment.DefaultDefinition().Tools) {
 			t.Fatalf("read units: %d %v", len(units), err)
 		}
 		return units
