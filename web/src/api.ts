@@ -556,7 +556,12 @@ export type AgentCatalogEntry = {
 };
 export type AgentCatalog = Partial<Record<AgentKind, AgentCatalogEntry>>;
 export type AgentSelection = { kind: AgentKind; model: string; effort: string };
-export type RecentConversationConfiguration = { participants: { role: "primary" | "peer"; agent: AgentSelection }[]; succeeded_at?: string };
+/** The messenger between sandboxes: off, the sandboxes of the same repository, or all of the owner's. */
+export type MessengerMode = "off" | "project" | "all";
+export type RecentConversationConfiguration = {
+  participants: { role: "primary" | "peer"; agent: AgentSelection }[]; succeeded_at?: string;
+  messenger?: boolean; messenger_scope?: "project";
+};
 export type RecentAgentModel = AgentSelection & { succeeded_at?: string };
 
 /** Activity evidence of one execution. A runtime older than pending_since leaves it absent: activity unknown. */
@@ -592,7 +597,7 @@ export interface SessionService {
 export interface Session {
   title?: string;
   session_mode?: "pair" | "solo";
-  session_integration?: "api" | "mattermost" | "telegram" | "unknown";
+  session_integration?: "api" | "mattermost" | "telegram" | "none" | "unknown";
   conversation_activity?: { working: boolean | null } | null;
   last_activity_at?: string;
   execution_observation?: ExecutionObservation | null;
@@ -1007,6 +1012,10 @@ export const api = {
     request<{ current: ConversationSummary | null; conversations: ConversationSummary[] }>(`/v1/sessions/${encodeURIComponent(id)}/conversations`, { signal, cache: "no-store" }),
   conversationSnapshot: (id: string, signal?: AbortSignal) =>
     request<{ conversation: ConversationSnapshot }>(`/v1/conversations/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
+  changeMessenger: (id: string, mode: MessengerMode, expected: MessengerMode) =>
+    request<{ mode: MessengerMode; changed: boolean }>(`/v1/conversations/${encodeURIComponent(id)}/messenger`, {
+      method: "PATCH", body: JSON.stringify({ mode, expected }),
+    }),
   sendConversationMessage: (id: string, text: string, key: string, clientRef: string, signal?: AbortSignal,
     attachments?: readonly { file: string }[]) =>
     request<{ message: { id: string; state: string; client_ref?: string } }>(`/v1/conversations/${encodeURIComponent(id)}/messages`, {
@@ -1555,13 +1564,14 @@ export const api = {
     request<{ configurations: RecentConversationConfiguration[]; models?: RecentAgentModel[] }>("/v1/conversations/recent-configurations", { signal }),
   createConversation: (
     repository: string, profile: { id: string; revision: number }, primary: AgentSelection,
-    agentFullAccess: boolean, key: string, signal?: AbortSignal,
+    agentFullAccess: boolean, key: string, signal?: AbortSignal, messenger: MessengerMode = "off",
   ) =>
     request<{ conversation: ConversationSnapshot }>("/v1/conversations", {
       method: "POST", headers: { "Idempotency-Key": key },
       body: JSON.stringify({
         profile_id: profile.id, profile_revision: profile.revision, repository_id: repository,
         agent_full_access: agentFullAccess, participants: [{ role: "primary", agent: primary }],
+        ...(messenger === "all" ? { messenger: true } : messenger === "project" ? { messenger_scope: "project" } : {}),
       }),
       signal,
     }),

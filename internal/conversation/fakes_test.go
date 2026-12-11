@@ -1865,6 +1865,9 @@ func (f *fakeExecutions) codexLocked(p *fakeProcess, data []byte) {
 			return
 		}
 		respond(map[string]any{"turnId": p.turn})
+	case codexInjectMethod:
+		// 0.174.0 (probe inject): {} once the items are in the thread.
+		respond(map[string]any{})
 	case "turn/interrupt":
 		// 0.166.0 (probe interrupt): {} also for an ended turn, and whatever
 		// turn is active then is interrupted.

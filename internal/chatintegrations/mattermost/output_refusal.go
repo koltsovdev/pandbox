@@ -64,6 +64,10 @@ func (w *replayWrites) countRefusal(refusal postContentRefusal) int {
 }
 
 func (s replaySink) SendEvent(ctx context.Context, current conversation.Conversation, event conversation.Event) delivery.Result {
+	event, pending := s.resolveSandboxDeletionEvent(ctx, current, event)
+	if pending {
+		return delivery.Result{Outcome: delivery.PendingOutcome}
+	}
 	ctx = context.WithValue(ctx, proofPageKey{}, &proofPage{})
 	eventCtx := s.scoped(ctx, event.Seq, "event")
 	noticeCtx := s.scoped(ctx, event.Seq, "content-refusal")

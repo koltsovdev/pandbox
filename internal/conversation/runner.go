@@ -36,6 +36,11 @@ type runner struct {
 	messengerAttempt session.MessengerMode
 	// A confirmed sandbox fence remains valid if the projection save must retry.
 	messengerFence messengerFence
+	// codexTold is what the primary's Codex thread was last told about the
+	// messenger: by its start instructions or a notice (codex_notice.go).
+	// Memory only; nil until the next generation reads it from the stored
+	// start_tools of the process before it.
+	codexTold *bool
 	// halfStarts: a start the previous Manager did not finish, or one whose
 	// Create answer was lost, not resolved yet; localHalf: that start began
 	// in this Manager (its state and reason are its own).
@@ -183,6 +188,8 @@ type liveAgent struct {
 	// accepting: V1 stored the execution but the runtime has not confirmed
 	// its start (awaitAcceptance): nothing is written to it yet.
 	accepting bool
+	// A terminal frame is waiting for the asynchronous sandbox lookup.
+	checkingSandboxAtExit bool
 }
 
 func newLiveAgent(generation int) *liveAgent {

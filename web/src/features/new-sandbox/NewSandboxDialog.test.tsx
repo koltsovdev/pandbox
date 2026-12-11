@@ -193,7 +193,7 @@ describe('NewSandboxDialog repository validity', () => {
       return;
     }
     expect(onCreate).toHaveBeenCalledExactlyOnceWith({draft:{repository:'',launch:'codex',profile:{id:'default',revision:1},agentFullAccess:true},
-      headless:{kind:'codex',model:'model',effort:'low'}});
+      headless:{kind:'codex',model:'model',effort:'low'}, messenger:'off'});
   });
 
   it('keeps an untouched Codex selection blocked while its connection is checking', async () => {
@@ -281,7 +281,7 @@ describe('NewSandboxDialog repository validity', () => {
     expect(title).toHaveTextContent('Enable Claude Code Full access?');
     fireEvent.click(screen.getByRole('button', {name:'Create sandbox'}));
     expect(onCreate).toHaveBeenCalledExactlyOnceWith({draft:{repository:'',launch:'claude',profile:{id:'default',revision:1},agentFullAccess:true},
-      headless:{kind:'claude',model:'opus',effort:'medium'}});
+      headless:{kind:'claude',model:'opus',effort:'medium'}, messenger:'off'});
   });
 
   it('keeps an untouched Codex selection blocked when its lease expires without a new status', async () => {
@@ -314,7 +314,7 @@ describe('NewSandboxDialog repository validity', () => {
     expect(screen.getByRole('radio', {name: shell ? 'Terminal' : 'Harness'})).toBeChecked();
     expect(loadDraft('owner')).toEqual(draft);
     fireEvent.click(screen.getByRole('button', {name: 'Create sandbox'}));
-    expect(props.onCreate).toHaveBeenCalledWith({draft: {repository: '', launch: shell ? 'terminal' : 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: false}, ...(!shell && {headless: {kind:'codex',model:'model',effort:'low'}})});
+    expect(props.onCreate).toHaveBeenCalledWith({draft: {repository: '', launch: shell ? 'terminal' : 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: false}, ...(!shell && {headless: {kind:'codex',model:'model',effort:'low'}, messenger: 'off'})});
   });
 
   it.each([true, false])('restores Claude permissions and submits full access=%s', async (full) => {

@@ -22,7 +22,16 @@ afterEach(() => {
 });
 
 const now = Date.parse('2026-10-08T12:00:00Z');
-const sandbox: Session = { id: 'api', status: 'ready', launch_mode: 'headless', ready_for_work: true, runtime_reachable: true, active_executions: 1, capabilities: [], created_at: '2026-10-08', repository_path: 'group/task-tracker', agent_selection: { kind: 'codex', model: 'gpt-6-sol', effort: 'high' }, display_identity: { name: 'Titan', background: '#ca0', foreground: '#111', color_key: 'amber', palette_version: 1 } };
+const sandbox: Session = { id: 'api', status: 'ready', launch_mode: 'headless', session_integration: 'api', ready_for_work: true, runtime_reachable: true, active_executions: 1, capabilities: [], created_at: '2026-10-08', repository_path: 'group/task-tracker', agent_selection: { kind: 'codex', model: 'gpt-6-sol', effort: 'high' }, display_identity: { name: 'Titan', background: '#ca0', foreground: '#111', color_key: 'amber', palette_version: 1 } };
+
+it('keeps a web headless sandbox neutral without a messenger', async () => {
+  await import('./features/conversationHistory/ConversationFeed');
+  vi.mocked(api.sessionConversations).mockResolvedValue({ current: null, conversations: [] });
+  render(<HeadlessSandboxView sandbox={{ ...sandbox, session_integration: 'none', agent_selection: undefined }} onDelete={vi.fn()} />);
+  expect(await screen.findByText('This sandbox has no saved conversations.')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Sandbox' })).toBeVisible();
+  expect(screen.queryByText('API', { exact: true })).not.toBeInTheDocument();
+});
 
 describe('launch conversation history', () => {
   const older: ConversationSummary = { id: 'older', status: 'stopped', created_at: '2026-10-07' };

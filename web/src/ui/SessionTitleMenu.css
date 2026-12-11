@@ -22,6 +22,6 @@
   z-index: 12;
   width: min(15rem, calc(100vw - 5.25rem));
   min-width: 0;
-  max-height: min(28rem, calc(100dvh - 5rem));
+  max-height: min(34rem, calc(100dvh - 5rem));
   overflow: auto;
 }

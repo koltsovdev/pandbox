@@ -181,6 +181,17 @@ func requestAuthKind(ctx context.Context) string {
 	return kind
 }
 
+func sandboxCreationOrigin(ctx context.Context) session.CreationOrigin {
+	switch requestAuthKind(ctx) {
+	case authBrowser:
+		return session.CreationOriginWeb
+	case authService:
+		return session.CreationOriginAPI
+	default:
+		return ""
+	}
+}
+
 func (api sessionAPI) authorize(scope string, next sessionHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if authorization := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(authorization, "Bearer ") {
@@ -266,7 +277,7 @@ func (api sessionAPI) create(w http.ResponseWriter, r *http.Request, ownerID str
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	record, err := api.service.Create(r.Context(), session.CreateRequest{TaskDescription: input.TaskDescription, OwnerID: ownerID, RepositoryID: input.RepositoryID, Checkout: input.Checkout, RepositoryOrigin: input.RepositoryOrigin, ExcludeFromRecentRepositories: input.ExcludeFromRecentRepositories, Capabilities: input.Capabilities, IdempotencyKey: strings.TrimSpace(r.Header.Get("Idempotency-Key")), InitialTerminal: input.InitialTerminal, ProfileID: input.ProfileID, ProfileRevision: input.ProfileRevision, ReleaseID: input.ReleaseID, AgentFullAccess: input.AgentFullAccess, LaunchMode: input.LaunchMode, AgentSelection: input.AgentSelection, RecapEnabled: input.RecapEnabled})
+	record, err := api.service.Create(r.Context(), session.CreateRequest{TaskDescription: input.TaskDescription, OwnerID: ownerID, RepositoryID: input.RepositoryID, Checkout: input.Checkout, RepositoryOrigin: input.RepositoryOrigin, ExcludeFromRecentRepositories: input.ExcludeFromRecentRepositories, Capabilities: input.Capabilities, IdempotencyKey: strings.TrimSpace(r.Header.Get("Idempotency-Key")), InitialTerminal: input.InitialTerminal, ProfileID: input.ProfileID, ProfileRevision: input.ProfileRevision, ReleaseID: input.ReleaseID, AgentFullAccess: input.AgentFullAccess, LaunchMode: input.LaunchMode, AgentSelection: input.AgentSelection, RecapEnabled: input.RecapEnabled, CreationOrigin: sandboxCreationOrigin(r.Context())})
 	if err != nil {
 		writeSessionCreateError(w, r, err)
 		return

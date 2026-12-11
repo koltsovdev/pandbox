@@ -61,9 +61,19 @@ type eventOutput struct {
 }
 
 func (s *eventSender) SendEvent(ctx context.Context, current conversation.Conversation, event conversation.Event) delivery.Result {
+	event, pending := s.resolveSandboxDeletionEvent(ctx, current, event)
+	if pending {
+		return delivery.Result{Outcome: delivery.PendingOutcome}
+	}
 	return s.sendOutput(ctx, current, event, eventOutput{outputWithNotices, func() eventResult {
 		return s.send(ctx, current, event)
 	}})
+}
+
+func (s *eventSender) resolveSandboxDeletionEvent(ctx context.Context, current conversation.Conversation, event conversation.Event) (resolved conversation.Event, pending bool) {
+	return chatintegrations.ResolveSandboxDeletionEvent(ctx, current, event, func(ctx context.Context, id string) (conversation.Conversation, error) {
+		return s.worker.service.deps.Conversations.Get(ctx, s.worker.owner, id)
+	})
 }
 
 func (s *eventSender) sendOutput(ctx context.Context, current conversation.Conversation, event conversation.Event, output eventOutput) delivery.Result {

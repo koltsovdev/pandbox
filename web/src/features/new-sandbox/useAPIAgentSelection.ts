@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useAgentCatalog } from "../../agentCatalog";
 import { AGENT_KINDS, canLaunchAgent, type AgentKind } from "../../agents";
-import { api, type AgentSelection, type EnvironmentProfile, type IntegrationStatus, type RecentAgentModel } from "../../api";
+import { api, type AgentSelection, type EnvironmentProfile, type IntegrationStatus, type MessengerMode, type RecentAgentModel } from "../../api";
+import { messengerMode } from "../messenger/messenger";
 
 const providerLabels: Record<AgentKind, string> = { codex: "OpenAI", claude: "Anthropic" };
 const recentReadTimeoutMs = 10_000;
@@ -24,10 +25,13 @@ type Options = {
 export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, integrations, profile, retrySelection }: Options) {
   const { catalog, status, retry } = useAgentCatalog(enabled);
   const [recents, setRecents] = useState<RecentAgentModel[]>([]);
+  // The messenger position of the newest successful create is the next default.
+  const [lastMessenger, setLastMessenger] = useState<MessengerMode>();
   const [choice, setChoice] = useState<ModelChoice>();
   useEffect(() => { setChoice(undefined); }, [opened, ownerID]);
   useEffect(() => {
     setRecents([]);
+    setLastMessenger(undefined);
     if (!enabled) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(recentReadTimeoutMs)]);
@@ -38,6 +42,8 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
           participants.map(({agent}) => ({...agent, succeeded_at}))) ?? [];
         const time = (model: RecentAgentModel) => Date.parse(model.succeeded_at ?? "") || 0;
         setRecents([...(response?.models ?? []), ...history].sort((a, b) => time(b) - time(a)));
+        const newest = response?.configurations?.[0];
+        setLastMessenger(newest ? messengerMode(newest) : undefined);
       },
       () => { if (!controller.signal.aborted) setRecents([]); },
     );
@@ -80,7 +86,7 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
   }));
 
   return {
-    status, retry, kind, model, modelOptions, effort, efforts, selection, retainedSelection,
+    status, retry, kind, model, modelOptions, effort, efforts, selection, retainedSelection, lastMessenger,
     pinSelection: () => { if (selection) setChoice(selection); },
     chooseEffort: (id: string) => { if (selection) setChoice({...selection, effort: id}); },
     chooseModel: (value: string) => {

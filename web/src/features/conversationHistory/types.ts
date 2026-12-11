@@ -37,6 +37,9 @@ export type ConversationSnapshot = {
   state_seq: number;
   service_controlled?: boolean;
   participants: ConversationParticipant[];
+  /** What the sandbox gives the conversation: absent when the messenger is off. */
+  messenger?: "on" | "unsupported";
+  messenger_scope?: "project";
 };
 
 export type AnchorKind = "thinking" | "text" | "working" | "standalone";

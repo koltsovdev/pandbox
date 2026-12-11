@@ -14,6 +14,9 @@ const sandboxRecoveryRequired = chatintegrations.SandboxRecoveryRequired
 var errDeliveryNoticeLookup = errors.New("could not read conversation message for its delivery notice")
 
 func (s *eventSender) postConversationStatus(ctx context.Context, current conversation.Conversation, event conversation.Event) eventResult {
+	if notice := chatintegrations.SandboxDeletionNotice(event); notice != "" {
+		return eventResult{s.createPost(ctx, post{Message: notice}, s.write, true)}
+	}
 	status := conversation.Status(eventText(event, "status"))
 	reason := eventText(event, "reason")
 	switch {
@@ -38,7 +41,8 @@ func (s *eventSender) postCancelOutcome(ctx context.Context, current conversatio
 }
 
 func (s *eventSender) postDeliveryOutcome(ctx context.Context, current conversation.Conversation, event conversation.Event) eventResult {
-	if result := s.updatePartnerDelivery(ctx, event, false); len(result) != 0 {
+	editOnly := eventText(event, "reason") == conversation.ReasonSandboxClosed
+	if result := s.updatePartnerDelivery(ctx, event, editOnly); len(result) != 0 {
 		return result
 	}
 	if !chatintegrations.NeedsOwnerDeliveryNotice(event) {

@@ -18,7 +18,8 @@ export function apiSessionTitle(sandbox: Session) {
   const task = sandbox.task_description?.trim();
   if (task) return task;
   const kind = sandbox.agent_selection?.kind ?? AGENT_KINDS.find(kind => sandbox.tools?.some(tool => tool.name === kind));
-  return isAgentKind(kind) && (AGENTS[kind].titleWithoutRepository && sandbox.agent_selection?.kind === kind || repository?.trim()) ? launchTitle(kind, repository) : 'API session';
+  if (isAgentKind(kind) && (AGENTS[kind].titleWithoutRepository && sandbox.agent_selection?.kind === kind || repository?.trim())) return launchTitle(kind, repository);
+  return sandbox.session_integration === 'api' ? 'API session' : 'Sandbox';
 }
 
 export function canRenameAPISession(sandbox: Session) {

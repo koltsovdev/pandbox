@@ -1,16 +1,27 @@
 package conversation
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/agents"
+	"github.com/koltsovdev/pandbox/internal/session"
 )
 
 // requestStop saves a stop intent, then ends both processes. It fails only
 // when the intent could not be saved. Unconfirmed cancellations are retried
 // by housekeeping and, after a Manager restart, by recover.
 func (r *runner) requestStop(status Status, reason string) error {
+	if err := r.saveStopIntent(status, reason); err != nil {
+		return err
+	}
+	r.continueStop()
+	return nil
+}
+
+func (r *runner) saveStopIntent(status Status, reason string) error {
 	if r.conv.Status.Terminal() {
 		return nil
 	}
@@ -19,11 +30,8 @@ func (r *runner) requestStop(status Status, reason string) error {
 		r.dirty = true
 	}
 	if r.dirty {
-		if err := r.save(); err != nil {
-			return err
-		}
+		return r.save()
 	}
-	r.continueStop()
 	return nil
 }
 
@@ -43,16 +51,45 @@ func (r *runner) continueStop() {
 	if !r.settleOwnership() {
 		ended = false
 	}
+	reason := r.conv.StopReason
+	if ended && reason == ReasonSandboxClosed {
+		reason, ended = r.sandboxDeletionStopReason()
+	}
 	if ended {
 		if turn := r.conv.ControlledTurn; turn != nil && !turn.Drained {
 			if !turn.finished() {
-				turn.State, turn.Reason = "interrupted", r.conv.StopReason
+				turn.State, turn.Reason = "interrupted", reason
 			}
 			turn.Drained = true
 			r.dirty = true
 		}
-		r.setStatus(r.conv.StopStatus, r.conv.StopReason)
+		r.setStatus(r.conv.StopStatus, reason)
 	}
+}
+
+func (r *runner) sandboxDeletionStopReason() (string, bool) {
+	ctx, cancel := context.WithTimeout(r.ctx, lookupTimeout)
+	defer cancel()
+	sandbox, err := r.service.sandboxes.Get(ctx, r.conv.OwnerID, r.conv.SessionID)
+	switch {
+	case errors.Is(err, session.ErrNotFound):
+		return ReasonSandboxClosed, true
+	case err != nil:
+		return "", false
+	case sandbox.Status == session.StateDeleted:
+		return ReasonSandboxClosed, true
+	}
+	lifecycle := sandbox.Lifecycle
+	if lifecycle.PendingDelete != nil {
+		return "", false
+	}
+	// Failed deletions can retain a cursor for a later retry. The result
+	// for that operation still lets the conversation settle now.
+	if deleting, result := lifecycle.Delete, lifecycle.LastDeleteResult; deleting != nil &&
+		(result == nil || result.OperationID != deleting.OperationID) {
+		return "", false
+	}
+	return ReasonSandboxDeleteIncomplete, true
 }
 
 func (r *runner) housekeeping() {

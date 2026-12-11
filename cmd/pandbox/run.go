@@ -453,6 +453,9 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		return mutationCtx.Err() == nil && authority.Generation == manager.Generation() && authority.NotAfter.After(time.Now())
 	}})
 	lifecycleController.SetObserver(audit)
+	if conversationService != nil {
+		lifecycleController.SetDeletionPreparation(conversationService.PrepareSandboxDeletion)
+	}
 	lifecycleController.SetResourceRecovery(sessionResourceRecovery{terminal: terminalService, executions: executionService})
 	if outputBudget != nil {
 		lifecycleController.SetOutputGrantRecovery(outputBudget)

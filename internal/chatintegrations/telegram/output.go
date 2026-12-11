@@ -256,11 +256,24 @@ func (s retainedHeadSource) Events(ctx context.Context, owner, conversationID st
 	return events, wake, current, err
 }
 
+func (s retainedHeadSource) WatchEvents(ctx context.Context, owner, conversationID string) (<-chan struct{}, error) {
+	if source, ok := s.Source.(delivery.LiveStateSource); ok {
+		return source.WatchEvents(ctx, owner, conversationID)
+	}
+	return nil, nil
+}
+
 func (s *outputSink) isRetainedHead(seq uint64) bool {
 	return seq != 0 && s.activity().restartHead == seq
 }
 
 func (s *outputSink) SendEvent(ctx context.Context, current conversation.Conversation, event conversation.Event) delivery.Result {
+	event, pending := chatintegrations.ResolveSandboxDeletionEvent(ctx, current, event, func(ctx context.Context, id string) (conversation.Conversation, error) {
+		return s.worker.service.deps.Conversations.Get(ctx, s.worker.owner, id)
+	})
+	if pending {
+		return delivery.Result{Outcome: delivery.PendingOutcome}
+	}
 	if s.eventSeq != event.Seq {
 		s.refusalAfterPrefix = false
 	}
@@ -323,6 +336,10 @@ func (s *outputSink) SendEvent(ctx context.Context, current conversation.Convers
 
 func (s *outputSink) sendEvent(ctx context.Context, current conversation.Conversation, event conversation.Event) delivery.Result {
 	switch event.Type {
+	case conversation.EventConversationStatus:
+		if notice := chatintegrations.SandboxDeletionNotice(event); notice != "" {
+			return s.writePlain(ctx, event.Seq, "sandbox_deletion", sendMessage{Text: notice}, false)
+		}
 	case conversation.EventMessage:
 		return s.sendPartnerMessage(ctx, current, event)
 	case conversation.EventSandboxMessage:
@@ -358,6 +375,9 @@ func (s *outputSink) sendEvent(ctx context.Context, current conversation.Convers
 	case conversation.EventAgentTurn:
 		s.observePlanTurn(current.ID, event)
 		if eventString(event, "phase") == "completed" {
+			if eventString(event, "reason") == conversation.ReasonSandboxClosed {
+				return s.finishFilteredTurn(ctx, event)
+			}
 			return s.finishActivityTurn(ctx, current, event)
 		}
 	case conversation.EventAgentCompact:
@@ -366,7 +386,8 @@ func (s *outputSink) sendEvent(ctx context.Context, current conversation.Convers
 		return s.sendThinking(ctx, current, event)
 	case conversation.EventMessageDelivered, conversation.EventMessageDropped, conversation.EventMessageUnknown:
 		s.marks.settle(eventString(event, "message_id"))
-		result := s.updatePartnerPost(ctx, event, false)
+		editOnly := eventString(event, "reason") == conversation.ReasonSandboxClosed
+		result := s.updatePartnerPost(ctx, event, editOnly)
 		if result.Outcome != delivery.Ignored {
 			return result
 		}

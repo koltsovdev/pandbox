@@ -50,7 +50,7 @@ func TestConversationCreateHTTPContract(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &created); w.Code != 202 || err != nil || created.Conversation.ID != "p1" || len(created.Conversation.Participants) != 1 || strings.Contains(w.Body.String(), "owner_id") {
 		t.Fatalf("create = %d %s", w.Code, w.Body.String())
 	}
-	if c := fixture.created; c.OwnerID != auth.OwnerID || c.IdempotencyKey != "k1" || c.ProfileRevision != 3 || c.Primary.Kind != "codex" || c.Primary.ServiceTier != "fast" || c.Peer != nil {
+	if c := fixture.created; c.OwnerID != auth.OwnerID || c.IdempotencyKey != "k1" || c.ProfileRevision != 3 || c.Primary.Kind != "codex" || c.Primary.ServiceTier != "fast" || c.Peer != nil || c.CreationOrigin != session.CreationOriginAPI {
 		t.Fatalf("one-participant request = %+v", c)
 	}
 	if w := pairCall(t, mux, "POST", "/v1/conversations", body(primary, peer), key); w.Code != 202 || fixture.created.Peer == nil || fixture.created.Peer.Kind != "claude" {
@@ -479,6 +479,9 @@ func TestConversationBrowserWritesRequireOriginAndMarkOnlyBrowserInput(t *testin
 	}
 	if w := call(messagePath, `{"to":"primary","text":"x","from_web":true}`, "https://pandbox.example"); w.Code != 400 {
 		t.Fatalf("body could supply provenance: %d %s", w.Code, w.Body.String())
+	}
+	if fixture.created.CreationOrigin != session.CreationOriginWeb {
+		t.Fatalf("browser create origin = %q", fixture.created.CreationOrigin)
 	}
 	if w := pairCall(t, service, http.MethodPost, messagePath, body,
 		map[string]string{"Origin": "https://elsewhere.example", "Idempotency-Key": "web-looking-key"}); w.Code != 202 {

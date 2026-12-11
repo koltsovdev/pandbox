@@ -17,6 +17,7 @@ import { type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { formatNumber } from "./ui/formatNumber";
 import { FeedFilters, useFeedFilters } from "./features/conversationHistory/FeedFilters";
+import { MessengerMenu } from "./features/messenger/MessengerMenu";
 import { ConversationComposer } from "./features/conversationHistory/ConversationComposer";
 import { outboxFor, type ConversationOutbox } from "./features/conversationHistory/outbox";
 import type { TerminalVoice } from "./Terminal";
@@ -118,6 +119,8 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
     archive ? undefined : history.history?.events, archive ? 0 : history.connections ?? 0);
   const filters = useFeedFilters(snapshot?.participants);
   const filter = history.history && <FeedFilters key={conversationID} {...filters} participants={snapshot?.participants} />;
+  const messenger = !readOnly && snapshot?.status === "active" && !snapshot.service_controlled
+    ? <MessengerMenu key={snapshot.id} snapshot={snapshot} repository={sandbox.repository_id} /> : undefined;
   useLayoutEffect(() => {
     if (!task || customTitle || !titleElement) return;
     const measure = () => setTitleClipped(titleElement.scrollWidth > titleElement.clientWidth);
@@ -141,9 +144,10 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
   const integration = archive ? undefined : provider
     ? <IntegrationStatus provider={provider} participants={snapshot?.participants} catalog={catalog}
         recap={recap} setting={recapSetting} editable={editableRecap} />
-    : unknownIntegration ? integrationUnverified : resolution && !view?.problem ? "API" : undefined;
+    : unknownIntegration ? integrationUnverified : resolution && !view?.problem && sandbox.session_integration === "api" ? "API" : undefined;
   const emptyMessage = resolution && (archive ? "This conversation is unavailable."
-    : resolution.hasHistory ? "This sandbox has no current conversation." : "This API session has no saved conversations.");
+    : resolution.hasHistory ? "This sandbox has no current conversation."
+    : sandbox.session_integration === "api" ? "This API session has no saved conversations." : "This sandbox has no saved conversations.");
   const ended = snapshot?.status === "stopped" || snapshot?.status === "failed";
   const writable = !readOnly && !view?.problem && !sandbox.deletion_phase && snapshot && !snapshot.service_controlled &&
     (snapshot.status === "active" || snapshot.status === "provisioning") && Boolean(primary);
@@ -222,7 +226,7 @@ export function HeadlessSandboxView({ sandbox, onDelete, retained, historyId, on
     <SessionHeader description={recap} repository={sandbox.repository_path || ''}
       headless={{ integration, context: !archive && snapshot?.participants.length ? <ContextMeters participants={snapshot.participants} catalog={catalog} /> : undefined }}
       title={<SessionTitleMenu id={sandbox.id} title={title} titleRef={setTitleElement} rename={renamer}
-        recap={editableRecap ? recapSetting : undefined} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
+        recap={editableRecap ? recapSetting : undefined} messenger={messenger} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
         deleteAction={readOnly ? undefined : close => <DeleteSandboxMenuItem sandbox={sandbox}
           onDelete={() => { close(); onDelete(); }} />} />} metadata={<>
       <SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />

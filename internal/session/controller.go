@@ -80,6 +80,7 @@ type Controller struct {
 	recoveryMu           sync.RWMutex
 	recovery             ResourceRecovery
 	outputGrants         OutputGrantRecovery
+	prepareDeletion      func(context.Context, string, string) error
 	changeMu             sync.RWMutex
 	onChange             func(string)
 	processing           atomic.Int64
@@ -89,6 +90,11 @@ type Controller struct {
 }
 
 func (c *Controller) SetFacade(service *Service) { c.actions = service }
+
+// SetDeletionPreparation installs the conversation stop hook before Start.
+func (c *Controller) SetDeletionPreparation(prepare func(context.Context, string, string) error) {
+	c.prepareDeletion = prepare
+}
 
 // SetEnvironmentProbeScope is configured before Start, including before the
 // initial scan can dispatch an abandoned probe's provisioning cursor.
