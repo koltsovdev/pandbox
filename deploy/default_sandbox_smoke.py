@@ -4,8 +4,10 @@
 For the clean-install proof with api.github.com denied: after the installer
 has waited for Default, open a sandbox on Default through the public API,
 check that its workspace is usable, run `codex --version`, `claude --version`,
-`glab --version` and `gh --version` inside it, and compare each version with
-the selection shipped for this platform. Then read the installation's tool
+`glab --version`, `gh --version` and `python3 --version` inside it, and
+compare each version with the selection shipped for this platform. Check that
+`pip` belongs to that Python and that `python3 -m venv` makes a working
+virtual environment. Then read the installation's tool
 units and compare each stored frozen digest with the digest of the bundled
 frozen input, because a version command alone would not notice live bytes.
 
@@ -31,11 +33,16 @@ from service_profile_smoke import API, DockerEngine, SmokeFailure, run_command, 
 
 PREFIX = "default-sandbox-smoke:"
 # Default's tools and the command each one puts on the workspace PATH.
-COMMANDS = {"codex": "codex", "claude": "claude", "gitlab-cli": "glab", "github-cli": "gh"}
+COMMANDS = {"codex": "codex", "claude": "claude", "gitlab-cli": "glab", "github-cli": "gh", "python": "python3"}
 VERSION = re.compile(r"\b(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?)\b")
 WORKSPACE = "/workspace/repo"
 WORKSPACE_PROBE = ["/bin/bash", "-ceu", "probe=.pandbox-default-smoke; printf ok >\"$probe\"; "
                    "test \"$(cat \"$probe\")\" = ok; rm \"$probe\"; pwd"]
+# pip on the PATH, then a virtual environment made by python3 that runs its own
+# interpreter. Prints pip's "(python X.Y)" and the venv marker only.
+PYTHON_PROBE = ["/bin/sh", "-ceu", 'pip --version | sed -n "s/.*(\\(python [0-9.]*\\))$/\\1/p"; '
+                'd=$(mktemp -d); python3 -m venv "$d/venv"; '
+                '"$d/venv/bin/python" -c "import sys; print(\'venv\', sys.prefix != sys.base_prefix)"; rm -rf "$d"']
 DATABASE = "pandbox"
 # The unit rows of one platform, projected to the fields compared here.
 UNITS = ("print(JSON.stringify(db.getSiblingDB({database}).tool_units.find("
@@ -141,6 +148,16 @@ def run(api, *, platform, selections, engine, project, log=print, run_id=None, c
             if execution.get("status") != "succeeded" or execution.get("exit_code") != 0 or observed != expected[tool]:
                 raise SmokeFailure("version", f"{command} --version differs from the shipped selection", **line)
             emit_line(step="version", **line)
+
+        execution, output = run_command(api, session["id"], PYTHON_PROBE, "python",
+                                        f"default-sandbox-smoke-python-{run_id}", command_budget, clock, sleep, deadline)
+        minor = ".".join(expected["python"].split(".")[:2])
+        observed = output.strip().splitlines()
+        line = {"pip": observed[0][:40] if observed else None, "venv": observed[1:] == ["venv True"],
+                "status": execution.get("status"), "exit_code": execution.get("exit_code")}
+        if execution.get("status") != "succeeded" or execution.get("exit_code") != 0 or line["pip"] != "python " + minor or not line["venv"]:
+            raise SmokeFailure("python", "pip or python3 -m venv does not work with the shipped Python", **line)
+        emit_line(step="python", **line)
 
         rows = stored_units(engine, project, platform)
         for tool in sorted(COMMANDS):

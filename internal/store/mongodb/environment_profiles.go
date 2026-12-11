@@ -40,7 +40,7 @@ func (s *Store) bootstrapDefaultEnvironmentProfile(ctx context.Context) error {
 	// The newest Default component marks the upgrade as already requested: the
 	// target (pending candidate or live definition) carries it, so a restart
 	// does not restart an upgrade whose candidate is still being verified.
-	if slices.ContainsFunc(current.TargetDefinition().Tools, func(tool environment.ToolChoice) bool { return tool.ID == "github-cli" }) {
+	if slices.ContainsFunc(current.TargetDefinition().Tools, func(tool environment.ToolChoice) bool { return tool.ID == "python" }) {
 		return nil
 	}
 	// A concurrent Manager that applied the same upgrade wins the revision CAS.

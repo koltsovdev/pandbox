@@ -8,10 +8,13 @@ from pathlib import Path
 import default_sandbox_smoke as smoke
 
 PLATFORM = "linux/arm64"
-VERSIONS = {"claude": "2.1.337", "codex": "0.174.0", "github-cli": "2.106.1", "gitlab-cli": "1.135.0"}
+VERSIONS = {"claude": "2.1.337", "codex": "0.174.0", "github-cli": "2.106.1", "gitlab-cli": "1.135.0", "python": "3.15.2"}
 DIGESTS = {tool: str(index) * 64 for index, tool in enumerate(sorted(VERSIONS), 1)}
 OUTPUTS = {"codex": "codex-cli 0.174.0\n", "claude": "2.1.337 (Claude Code)\n", "glab": "glab 1.135.0 (cbd6f2a5)\n",
-           "gh": "gh version 2.106.1 (2026-11-20)\nhttps://github.com/cli/cli/releases/tag/v2.106.1\n"}
+           "gh": "gh version 2.106.1 (2026-11-20)\nhttps://github.com/cli/cli/releases/tag/v2.106.1\n",
+           "python3": "Python 3.15.2\n"}
+# What PYTHON_PROBE prints against Python 3.15.2 (measured on its real install).
+PYTHON_OUTPUT = "python 3.15\nvenv True\n"
 
 
 def selections_lines(platform=PLATFORM, versions=VERSIONS):
@@ -30,8 +33,9 @@ def unit_rows(platform=PLATFORM, digests=DIGESTS):
 class FakeInstallation:
     """Default admitted on the shipped release; one sandbox; commands answered by argv."""
 
-    def __init__(self, *, ready=VERSIONS, outputs=OUTPUTS, preparation=None):
+    def __init__(self, *, ready=VERSIONS, outputs=OUTPUTS, preparation=None, python=PYTHON_OUTPUT):
         self.ready, self.outputs, self.calls, self.executions = dict(ready), dict(outputs), [], {}
+        self.python = python
         self.preparation = preparation or {"state": "ready", "stage": "ready"}
         self.deleted = False
 
@@ -62,6 +66,8 @@ class FakeInstallation:
         argv = self.executions[re.fullmatch(r"/v1/executions/(execution-\d+)/stream", path)[1]]
         if argv == smoke.WORKSPACE_PROBE:
             return smoke.WORKSPACE + "\n"
+        if argv == smoke.PYTHON_PROBE:
+            return self.python
         assert argv == smoke.version_command(argv[-1]), argv
         return self.outputs[argv[-1]]
 
@@ -97,11 +103,14 @@ class DefaultSandboxSmokeTest(unittest.TestCase):
         versions = {line["tool"]: line for line in lines if line.get("step") == "version"}
         self.assertEqual({tool: (line["command"], line["observed"]) for tool, line in versions.items()},
                          {"claude": ("claude", "2.1.337"), "codex": ("codex", "0.174.0"),
-                          "github-cli": ("gh", "2.106.1"), "gitlab-cli": ("glab", "1.135.0")})
+                          "github-cli": ("gh", "2.106.1"), "gitlab-cli": ("glab", "1.135.0"), "python": ("python3", "3.15.2")})
+        python = next(line for line in lines if line.get("step") == "python")
+        self.assertEqual(python, {"step": "python", "pip": "python 3.15", "venv": True, "status": "succeeded", "exit_code": 0})
         frozen = {line["tool"]: line for line in lines if line.get("step") == "frozen"}
         self.assertEqual({tool: line["stored_frozen_digest"] for tool, line in frozen.items()}, DIGESTS)
         self.assertEqual(list(api.executions.values()), [smoke.WORKSPACE_PROBE] + [smoke.version_command(command) for command in
-                                                                                    ("claude", "codex", "gh", "glab")])
+                                                                                    ("claude", "codex", "gh", "glab", "python3")]
+                         + [smoke.PYTHON_PROBE])
         self.assertIn(("DELETE", "/v1/sessions/session-1?force=true", None, None), api.calls)
         mongo = next(call for call in engine.calls if call[0] == "exec")
         self.assertIn("'input.platform': \"linux/arm64\"", mongo[-1])
@@ -122,6 +131,11 @@ class DefaultSandboxSmokeTest(unittest.TestCase):
             ("admission", FakeInstallation(ready=newer), unit_rows()),
             ("version", FakeInstallation(outputs=dict(OUTPUTS, gh="gh version 2.107.0 (2026-12-01)\n")), unit_rows()),
             ("version", FakeInstallation(outputs=dict(OUTPUTS, glab="")), unit_rows()),
+            ("version", FakeInstallation(outputs=dict(OUTPUTS, python3="Python 3.14.9\n")), unit_rows()),
+            ("python", FakeInstallation(python="python 3.14\nvenv True\n"), unit_rows()),
+            ("python", FakeInstallation(python="venv True\n"), unit_rows()),
+            ("python", FakeInstallation(python="python 3.15\nvenv False\n"), unit_rows()),
+            ("python", FakeInstallation(python="python 3.15\n"), unit_rows()),
             ("frozen", FakeInstallation(), unit_rows(digests=dict(DIGESTS, codex="e" * 64))),
             ("frozen", FakeInstallation(), unit_rows()[1:]),
             ("frozen", FakeInstallation(), unit_rows() + unit_rows()[:1]),

@@ -3,9 +3,11 @@
 package mongodb
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/koltsovdev/pandbox/internal/artifact"
 	"github.com/koltsovdev/pandbox/internal/environment"
@@ -27,7 +29,7 @@ func publishShippedDefault(f *firstTargetFixture) environment.Resolution {
 			return false
 		}
 		cursor, err := f.store.toolUnits().Find(f.ctx, bson.M{"_id": bson.M{"$in": target.Composition.Keys}})
-		if err != nil || cursor.All(f.ctx, &rows) != nil || len(rows) != 4 {
+		if err != nil || cursor.All(f.ctx, &rows) != nil || len(rows) != len(environment.DefaultDefinition().Tools) {
 			return false
 		}
 		failed := false
@@ -109,7 +111,7 @@ func TestShippedDefaultAdmitsWhileAStrictReconcileWaitsForDiscovery(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state, err := f.store.WorkerState(f.ctx); err != nil || len(state.Targets) != 4 {
+	if state, err := f.store.WorkerState(f.ctx); err != nil || len(state.Targets) != len(environment.DefaultDefinition().Tools) {
 		t.Fatalf("the shipped target is not listed for the reconcile: %+v %v", state.Targets, err)
 	}
 	passes := f.repository.passes.Load()
@@ -158,6 +160,72 @@ func TestNewerCandidateFailureKeepsTheShippedDefault(t *testing.T) {
 	}
 	if state, err := f.store.WorkerState(f.ctx); err != nil || state.CompletedRevision >= revision {
 		t.Fatalf("the failing candidate was acknowledged: %+v %v", state, err)
+	}
+}
+
+// emptyPythonLock is mise locking a Python it skipped: exit 0, an empty lock,
+// and the reason in its debug log, if any.
+type emptyPythonLock struct{ diagnostics string }
+
+func (emptyPythonLock) Run(context.Context, []string) ([]byte, error) {
+	return nil, errors.New("unexpected mise invocation")
+}
+
+func (l emptyPythonLock) Lock(context.Context, []byte, string) (tools.MiseLockBundle, error) {
+	return tools.MiseLockBundle{Lock: []byte("lockfile_version = 3\n\n[tools]\n"), Diagnostics: []byte(l.diagnostics)}, nil
+}
+
+// A newer Python that cannot be locked never replaces the shipped Default:
+// Default keeps admitting sessions on its verified Python. Under Latest a
+// rate-limited GitHub or a platform without a build yet is a wait that
+// retries by itself; an attestation that does not verify is a failed update
+// the owner sees, like any other Latest tool.
+func TestNewerPythonThatCannotBeLockedKeepsTheShippedDefault(t *testing.T) {
+	// mise 2026.9.16's own skip line for linux-x64, as measured.
+	const skip = "DEBUG failed to resolve python for linux-x64: GitHub artifact attestations verification failed for python@3.15.3"
+	for _, tc := range []struct {
+		name, diagnostics, state, code, reason, source string
+	}{
+		{name: "no build for the platform yet", diagnostics: "INFO  lock            python@3.15.3 linux-x64\nINFO  lock          ✓ 0 platform entries\n",
+			state: "retry_wait", code: "unit_platform_build_pending", reason: "Python 3.15.3 has no build for linux/amd64 yet."},
+		{name: "GitHub rate limit", diagnostics: skip + `: API error: GitHub API returned 403 Forbidden: {"message":"API rate limit exceeded for 0.0.0.0."}` + "\n",
+			state: "retry_wait", code: "unit_source_unavailable", source: "Python releases"},
+		{name: "attestation does not verify", diagnostics: skip + "\nTo disable attestation verification, set MISE_PYTHON_GITHUB_ATTESTATIONS=false\n",
+			state: "failed", code: "unit_freeze_unsupported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFirstTargetFixture(t)
+			release := publishShippedDefault(f)
+			f.mise.lock = emptyPythonLock{diagnostics: tc.diagnostics}
+			putShippedCatalogs(f, func(r *tools.ComponentRelease) {
+				if r.Backend == "core:python" {
+					r.Version, r.SourceIdentity = "3.15.3", "core:python@3.15.3"
+				}
+			})
+			var view environment.Profile
+			f.run(f.pins, func() bool {
+				view = f.project(f.stored(), f.pins)
+				return view.Preparation != nil && view.Preparation.ReasonCode == tc.code
+			})
+			p, admission := view.Preparation, view.Admission
+			if admission == nil || admission.State != environment.AdmissionAdmitted || admission.ReleaseID != release.ReleaseID() || view.Status != "ready" {
+				t.Fatalf("the newer Python replaced the shipped Default: %q %+v", view.Status, admission)
+			}
+			if p.State != tc.state || p.Component != "Python 3.15.3" || (tc.reason != "" && p.Reason != tc.reason) || p.Source != tc.source ||
+				p.CanRetry != (tc.state == "failed") || (tc.state == "retry_wait") != (p.NextAttemptAt != nil) {
+				t.Fatalf("the newer Python shows %+v", p)
+			}
+			rows, err := f.store.ListToolUnits(f.ctx, f.stored().UnitDesired.Composition.Keys)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, row := range rows {
+				if row.Input.Tool == "python" && (row.LastFailure == nil || (tc.state == "retry_wait") != (row.Status == tools.ArtifactQueued && row.NextAttempt != nil &&
+					!row.NextAttempt.After(time.Now().Add(time.Hour)))) {
+					t.Fatalf("the Python unit is not on the expected retry ladder: %+v", row)
+				}
+			}
+		})
 	}
 }
 

@@ -22,7 +22,8 @@ import (
 // the pinned mise and the public providers, at fixed versions:
 //
 //	generate -out internal/tools/testdata/defaultpins -version claude=2.1.337 \
-//	  -version codex=0.174.0 -version github-cli=2.106.1 -version gitlab-cli=1.135.0
+//	  -version codex=0.174.0 -version github-cli=2.106.1 -version gitlab-cli=1.135.0 \
+//	  -version python=3.15.2
 //
 // Its Codex and GitHub CLI bytes equal those measured before the generator
 // existed. The shipped bundle moves with releases; tests use this one.
@@ -57,6 +58,8 @@ func TestDefaultPinsLoadOneSelectionPerToolWithRealLockBytes(t *testing.T) {
 		"linux/arm64 github-cli": "dca578f11fef1f3dc1ad818eae6bfaf27d03533f9103b502774205d3a45374df",
 		"linux/amd64 gitlab-cli": "8e7703dea396453bbd3efc44d9038f42cc5077125c92f14f06ae3e98bf1ded5e",
 		"linux/arm64 gitlab-cli": "a9bde5f1e3c522d43d5fc080e1170c147642074e62b3aa93419c96a49bf568a9",
+		"linux/amd64 python":     "99216cf6c78c78193f907c78a4ab50fb51473f0dba300c2e06c2c0272349eeec",
+		"linux/arm64 python":     "0ef2b18ab907f5cf33f9f70f392f8d5730343552f56c01afaa0e00bda270f263",
 	}
 	for _, platform := range []string{"linux/amd64", "linux/arm64"} {
 		selections := pinTools(t, pins, platform)
@@ -195,7 +198,7 @@ func TestDefaultPinsRejectADefectiveBundleWithOneNamedError(t *testing.T) {
 		edit                                  func(fstest.MapFS)
 	}{
 		// One negative control per independent class: a missing selection,
-		// the installer identity, GitHub CLI provenance, the GitLab CLI
+		// the installer identity, GitHub CLI and Python provenance, the GitLab CLI
 		// checksum against the integrity, and the npm pin.
 		{name: "a Default tool is not shipped", edit: editIndex(func(index *defaultPinsIndex) {
 			index.Selections = slices.DeleteFunc(index.Selections, func(s PinnedSelection) bool { return s.Tool == "claude" && s.Platform == "linux/amd64" })
@@ -222,6 +225,22 @@ func TestDefaultPinsRejectADefectiveBundleWithOneNamedError(t *testing.T) {
 			files["linux-arm64/github-cli/mise.lock"] = &fstest.MapFile{Data: bytes.Replace(lock, []byte("provenance = \"github-attestations\"\n"), nil, 1)}
 		}, tool: "github-cli", platform: "linux/arm64", defect: DefaultPinDefectLock,
 			message: "This Pandbox build cannot prepare Default: the lock files of the GitHub CLI pin for linux/arm64 (defaultpins/linux-arm64/github-cli) do not belong to it: mise.lock records no attested GitHub CLI archive for this platform. Install another Pandbox release."},
+		{name: "Python archive without its attestation", edit: func(files fstest.MapFS) {
+			lock := files["linux-amd64/python/mise.lock"].Data
+			if bytes.Count(lock, []byte("\nprovenance = \"github-attestations\"\n")) != 1 {
+				t.Fatal("the Python fixture lock does not record one attestation")
+			}
+			files["linux-amd64/python/mise.lock"] = &fstest.MapFile{Data: bytes.Replace(lock, []byte("provenance = \"github-attestations\"\n"), nil, 1)}
+		}, tool: "python", platform: "linux/amd64", defect: DefaultPinDefectLock,
+			message: "This Pandbox build cannot prepare Default: the lock files of the Python pin for linux/amd64 (defaultpins/linux-amd64/python) do not belong to it: mise.lock records no attested Python archive for this platform. Install another Pandbox release."},
+		{name: "Python archive of the other platform", edit: func(files fstest.MapFS) {
+			files["linux-arm64/python/mise.lock"] = files["linux-amd64/python/mise.lock"]
+		}, tool: "python", platform: "linux/arm64", defect: DefaultPinDefectLock,
+			message: "This Pandbox build cannot prepare Default: the lock files of the Python pin for linux/arm64 (defaultpins/linux-arm64/python) do not belong to it: mise.lock records no attested Python archive for this platform. Install another Pandbox release."},
+		{name: "Python under a quoted table mise does not write", edit: func(files fstest.MapFS) {
+			files["linux-arm64/python/mise.lock"] = &fstest.MapFile{Data: bytes.ReplaceAll(files["linux-arm64/python/mise.lock"].Data, []byte("tools.python"), []byte(`tools."core:python"`))}
+		}, tool: "python", platform: "linux/arm64", defect: DefaultPinDefectLock,
+			message: "This Pandbox build cannot prepare Default: the lock files of the Python pin for linux/arm64 (defaultpins/linux-arm64/python) do not belong to it: mise.lock holds another tool or version. Install another Pandbox release."},
 		{name: "GitLab CLI checksum is not the catalog integrity", edit: func(files fstest.MapFS) {
 			own, other := pin(files, "linux/arm64", "gitlab-cli").Integrity, pin(files, "linux/amd64", "gitlab-cli").Integrity
 			files["linux-arm64/gitlab-cli/mise.lock"] = &fstest.MapFile{Data: bytes.Replace(files["linux-arm64/gitlab-cli/mise.lock"].Data, []byte(own), []byte(other), 1)}

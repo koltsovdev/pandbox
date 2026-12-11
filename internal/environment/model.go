@@ -86,6 +86,7 @@ func DefaultDefinition() Definition {
 		{ID: agents.Claude, Selector: Selector{Kind: SelectLatest}},
 		{ID: "gitlab-cli", Selector: Selector{Kind: SelectLatest}},
 		{ID: "github-cli", Selector: Selector{Kind: SelectLatest}},
+		{ID: "python", Selector: Selector{Kind: SelectLatest}},
 	}, Services: []ServiceChoice{}}
 }
 

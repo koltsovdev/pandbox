@@ -307,8 +307,9 @@ jobs:
           jq -e 'all(.api_github_com_denied_worker_network, .api_github_com_denied_default_bridge,
             .release_asset_download_worker_network, .release_asset_download_default_bridge; .)' <<<"$denied" >/dev/null
           # The real public POST of a sandbox on Default: a usable workspace,
-          # the four tool versions and the stored frozen digests, compared with
-          # the selections and bundled frozen inputs this tree ships.
+          # the Default tool versions, pip and venv, and the stored frozen
+          # digests, compared with the selections and bundled frozen inputs
+          # this tree ships.
           go run ./cmd/pandbox-default-pins digests >"$RUNNER_TEMP/default-pins.jsonl"
           started=$SECONDS
           sudo python3 -B deploy/default_sandbox_smoke.py --base-url "$base" --cookie-jar "$jar" --platform "$PLATFORM" \

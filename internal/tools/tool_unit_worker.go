@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,15 @@ type unitProfileRepository interface {
 }
 
 func (w *Worker) toolUnitDemand(ctx context.Context) (map[string]environment.PreparationOrder, error) {
+	profiles, err := w.unitDemandProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ToolUnitDemand(profiles), nil
+}
+
+// unitDemandProfiles are the profiles whose targets demand tool units.
+func (w *Worker) unitDemandProfiles(ctx context.Context) ([]environment.Profile, error) {
 	repo := w.repository.(unitProfileRepository)
 	profiles, err := repo.ListDesiredEnvironmentProfiles(ctx)
 	if err != nil {
@@ -38,7 +48,27 @@ func (w *Worker) toolUnitDemand(ctx context.Context) (map[string]environment.Pre
 			valid = append(valid, profile)
 		}
 	}
-	return ToolUnitDemand(valid), nil
+	return valid, nil
+}
+
+// latestOnlyDemand reports whether every profile that wants the unit selects
+// its tool by Latest. Nobody can choose another version for it then, so a
+// release without a build for the platform yet is waited for, not failed.
+func latestOnlyDemand(profiles []environment.Profile, job ToolUnitJob) bool {
+	wanted := false
+	for _, profile := range profiles {
+		target := profile.DesiredComposition()
+		if target == nil || !slices.Contains(target.Composition.Keys, job.Key) {
+			continue
+		}
+		for _, choice := range profile.TargetDefinition().Tools {
+			if choice.ID == job.Input.Tool && choice.Selector.Kind != environment.SelectLatest {
+				return false
+			}
+		}
+		wanted = true
+	}
+	return wanted
 }
 
 func ToolUnitDemand(profiles []environment.Profile) map[string]environment.PreparationOrder {
@@ -60,9 +90,13 @@ func ToolUnitDemand(profiles []environment.Profile) map[string]environment.Prepa
 }
 
 func (w *Worker) freezeNextToolUnit(ctx context.Context) error {
-	demand, err := w.toolUnitDemand(ctx)
-	if err != nil || len(demand) == 0 {
+	profiles, err := w.unitDemandProfiles(ctx)
+	if err != nil {
 		return err
+	}
+	demand := ToolUnitDemand(profiles)
+	if len(demand) == 0 {
+		return nil
 	}
 	repo := w.repository.(unitProfileRepository)
 	job, ok, err := repo.ClaimToolUnit(ctx, demand, UnitFreeze, w.id, w.now().UTC(), 4*time.Minute+5*time.Second)
@@ -88,7 +122,7 @@ func (w *Worker) freezeNextToolUnit(ctx context.Context) error {
 		frozen, err = w.config.Mise.FreezeInput(bounded, []environment.Tool{input}, job.Input.Platform)
 	}
 	if err != nil {
-		return w.failToolUnit(ctx, job, unitFreezeError(err, job.Source), true)
+		return w.failToolUnit(ctx, job, unitFreezeError(err, job.Source, latestOnlyDemand(profiles, job)), true)
 	}
 	if err := verifyUnitNPMPin(job.Input, frozen); err != nil {
 		return w.failToolUnit(ctx, job, err, true)
@@ -145,14 +179,22 @@ func verifyUnitNPMPin(input artifact.ToolInputs, frozen MiseFrozenInput) error {
 		Message: "The tool lock does not match the npm package integrity in the catalog."}
 }
 
-func unitFreezeError(cause error, source string) error {
+// unitFreezeError classifies a failed freeze. latest says that only Latest
+// selectors want the unit: a release with no build for the platform yet is
+// then a wait, while an exact selection fails so its owner can pick another.
+func unitFreezeError(cause error, source string, latest bool) error {
 	var classified *ClassifiedError
 	if errors.As(cause, &classified) {
 		return cause
 	}
 	var mise *MiseCommandError
 	if errors.As(cause, &mise) {
-		if mise.Kind == miseFailureUnsupported || mise.Kind == miseFailureDependency || mise.Kind == miseFailureLaunch {
+		if mise.Kind == miseFailureNoBuild && latest {
+			// No source is down, so other versions from it keep working.
+			return &ClassifiedError{Class: FailureInfrastructure, Code: "unit_platform_build_pending", Stage: UnitFreeze,
+				Message: "Python " + mise.Version + " has no build for " + mise.TargetPlatform + " yet.", Err: cause}
+		}
+		if mise.Kind == miseFailureUnsupported || mise.Kind == miseFailureNoBuild || mise.Kind == miseFailureDependency || mise.Kind == miseFailureLaunch {
 			return &ClassifiedError{Class: FailureConfiguration, Code: "unit_freeze_unsupported", Stage: UnitFreeze, Message: "The selected tool cannot be resolved by this installer.", Err: cause}
 		}
 		if mise.TimedOut || mise.Transient || mise.Kind == miseFailureUpstream {

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/koltsovdev/pandbox/internal/artifact"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,14 @@ func TestDefaultDefinitionAndServiceOptions(t *testing.T) {
 	if err := definition.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if len(definition.Tools) != 4 || definition.Tools[0].ID != "codex" || definition.Tools[1].ID != "claude" || definition.Tools[2].ID != "gitlab-cli" || definition.Tools[3].ID != "github-cli" || definition.Tools[0].Selector.Kind != SelectLatest || definition.Tools[1].Selector.Kind != SelectLatest || definition.Tools[2].Selector.Kind != SelectLatest || definition.Tools[3].Selector.Kind != SelectLatest {
+	ids := make([]string, 0, len(definition.Tools))
+	for _, tool := range definition.Tools {
+		if tool.Selector != (Selector{Kind: SelectLatest}) {
+			t.Fatalf("default %s is not Latest: %+v", tool.ID, definition)
+		}
+		ids = append(ids, tool.ID)
+	}
+	if !slices.Equal(ids, []string{"codex", "claude", "gitlab-cli", "github-cli", "python"}) {
 		t.Fatalf("default = %+v", definition)
 	}
 	definition.Services = []ServiceChoice{{ID: "mongo", Selector: Selector{Kind: SelectExact, Version: "4.4.29"}, MongoMode: "replica_set"}}

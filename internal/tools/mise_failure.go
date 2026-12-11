@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +22,7 @@ const (
 	miseFailureResponse    = "invalid_response"
 	miseFailureUpstream    = "upstream_failed"
 	miseFailureUnsupported = "unsupported_selection"
+	miseFailureNoBuild     = "no_platform_build"
 )
 
 func miseFailureLogAttrs(err error) []any {
@@ -82,6 +84,9 @@ func (e *MiseCommandError) Error() string {
 	if e.Kind == miseFailureUnsupported {
 		return "mise has no verified Python artifact for the selected target platform"
 	}
+	if e.Kind == miseFailureNoBuild {
+		return "mise found no Python build for the selected target platform"
+	}
 	return fmt.Sprintf("mise %s command failed", e.Stage)
 }
 
@@ -110,6 +115,14 @@ func miseContextError(stage, backend string, err error) *MiseCommandError {
 	return &MiseCommandError{Stage: stage, Backend: backend, Kind: kind, TimedOut: timedOut, Err: err}
 }
 
+// miseNetworkFailures are the phrases of a request that got no answer.
+var miseNetworkFailures = []string{"error sending request", "timed out", "temporary failure in name resolution", "connection refused", "connection reset", "network is unreachable"}
+
+func miseNetworkFailure(text string) bool {
+	lower := strings.ToLower(text)
+	return slices.ContainsFunc(miseNetworkFailures, func(phrase string) bool { return strings.Contains(lower, phrase) })
+}
+
 func classifyMiseProcessError(stage, backend string, err error, stderr []byte) *MiseCommandError {
 	failure := &MiseCommandError{Stage: stage, Backend: backend, Kind: miseFailureCommand, Err: err}
 	var exit *exec.ExitError
@@ -135,12 +148,8 @@ func classifyMiseProcessError(stage, backend string, err error, stderr []byte) *
 			failure.Transient = retryableMiseHTTP(status)
 			failure.Kind = miseFailureUpstream
 		}
-		lower := strings.ToLower(text)
-		for _, phrase := range []string{"temporary failure in name resolution", "connection refused", "connection reset", "connection timed out", "network is unreachable"} {
-			if strings.Contains(lower, phrase) {
-				failure.Transient = true
-				break
-			}
+		if miseNetworkFailure(text) {
+			failure.Transient = true
 		}
 		if failure.Transient {
 			failure.Kind = miseFailureUpstream

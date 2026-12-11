@@ -21,24 +21,32 @@ import (
 type MiseLockBundle struct {
 	Lock  []byte
 	Files map[string][]byte
+	// Diagnostics is mise's debug log of a Python lock: why mise skipped the
+	// platform is recorded only there.
+	Diagnostics []byte
+}
+
+// misePlatformKey is mise's name for a target platform, as used by its lock
+// command, its lockfile tables and its log.
+func misePlatformKey(platform string) (string, bool) {
+	key, ok := map[string]string{"linux/amd64": "linux-x64", "linux/arm64": "linux-arm64"}[platform]
+	return key, ok
 }
 
 // Lock consumes only a generated config in a private directory. Both the
 // lockfile and its referenced package locks become frozen build input.
 func (m LocalMiseCommand) Lock(ctx context.Context, config []byte, platform string) (MiseLockBundle, error) {
-	if platform != "linux/amd64" && platform != "linux/arm64" {
+	misePlatform, ok := misePlatformKey(platform)
+	if !ok {
 		return MiseLockBundle{}, errors.New("unsupported mise lock platform")
-	}
-	misePlatform := "linux-x64"
-	if platform == "linux/arm64" {
-		misePlatform = "linux-arm64"
 	}
 	backend := ""
 	if bytes.Contains(config, []byte(`core:python`)) {
 		backend = "core:python"
 	}
-	lock, files, err := m.run(ctx, miseInvocation{Config: config, Stage: "lock", Backend: backend, Arguments: []string{"--no-hooks", "lock", "--platform", misePlatform}})
-	return MiseLockBundle{Lock: lock, Files: files}, err
+	_, bundle, err := m.run(ctx, miseInvocation{Config: config, Stage: "lock", Backend: backend, Arguments: []string{"--no-hooks", "lock", "--platform", misePlatform},
+		Diagnostics: backend == "core:python"})
+	return bundle, err
 }
 
 type MiseFrozenInput struct {
@@ -186,7 +194,7 @@ func (m MiseAdapter) FreezeInput(ctx context.Context, selections []environment.T
 	input := MiseFrozenInput{Config: config, Lock: bundle.Lock, DependencyLocks: bundle.Files}
 	for _, selection := range ordered {
 		if selection.ID == "python" && selection.Backend == "core:python" {
-			if err := validateMisePythonArtifactLock(input.Lock, selection, platform); err != nil {
+			if err := validateMisePythonArtifactLock(input.Lock, selection, platform, bundle.Diagnostics); err != nil {
 				return MiseFrozenInput{}, err
 			}
 		}
@@ -205,14 +213,14 @@ func (m MiseAdapter) FreezeInput(ctx context.Context, selections []environment.T
 }
 
 // Collect the lock bundle before the invocation releases its private workspace.
-func (w *miseWorkspace) frozenResult(invocation miseInvocation) ([]byte, map[string][]byte, error) {
+func (w *miseWorkspace) frozenResult(invocation miseInvocation) (MiseLockBundle, error) {
 	locked, err := os.ReadFile(filepath.Join(w.directory, "mise.lock"))
 	if err != nil {
-		return nil, nil, invalidMiseResponse(invocation.Stage, invocation.Backend, err)
+		return MiseLockBundle{}, invalidMiseResponse(invocation.Stage, invocation.Backend, err)
 	}
 	files, err := readMiseDependencyLocks(w.directory)
 	if err != nil {
-		return nil, nil, invalidMiseResponse(invocation.Stage, invocation.Backend, err)
+		return MiseLockBundle{}, invalidMiseResponse(invocation.Stage, invocation.Backend, err)
 	}
-	return locked, files, nil
+	return MiseLockBundle{Lock: locked, Files: files}, nil
 }

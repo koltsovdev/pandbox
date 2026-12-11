@@ -21,12 +21,13 @@ import (
 // Selection is one shipped tool version, the same on both platforms.
 type Selection struct{ Tool, Backend, Version string }
 
-// Selections are Default's four tools, sorted by id.
+// Selections are Default's tools, sorted by id.
 var Selections = []Selection{
 	{Tool: "claude", Backend: "npm:@anthropic-ai/claude-code", Version: "2.0.99"},
 	{Tool: "codex", Backend: "npm:@openai/codex", Version: "0.174.0"},
 	{Tool: "github-cli", Backend: "aqua:cli/cli", Version: "2.106.1"},
 	{Tool: "gitlab-cli", Backend: "gitlab:gitlab-org/cli", Version: "1.80.0"},
+	{Tool: "python", Backend: "core:python", Version: "3.15.2"},
 }
 
 // Platforms maps each supported platform to its bundle directory.
@@ -93,7 +94,11 @@ func Files(installer func(platform string) (string, error)) (fstest.MapFS, error
 // LockFiles are one selection's files, relative to its tool directory:
 // mise.lock, and for an npm tool its dependency locks.
 func LockFiles(s Selection, platform string) map[string][]byte {
+	// mise writes a core plugin's table under its short name.
 	table := fmt.Sprintf("%q", s.Backend)
+	if name, core := strings.CutPrefix(s.Backend, "core:"); core {
+		table = name
+	}
 	_, url, integrity := Source(s, platform)
 	lock := "lockfile_version = 3\n\n[[tools." + table + "]]\nversion = \"" + s.Version + "\"\n"
 	files := map[string][]byte{}
@@ -113,17 +118,23 @@ func LockFiles(s Selection, platform string) map[string][]byte {
 		files["dependency-locks/"+directory+"/package.json"] = []byte(manifest)
 		files["dependency-locks/"+directory+"/aube-lock.yaml"] = []byte(aube)
 	}
-	lock += "backend = " + table + "\nspecifiers = [\"" + s.Version + "\"]\n"
+	lock += "backend = " + fmt.Sprintf("%q", s.Backend) + "\nspecifiers = [\"" + s.Version + "\"]\n"
 	if !npm {
 		arch := strings.TrimPrefix(platform, "linux/")
 		key := map[string]string{"amd64": "linux-x64", "arm64": "linux-arm64"}[arch]
 		checksum := sha256.Sum256([]byte(s.Tool + platform + s.Version))
-		if url == "" {
+		switch {
+		case url != "":
+		case s.Tool == "python":
+			triple := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[arch] + "-unknown-linux-gnu"
+			url = "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-" + s.Version + "+20261201-" + triple + "-install_only_stripped.tar.gz"
+			integrity = hex.EncodeToString(checksum[:])
+		default:
 			url = "https://github.com/cli/cli/releases/download/v" + s.Version + "/gh_" + s.Version + "_linux_" + arch + ".tar.gz"
 			integrity = hex.EncodeToString(checksum[:])
 		}
 		lock += "\n[tools." + table + ".\"platforms." + key + "\"]\nchecksum = \"sha256:" + integrity + "\"\nurl = \"" + url + "\"\n"
-		if s.Tool == "github-cli" {
+		if s.Tool == "github-cli" || s.Tool == "python" {
 			lock += "provenance = \"github-attestations\"\n"
 		}
 	}

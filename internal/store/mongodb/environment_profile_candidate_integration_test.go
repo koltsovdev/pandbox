@@ -326,12 +326,27 @@ func TestEnvironmentProfileEditIsVerifiedBeforeItReplacesTheLiveDefinition(t *te
 }
 
 func TestDefaultProfileUpgradeIsOneCandidate(t *testing.T) {
+	latest := environment.Selector{Kind: environment.SelectLatest}
+	beforePython := environment.DefaultDefinition()
+	beforePython.Tools = slices.DeleteFunc(beforePython.Tools, func(tool environment.ToolChoice) bool { return tool.ID == "python" })
+	for name, previous := range map[string]environment.Definition{
+		"before claude": {Tools: []environment.ToolChoice{{ID: agents.Codex, Selector: latest}, {ID: "gitlab-cli", Selector: latest}}, Services: []environment.ServiceChoice{}},
+		"before python": beforePython,
+	} {
+		t.Run(name, func(t *testing.T) { checkDefaultProfileUpgradeIsOneCandidate(t, previous) })
+	}
+}
+
+// A published Default without the newest tools gets them as one candidate:
+// its live release keeps serving, and a restart neither repeats the upgrade
+// nor resets the candidate's preparation.
+func checkDefaultProfileUpgradeIsOneCandidate(t *testing.T, previous environment.Definition) {
+	t.Helper()
 	store, ctx := openCandidateStore(t)
 	if err := store.Initialize(ctx); err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	previous := environment.Definition{Tools: []environment.ToolChoice{{ID: agents.Codex, Selector: environment.Selector{Kind: environment.SelectLatest}}, {ID: "gitlab-cli", Selector: environment.Selector{Kind: environment.SelectLatest}}}, Services: []environment.ServiceChoice{}}
 	if _, err := store.profileCollection().UpdateOne(ctx, bson.M{"_id": environment.DefaultProfileID}, bson.M{"$set": bson.M{"definition": previous}}); err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +360,8 @@ func TestDefaultProfileUpgradeIsOneCandidate(t *testing.T) {
 			t.Fatal(err)
 		}
 		p, err := store.EnvironmentProfile(ctx, "any-owner", environment.DefaultProfileID)
-		if err != nil || p.Revision != 2 || p.PendingDefinition == nil || !slices.ContainsFunc(p.PendingDefinition.Tools, func(tool environment.ToolChoice) bool { return tool.ID == agents.Claude }) || !slices.ContainsFunc(p.PendingDefinition.Tools, func(tool environment.ToolChoice) bool { return tool.ID == "github-cli" }) || slices.ContainsFunc(p.Definition.Tools, func(tool environment.ToolChoice) bool { return tool.ID == agents.Claude }) {
+		if err != nil || p.Revision != 2 || p.PendingDefinition == nil || !slices.Equal(p.PendingDefinition.Tools, environment.DefaultDefinition().Tools) ||
+			!slices.Equal(p.Definition.Tools, previous.Tools) {
 			t.Fatalf("restart %d: Default upgrade = %+v %v", restart, p, err)
 		}
 		if admittedRelease(t, ctx, store, "any-owner", environment.DefaultProfileID) != release {

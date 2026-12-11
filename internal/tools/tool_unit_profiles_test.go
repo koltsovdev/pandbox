@@ -68,3 +68,39 @@ func TestFailedToolUnitNamesItsComponent(t *testing.T) {
 		t.Fatal("the public reason changed the Retry identity")
 	}
 }
+
+// Only a unit that every wanting profile selects by Latest waits for a
+// platform build; an exact selection keeps the failure its owner can act on.
+func TestLatestOnlyDemandFollowsEveryWantingSelector(t *testing.T) {
+	job := ToolUnitJob{Key: "python-unit", Input: artifact.ToolInputs{Tool: "python", Version: "3.15.3"}}
+	profile := func(id string, selector environment.Selector, keys ...string) environment.Profile {
+		definition := environment.Definition{Tools: []environment.ToolChoice{{ID: "codex", Selector: environment.Selector{Kind: environment.SelectExact, Version: "1"}},
+			{ID: "python", Selector: selector}}}
+		return environment.Profile{ID: id, Definition: definition, UnitDesired: &environment.Resolution{
+			Composition: &environment.ToolComposition{Definition: definition.PublicationDefinition(), Keys: keys}}}
+	}
+	latest := environment.Selector{Kind: environment.SelectLatest}
+	exact := environment.Selector{Kind: environment.SelectExact, Version: "3.15.3"}
+	for _, tc := range []struct {
+		name     string
+		profiles []environment.Profile
+		want     bool
+	}{
+		{name: "Latest only", profiles: []environment.Profile{profile("default", latest, "codex-unit", job.Key)}, want: true},
+		{name: "exact only", profiles: []environment.Profile{profile("pinned", exact, job.Key)}},
+		{name: "shared with an exact selection", profiles: []environment.Profile{profile("default", latest, job.Key), profile("pinned", exact, job.Key)}},
+		{name: "an exact profile that wants another unit", profiles: []environment.Profile{profile("default", latest, job.Key), profile("pinned", exact, "other-python")}, want: true},
+		{name: "nobody wants it", profiles: []environment.Profile{profile("default", latest, "other-python")}},
+		{name: "a stale target", profiles: func() []environment.Profile {
+			stale := profile("default", latest, job.Key)
+			stale.UnitDesired.Composition.Definition = "previous-definition"
+			return []environment.Profile{stale}
+		}()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := latestOnlyDemand(tc.profiles, job); got != tc.want {
+				t.Fatalf("latestOnlyDemand = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
