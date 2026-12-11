@@ -3,7 +3,7 @@
 lockfile_version = 3
 
 [[tools."npm:@openai/codex"]]
-version = "0.174.0"
-aube = { path = ".mise/locks/npm-openai-codex/0.174.0", digest = "sha256:279190b1d7b8aee0f2e73d360826ccd377340775fcf426aecbbfbf443c48353c" }
+version = "0.175.0"
+aube = { path = ".mise/locks/npm-openai-codex/0.175.0", digest = "sha256:3df929babb06e361e19385fabf4f01adb24ce3b085e75b3594680a1ad120a7d5" }
 backend = "npm:@openai/codex"
-specifiers = ["0.174.0"]
+specifiers = ["0.175.0"]
