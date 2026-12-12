@@ -471,9 +471,9 @@ class UpdateTests(unittest.TestCase):
         self.preview.start()
         self.addCleanup(self.preview.stop)
 
-    def write_bundle(self):
+    def write_bundle(self, pipeline=2):
         (self.root/'installer.env').write_text(''.join(k+'='+v+'\n' for k,v in self.value.items()))
-        (self.root/'release.json').write_text(json.dumps(dict(schema=1,project_id=1,pipeline_id=2,job_id=3,source_sha=self.value['source_sha'],platform='linux/arm64',manifest_sha256=release.digest(self.root/'installer.env'))))
+        (self.root/'release.json').write_text(json.dumps(dict(schema=1,project_id=1,pipeline_id=pipeline,job_id=3,source_sha=self.value['source_sha'],platform='linux/arm64',manifest_sha256=release.digest(self.root/'installer.env'))))
 
     def test_real_cli_failure_keeps_component_and_provenance_before_any_cutover(self):
         cli = self.state/'docker-fixture'
@@ -1475,11 +1475,12 @@ class UpdateTests(unittest.TestCase):
         policy.parent.mkdir()
         policy.write_text(json.dumps({'script_seconds': 720}))
         started = datetime.datetime.fromtimestamp(10000, datetime.timezone.utc).isoformat()
-        with patch.dict(os.environ, {'CI_JOB_NAME': 'deploy:v1', 'CI_JOB_STARTED_AT': started}), \
-             patch.object(u.time, 'time', return_value=10640), patch.object(u.time, 'monotonic', return_value=5000), \
-             patch.object(u, 'ROOT', self.root), patch.object(u, 'Engine') as engine:
-            u.stored_engine(self.state)
-        engine.assert_called_once_with(context='default', deadline=5070)
+        for job in ('deploy:v1', 'deploy:v1:manual'):
+            with self.subTest(job=job), patch.dict(os.environ, {'CI_JOB_NAME': job, 'CI_JOB_STARTED_AT': started}), \
+                 patch.object(u.time, 'time', return_value=10640), patch.object(u.time, 'monotonic', return_value=5000), \
+                 patch.object(u, 'ROOT', self.root), patch.object(u, 'Engine') as engine:
+                u.stored_engine(self.state)
+                engine.assert_called_once_with(context='default', deadline=5070)
 
     def test_crash_loop_rollback_does_not_start_a_previously_stopped_worker(self):
         self.containers['tool-worker']['State'].update(Running=False, Status='exited')
@@ -2656,14 +2657,42 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.receipt()['rollback']['source_sha'],'b'*40)
         self.assertEqual(self.containers['pandbox']['Image'],image(1))
 
+    def run_update_cli(self, *extra):
+        report = self.state/'v1-deployment.json'
+        output, errors = io.StringIO(), io.StringIO()
+        args = ['prepared-update.py', '--update', '--state-dir', str(self.state),
+                '--component-manifest', str(self.root/'installer.env'), '--expected-project', '1',
+                '--expected-pipeline', '2', '--expected-sha', 'a'*40, '--diagnostics', str(report), *extra]
+        status = 0
+        with patch.object(sys, 'argv', args), patch.object(u, 'REPORT', None), \
+             patch.object(u, 'stored_engine', return_value=self.engine), \
+             patch.object(u, 'operation_locks', return_value=contextlib.nullcontext()), \
+             contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            try:
+                u.cli()
+            except SystemExit as error:
+                status = error.code
+        message = json.loads(output.getvalue() or errors.getvalue())
+        return status, message, json.loads(report.read_text())['events'][-1]
+
     def test_newer_confirmed_pipeline_blocks_old_button(self):
-        with patch.object(u,'verify_running'): self.apply()
-        receipt=self.receipt();receipt['current']['pipeline_id']=3
-        provenance=Path(receipt['current']['root'])/'release.json'
-        value=json.loads(provenance.read_text());value['pipeline_id']=3
-        provenance.write_text(json.dumps(value))
-        release.atomic_json(self.state/'deployment.json',receipt)
-        with self.assertRaisesRegex(u.Refusal,'outdated pipeline'): self.apply()
+        self.write_bundle(pipeline=3)
+        with patch.object(u, 'verify_running'):
+            self.assertEqual(u.update(self.state, self.engine, self.root, '1', '3', 'a'*40), 'updated')
+        before = (self.state/'deployment.json').read_bytes()
+        self.assertEqual(self.receipt()['current']['pipeline_id'], 3)
+        self.write_bundle()
+        status, message, event = self.run_update_cli('--skip-outdated')
+        self.assertEqual((status, message), (11, {'status': 'skipped', 'reason': 'outdated_pipeline'}))
+        self.assertEqual((event['outcome'], event['reason']), ('skipped', 'outdated_pipeline'))
+        status, message, _ = self.run_update_cli()
+        self.assertEqual((status, message['reason']), (1, 'outdated_pipeline'))
+        self.assertEqual((self.state/'deployment.json').read_bytes(), before)
+
+    def test_automatic_deploy_still_fails_for_genuine_refusals(self):
+        with patch.object(u, 'verify', side_effect=u.Refusal('manifest verification failed')):
+            status, message, event = self.run_update_cli('--skip-outdated')
+        self.assertEqual((status, message['status'], event['outcome']), (1, 'failed', 'failed'))
 
     def test_completed_intent_does_not_block_next_candidate(self):
         with patch.object(u,'verify_running'): self.apply()
