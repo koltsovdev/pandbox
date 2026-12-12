@@ -277,7 +277,7 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
     </section>;
   };
   return <aside id="workspace-sidebar" className={`sidebar${mobileOpen ? " mobile-menu-open" : ""}`} aria-label="Primary navigation" inert={blocked || undefined} style={{ "--sidebar-width": `${width}px` } as CSSProperties}>
-    <div className="sidebar-header"><div className="brand"><span className="brand-mark">P<WorkspaceConnectionBadge state={connectionBadge ?? null} /></span><strong>Pandbox</strong></div><button ref={mobileClose} className="mobile-menu-close" aria-label="Hide menu" title="Hide menu" onClick={onHideMobile}><CloseIcon /></button></div>
+    <div className="sidebar-header"><div className="brand"><span className="brand-mark"><WorkspaceConnectionBadge state={connectionBadge ?? null} /></span><strong>Pandbox</strong></div><button ref={mobileClose} className="mobile-menu-close" aria-label="Hide menu" title="Hide menu" onClick={onHideMobile}><CloseIcon /></button></div>
     <button className="new-session" onClick={() => navigate(onNew, "modal")}><PlusIcon /><strong>New session</strong></button>
     <nav className="session-nav" aria-label="Sessions">
       <div className="nav-heading"><SidebarViewOptions settings={viewSettings} />{canGroup && <Button variant="secondary" className={`group-toggle${grouped ? " active" : ""}`} aria-label="Group by sandbox" title="Group terminal tabs by sandbox" aria-pressed={grouped} onClick={() => onGrouped(!grouped)}><ContainerIcon /></Button>}</div>

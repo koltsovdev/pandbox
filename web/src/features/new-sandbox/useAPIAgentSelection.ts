@@ -81,7 +81,7 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
   const retainedSelection = kind && model && effort ? {kind, model: model.id, effort: effort.id} : undefined;
   const selection = provider?.eligible ? retainedSelection : undefined;
   const modelOptions = providers.map(({kind, models, eligible, visibleCount}) => ({
-    label: providerLabels[kind], visibleCount,
+    kind, label: providerLabels[kind], visibleCount,
     options: models.map(model => ({value: modelKey({kind, model: model.id}), title: model.label, disabled: !eligible})),
   }));
 

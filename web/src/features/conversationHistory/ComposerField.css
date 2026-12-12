@@ -113,6 +113,7 @@
   font-size: .82rem;
   overflow-wrap: anywhere;
 }
+.composer-voice-action > svg { display: none; }
 .composer-voice-wave {
   display: flex;
   min-width: 16px;
@@ -194,4 +195,27 @@
 
 @media (pointer: coarse), (max-width: 480px) {
   .conversation-composer-field { --composer-control-size: 48px; }
+}
+
+@media (max-width: 760px) {
+  .composer-voice-state .composer-voice-action[data-appearance="dialog"] {
+    flex: 0 0 48px;
+    min-width: 48px;
+    min-height: 48px;
+    max-inline-size: none;
+    padding: 0;
+    border-radius: 50%;
+  }
+  .composer-voice-action > span { display: none; }
+  .composer-voice-action > svg { display: block; }
+  .composer-voice-state .composer-voice-action[data-variant="primary"] {
+    background: var(--color-subtle);
+    color: var(--color-text);
+  }
+  .composer-voice-state .composer-voice-action[data-variant="secondary"] {
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .composer-voice-state .composer-voice-action[data-variant="primary"]:hover { background: var(--color-hover); }
+  .composer-voice-state .composer-voice-action[data-variant="secondary"]:hover { background: var(--color-accent-hover); }
 }

@@ -3466,10 +3466,14 @@ function terminalEndReason(reason?: string, startFailureStage?: string) {
 function EmptyWorkspace({ onCreate }: { onCreate: () => void }) {
   return (
     <div className="empty-workspace">
-      <div className="empty-icon">›_</div>
-      <h1>Your workspace is ready</h1>
-      <p>Create a Sandbox and open independent Tabs inside it.</p>
-      <button onClick={onCreate}>Create first sandbox</button>
+      <div className="workspace-welcome">
+        <span className="brand-mark" aria-hidden="true" />
+        <div>
+          <h1>Your workspace is ready</h1>
+          <p>Create a sandbox to start an agent or open a terminal.</p>
+        </div>
+        <Button onClick={onCreate}>Create first sandbox</Button>
+      </div>
     </div>
   );
 }
@@ -3742,7 +3746,7 @@ function AccountPanel({
   return (
     <div className="account-panel">
       <header className="account-identity">
-        <OwnerAvatar username={owner.username} />
+        <OwnerAvatar />
         <div><h2>{owner.username}</h2><p>Instance owner</p></div>
       </header>
       <ReleaseUpdateSettings />
