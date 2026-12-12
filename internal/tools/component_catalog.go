@@ -223,9 +223,10 @@ func (c ComponentCatalog) ForSelector(selector environment.Selector) ComponentCa
 }
 
 type CatalogRequest struct {
-	Action             string `json:"action"`
-	ExpectedGeneration int64  `json:"expected_generation,omitempty"`
-	Exact              string `json:"-"`
+	Action             string    `json:"action"`
+	ExpectedGeneration int64     `json:"expected_generation,omitempty"`
+	Exact              string    `json:"-"`
+	RefreshBefore      time.Time `json:"-"` // Startup refreshes fresh observations older than this.
 }
 
 type CatalogHistoryProgress struct {

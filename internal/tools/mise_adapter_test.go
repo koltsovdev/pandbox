@@ -396,15 +396,15 @@ func TestMiseRegistryAndVersionsPreserveBackendVersion(t *testing.T) {
 	}
 }
 
-// Only Claude Code lists releases younger than mise's 24 h gate; its Latest and
-// every other backend keep mise's default.
-func TestMiseVersionsListsYoungReleasesOnlyForClaudeCode(t *testing.T) {
+// The Codex and Claude Code version lists include young releases for exact
+// selections. Latest always keeps mise's default release age.
+func TestMiseListsYoungAgentReleasesWithGatedLatest(t *testing.T) {
 	for _, tc := range []struct {
 		backend string
 		list    string
 	}{
 		{"npm:@anthropic-ai/claude-code", "ls-remote --json --no-versions-host --minimum-release-age 0s npm:@anthropic-ai/claude-code"},
-		{"npm:@openai/codex", "ls-remote --json --no-versions-host npm:@openai/codex"},
+		{"npm:@openai/codex", "ls-remote --json --no-versions-host --minimum-release-age 0s npm:@openai/codex"},
 		{"aqua:gitlab-org/cli", "ls-remote --json --no-versions-host aqua:gitlab-org/cli"},
 		{"core:java", "ls-remote --json --no-versions-host core:java"},
 	} {

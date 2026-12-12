@@ -24,6 +24,25 @@ func (s *Store) ReadComponentCatalog(ctx context.Context, key tools.ComponentCat
 	return c, err
 }
 
+func (s *Store) ListPublishedComponentCatalogKeys(ctx context.Context, platform string, now time.Time) ([]tools.ComponentCatalogKey, error) {
+	cursor, err := s.database.Collection(ToolCatalogsCollection).Find(ctx,
+		bson.M{"key.platform": platform, "latest.valid_until": bson.M{"$gt": now.UTC()}},
+		options.Find().SetProjection(bson.M{"key": 1}).SetSort(bson.D{{Key: "_id", Value: 1}}))
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var keys []tools.ComponentCatalogKey
+	for cursor.Next(ctx) {
+		var catalog tools.ComponentCatalog
+		if err := cursor.Decode(&catalog); err != nil {
+			return nil, err
+		}
+		keys = append(keys, catalog.Key)
+	}
+	return keys, cursor.Err()
+}
+
 func (s *Store) RequestComponentCatalog(ctx context.Context, key tools.ComponentCatalogKey, request tools.CatalogRequest, now time.Time) (tools.ComponentCatalog, error) {
 	if err := s.checkMutation(); err != nil {
 		return tools.ComponentCatalog{}, err
@@ -44,6 +63,9 @@ func (s *Store) RequestComponentCatalog(ctx context.Context, key tools.Component
 				return tools.ComponentCatalog{}, tools.ErrCatalogRevisionConflict
 			}
 			current = tools.ComponentCatalog{ID: key.StorageID(), Key: key, Releases: []tools.ComponentRelease{}}
+		}
+		if !request.RefreshBefore.IsZero() && (!current.Fresh(now) || !current.Latest.ObservedAt.Before(request.RefreshBefore)) {
+			return current, nil
 		}
 		target := current.ForLookup(request.Exact)
 		resume := target.Refresh.ScheduledRefreshDue(now)
@@ -68,7 +90,7 @@ func (s *Store) RequestComponentCatalog(ctx context.Context, key tools.Component
 					return target, nil
 				}
 			} else {
-				known := request.Exact == "" && current.Fresh(now)
+				known := request.Exact == "" && request.RefreshBefore.IsZero() && current.Fresh(now)
 				for _, r := range current.Releases {
 					if request.Exact != "" && r.Version == request.Exact {
 						known = true
