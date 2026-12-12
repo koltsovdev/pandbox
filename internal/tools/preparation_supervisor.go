@@ -14,6 +14,11 @@ const (
 	foregroundProfilePreparation  = 0
 )
 
+type preparationRegistryResult struct {
+	next  time.Time
+	retry bool
+}
+
 // The dispatcher owns the in-process limits. The store still owns leases,
 // progress, and recovery, including admission to the installation-wide slot.
 func (w *Worker) runPreparationSupervisor(ctx context.Context) {
@@ -29,7 +34,7 @@ func (w *Worker) runPreparationSupervisor(ctx context.Context) {
 	verificationDone := make(chan struct{}, 1)
 	inputDone := make(chan struct{}, 1)
 	prefetchDone := make(chan time.Time, 1)
-	registryDone := make(chan time.Time, 1)
+	registryDone := make(chan preparationRegistryResult, 1)
 	profileDone := make(chan int, 2)
 	catalogClaims := make(chan []ComponentCatalog, 1)
 	catalogDone := make(chan struct{}, preparationCatalogConcurrency)
@@ -37,6 +42,7 @@ func (w *Worker) runPreparationSupervisor(ctx context.Context) {
 	var profileActive [2]bool
 	var nextProfile [2]time.Time
 	var nextRegistry, nextPrefetch time.Time
+	refreshBefore := w.now().UTC().Truncate(time.Millisecond)
 	discovering := 0
 
 	claimCatalogs := func() {
@@ -134,7 +140,13 @@ func (w *Worker) runPreparationSupervisor(ctx context.Context) {
 			preparingInput = false
 		case nextPrefetch = <-prefetchDone:
 			prefetching = false
-		case nextRegistry = <-registryDone:
+		case result := <-registryDone:
+			nextRegistry = result.next
+			if !result.retry && ctx.Err() == nil {
+				cutoff := refreshBefore
+				refreshBefore = time.Time{}
+				jobs.Go(func() { w.refreshRegistry(ctx, cutoff) })
+			}
 			refreshing = false
 			if ctx.Err() == nil {
 				pollWork()
@@ -195,20 +207,20 @@ func (w *Worker) observeBuildCapacity(ctx context.Context) bool {
 	return true
 }
 
-func (w *Worker) refreshPreparationRegistry(ctx context.Context) time.Time {
+func (w *Worker) refreshPreparationRegistry(ctx context.Context) preparationRegistryResult {
 	refresh, stop := context.WithTimeout(ctx, CatalogHTTPTimeout)
-	err := w.Refresh(refresh)
+	err := w.publishMiseRegistry(refresh)
 	stop()
 	w.recordRegistryObservation(ctx, w.condition(err, w.now().UTC(), w.config.RefreshEvery+30*time.Second))
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			slog.Warn("component registry refresh failed", "error", err)
 		}
-		return w.now().Add(10 * time.Second)
+		return preparationRegistryResult{next: w.now().Add(10 * time.Second), retry: true}
 	}
 	// A refresh also collects images whose last root went away.
 	w.requestRetention(ctx, "catalog_refresh")
-	return w.now().Add(w.config.RefreshEvery)
+	return preparationRegistryResult{next: w.now().Add(w.config.RefreshEvery)}
 }
 
 func (w *Worker) prepareProfiles(ctx context.Context, class int) {

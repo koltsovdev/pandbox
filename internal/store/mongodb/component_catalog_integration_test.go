@@ -272,5 +272,38 @@ func TestComponentCatalogResolutionFreshnessAndIdentity(t *testing.T) {
 	if _, err := s.ReadComponentCatalog(ctx, tools.ServiceConfig{Platform: "linux/arm64"}.ComponentKey("tools", "gitlab-cli")); !errors.Is(err, tools.ErrComponentCatalogAbsent) {
 		t.Fatalf("platform identity reused: %v", err)
 	}
-	t.Log("component-catalog-freshness: PASS; canonical ID shared; platform isolated; original Latest observation retained")
+	keys, err := s.ListPublishedComponentCatalogKeys(ctx, key.Platform, now)
+	if err != nil || len(keys) != 1 || keys[0] != canonical {
+		t.Fatalf("published catalog keys = %v, %v", keys, err)
+	}
+	startup := now.Add(59 * time.Minute)
+	request := tools.CatalogRequest{Action: "ensure", RefreshBefore: startup}
+	queued := requestCatalog(t, s, ctx, canonical, request, startup)
+	if queued.Refresh.Generation != 2 || queued.Refresh.Phase != tools.CatalogQueued || !queued.Fresh(startup) || queued.Revision != fresh.Revision {
+		t.Fatalf("startup refresh did not queue while preserving the published catalog: %+v", queued)
+	}
+	claim = claimCatalog(t, s, ctx, key, "worker", startup)
+	joined := requestCatalog(t, s, ctx, canonical, request, startup)
+	if joined.Refresh.Generation != claim.Refresh.Generation || joined.Refresh.Fence != claim.Refresh.Fence || joined.Refresh.Phase != tools.CatalogRunning {
+		t.Fatalf("startup refresh replaced active work: %+v", joined.Refresh)
+	}
+	latest := &tools.ComponentLatest{Release: release, ObservedAt: startup, ValidUntil: startup.Add(time.Hour)}
+	if ok, err := s.PublishComponentCatalogChunk(ctx, claim, tools.CatalogChunk{Releases: []tools.ComponentRelease{release}, Latest: latest, Continuation: tools.CatalogContinuation{Releases: []tools.ComponentRelease{release}}, Complete: true}, startup); err != nil || !ok {
+		t.Fatalf("publish startup refresh = %t, %v", ok, err)
+	}
+	refreshed := requestCatalog(t, s, ctx, canonical, request, startup)
+	if refreshed.Refresh.Generation != claim.Refresh.Generation || refreshed.Refresh.Phase != tools.CatalogIdle || !refreshed.Latest.ObservedAt.Equal(startup) {
+		t.Fatalf("startup retry renewed the new observation: %+v", refreshed)
+	}
+	expired := latest.ValidUntil
+	keys, err = s.ListPublishedComponentCatalogKeys(ctx, key.Platform, expired)
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("expired published catalog keys = %v, %v", keys, err)
+	}
+	request.RefreshBefore = expired
+	stale := requestCatalog(t, s, ctx, canonical, request, expired)
+	if stale.Refresh.Generation != claim.Refresh.Generation || stale.Refresh.Phase != tools.CatalogIdle {
+		t.Fatalf("startup queued an expired observation: %+v", stale.Refresh)
+	}
+	t.Log("component-catalog-freshness: PASS; ordinary ensure retained the observation; startup requeued it once while keeping it available")
 }

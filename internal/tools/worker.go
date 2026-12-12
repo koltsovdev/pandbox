@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os/exec"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -266,30 +267,69 @@ func (w *Worker) runHeartbeatLoop(ctx context.Context) {
 	}
 }
 
-func (w *Worker) Refresh(ctx context.Context) error {
+func (w *Worker) publishMiseRegistry(ctx context.Context) error {
 	if w.config.Mise == nil {
 		return errors.New("mise registry adapter unavailable")
 	}
 	repository, ok := w.repository.(interface {
 		PublishMiseRegistry(context.Context, []MiseRegistryEntry, time.Time) error
-		ComponentCatalogRepository
 	})
 	if !ok {
-		return errors.New("component repository unavailable")
+		return errors.New("component registry repository unavailable")
 	}
 	entries, err := w.config.Mise.Registry(ctx)
 	if err != nil {
 		return err
 	}
-	if err := repository.PublishMiseRegistry(ctx, entries, w.now().UTC()); err != nil {
-		return err
+	return repository.PublishMiseRegistry(ctx, entries, w.now().UTC())
+}
+
+func (w *Worker) refreshRegistry(ctx context.Context, refreshBefore time.Time) {
+	repository, ok := w.repository.(interface {
+		ListPublishedComponentCatalogKeys(context.Context, string, time.Time) ([]ComponentCatalogKey, error)
+		ComponentCatalogRepository
+	})
+	if !ok {
+		slog.WarnContext(ctx, "Component catalog repository unavailable")
+		return
 	}
-	for _, id := range []string{"codex", "gitlab-cli", "github-cli"} {
-		if _, err := repository.RequestComponentCatalog(ctx, w.config.Service.ComponentKey("tools", id), CatalogRequest{Action: "ensure"}, w.now().UTC()); err != nil {
-			return err
+	keys := []ComponentCatalogKey{
+		w.config.Service.ComponentKey("tools", "codex"),
+		w.config.Service.ComponentKey("tools", "gitlab-cli"),
+		w.config.Service.ComponentKey("tools", "github-cli"),
+	}
+	startupKeys := make(map[ComponentCatalogKey]bool)
+	if !refreshBefore.IsZero() {
+		list, stop := context.WithTimeout(ctx, CatalogHTTPTimeout)
+		published, err := repository.ListPublishedComponentCatalogKeys(list, keys[0].Platform, w.now().UTC())
+		stop()
+		if err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "Published component catalogs could not be listed for startup refresh", "error", err)
+		}
+		for _, key := range published {
+			if key.Source != "" && key == w.config.Service.ComponentKey(key.Kind, key.ID) {
+				startupKeys[key] = true
+				if !slices.Contains(keys, key) {
+					keys = append(keys, key)
+				}
+			}
 		}
 	}
-	return nil
+	for _, key := range keys {
+		if ctx.Err() != nil {
+			return
+		}
+		request := CatalogRequest{Action: "ensure"}
+		if startupKeys[key] {
+			request.RefreshBefore = refreshBefore
+		}
+		queue, stop := context.WithTimeout(ctx, CatalogHTTPTimeout)
+		_, err := repository.RequestComponentCatalog(queue, key, request, w.now().UTC())
+		stop()
+		if err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "Component catalog refresh could not be queued", "kind", key.Kind, "component", key.ID, "error", err)
+		}
+	}
 }
 
 func (w *Worker) completeRequestedReconcile(ctx context.Context) error {

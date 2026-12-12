@@ -105,20 +105,21 @@ func (releaseAgeMiseCommand) Run(_ context.Context, args []string) ([]byte, erro
 	return []byte(`[{"version":"2.1.318"},{"version":"2.1.319"}]`), nil
 }
 
-// The published Claude Code catalog keeps mise's gated Latest, and an exact
-// selector or exact discovery target finds the release younger than 24 h.
-// Another backend keeps the gate: its young release is never published.
-func TestClaudeCodeCatalogOffersYoungExactReleaseWithGatedLatest(t *testing.T) {
+// The Codex and Claude Code catalogs keep mise's gated Latest but expose a
+// young release to exact selectors and exact discovery. GitLab CLI keeps
+// the gate for its version list too.
+func TestAgentCatalogOffersYoungExactReleasesWithGatedLatest(t *testing.T) {
 	for _, tc := range []struct {
-		id, backend string
-		young       bool
+		id, registryID, backend string
+		young                   bool
 	}{
-		{"claude", "npm:@anthropic-ai/claude-code", true},
-		{"codex", "npm:@openai/codex", false},
+		{"claude", "claude", "npm:@anthropic-ai/claude-code", true},
+		{"codex", "codex", "npm:@openai/codex", true},
+		{"gitlab-cli", "glab", "aqua:gitlab-org/cli", false},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			now := time.Now().UTC()
-			repo := &targetChunkRepository{demandCatalogFixture: demandCatalogFixture{registry: MiseRegistryState{Entries: []MiseRegistryEntry{{ID: tc.id, Backend: tc.backend}}}}}
+			repo := &targetChunkRepository{demandCatalogFixture: demandCatalogFixture{registry: MiseRegistryState{Entries: []MiseRegistryEntry{{ID: tc.registryID, Backend: tc.backend}}}}}
 			worker := &Worker{repository: repo, config: WorkerConfig{Mise: &MiseAdapter{Command: releaseAgeMiseCommand{}}}, now: func() time.Time { return now }}
 			key := ServiceConfig{}.ComponentKey("tools", tc.id)
 
