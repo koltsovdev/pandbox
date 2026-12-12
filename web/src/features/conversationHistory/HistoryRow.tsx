@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, type ReactNode, type RefObject } from "react";
-import { AGENTS, isAgentKind } from "../../agents";
+import { IconUser } from "@tabler/icons-react";
+import { AGENTS, agentBadgeURL, isAgentKind } from "../../agents";
 import { api, APIError } from "../../api";
 import { Attachments } from "../../ui/Attachments";
 import type { AttachmentFile, UploadState } from "../../ui/attachmentTypes";
@@ -415,7 +416,7 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
   const { event } = row;
   const input = event.type === "user.input";
   const name = author(event, props.pair, props.agents);
-  const agent = event.agent === "codex" || event.agent === "claude" ? `/agent-icons/${event.agent}.png` : undefined;
+  const agent = isAgentKind(event.agent) ? agentBadgeURL(event.agent) : undefined;
   const icon = input ? props.ownerAvatar : agent;
   const outcome = row.outcome ?? (event.type === "agent.turn" ? event : undefined);
   const done = outcome?.data?.status === "completed" ? outcome : undefined;
@@ -424,7 +425,7 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
     : ["agent.text", "message", "agent.turn"].includes(event.type) ? "post" : "notice";
   return <article className="history-row-content" data-kind={kind} aria-label={row.anchored ? `${name} activity` : `${name} event`}>
     {icon ? <img className="history-avatar" src={icon} alt="" /> : <span className="history-avatar" aria-hidden="true">
-      {name[0]}
+      {input ? <IconUser size="65%" stroke={1.65} /> : name[0]}
     </span>}
     <div className="history-post-body">
       <header className="history-byline">

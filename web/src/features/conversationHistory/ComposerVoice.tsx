@@ -1,3 +1,4 @@
+import { IconArrowUp, IconSquareFilled } from "@tabler/icons-react";
 import { useEffect, useRef, useState, type CSSProperties, type Ref } from "react";
 import { CloseIcon, MicrophoneIcon } from "../../WorkspaceIcons";
 import { Button } from "../../ui/Button";
@@ -118,10 +119,15 @@ function RecordingField({ controller, phase, cancelRef, waveform, canSend }: {
       : recording && !waveform ? <span className="composer-voice-wave" aria-hidden="true" />
       : <VoiceWaveform controller={recording ? controller : undefined} />}
     {recording && <Tooltip label="Transcribe" variant="action" description="Add the transcript to the draft">
-      <Button appearance="dialog" touchTarget onClick={() => controller.stop()}>Transcribe</Button>
+      <Button className="composer-voice-action" appearance="dialog" touchTarget aria-label="Transcribe" onClick={() => controller.stop()}>
+        <IconSquareFilled size={16} aria-hidden="true" /><span>Transcribe</span>
+      </Button>
     </Tooltip>}
     {recording && canSend && <Tooltip label="Transcribe & Send" variant="action" description="Send the transcript with the draft">
-      <Button appearance="dialog" variant="secondary" touchTarget onClick={() => controller.stop("send")}>Transcribe &amp; Send</Button>
+      <Button className="composer-voice-action" appearance="dialog" variant="secondary" touchTarget
+        aria-label="Transcribe & Send" onClick={() => controller.stop("send")}>
+        <IconArrowUp size={21} aria-hidden="true" /><span>Transcribe &amp; Send</span>
+      </Button>
     </Tooltip>}
   </div>;
 }

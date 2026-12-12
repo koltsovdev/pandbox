@@ -1,5 +1,6 @@
 import { useAPIConnectionList } from "../api-connections/useAPIConnectionList";
 import { AGENTS, isAgentKind, launchLabel, canLaunchAgent, type AgentKind } from "../../agents";
+import { AgentMark } from "../../AgentMark";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { RadioChoices } from "../../ui/RadioChoices";
@@ -422,7 +423,10 @@ export function NewSandboxDialog({
                               setConfirmed(false);
                               setConfirmationProblem("");
                             }} fitViewport dropdownWidth="max(100%, min(18rem, calc(100vw - 3rem)))"
-                            getOptions={() => ({ groups: apiAgent.modelOptions })} />
+                            getOptions={() => ({ groups: apiAgent.modelOptions.map(({ kind, ...group }) => ({
+                              ...group,
+                              options: group.options.map(option => ({ ...option, symbol: <AgentMark kind={kind} size="model" /> })),
+                            })) })} />
                         </div>
                         <div className="form-field">
                           <Field label="Reasoning effort" htmlFor={`${selectionID}-effort`} />
