@@ -211,10 +211,18 @@ def diagnostic_fields(value):
         item = value.get(key)
         if isinstance(item, str) and re.fullmatch(code, item):
             fields[key] = item
-    # diagnostics.ErrorAttrs bounds the original error chain to 12 causes.
-    # Docker JSON holds slog groups, while exported diagnostics can be flat.
-    for group in ("", *(f"cause_{index}" for index in range(12))):
+    # Current logs pack up to 12 causes in a 4 KiB JSON string. Previous
+    # releases use grouped or flattened fields. Keep the same artifact schema.
+    packed = value.get("cause_chain")
+    chain = None
+    if isinstance(packed, str) and len(packed) <= 4096 and len(packed.encode("utf-8", "surrogatepass")) <= 4096:
+        chain = diagnostic_json(packed)
+    causes = chain.get("causes") if isinstance(chain, dict) else None
+    for index in range(-1, 12):
+        group = f"cause_{index}" if index >= 0 else ""
         nested = value.get(group)
+        if isinstance(causes, list) and 0 <= index < len(causes) and isinstance(causes[index], dict):
+            nested = causes[index]
         prefix = group + "_" if group else ""
         for key in ("error_type", "cause_code", "error_code", "reason_code", "failure_operation", "failure_reason"):
             item = nested.get(key, value.get(prefix + key)) if isinstance(nested, dict) else value.get(prefix + key)

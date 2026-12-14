@@ -2799,6 +2799,17 @@ class IncompatibleRollback(unittest.TestCase):
     # the wrapping of its run.go (Initialize, then the deferred Join).
     REFUSAL = (Path(__file__).parent/'testdata'/'previous-manager-incompatible-storage.jsonl').read_text()
 
+    def test_storage_refusal_accepts_current_packed_cause_and_previous_logs(self):
+        manager = {'Id': 'previous-manager'}
+        entry = {'reason_code': 'manager_run_failed'}
+        self.manager_logs = self.REFUSAL
+        self.assertTrue(u.refused_storage(self.engine, manager))
+        for value in ('{"causes":[{"error_type":"*mongodb.IncompatibleStorageError"}]}',
+                      '{"causes":[null,{"error_type":"*mongo.CommandError"}]}', 'broken'):
+            with self.subTest(value=value):
+                self.manager_logs = json.dumps(dict(entry, cause_chain=value))
+                self.assertEqual(u.refused_storage(self.engine, manager), 'IncompatibleStorageError' in value)
+
     def apply(self, pipeline='2', sha='a'*40):
         return u.update(self.state, self.engine, self.root, '1', pipeline, sha)
 

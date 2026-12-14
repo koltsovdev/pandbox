@@ -8,6 +8,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -226,43 +231,94 @@ func TestFinalObservationTimesOutWithoutLoggingAStoredSample(t *testing.T) {
 	})
 }
 
+func TestPackedRankedRowsTrimFromTheBottom(t *testing.T) {
+	rows := []rankedLogRow{{Name: strings.Repeat("a", resourceRankMaxBytes/2)}, {Name: strings.Repeat("b", resourceRankMaxBytes/2)}}
+	packed := packRankedRows(rows)
+	var actual []rankedLogRow
+	if err := json.Unmarshal([]byte(packed), &actual); err != nil {
+		t.Fatal(err)
+	}
+	if len(packed) > resourceRankMaxBytes || len(actual) != 1 || actual[0].Name != rows[0].Name {
+		t.Fatalf("expected the highest ranking row within the byte limit, got %d rows and %d bytes", len(actual), len(packed))
+	}
+}
+
 func TestPeriodicRankedResourcesAreLoggedBeforeMongo(t *testing.T) {
 	now := time.Now().UTC()
+	received := make(chan map[string]any, 1)
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var wire map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&wire); err != nil {
+			t.Errorf("invalid GELF message: %v", err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if wire["_event"] == "engine_resources" {
+			select {
+			case received <- wire:
+			default:
+			}
+		}
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer receiver.Close()
 	var output bytes.Buffer
-	logger, exporter, err := observability.NewLogging(observability.LoggingConfig{Component: "manager"}, &output)
+	logger, exporter, err := observability.NewLogging(observability.LoggingConfig{
+		Component: "manager", Transport: "http", Endpoint: receiver.URL, OutboxDir: filepath.Join(t.TempDir(), "outbox"),
+	}, &output)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer exporter.Close()
+	assertEvent := func(event map[string]any, prefix string) {
+		t.Helper()
+		want := map[string]any{
+			"event": "engine_resources", "top_cpu_count": float64(5), "top_memory_count": float64(5),
+			"cpu_coverage_known": float64(6), "cpu_coverage_expected": float64(8),
+			"memory_coverage_known": float64(5), "memory_coverage_expected": float64(8),
+		}
+		for key, value := range want {
+			if event[prefix+key] != value {
+				t.Errorf("%s = %v, want %v", key, event[prefix+key], value)
+			}
+		}
+		for _, key := range []string{"captured_at", "collection_started_at", "collection_completed_at", "export_requested_at", "manager_usage_interval_ms", "manager_cpu_ns_delta"} {
+			if _, ok := event[prefix+key]; !ok {
+				t.Errorf("missing %s", key)
+			}
+		}
+		numbered := regexp.MustCompile(`^_?top_(cpu|memory)_[0-9]+_`)
+		for key := range event {
+			if numbered.MatchString(key) {
+				t.Errorf("unexpected numbered field %s", key)
+			}
+		}
+		for field, expected := range map[string]map[string]any{
+			"top_cpu": {"name": "container-000000000006", "kind": "sandbox", "session_id": "fedcba9876543210abcdef01",
+				"percent": float64(60), "age_seconds": float64(6), "memory_known": false},
+			"top_memory": {"name": "container-000000000001", "kind": "manager", "bytes": float64(7 << 30), "age_seconds": float64(1)},
+		} {
+			packed, _ := event[prefix+field].(string)
+			var rows []map[string]any
+			if err := json.Unmarshal([]byte(packed), &rows); err != nil || len(rows) != resourceRankLimit || len(packed) > 2<<10 {
+				t.Fatalf("invalid %s (%d bytes): %s", field, len(packed), packed)
+			}
+			for key, want := range expected {
+				if rows[0][key] != want {
+					t.Errorf("%s first row %s = %v, want %v", field, key, rows[0][key], want)
+				}
+			}
+			if bytes.Contains([]byte(packed), []byte("private-source-value")) {
+				t.Fatal("an untrusted container identity reached the log")
+			}
+		}
+	}
 	repo := &rankedResourceRepository{beforeWrite: func() {
 		var event map[string]any
 		if err := json.Unmarshal(output.Bytes(), &event); err != nil {
 			t.Fatalf("ranked sample missing before Mongo: %v", err)
 		}
-		want := map[string]any{
-			"event": "engine_resources", "top_cpu_count": float64(5), "top_memory_count": float64(5),
-			"top_cpu_1_name": "container-000000000006", "top_cpu_1_kind": "sandbox",
-			"top_cpu_1_session_id": "fedcba9876543210abcdef01", "top_cpu_1_percent": float64(60),
-			"top_cpu_1_age_seconds": float64(6), "top_cpu_1_memory_known": false,
-			"top_memory_1_name": "container-000000000001", "top_memory_1_kind": "manager",
-			"top_memory_1_bytes": float64(7 << 30), "top_memory_1_age_seconds": float64(1),
-			"cpu_coverage_known": float64(6), "cpu_coverage_expected": float64(8),
-			"memory_coverage_known": float64(5), "memory_coverage_expected": float64(8),
-		}
-		for key, value := range want {
-			if event[key] != value {
-				t.Errorf("%s = %v, want %v", key, event[key], value)
-			}
-		}
-		for _, key := range []string{"captured_at", "collection_started_at", "collection_completed_at", "export_requested_at", "manager_usage_interval_ms", "manager_cpu_ns_delta"} {
-			if _, ok := event[key]; !ok {
-				t.Errorf("missing %s", key)
-			}
-		}
-		if bytes.Contains(output.Bytes(), []byte("private-source-value")) {
-			t.Fatal("an untrusted container identity reached the log")
-		}
-		t.Logf("local ranked resource event %s", bytes.TrimSpace(output.Bytes()))
+		assertEvent(event, "")
 	}}
 	service, err := NewService(repo, fixedMonitor{}, logger)
 	if err != nil {
@@ -297,6 +353,12 @@ func TestPeriodicRankedResourcesAreLoggedBeforeMongo(t *testing.T) {
 		}
 	}
 	service.collectPeriodic(t.Context(), 3)
+	select {
+	case wire := <-received:
+		assertEvent(wire, "_")
+	case <-time.After(3 * time.Second):
+		t.Fatal("ranked sample did not reach the GELF receiver")
+	}
 	if repo.writes != 1 || len(service.Saved()) != 0 {
 		t.Fatal("failed write signaled statistics fan-out")
 	}

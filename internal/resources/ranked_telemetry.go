@@ -4,15 +4,22 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"log/slog"
+	"math"
 	"sort"
-	"strconv"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/diagnostics"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 )
 
-const resourceRankLimit = 5
+const (
+	resourceRankLimit    = 5
+	resourceRankMaxBytes = 2 << 10
+	topCPUField          = "top_cpu"
+	topMemoryField       = "top_memory"
+)
 
 type resourceRanks struct {
 	cpu, memory        []rankedContainer
@@ -61,31 +68,64 @@ func retainRank(rows []rankedContainer, row rankedContainer, compare func(ranked
 func (r *resourceRanks) logAttrs(attrs []slog.Attr, at time.Time) []slog.Attr {
 	attrs = append(attrs, slog.Time("collection_started_at", r.started), slog.Time("collection_completed_at", r.completed),
 		slog.Int("top_cpu_count", len(r.cpu)), slog.Int("top_memory_count", len(r.memory)))
-	for index, row := range r.cpu {
-		key := "top_cpu_" + strconv.Itoa(index+1)
-		attrs = row.logAttrs(attrs, key, at, row.cpuAt)
-		attrs = append(attrs, slog.Float64(key+"_percent", row.cpu))
+	cpu := make([]rankedLogRow, 0, len(r.cpu))
+	for _, container := range r.cpu {
+		row := container.logRow(at, container.cpuAt)
+		if !math.IsNaN(container.cpu) && !math.IsInf(container.cpu, 0) {
+			row.Percent = &container.cpu
+		}
+		cpu = append(cpu, row)
 	}
-	for index, row := range r.memory {
-		key := "top_memory_" + strconv.Itoa(index+1)
-		attrs = row.logAttrs(attrs, key, at, row.memoryAt)
-		attrs = append(attrs, slog.Uint64(key+"_bytes", row.memory))
+	memory := make([]rankedLogRow, 0, len(r.memory))
+	for _, container := range r.memory {
+		row := container.logRow(at, container.memoryAt)
+		row.Bytes = &container.memory
+		memory = append(memory, row)
 	}
+	attrs = append(attrs, slog.Any(topCPUField, packRankedRows(cpu)), slog.Any(topMemoryField, packRankedRows(memory)))
 	return append(attrs, r.manager...)
 }
 
-func (row rankedContainer) logAttrs(attrs []slog.Attr, key string, at, observedAt time.Time) []slog.Attr {
-	attrs = append(attrs, slog.String(key+"_name", safeContainerName(row.container.ID)),
-		slog.Time(key+"_observed_at", observedAt), slog.Int64(key+"_age_seconds", int64(max(0, at.Sub(observedAt)/time.Second))),
-		slog.Bool(key+"_cpu_known", !row.cpuAt.IsZero()), slog.Bool(key+"_memory_known", !row.memoryAt.IsZero()))
+// Trim whole rows from the bottom so the result is always valid JSON.
+// The separate count fields report the number of rows before byte trimming.
+func packRankedRows(rows []rankedLogRow) diagnostics.PackedLogJSON {
+	for n := len(rows); n > 0; n-- {
+		encoded, err := json.Marshal(rows[:n])
+		if err == nil && len(encoded) <= resourceRankMaxBytes {
+			return diagnostics.PackedLogJSON(encoded)
+		}
+	}
+	return "[]"
+}
+
+type rankedLogRow struct {
+	Name        string   `json:"name"`
+	ObservedAt  string   `json:"observed_at"`
+	AgeSeconds  int64    `json:"age_seconds"`
+	CPUKnown    bool     `json:"cpu_known"`
+	MemoryKnown bool     `json:"memory_known"`
+	Kind        string   `json:"kind,omitempty"`
+	SessionID   string   `json:"session_id,omitempty"`
+	Percent     *float64 `json:"percent,omitempty"`
+	Bytes       *uint64  `json:"bytes,omitempty"`
+}
+
+func (row rankedContainer) logRow(at, observedAt time.Time) rankedLogRow {
+	result := rankedLogRow{
+		Name:        safeContainerName(row.container.ID),
+		ObservedAt:  observedAt.UTC().Format(time.RFC3339Nano),
+		AgeSeconds:  int64(max(0, at.Sub(observedAt)/time.Second)),
+		CPUKnown:    !row.cpuAt.IsZero(),
+		MemoryKnown: !row.memoryAt.IsZero(),
+	}
 	switch kind := row.container.Kind; kind {
 	case appRuntime.ResourceManager, appRuntime.ResourceMongo, appRuntime.ResourceBuildKit, appRuntime.ResourceSandbox:
-		attrs = append(attrs, slog.String(key+"_kind", string(kind)))
+		result.Kind = string(kind)
 	}
 	if id := row.container.SessionID; isHexID(id, 24) {
-		attrs = append(attrs, slog.String(key+"_session_id", id))
+		result.SessionID = id
 	}
-	return attrs
+	return result
 }
 
 // Docker names can contain user data. An Engine ID prefix can identify the
