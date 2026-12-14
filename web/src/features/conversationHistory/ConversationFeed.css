@@ -90,6 +90,14 @@
 .conversation-timeline .ui-jump-to-latest.ui-button {
   inset-block-end: calc(var(--conversation-composer-height, 0px) + .75rem);
 }
+/* Keep the announcement available without moving the feed or its controls. */
+.history-older-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
 .history-older-action,
 .history-older-notice {
   position: absolute;
@@ -113,6 +121,11 @@
   text-align: center;
 }
 .history-older-action p { margin: 0; font-size: .8rem; }
+.history-older-action [aria-disabled="true"] { opacity: .55; cursor: default; }
+.history-older-action .ui-button[data-appearance="compact"][aria-disabled="true"]:hover {
+  border-color: var(--color-divider);
+  background: var(--color-subtle);
+}
 .history-older-notice {
   max-width: calc(100% - 5rem);
   margin: 0;
