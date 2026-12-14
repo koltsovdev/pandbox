@@ -355,11 +355,8 @@ func addLogAttr(fields map[string]any, groups []string, a slog.Attr) {
 		return
 	}
 	key := strings.Join(append(append([]string{}, groups...), a.Key), "_")
-	lower := strings.ToLower(key)
-	for _, secret := range []string{"token", "cookie", "password", "authorization", "secret", "prompt", "argv", "environment_values", "terminal_output", "auth_json"} {
-		if strings.Contains(lower, secret) {
-			return
-		}
+	if diagnostics.SensitiveLogKey(key) {
+		return
 	}
 	if a.Value.Kind() == slog.KindGroup {
 		for _, child := range a.Value.Group() {
@@ -397,10 +394,13 @@ func addLogAttr(fields map[string]any, groups []string, a slog.Attr) {
 	case slog.KindTime:
 		fields[key] = a.Value.Time().UTC().Format(time.RFC3339Nano)
 	case slog.KindAny:
-		if err, ok := a.Value.Any().(error); ok {
+		switch value := a.Value.Any().(type) {
+		case diagnostics.PackedLogJSON:
+			fields[key] = string(value)
+		case error:
 			fields[key] = "operation_failed"
-			fields[key+"_type"] = fmt.Sprintf("%T", err)
-			for _, attr := range diagnostics.ErrorAttrs(err) {
+			fields[key+"_type"] = fmt.Sprintf("%T", value)
+			for _, attr := range diagnostics.ErrorAttrs(value) {
 				addLogAttr(fields, nil, attr)
 				if attr.Key == "error_code" {
 					fields[key] = attr.Value.String()

@@ -1841,6 +1841,16 @@ def refused_storage(engine, manager):
             continue
         if not isinstance(entry, dict) or entry.get('reason_code') != 'manager_run_failed':
             continue
+        packed = entry.get('cause_chain')
+        if isinstance(packed, str) and len(packed) <= 4096:
+            try:
+                chain = json.loads(packed)
+            except ValueError:
+                chain = None
+            causes = chain.get('causes') if isinstance(chain, dict) else None
+            if isinstance(causes, list) and any(isinstance(cause, dict) and cause.get('error_type') == STORAGE_REFUSAL
+                                                for cause in causes):
+                return True
         if any(re.fullmatch(r'cause_\d+_error_type', key) and value == STORAGE_REFUSAL for key, value in entry.items()):
             return True
     return False
