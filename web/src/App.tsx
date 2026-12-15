@@ -379,8 +379,7 @@ function WorkspaceContent({
     github: false,
     codex_connection: { state: "not_connected", can_launch: false },
   });
-  // Voice state lives above the keyed Terminal so a transcript survives a
-  // tab switch; it is memory-only and bounded, never written to storage.
+  // Voice state is shared by the workspace views.
   const [voice] = useState(
     () =>
       new VoiceController(
@@ -395,6 +394,7 @@ function WorkspaceContent({
   const accessSuspended = useAccess().phase !== "ready";
   useEffect(() => {
     if (accessSuspended) voice.suspend();
+    else void voice.restore();
   }, [accessSuspended, voice]);
   // Voice belongs to live agent terminals only, wherever they are shown.
   const voiceFor = (tab?: TerminalResource): TerminalVoice | undefined =>

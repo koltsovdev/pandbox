@@ -45,6 +45,7 @@ describe("voice controller", () => {
     const inserted: string[] = [];
     expect(h.controller.insert(result.id, (text) => { inserted.push(text); return true; })).toBe(true);
     expect(inserted).toEqual(["hello world"]);
+    await h.flush();
     expect(h.controller.getSnapshot().results).toEqual([]);
   });
 
@@ -96,7 +97,19 @@ describe("voice controller", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("stops recording when access is suspended and keeps retained results", async () => {
+  it("stops recording when access is suspended", async () => {
+    const h = harness();
+    h.controller.start(h.target, "audio/mp4");
+    h.grant();
+    await h.flush();
+    h.controller.suspend();
+    expect(h.streams[0].every((track) => track.stopped)).toBe(true);
+    expect(h.holds()).toBe(0);
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: "error", message: expect.stringMatching(/verify your identity/) });
+    expect(h.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("keeps audio when the text cannot be inserted and only frees it after use", async () => {
     const h = harness();
     h.blockPaste();
     h.controller.start(h.target, "audio/mp4");
@@ -104,31 +117,13 @@ describe("voice controller", () => {
     await h.flush();
     h.controller.stop();
     await h.flush();
-    expect(h.controller.getSnapshot().results).toHaveLength(1);
-    h.controller.suspend();
-    expect(h.controller.getSnapshot()).toMatchObject({ phase: "idle", message: "" });
+    const [result] = h.controller.getSnapshot().results;
+    expect(h.controller.getSnapshot().hasDraft).toBe(true);
     h.controller.start(h.target, "audio/mp4");
-    h.grant();
+    expect(h.getUserMedia).toHaveBeenCalledTimes(1);
+    h.controller.usedResult(result.id);
     await h.flush();
-    h.controller.suspend();
-    expect(h.streams[1].every((track) => track.stopped)).toBe(true);
-    expect(h.holds()).toBe(0);
-    expect(h.controller.getSnapshot()).toMatchObject({ phase: "error", message: expect.stringMatching(/verify your identity/) });
-    expect(h.controller.getSnapshot().results).toHaveLength(1);
-    expect(h.transcribe).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps at most three results in memory", async () => {
-    const h = harness();
-    h.blockPaste();
-    for (let i = 0; i < 5; i++) {
-      h.controller.start(h.target, "audio/mp4");
-      h.grant();
-      await h.flush();
-      h.controller.stop();
-      await h.flush();
-    }
-    expect(h.controller.getSnapshot().results).toHaveLength(3);
+    expect(h.controller.getSnapshot()).toMatchObject({ hasDraft: false, results: [] });
   });
 
   it("does not paste empty speech", async () => {
@@ -183,7 +178,7 @@ describe("voice controller", () => {
     expect(close).toHaveBeenCalledOnce();
   });
 
-  it("cancel discards a late transcript and aborts the request", async () => {
+  it("cancel keeps the recording and ignores a late transcription", async () => {
     let resolve: (value: { text: string }) => void = () => {};
     const h = harness({ transcribe: () => new Promise((done) => { resolve = done; }) });
     h.controller.start(h.target, "audio/mp4");
@@ -197,7 +192,7 @@ describe("voice controller", () => {
     resolve({ text: "late" });
     await h.flush();
     expect(h.pasted).toEqual([]);
-    expect(h.controller.getSnapshot()).toMatchObject({ phase: "idle", results: [] });
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: "error", hasDraft: true, results: [] });
   });
 
   it("Escape cancels a recording before the terminal sees it", async () => {
@@ -231,6 +226,28 @@ describe("voice controller", () => {
     await h.flush();
     h.recorders[1].emit(MAX_RECORDING_BYTES);
     expect(h.controller.getSnapshot().phase).toBe("transcribing");
+  });
+
+  it("keeps audio in memory and retries it when browser storage fails", async () => {
+    let requests = 0;
+    const drafts = { first: vi.fn(), save: vi.fn().mockRejectedValue(new Error("Quota exceeded")), remove: vi.fn() };
+    const h = harness({ drafts, transcribe: async () => {
+      if (++requests === 1) throw new TypeError("Offline");
+      return { text: "hello" };
+    } });
+    h.controller.start(h.target, "audio/webm");
+    h.grant();
+    await h.flush();
+    h.controller.stop();
+    await h.flush();
+    expect(h.controller.getSnapshot()).toMatchObject({ hasDraft: true, message: expect.stringContaining("Download it") });
+
+    h.controller.retry();
+    await h.flush();
+    expect(h.transcribe.mock.calls[1][0]).toBe(h.transcribe.mock.calls[0][0]);
+    expect(h.pasted).toEqual(["hello"]);
+    expect(h.controller.getSnapshot().hasDraft).toBe(false);
+    expect(drafts.remove).not.toHaveBeenCalled();
   });
 
   it("shows the server's own error message", async () => {

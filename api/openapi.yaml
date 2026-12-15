@@ -657,10 +657,11 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "408": { description: "The audio upload exceeded its deadline (audio_upload_timeout).", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "409": { description: "Error code openai_not_connected.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "413": { description: "Error code audio_too_large.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "415": { description: "Error code audio_unsupported.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
-        "422": { description: "Error code transcription_empty.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "422": { description: "Error code recording_empty or transcription_empty.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "429": { description: "Error code transcription_busy: another transcription of this owner, or the global limit, is running.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "502":
           description: >-

@@ -25,10 +25,11 @@ var (
 	errOpenAINotConnected  = &apiFailure{http.StatusConflict, "openai_not_connected", "Connect OpenAI in Settings to use voice input"}
 	errVoiceUnavailable    = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "Voice input is temporarily unavailable"}
 	errTranscriptionEmpty  = &apiFailure{http.StatusUnprocessableEntity, "transcription_empty", "No speech was recognized"}
-	errRecordingEmpty      = &apiFailure{http.StatusUnprocessableEntity, "transcription_empty", "The recording is empty"}
+	errRecordingEmpty      = &apiFailure{http.StatusUnprocessableEntity, "recording_empty", "The recording is empty"}
 	errAudioTooLarge       = &apiFailure{http.StatusRequestEntityTooLarge, "audio_too_large", "The recording exceeds 25 MB"}
 	errAudioUnsupported    = &apiFailure{http.StatusUnsupportedMediaType, "audio_unsupported", "This audio format is not supported"}
 	errOneAudioPart        = &apiFailure{http.StatusBadRequest, "invalid_request", "Send exactly one multipart audio part"}
+	errVoiceUploadTimeout  = &apiFailure{http.StatusRequestTimeout, "audio_upload_timeout", "The audio upload timed out. Try again."}
 	errUploadInterrupted   = &apiFailure{http.StatusBadRequest, "invalid_request", "The audio upload was interrupted"}
 	errTranscriptionFailed = &apiFailure{http.StatusBadGateway, "transcription_failed", "Transcription failed; try again"}
 )

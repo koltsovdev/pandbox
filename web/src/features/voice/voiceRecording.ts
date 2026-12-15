@@ -14,14 +14,13 @@ export function stopTracks(stream?: MediaStream) {
 
 /**
  * Owns every resource of one recording: the focus hold, microphone tracks,
- * recorder, chunks, limit timer and upload cancellation. release() frees
+ * recorder, chunks and limit timer. release() frees
  * all of them and is safe at any point, including after a failed start.
  */
 export class VoiceRecording {
   stream?: MediaStream;
   recorder?: MediaRecorder;
-  abort?: AbortController;
-  sendTranscript?: (text: string) => boolean;
+  sendTranscript?: ReturnType<NonNullable<VoiceTarget["pinSend"]>>;
   private chunks: Blob[] = [];
   private bytes = 0;
   private timer = 0;
@@ -71,7 +70,6 @@ export class VoiceRecording {
   release() {
     this.stopCapture();
     this.focusReturned();
-    this.abort?.abort();
     this.detachRecorder();
     stopTracks(this.stream);
     this.chunks = [];

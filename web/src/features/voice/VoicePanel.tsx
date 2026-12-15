@@ -1,6 +1,7 @@
 import { useRef, useState, type Ref } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../../WorkspaceIcons";
+import { Button } from "../../ui/Button";
 import { TextArea } from "../../ui/Input";
 import type { VoiceController } from "./voiceController";
 import type { VoiceResult, VoiceSnapshot } from "./voiceTypes";
@@ -36,6 +37,7 @@ export function VoicePanel({
   return (
     <section ref={ref} className={`attachment-popover voice-popover${docked ? " voice-dock" : ""}`} aria-label="Voice input">
       <div className="attachment-popover-heading"><strong>Voice input</strong></div>
+      {docked && snapshot.notice && <p className="voice-status" role="status">{snapshot.notice}</p>}
       {!resultsOnly && <VoiceStatus controller={controller} snapshot={snapshot} act={act} />}
       {snapshot.results.map((result) => (
         <VoiceResultItem key={result.id} controller={controller} result={result} insert={insert && canInsert(result) ? insert : undefined} act={act} />
@@ -63,9 +65,19 @@ function VoiceStatus({ controller, snapshot, act }: { controller: VoiceControlle
     case "transcribing":
       return <div className="voice-status"><span>Transcribing…</span>{cancel("Cancel")}</div>;
     case "error":
-      return <div className="voice-status" role="alert"><span>{snapshot.message}</span>{cancel("Dismiss")}</div>;
+      return <div className="voice-status"><span role="alert">{snapshot.message}</span>
+        {snapshot.hasDraft ? <VoiceRecoveryActions controller={controller} act={act} /> : cancel("Dismiss")}
+      </div>;
   }
   return null;
+}
+
+export function VoiceRecoveryActions({ controller, act }: { controller: VoiceController; act: Act }) {
+  return <>
+    <Button appearance="compact" onClick={act(() => controller.retry())}>Retry</Button>
+    <Button appearance="compact" variant="link" onClick={act(() => controller.download())}>Download recording</Button>
+    <Button appearance="compact" variant="link" onClick={act(() => void controller.deleteRecording())}>Delete</Button>
+  </>;
 }
 
 function VoiceResultItem({ controller, result, insert, act }: { controller: VoiceController; result: VoiceResult; insert?: Insert; act: Act }) {
@@ -74,7 +86,7 @@ function VoiceResultItem({ controller, result, insert, act }: { controller: Voic
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(result.text);
-      setMessage("Copied.");
+      controller.usedResult(result.id, "Copied.");
     } catch {
       setMessage("Copy failed. Select the text and copy it.");
     }
@@ -85,10 +97,11 @@ function VoiceResultItem({ controller, result, insert, act }: { controller: Voic
   });
   return (
     <div className="voice-result">
-      <small>Not inserted automatically because the {target} changed.</small>
+      <small>{result.terminalId ? `Not inserted automatically because the ${target} changed.`
+        : "Copy this transcription into the input you want to use."}</small>
       <TextArea readOnly value={result.text} aria-label="Transcribed text" rows={3} />
       <div className="voice-result-actions">
-        <button type="button" className="small" disabled={!insert} title={insert ? `Insert into the ${target} without sending` : `Open the original ${target} to insert`} onClick={insertResult}>Insert</button>
+        {result.terminalId && <button type="button" className="small" disabled={!insert} title={insert ? `Insert into the ${target} without sending` : `Open the original ${target} to insert`} onClick={insertResult}>Insert</button>}
         <button type="button" className="small secondary" onClick={() => void copy()}>Copy</button>
         <button type="button" className="attachment-popover-close" aria-label="Dismiss transcribed text" onClick={act(() => controller.dismiss(result.id))}><CloseIcon /></button>
       </div>
@@ -107,8 +120,8 @@ export function VoiceDock({ controller, blocked, concealed = false }: { controll
   const snapshot = useVoiceSnapshot(controller);
   const panel = useRef<HTMLElement>(null);
   const idle = snapshot.phase === "idle" && !snapshot.results.length;
-  const shown = !concealed && !idle && (snapshot.controls === 0 || blocked);
-  useDockInDialogTabCycle(panel, shown);
+  const shown = !concealed && (!idle || !!snapshot.notice) && (snapshot.controls === 0 || blocked);
+  useDockInDialogTabCycle(panel, shown && !idle);
   if (!shown) return null;
   // Rendered at the document root above every dialog layer, including nested confirmations.
   return createPortal(<VoicePanel ref={panel} controller={controller} canInsert={() => false} docked />, document.body);

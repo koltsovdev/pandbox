@@ -80,6 +80,10 @@ func (api voiceAPI) checkAndSave(r *http.Request, ownerID, key string) (openai.K
 func (api voiceAPI) transcribe(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	text, failure := api.transcription(w, r, principal.Owner.ID)
 	if failure != nil {
+		if r.ProtoMajor == 1 {
+			w.Header().Set("Connection", "close")
+			_ = http.NewResponseController(w).SetReadDeadline(time.Now())
+		}
 		failure.write(w)
 		return
 	}
