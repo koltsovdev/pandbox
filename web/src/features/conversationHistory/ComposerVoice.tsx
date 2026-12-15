@@ -6,7 +6,7 @@ import { OptionsPopover } from "../../ui/OptionsPopover";
 import { Tooltip } from "../../ui/Tooltip";
 import { workspaceRoutePath } from "../../workspaceNavigation";
 import { useTransientFlag, useVoiceSnapshot } from "../voice/useVoice";
-import { VoicePanel } from "../voice/VoicePanel";
+import { VoicePanel, VoiceRecoveryActions } from "../voice/VoicePanel";
 import { NOTICE_MS, type VoiceController } from "../voice/voiceController";
 import type { VoiceAvailability } from "../voice/voiceSupport";
 import type { VoiceResult, VoiceTarget } from "../voice/voiceTypes";
@@ -42,7 +42,8 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
   const announcement = active ? phaseAnnouncements[phase] : "";
   const error = snapshot?.phase === "error" && controller ? <div className="composer-voice-error">
     <small role="alert">{snapshot.message}</small>
-    <Button appearance="compact" variant="link" onClick={() => { controller.cancel(); focusInput(); }}>Dismiss</Button>
+    {snapshot.hasDraft ? <VoiceRecoveryActions controller={controller} act={action => () => { action(); focusInput(); }} />
+      : <Button appearance="compact" variant="link" onClick={() => { controller.cancel(); focusInput(); }}>Dismiss</Button>}
   </div> : null;
   const availability = controls?.availability;
   const needsSetup = availability?.enabled === false && availability.needsSetup;
@@ -52,7 +53,7 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
 
   if (!controller || !controls || !snapshot || !availability) return { active, phase, announcement, cancelButton, status };
   const mic = <Button appearance="icon" touchTarget aria-label={availability.enabled ? "Click to record" : "Microphone"}
-    disabled={!availability.enabled} onClick={() => {
+    disabled={!availability.enabled || snapshot.hasDraft} onClick={() => {
       const target = controls.capture();
       setNotReady(!target);
       if (target && availability.enabled) controller.start(target, availability.mimeType);

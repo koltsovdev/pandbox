@@ -30,6 +30,7 @@ export function harness(options: {
   transcribe?: (audio: Blob) => Promise<{ text: string }>;
   startFails?: boolean;
   openLevel?: VoiceDependencies["openLevel"];
+  drafts?: VoiceDependencies["drafts"];
 } = {}) {
   const recorders: FakeRecorder[] = [];
   const streams: FakeTrack[][] = [];
@@ -46,6 +47,7 @@ export function harness(options: {
       return recorder as unknown as MediaRecorder;
     },
     openLevel: options.openLevel,
+    drafts: options.drafts,
     transcribe,
     now: () => 1_000,
   });

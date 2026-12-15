@@ -29,9 +29,9 @@ export function ConversationComposer({ id, outbox, ready, voice }: Props) {
   }, [outbox]);
   const pinSend = useCallback(() => {
     const revision = outbox.draftRevision;
-    return (transcript: string) => {
+    return (transcript: string, onTextUsed: () => void) => {
       if (revision !== outbox.draftRevision || !paste(transcript)) return false;
-      outbox.send();
+      outbox.send(onTextUsed);
       return true;
     };
   }, [outbox, paste]);

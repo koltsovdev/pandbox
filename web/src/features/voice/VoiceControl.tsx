@@ -25,7 +25,7 @@ export function VoiceControl(props: Props) {
   const [notReady, setNotReady] = useTransientFlag(NOTICE_MS);
   useEffect(() => controller.attachControl(), [controller]);
   const active = snapshot.phase !== "idle";
-  if (!availability.enabled && !active && !snapshot.results.length)
+  if (!availability.enabled && !active && !snapshot.results.length && !snapshot.notice)
     return <VoiceButton label="Voice" title={availability.reason} disabled />;
   const start = () => {
     const target = availability.enabled ? props.capture() : null;
@@ -57,7 +57,7 @@ function PrimaryButton({ controller, availability, ready, snapshot, start, onCon
     label: "Voice",
     title: availability.enabled ? "Dictate into this terminal" : availability.reason,
     action: start,
-    disabled: !availability.enabled || !ready,
+    disabled: !availability.enabled || !ready || snapshot.hasDraft,
   };
   return <VoiceButton label={primary.label} title={primary.title} disabled={primary.disabled}
     recording={snapshot.phase === "recording"} results={snapshot.results.length} onClick={() => {

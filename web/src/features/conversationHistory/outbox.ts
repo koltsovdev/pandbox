@@ -28,6 +28,7 @@ export type PendingSend = {
   text: string;
   at: string;
   phase: SendPhase;
+  onTextUsed?: () => void;
   attachments?: PendingAttachment[];
   messageID?: string;
   problem?: string;
@@ -111,7 +112,7 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
   }
 
   // Freeze the text and file identities in the same row and clear the field.
-  send() {
+  send(onTextUsed?: () => void) {
     const { draft, draftAttachments, sends } = this.getSnapshot();
     if (!draft.trim() && !draftAttachments.length) return;
     const ref = newIdentity();
@@ -122,6 +123,7 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
       localKey: `${this.id}:local:${ref}`, key: newIdentity(), ref, text: draft,
       at: new Date().toISOString(), phase: "queued",
       ...(attachments.length ? { attachments } : {}),
+      ...(onTextUsed ? { onTextUsed } : {}),
     };
     this.update({ draft: "", draftAttachments: [], attachmentError: undefined, sends: [...sends, send] });
     void this.pump();
@@ -152,6 +154,7 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
       attachmentError: undefined,
       sends: sends.filter(item => item.localKey !== localKey),
     });
+    send.onTextUsed?.();
   }
 
   // reconcile hands pending rows over to their stored user.input events,
@@ -165,7 +168,10 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
     if (remaining.length === sends.length) return;
     const pending = new Set(remaining);
     for (const send of sends) {
-      if (!pending.has(send)) this.releaseFiles(send);
+      if (!pending.has(send)) {
+        this.releaseFiles(send);
+        if (send.phase !== "admitted") send.onTextUsed?.();
+      }
     }
     while (next.size > aliasLimit) next.delete(next.keys().next().value!);
     this.update({ sends: remaining, aliases: next });
@@ -241,7 +247,7 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
       this.posting = false;
     }
     // A row the history took over meanwhile is gone: nothing to change.
-    this.change(head.localKey, patch);
+    if (this.change(head.localKey, patch) && patch.phase === "admitted") head.onTextUsed?.();
     void this.pump();
   }
 }

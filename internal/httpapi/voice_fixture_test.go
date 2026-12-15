@@ -110,6 +110,10 @@ func multipartBody(parts ...audioPart) (*bytes.Buffer, string) {
 	return body, writer.FormDataContentType()
 }
 
+type voiceResponseRecorder struct{ *httptest.ResponseRecorder }
+
+func (voiceResponseRecorder) SetReadDeadline(time.Time) error { return nil }
+
 func (f *voiceFixture) upload(origin, credential string, body io.Reader, contentType string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	request := httptest.NewRequest(http.MethodPost, voiceTranscriptPath, body)
@@ -123,7 +127,7 @@ func (f *voiceFixture) upload(origin, credential string, body io.Reader, content
 		request.Header.Set("Authorization", credential)
 	}
 	response := httptest.NewRecorder()
-	f.handler.ServeHTTP(response, request)
+	f.handler.ServeHTTP(voiceResponseRecorder{response}, request)
 	return response
 }
 
@@ -171,6 +175,6 @@ func (f *voiceFixture) connect(origin, body string) *httptest.ResponseRecorder {
 	request.Header.Set("Origin", origin)
 	request.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: voiceCookie})
 	response := httptest.NewRecorder()
-	f.handler.ServeHTTP(response, request)
+	f.handler.ServeHTTP(voiceResponseRecorder{response}, request)
 	return response
 }
