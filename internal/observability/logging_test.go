@@ -480,3 +480,91 @@ func TestLoggingConfigurationFailureReasons(t *testing.T) {
 		})
 	}
 }
+
+func TestOversizedUDPSnapshotKeepsProjectionAndAdvancesCursor(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	var local bytes.Buffer
+	logger, exporter, err := NewLogging(LoggingConfig{Address: receiver.LocalAddr().String(), Component: "manager"}, &local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exporter.Close()
+	// A large diagnostic message makes this one exceed the usual periodic envelope.
+	logger = logger.With("diagnostic_message", strings.Repeat("x", 1536), "container_log_tail", strings.Repeat("x", 1536))
+	recorder := NewRecorder(logger, "installation")
+	snapshot := maxPeriodicUDPSnapshot()
+	if accepted, err := recorder.RecordAgentDurable(snapshot); err != nil || !accepted {
+		t.Fatalf("snapshot blocked the cursor: accepted=%v err=%v", accepted, err)
+	}
+	if local.Len() <= logEventBytes || !strings.Contains(local.String(), `"snapshot_data"`) {
+		t.Fatal("fixture must have a full attachment above the UDP limit")
+	}
+	wire := receiveGELF(t, receiver)
+	if wire["_sandbox_pids_current"] != float64(1_000_000_000_000) || wire["_snapshot_id"] != snapshot.Liveness.SnapshotID {
+		t.Fatalf("snapshot projection or correlation lost: %v", wire)
+	}
+	for _, key := range []string{"_snapshot_data", "_part_index", "_part_count", "_checksum"} {
+		if _, ok := wire[key]; ok {
+			t.Fatalf("oversized snapshot exported attachment field %s", key)
+		}
+	}
+	incident := Event{Action: "execution_root_completed", RuntimeIncarnation: snapshot.RuntimeIncarnation, Sequence: 2}
+	if accepted, err := recorder.RecordAgentDurable(incident); err != nil || !accepted {
+		t.Fatalf("later incident was not accepted: accepted=%v err=%v", accepted, err)
+	}
+	if got := receiveGELF(t, receiver); got["_event"] != incident.Action || recorder.LastSequence(snapshot.RuntimeIncarnation) != 2 {
+		t.Fatalf("later incident or cursor lost: %v", got)
+	}
+}
+
+func maxPeriodicUDPSnapshot() Event {
+	projection := make(map[string]json.RawMessage, len(projectionFields))
+	for key, ratio := range projectionFields {
+		projection[key] = json.RawMessage("1000000000000")
+		if ratio {
+			projection[key] = json.RawMessage("99.999")
+		}
+	}
+	return Event{
+		Action: "diagnostic_snapshot_part", Reason: "periodic", ResourceType: "runtime",
+		SandboxID: strings.Repeat("a", 24), ResourceID: strings.Repeat("a", 24),
+		RuntimeIncarnation: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", Sequence: 1,
+		RuntimeContract: strings.Repeat("b", 64), ImageID: "sha256:" + strings.Repeat("c", 64),
+		Liveness: &LivenessEvidence{
+			SnapshotID: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", PartCount: 1, Checksum: strings.Repeat("0", 64),
+			SnapshotData: strings.Repeat("A", snapshotBase64Bytes), Projection: projection,
+		},
+	}
+}
+
+func TestMaxPeriodicSnapshotFitsUDPGELF(t *testing.T) {
+	receiver, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer receiver.Close()
+	var local bytes.Buffer
+	logger, exporter, err := NewLogging(LoggingConfig{Address: receiver.LocalAddr().String(), Component: "manager"}, &local)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer exporter.Close()
+	snapshot := maxPeriodicUDPSnapshot()
+	r := NewRecorder(logger, "installation")
+	if accepted, err := r.RecordAgentDurable(snapshot); err != nil || !accepted {
+		t.Fatalf("maximum periodic snapshot refused: accepted=%v err=%v", accepted, err)
+	}
+	wire := receiveGELF(t, receiver)
+	if wire["_snapshot_data"] != snapshot.Liveness.SnapshotData || wire["_checksum"] != snapshot.Liveness.Checksum {
+		t.Fatalf("maximum periodic snapshot lost its attachment (local JSON %d bytes)", local.Len())
+	}
+	encoded, err := json.Marshal(wire)
+	if err != nil || len(encoded) >= logEventBytes {
+		t.Fatalf("maximum periodic GELF record is %d bytes, budget %d: %v", len(encoded), logEventBytes, err)
+	}
+	t.Logf("maximum periodic GELF record: %d bytes", len(encoded))
+}

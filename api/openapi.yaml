@@ -4945,12 +4945,16 @@ components:
     DiagnosticsSnapshot:
       type: object
       additionalProperties: false
-      required: [captured_at, runtime, lifecycle, runtime_incarnations, audit_events_total, duplicate_audit_events_total, audit_replay_gaps_total, runtime_collection_failures_total]
+      required: [captured_at, runtime, lifecycle, runtime_incarnations, audit_events_total, duplicate_audit_events_total, telemetry_shed_total, audit_replay_gaps_total, runtime_collection_failures_total]
       properties:
         captured_at: { type: string, format: date-time }
         runtime_incarnations: { type: integer, minimum: 0 }
         audit_events_total: { type: integer, minimum: 0 }
         duplicate_audit_events_total: { type: integer, minimum: 0 }
+        telemetry_shed_total:
+          type: integer
+          minimum: 0
+          description: Periodic samples and periodic-only retention notices suppressed during Manager admission.
         audit_replay_gaps_total: { type: integer, minimum: 0 }
         runtime_collection_failures_total: { type: integer, minimum: 0 }
         runtime: { $ref: "#/components/schemas/RuntimeMetrics" }

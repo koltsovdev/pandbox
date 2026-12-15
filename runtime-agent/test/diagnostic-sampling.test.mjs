@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {startExecutionDiagnostics} from '../src/execution-diagnostics.mjs';
+import {emitSnapshot, PERIODIC_SNAPSHOT_BYTES} from '../src/resource-diagnostics.mjs';
 import {createDiagnosticSampling} from '../src/diagnostic-sampling.mjs';
 
 const psi='some avg10=54.00 avg60=20.00 avg300=5.00 total=1200';
@@ -86,4 +87,22 @@ test('an intentional cadence change is not a gap, while a gap at the intense cad
  assert.equal(snapshots(events).at(-1).sampling.tick_lag_ms,0);
  sampling.intensify();await step(5_000);await step(5_000);await step(21_000);
  assert.equal(gaps(),1,'21 s at the 5 s cadence exceeds three periods of lag');
+});
+
+
+test('a large periodic inventory fits one part and retains the indexed projection',async()=>{
+ const sample=fixture(()=>1_800_000_000_000);
+ sample.processes=Array.from({length:256},(_,pid)=>({pid,threads:Array(128).fill({state:'S',wchan:'futex_wait'})}));
+ const events=[];
+ const emit=async(action,fields)=>events.push({action,...fields});
+ const result=await emitSnapshot(sample,emit);
+ assert.equal(result.part_count,1);
+ assert.ok(result.bytes<=PERIODIC_SNAPSHOT_BYTES);
+ const [periodic]=snapshots(events);
+ assert.equal(periodic.inventory_truncated,true);
+ assert.equal(periodic.part0.projection.sandbox_memory_current_bytes,3e9);
+ events.length=0;
+ const incident=await emitSnapshot(sample,emit,{reason:'workload_pid_denial'});
+ assert.ok(incident.part_count>1);
+ assert.equal(snapshots(events)[0].processes.length,256);
 });
