@@ -99,7 +99,6 @@ valid_public_url() {
 	[ -z "$url_port" ] || valid_port "$url_port"
 }
 atomic_write() { local destination=$1 mode=$2 temporary; temporary=$(mktemp "${destination}.tmp.XXXXXX") || return; if ! cat >"$temporary" || ! chmod "$mode" "$temporary" || ! mv -f "$temporary" "$destination"; then rm -f "$temporary"; return 1; fi; }
-atomic_write_owned() { destination=$1; mode=$2; owner=$3; temporary=$(mktemp "${destination}.tmp.XXXXXX"); cat >"$temporary"; host_chown "$owner" "$temporary"; host_chmod_owned "$mode" "$temporary"; mv -f "$temporary" "$destination"; }
 # JSON is authoritative; env is a derived compatibility-free shell projection.
 write_manifest_env() {
  jq -r 'to_entries[] | "\(.key|ascii_upcase)=\(.value|tostring)"' "$MANIFEST_JSON" | atomic_write "$MANIFEST_ENV" 0600
@@ -414,10 +413,7 @@ elif [ -f "$STATE_DIR/public/config.json" ]; then
 fi
 mkdir -p "$STATE_DIR/worker" "$STATE_DIR/worker/buildx" "$STATE_DIR/worker/cache" "$STATE_DIR/worker/tmp" "$STATE_DIR/worker/docker-config" "$STATE_DIR/secrets" "$STATE_DIR/diagnostics"
 if [ "$PRIVATE_GATEWAY" -eq 1 ]; then mkdir -p "$STATE_DIR/caddy"; chmod 0750 "$STATE_DIR/caddy"; fi
-[ ! -L "$STATE_DIR/diagnostics" ] || fail "diagnostics state must not be a symlink"
-host_chown 65532:65532 "$STATE_DIR/diagnostics"
-host_chmod_owned 0700 "$STATE_DIR/diagnostics"
-if [ ! -e "$STATE_DIR/diagnostics/lease" ]; then printf '' | atomic_write_owned "$STATE_DIR/diagnostics/lease" 0600 65532:65532; fi
+host_prepare_diagnostics "$STATE_DIR/diagnostics"
 chmod 0750 "$STATE_DIR" "$STATE_DIR/worker" "$STATE_DIR/secrets"
 chmod 0700 "$STATE_DIR/worker/buildx" "$STATE_DIR/worker/cache" "$STATE_DIR/worker/tmp"
 if [ -f "$MANIFEST_JSON" ]; then
