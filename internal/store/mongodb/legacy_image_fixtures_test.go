@@ -5,7 +5,6 @@ package mongodb
 import (
 	"context"
 	"errors"
-	"testing"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/tools"
@@ -36,14 +35,4 @@ func (s *Store) claimLegacyImageFixture(ctx context.Context, worker string, leas
 	err = collection.FindOneAndUpdate(ctx, filter, bson.M{"$set": set, "$inc": bson.M{"generation": 1},
 		"$unset": bson.M{"next_attempt_at": ""}}, options.FindOneAndUpdate().SetReturnDocument(options.After)).Decode(&row)
 	return row, err == nil, err
-}
-
-func freezeLegacyImageFixture(t *testing.T, ctx context.Context, store *Store, key string, input []byte, digest string) {
-	t.Helper()
-	result, err := store.database.Collection(ToolArtifactsCollection).UpdateOne(ctx,
-		bson.M{"_id": key, "status": tools.ArtifactQueued, "build_input": bson.M{"$exists": false}},
-		bson.M{"$set": bson.M{"build_input": input, "build_input_digest": digest, "stage": "waiting_for_builder"}})
-	if err != nil || result.ModifiedCount != 1 {
-		t.Fatalf("seed predecessor's frozen input: %v %v", result, err)
-	}
 }

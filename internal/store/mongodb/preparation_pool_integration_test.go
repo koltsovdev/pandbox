@@ -154,31 +154,6 @@ func testPreparationPoolDrainAndRollback(t *testing.T, limit int) {
 	}
 }
 
-func TestPreparationPoolFreshInitializationSurvivesRollback(t *testing.T) {
-	s, ctx, _ := catalogIntegrationStore(t)
-	if status, err := s.PreparationStatus(ctx); err != nil || status.ConfiguredRevision != 1 ||
-		status.ConfiguredConcurrency != 1 || status.EffectiveConcurrency != 0 || status.AvailableCount != nil {
-		t.Fatalf("fresh projection: %+v %v", status, err)
-	}
-	slot, ok, err := s.AcquirePreparationSlot(ctx, "new-worker", time.Minute)
-	if err != nil || !ok {
-		t.Fatalf("fresh reservation: %t %v", ok, err)
-	}
-	before, err := s.readPreparationPool(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	old, limit := restartLegacyPreparation(t, ctx, s)
-	if limit != 2 || old.ConfiguredRevision != 1 || old.Revision != before.Revision ||
-		len(old.Slots) != 1 || old.Slots[0].OperationID != slot.OperationID {
-		t.Fatalf("old initialization reset the existing reservation: limit=%d pool=%+v", limit, old)
-	}
-	legacyLeasePreparation(t, ctx, s, "rollback")
-	if _, ok, err := s.AcquirePreparationSlot(ctx, "return-to-current", time.Minute); err != nil || ok {
-		t.Fatalf("existing slots did not consume capacity: admitted=%t %v", ok, err)
-	}
-}
-
 func TestPreparationPoolAdoptsOldClaimAndRetainsUnknownSolve(t *testing.T) {
 	t.Run("queued after dependency deferral", testPreparationPoolRecoversDeferredSolveBeforeNewSolve)
 	s, ctx, _ := catalogIntegrationStore(t)

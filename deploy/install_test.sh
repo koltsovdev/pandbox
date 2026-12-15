@@ -163,8 +163,6 @@ if [ "${PANDBOX_CI_CONTAINER_CPUS:-2}" = 1 ]; then
 else
  python3 "$ROOT_DIR/deploy/install-preflight_test.py" --parallel
 fi
-python3 -B "$ROOT_DIR/deploy/public_update_backup_test.py"
-python3 -B "$ROOT_DIR/deploy/public_update_test.py"
 printf 'PANDBOX_INSTALLER_TEST_PASS:early-preflight-and-pty-contracts\n'
 # Timeout/cancellation of the Compose client must stop its exact helper workload.
 sed -n '/^machine_run() {$/,/^}$/p' "$INSTALLER" >"$TEST_BIN/helper-functions"

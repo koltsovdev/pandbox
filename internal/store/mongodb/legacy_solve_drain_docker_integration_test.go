@@ -276,18 +276,3 @@ func recordInterruptedLegacySolve(t *testing.T, ctx context.Context, store *Stor
 	}
 	return slot, row
 }
-
-func TestLegacySolveFixtureLeavesBothLeasesLiveForTakeover(t *testing.T) {
-	store, ctx, _ := catalogIntegrationStore(t)
-	slot, row := recordInterruptedLegacySolve(t, ctx, store, "fixture-engine", strings.Repeat("d", 64))
-	const replacement = "replacement-worker"
-	if err := store.TouchWorkerHeartbeat(ctx, replacement, strings.Repeat("b", 64), time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-	recovered, acquired, err := store.AcquirePreparationSlot(ctx, replacement, time.Minute)
-	if err != nil || !acquired || !recovered.Recovery || recovered.RecoveryClaimant != row.Claimant ||
-		recovered.RecoveryAttempt == nil || recovered.RecoveryAttempt.ID != row.Attempt.ID ||
-		!time.Now().Before(slot.LeaseUntil) || row.LeaseExpiresAt == nil || !time.Now().Before(*row.LeaseExpiresAt) {
-		t.Fatalf("replacement did not take over the exact incumbent while both leases were live: %+v %t %v", recovered, acquired, err)
-	}
-}

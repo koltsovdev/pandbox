@@ -386,7 +386,7 @@ func TestInterruptedToolUnitKeepsTheOnlySlotUntilDiscarded(t *testing.T) {
 }
 
 func TestToolUnitDemandOrdersForegroundAndRetryBeforeBackground(t *testing.T) {
-	store, ctx, _ := catalogIntegrationStore(t)
+	store, ctx := mongoStoreWithCollections(t, ToolUnitsCollection)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	profiles := make(map[string]environment.Profile)
 	keys := make(map[string]string)
@@ -457,7 +457,7 @@ func TestToolUnitVerificationRefreshKeepsInstalledGeneration(t *testing.T) {
 }
 
 func checkToolUnitVerificationRefresh(t *testing.T, published, fails bool) {
-	store, ctx, _ := catalogIntegrationStore(t)
+	store, ctx := mongoStoreWithCollections(t, ToolUnitsCollection)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	inputs := artifact.ToolInputs{Tool: "go", Version: "1.19.13", Backend: "core:go", Platform: "linux/amd64", BaseABI: "bookworm", Recipe: "mise"}
 	base := artifact.LocalImage{EngineID: "engine", ImageID: "sha256:" + strings.Repeat("a", 64), Platform: inputs.Platform}

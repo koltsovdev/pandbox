@@ -245,7 +245,7 @@ type storedValidation struct {
 // refusing.
 func (v storedValidation) enforces(target bson.M) bool {
 	wanted, err := canonicalValidator(target)
-	return err == nil && v.validator == wanted && v.level == "strict" && v.action == "error"
+	return err == nil && v.validator == wanted && v.level == validationLevel && v.action == validationAction
 }
 
 // currentValidators reads every collection's validation.
@@ -342,16 +342,23 @@ func (s *Store) checkMutation() error {
 	return nil
 }
 
+const (
+	validationLevel  = "strict"
+	validationAction = "error"
+)
+
+func validatedCollectionOptions(validator bson.M) *options.CreateCollectionOptionsBuilder {
+	return options.CreateCollection().SetValidator(validator).
+		SetValidationLevel(validationLevel).SetValidationAction(validationAction)
+}
+
 func (s *Store) ensureValidatedCollections(ctx context.Context) error {
 	validators := collectionValidators()
 	for name, validator := range validators {
 		if err := s.checkMutation(); err != nil {
 			return err
 		}
-		err := s.database.CreateCollection(ctx, name, options.CreateCollection().
-			SetValidator(validator).
-			SetValidationLevel("strict").
-			SetValidationAction("error"))
+		err := s.database.CreateCollection(ctx, name, validatedCollectionOptions(validator))
 		if err == nil {
 			continue
 		}
@@ -361,8 +368,8 @@ func (s *Store) ensureValidatedCollections(ctx context.Context) error {
 		command := bson.D{
 			{Key: "collMod", Value: name},
 			{Key: "validator", Value: validator},
-			{Key: "validationLevel", Value: "strict"},
-			{Key: "validationAction", Value: "error"},
+			{Key: "validationLevel", Value: validationLevel},
+			{Key: "validationAction", Value: validationAction},
 		}
 		if err := s.checkMutation(); err != nil {
 			return err
@@ -1955,29 +1962,6 @@ func cleanupAttemptFilter(key string, generation, expectedAttempts int64) bson.M
 		attemptFilter = append(attemptFilter, bson.M{"cleanup_attempts": bson.M{"$exists": false}})
 	}
 	return bson.M{"_id": key, "status": tools.ArtifactFailed, "generation": generation, "cleanup_pending": true, "$or": attemptFilter}
-}
-
-func (s *Store) AdvanceArtifact(ctx context.Context, key, claimant string, generation int64, status, stage string) (bool, error) {
-	if err := s.checkMutation(); err != nil {
-		return false, err
-	}
-	now := time.Now().UTC()
-	a := tools.Artifact{BuildKey: key, Claimant: claimant, Generation: generation}
-	filter := artifactClaimFilter(a, now)
-	update := mongo.Pipeline{bson.D{{Key: "$set", Value: bson.M{
-		"status": status, "stage": stage, "updated_at": now, "progress.stage": stage, "progress.last_progress_at": now,
-		"progress.stage_started_at": bson.M{"$cond": bson.A{bson.M{"$eq": bson.A{"$progress.stage", stage}}, "$progress.stage_started_at", now}},
-		"progress.revision":         bson.M{"$add": bson.A{bson.M{"$ifNull": bson.A{"$progress.revision", 0}}, 1}},
-	}}}}
-	result, err := s.database.Collection(ToolArtifactsCollection).UpdateOne(ctx, filter, update)
-	if err == nil {
-		return result.MatchedCount == 1, nil
-	}
-	stored, readErr := s.Artifact(ctx, key)
-	if readErr == nil && stored.Claimant == claimant && stored.Generation == generation && stored.Status == status && stored.Stage == stage && stored.LeaseExpiresAt != nil && time.Now().Before(*stored.LeaseExpiresAt) {
-		return true, nil
-	}
-	return false, err
 }
 
 func (s *Store) CompleteArtifact(ctx context.Context, key, claimant string, generation int64, image, evidence string) (bool, error) {

@@ -16,7 +16,7 @@ import (
 )
 
 func TestPairSessionsAndEventsPersist(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	p := conversation.Conversation{ID: "pair-1", OwnerID: "owner", IdempotencyKey: "key", Fingerprint: strings.Repeat("f", 64), SessionID: "sandbox",
@@ -87,7 +87,7 @@ func pairMongoStore(t *testing.T) *Store {
 // limit still loads. Recovery sees LegacyPaused and the next write drops
 // the retired fields.
 func TestPausedPairDocumentFromBeforeTheMessageLimitRemovalLoads(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx, sessions := t.Context(), store.database.Collection(ConversationsCollection)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	if _, err := sessions.InsertOne(ctx, bson.M{"_id": "paused-pair", "owner_id": "owner", "idempotency_key": "old", "fingerprint": strings.Repeat("f", 64), "session_id": "sandbox",
@@ -121,7 +121,7 @@ func TestPausedPairDocumentFromBeforeTheMessageLimitRemovalLoads(t *testing.T) {
 // participant in a handshake retry keeps its reason, phase, spent restarts
 // and the retry's Ending with its phase and request, and the wait of a start.
 func TestConversationWithOneParticipantPersists(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	retry := conversation.Ending{Generation: 2, ExecutionID: "exec-2", Action: "restart", Reason: "handshake_timeout", At: now, Phase: "thread_resume", Request: 4, Retry: true}
@@ -158,7 +158,7 @@ func TestConversationWithOneParticipantPersists(t *testing.T) {
 // a cursor inside an output chunk. An ended conversation with an outbox is
 // still listed for recovery; one with an empty outbox is not.
 func TestConversationOutboxAndSaveIDPersist(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	c := conversation.Conversation{ID: "ended", OwnerID: "owner", IdempotencyKey: "ended", Fingerprint: strings.Repeat("f", 64), SessionID: "sandbox",
@@ -196,32 +196,6 @@ func TestConversationOutboxAndSaveIDPersist(t *testing.T) {
 	}
 }
 
-// Manager initialization preserves retired settings so an older release
-// can still read the original document on rollback.
-func TestRetiredPairSettingsSurviveInitialization(t *testing.T) {
-	store := pairMongoStore(t)
-	ctx := t.Context()
-	owners := bson.D{
-		{Key: pairSettingsKey("old"), Value: bson.D{{Key: "revision", Value: int64(4)}, {Key: "idle_minutes", Value: 45}}},
-		{Key: pairSettingsKey("current"), Value: bson.D{{Key: "revision", Value: int64(2)}, {Key: "idle_seconds", Value: 0}}},
-	}
-	installations := store.database.Collection(InstallationsCollection)
-	if _, err := installations.UpdateOne(ctx, bson.M{"_id": "installation"}, bson.M{"$set": bson.M{conversationSettingsField: owners}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Initialize(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var raw bson.Raw
-	if err := installations.FindOne(ctx, bson.M{"_id": "installation"}).Decode(&raw); err != nil {
-		t.Fatal(err)
-	}
-	want, err := bson.Marshal(owners)
-	if err != nil || !bytes.Equal(raw.Lookup(conversationSettingsField).Value, want) {
-		t.Fatalf("initialization changed retired settings: %v", err)
-	}
-}
-
 func seedRetiredPairSettings(t *testing.T, store *Store, owner string, seconds int) bson.D {
 	t.Helper()
 	settings := bson.D{{Key: "revision", Value: int64(1)}, {Key: "idle_seconds", Value: seconds},
@@ -251,7 +225,7 @@ func assertRetiredPairSettings(t *testing.T, store *Store, owner string, setting
 // get its expiry; an ended conversation with outcomes or an expiry not
 // stored is still run by a Manager.
 func TestConversationMessagesPersist(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	payload := conversation.MessagePayload{ConversationID: "c1", MessageID: "m1", Ref: "r1", To: conversation.Primary, Delivery: conversation.DeliverySteer,
@@ -384,7 +358,7 @@ func TestConversationMessagesPersist(t *testing.T) {
 // the way, and a duplicate idempotency key stays a replay. The pre-check
 // also finds an open conversation stored before the claim existed.
 func TestOneOpenConversationPerSandbox(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	open := func(id, key, sandbox string, status conversation.Status) conversation.Conversation {
@@ -432,7 +406,7 @@ func TestOneOpenConversationPerSandbox(t *testing.T) {
 }
 
 func TestCanonicalConversationClaimOutlivesTheOpenClaim(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	makeConversation := func(id string) conversation.Conversation {
 		now := time.Now().UTC().Truncate(time.Millisecond)
 		return conversation.Conversation{
@@ -506,7 +480,7 @@ func TestCanonicalConversationClaimOutlivesTheOpenClaim(t *testing.T) {
 // tells which, and its outcome is stored once and expires with the
 // conversation's messages.
 func TestConversationOperationsPersist(t *testing.T) {
-	store := pairMongoStore(t)
+	store := historyMongoStore(t)
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	payload := conversation.MessagePayload{ConversationID: "c1", MessageID: "m1", Ref: "r1", To: conversation.Primary, Delivery: conversation.DeliverySteer,

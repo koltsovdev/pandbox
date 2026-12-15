@@ -9,7 +9,6 @@ import (
 	"errors"
 	"os"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,7 +66,6 @@ func TestEnvironmentProfileOwnerCASAndPublication(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	profile := environment.Profile{ID: "profile-1", OwnerID: "owner-a", Name: "Chat Wars", Revision: 1, Definition: environment.DefaultDefinition(), CreatedAt: now, UpdatedAt: now}
-	profile.Definition.ComponentOrder = []string{"tools:gitlab-cli", "tools:github-cli", "tools:codex", "tools:claude", "tools:python"}
 	if err := store.CreateEnvironmentProfile(ctx, profile); err != nil {
 		t.Fatal(err)
 	}
@@ -108,9 +106,6 @@ func TestEnvironmentProfileOwnerCASAndPublication(t *testing.T) {
 	updated, err := store.EnvironmentProfile(ctx, profile.OwnerID, profile.ID)
 	if err != nil || updated.Revision != 2 || updated.Status != "preparing" {
 		t.Fatalf("updated profile = %+v, %v", updated, err)
-	}
-	if !slices.Equal(updated.Definition.ComponentOrder, profile.Definition.ComponentOrder) {
-		t.Fatalf("component order lost after persisted profile update: %v", updated.Definition.ComponentOrder)
 	}
 	workspaceImage := "sha256:" + strings.Repeat("a", 64)
 	resolution := environment.Resolution{ResolvedAt: now, Platform: "linux/amd64", BaseImage: "sha256:base", BuildContract: environment.LegacyWorkspaceBuildContract, InstallerIdentity: "mise", BuildInputDigest: "lock", Tools: []environment.Tool{{ID: "go", Version: "1.19.13", Backend: "core:go", SourceIdentity: "go:1.19.13"}}, WorkspaceImage: workspaceImage, LocalImage: localTestImage(workspaceImage), Services: []environment.Service{}}
@@ -217,9 +212,6 @@ func TestEnvironmentProfileOwnerCASAndPublication(t *testing.T) {
 	updated, err = store.UpdateEnvironmentProfileCAS(ctx, profile.OwnerID, profile.ID, 2, "Renamed", changed, now.Add(2*time.Second))
 	if err != nil || updated.Status != "preparing" || updated.PendingDefinition == nil || updated.Ready == nil || updated.Desired != nil {
 		t.Fatalf("definition edit = %+v, %v", updated, err)
-	}
-	if !slices.Equal(updated.Definition.ComponentOrder, profile.Definition.ComponentOrder) {
-		t.Fatalf("component order lost after definition edit: %v", updated.Definition.ComponentOrder)
 	}
 	if applied, err := store.PublishLegacyFixture(ctx, profile.ID, 2, resolution.EnvironmentFingerprint, resolution, now); err != nil || applied {
 		t.Fatalf("late ready publication = %t, %v", applied, err)

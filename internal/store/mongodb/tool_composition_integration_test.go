@@ -14,7 +14,7 @@ import (
 func TestToolCompositionPublicationRefusesStaleTargets(t *testing.T) {
 	for _, scenario := range []string{"stale fingerprint", "superseded resolution time", "superseded expiry", "edited revision", "archived profile"} {
 		t.Run(scenario, func(t *testing.T) {
-			store, ctx, _ := catalogIntegrationStore(t)
+			store, ctx := mongoStoreWithCollections(t, EnvironmentProfilesCollection)
 			now := time.Now().UTC().Truncate(time.Millisecond)
 			profile := fixtureUnitProfile(t, ctx, store, now)
 			job := readyUnitFixture(now)

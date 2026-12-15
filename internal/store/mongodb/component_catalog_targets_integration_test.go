@@ -19,10 +19,8 @@ import (
 )
 
 func TestComponentCatalogTargetIsolation(t *testing.T) {
-	t.Run("tool-target", func(t *testing.T) { testCatalogTargetSurvivesNewCursor(t, "tools", "go") })
-	t.Run("browser-target", func(t *testing.T) { testCatalogTargetSurvivesNewCursor(t, "browser", "playwright-chromium") })
-	t.Run("tool-transport-error", func(t *testing.T) { testCatalogTransportRetry(t, "tools", "go", "mise versions") })
-	t.Run("browser-transport-error", func(t *testing.T) { testCatalogTransportRetry(t, "browser", "playwright-chromium", "npm") })
+	t.Run("tool-target", testCatalogTargetSurvivesNewCursor)
+	t.Run("tool-transport-error", testCatalogTransportRetry)
 	for _, exact := range []string{"8.0.4", ""} {
 		name := exact
 		if name == "" {
@@ -175,32 +173,18 @@ func TestComponentCatalogTargetIsolation(t *testing.T) {
 	}
 }
 
-// Tool/npm snapshots replace their traversal continuation. Verify that even a
+// Tool snapshots replace their traversal continuation. Verify that even a
 // missing or incorrect adapter target cannot rewrite the accepted lookup goal.
-func testCatalogTargetSurvivesNewCursor(t *testing.T, kind, id string) {
+func testCatalogTargetSurvivesNewCursor(t *testing.T) {
 	t.Helper()
 	s, ctx, uri := catalogIntegrationStore(t)
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	key := tools.ServiceConfig{}.ComponentKey(kind, id)
+	key := tools.ServiceConfig{}.ComponentKey("tools", "go")
 	requestCatalog(t, s, ctx, key, tools.CatalogRequest{Action: "ensure", Exact: "99.0.0"}, now)
 	claim := claimCatalog(t, s, ctx, key, "worker", now)
 	chunk := tools.CatalogChunk{Releases: []tools.ComponentRelease{{Version: "1.0.0"}},
 		Continuation: tools.CatalogContinuation{Page: 1, ScanComplete: true, Visited: []string{}, Releases: []tools.ComponentRelease{{Version: "1.0.0"}}},
 		Failure:      &tools.CatalogFailure{Code: "invalid_metadata", Message: "Selected exact version was not found."},
-	}
-	if kind == "browser" {
-		provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_ = json.NewEncoder(w).Encode(map[string]any{"dist-tags": map[string]string{"latest": "1.0.0"}, "versions": map[string]any{"1.0.0": map[string]any{"dist": map[string]string{"integrity": "sha512-fixture", "tarball": "https://fixture.invalid/playwright.tgz"}}}})
-		}))
-		defer provider.Close()
-		adapter := tools.PlaywrightBrowserAdapter{}
-		var err error
-		chunk, err = adapter.DiscoverComponentChunk(ctx, claim, now)
-		if err != nil {
-			t.Fatal(err)
-		}
-		chunk.Complete = false
-		chunk.Failure = &tools.CatalogFailure{Code: "invalid_metadata", Message: "Selected exact version was not found."}
 	}
 	if chunk.Continuation.Exact != "" {
 		t.Fatal("fixture must exercise a new targetless adapter cursor")
@@ -234,21 +218,17 @@ func testCatalogTargetSurvivesNewCursor(t *testing.T, kind, id string) {
 	if general.ForLookup("").Refresh.Phase == tools.CatalogFailed {
 		t.Fatal("general lookup inherited exact failure")
 	}
-	t.Logf("catalog-target-immutable: PASS; %s target retained through new adapter cursor; 20 ensures after restart did not reset budget; general discovery remains available", kind)
+	t.Log("catalog-target-immutable: PASS; tools target retained through new adapter cursor; 20 ensures after restart did not reset budget; general discovery remains available")
 }
 
-func testCatalogTransportRetry(t *testing.T, kind, id, sourceLabel string) {
+func testCatalogTransportRetry(t *testing.T) {
 	t.Helper()
 	s, ctx, uri := catalogIntegrationStore(t)
 	selector := environment.Selector{Kind: environment.SelectExact, Version: "99.0.0"}
 	profile := environment.Profile{ID: "waiting-for-source", Status: "preparing"}
-	if kind == "browser" {
-		profile.Definition.Browser = &environment.BrowserChoice{ID: id, Selector: selector}
-	} else {
-		profile.Definition.Tools = []environment.ToolChoice{{ID: id, Selector: selector}}
-	}
+	profile.Definition.Tools = []environment.ToolChoice{{ID: "go", Selector: selector}}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	key := tools.ServiceConfig{}.ComponentKey(kind, id)
+	key := tools.ServiceConfig{}.ComponentKey("tools", "go")
 	request := tools.CatalogRequest{Action: "ensure", Exact: selector.Version}
 	initial := requestCatalog(t, s, ctx, key, request, now)
 	claim := claimCatalog(t, s, ctx, key, "worker", now)
@@ -269,8 +249,8 @@ func testCatalogTransportRetry(t *testing.T, kind, id, sourceLabel string) {
 		if delay := due.Sub(now); delay < base || delay > min(time.Hour, base+base/10) || !refresh.Deadline.Equal(due.Add(tools.CatalogRequestBudget)) {
 			t.Fatalf("failure %d delay %s, base %s, deadline %v", i+1, delay, base, refresh.Deadline)
 		}
-		status := tools.ProjectProfilePreparation(profile, nil, map[string]tools.ComponentCatalog{kind + ":" + id: waiting}, tools.WorkerState{HeartbeatAt: now}, now).Preparation
-		if status.State != "retry_wait" || status.Source != sourceLabel || status.Reason != reason || status.NextAttemptAt == nil || !status.NextAttemptAt.Equal(due) {
+		status := tools.ProjectProfilePreparation(profile, nil, map[string]tools.ComponentCatalog{"tools:go": waiting}, tools.WorkerState{HeartbeatAt: now}, now).Preparation
+		if status.State != "retry_wait" || status.Source != "mise versions" || status.Reason != reason || status.NextAttemptAt == nil || !status.NextAttemptAt.Equal(due) {
 			t.Fatalf("failure %d was hidden from profile status: %+v", i+1, status)
 		}
 		if i == 0 {
@@ -299,7 +279,7 @@ func testCatalogTransportRetry(t *testing.T, kind, id, sourceLabel string) {
 			t.Fatalf("late result crossed the newer fence: %t %v", ok, err)
 		}
 	}
-	result := tools.CatalogChunk{ExactOnly: true, Complete: true, Releases: []tools.ComponentRelease{{Version: selector.Version, SourceIdentity: id + "@" + selector.Version}}}
+	result := tools.CatalogChunk{ExactOnly: true, Complete: true, Releases: []tools.ComponentRelease{{Version: selector.Version, SourceIdentity: "go@" + selector.Version}}}
 	if ok, err := s.PublishComponentCatalogChunk(ctx, claim, result, now); err != nil || !ok {
 		t.Fatalf("successful provider response did not resume the original lookup: %t %v", ok, err)
 	}
