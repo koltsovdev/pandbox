@@ -73,7 +73,7 @@ func (s *eventSender) confirmPostAuthor(ctx context.Context, sent post, result p
 			if err := s.worker.client.editPost(ctx, found.ID, fixed, found.Props); err != nil {
 				if errors.Is(err, statusError(http.StatusForbidden)) {
 					// The exact original post is visible even if the bot cannot edit it.
-					s.worker.service.deps.Logger.Warn("Mattermost refused the author line repair", "status", http.StatusForbidden)
+					s.worker.service.deps.Logger.Warn("Mattermost refused the author line repair", "http_status", http.StatusForbidden)
 					return result.post, nil
 				}
 				if hasPostError(err, http.StatusBadRequest, postEditTimeLimitError) {

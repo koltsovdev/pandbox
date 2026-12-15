@@ -45,6 +45,7 @@ type Outbox struct {
 	done          sync.WaitGroup
 	client        *http.Client
 	report        func(string)
+	fields        *FieldGuard
 	syncDirectory func(string) error
 	turn          sync.Mutex // orders this outbox's own lease holders
 	syncMu        sync.Mutex
@@ -77,6 +78,10 @@ func (o *Outbox) syncFile(f *os.File) error {
 }
 
 func NewHTTPOutbox(dir, endpoint string, limit int64, report func(string), namespaces ...string) (*Outbox, error) {
+	return (*FieldGuard)(nil).NewHTTPOutbox(dir, endpoint, limit, report, namespaces...)
+}
+
+func (g *FieldGuard) NewHTTPOutbox(dir, endpoint string, limit int64, report func(string), namespaces ...string) (*Outbox, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, err
 	}
@@ -98,7 +103,7 @@ func NewHTTPOutbox(dir, endpoint string, limit int64, report func(string), names
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	o := &Outbox{dir: dir, endpoint: endpoint, namespace: namespace, limit: limit, append: make(chan appendRequest, 128), wake: make(chan struct{}, 1), ctx: ctx, cancel: cancel,
-		client: &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, report: report}
+		client: &http.Client{Timeout: 2 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, report: report, fields: g}
 	o.done.Add(2)
 	go o.appendLoop()
 	go o.sendLoop()
@@ -324,11 +329,16 @@ func (o *Outbox) sendOne(ctx context.Context, path string) error {
 		return errors.New("invalid outbox record size")
 	}
 	var metadata map[string]any
-	if json.Unmarshal(raw, &metadata) != nil {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	if !json.Valid(raw) || decoder.Decode(&metadata) != nil || metadata == nil {
 		return errors.New("invalid outbox record")
 	}
 	// Export time measures this attempt; identity and occurrence stay stable.
 	metadata["_exported_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+	if o.fields != nil {
+		o.fields.filter(metadata, true)
+	}
 	raw, _ = json.Marshal(metadata)
 	request, err := http.NewRequestWithContext(ctx, "POST", o.endpoint, bytes.NewReader(raw))
 	if err != nil {

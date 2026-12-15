@@ -135,7 +135,7 @@ func newLogging(c LoggingConfig, output io.Writer, dial func(context.Context, st
 		if dir == "" {
 			dir = "/var/lib/pandbox/diagnostics"
 		}
-		outbox, err := newHTTPOutbox(dir, c.Endpoint, installationOutboxBytes, e.notice, c.Component)
+		outbox, err := gelfFields.NewHTTPOutbox(dir, c.Endpoint, installationOutboxBytes, e.notice, c.Component)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -274,10 +274,11 @@ func (e *Exporter) run(ctx context.Context) {
 		}
 		// go-gelf has no deadline setter. The timer closes this exact connection;
 		// Close interrupts its real owner, and run stays the sole writer.
-		timer := time.AfterFunc(logWriteBudget, func() { _ = writer.Close() })
 		if p.transportDiagnostics {
 			p.message.Extra["_exported_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		}
+		gelfFields.FilterMessage(p.message)
+		timer := time.AfterFunc(logWriteBudget, func() { _ = writer.Close() })
 		err := writer.WriteMessage(p.message)
 		stopped := timer.Stop()
 		if err != nil || !stopped {
