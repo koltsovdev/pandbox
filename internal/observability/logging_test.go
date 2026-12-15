@@ -77,7 +77,7 @@ func TestLoggingActualGELFAndLocalFields(t *testing.T) {
 	if strings.Contains(local.String(), "Hidden catalog detail") {
 		t.Fatal("default info level wrote a debug record to local JSON")
 	}
-	if m["_service"] != "pandbox-v1" || m["_component"] != "manager" || m["_process_error_code"] != "EACCES" || m["_process_operation"] != "mkdir" || m["_process_uid"] != float64(1000) || m["level"] != float64(4) || m["timestamp"] != float64(at.UnixNano())/1e9 {
+	if m["_service"] != "pandbox-v1" || m["_component"] != "manager" || m["level"] != float64(4) || m["timestamp"] != float64(at.UnixNano())/1e9 {
 		t.Fatalf("GELF fields: %#v", m)
 	}
 	wire, _ := json.Marshal(m)
@@ -90,8 +90,13 @@ func TestLoggingActualGELFAndLocalFields(t *testing.T) {
 	if err = json.Unmarshal(local.Bytes(), &line); err != nil {
 		t.Fatal(err)
 	}
-	if line["process_error_code"] != m["_process_error_code"] {
-		t.Fatal("local/remote disagree")
+	if line["process_error_code"] != "EACCES" || line["process_operation"] != "mkdir" || line["process_uid"] != float64(1000) {
+		t.Fatal("local grouped diagnostics were lost")
+	}
+	for _, key := range []string{"_process_error_code", "_process_operation", "_process_uid"} {
+		if _, ok := m[key]; ok {
+			t.Fatalf("unregistered grouped fixture field %s reached GELF", key)
+		}
 	}
 	_ = receiver.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
 	if _, _, err := receiver.ReadFromUDP(make([]byte, 2048)); err == nil {
