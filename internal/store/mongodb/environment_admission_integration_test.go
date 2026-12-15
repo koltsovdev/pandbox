@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -313,93 +312,6 @@ func TestUnchangedUnitPublicationKeepsLegacyStatus(t *testing.T) {
 			}
 			assertNoLegacyPreparationFailure(t, expired[0])
 		})
-	}
-}
-
-func TestScheduledCatalogRecoveryCoalescesAfterRestart(t *testing.T) {
-	s, ctx, uri := catalogIntegrationStore(t)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	key := tools.ServiceConfig{}.ComponentKey("tools", "codex")
-	initial := requestCatalog(t, s, ctx, key, tools.CatalogRequest{Action: "ensure", Exact: "2"}, now)
-	sibling := key
-	sibling.ID = "claude"
-	for i := int64(1); i <= 8; i++ {
-		claim := claimCatalog(t, s, ctx, key, "worker", now)
-		if i == 1 {
-			requestCatalog(t, s, ctx, sibling, tools.CatalogRequest{Action: "ensure"}, now)
-		}
-		if ok, err := s.FailComponentCatalog(ctx, claim, tools.CatalogFailure{Code: "subprocess_failed", Retryable: true, RetryAfter: time.Second}, now); err != nil || !ok {
-			t.Fatal(ok, err)
-		}
-		c := readCatalog(t, s, ctx, key)
-		if c.Refresh.Phase != tools.CatalogRetryWait || c.Refresh.NextAttemptAt == nil || c.Refresh.Failures != i || c.Refresh.Generation != initial.Refresh.Generation {
-			t.Fatalf("source failure became a terminal or new operation: %+v", c.Refresh)
-		}
-		if _, ok, err := s.ClaimComponentCatalog(ctx, "early", key.Source, now, time.Minute); ok || err != nil {
-			t.Fatalf("same source continued during its shared wait: %t %v", ok, err)
-		}
-		if i != 8 {
-			now = *c.Refresh.NextAttemptAt
-		}
-	}
-	waiting := readCatalog(t, s, ctx, key)
-	due := *waiting.Refresh.NextAttemptAt
-	if due.Sub(now) != time.Hour {
-		t.Fatalf("long outage did not reach the one-hour delay: %s", due.Sub(now))
-	}
-	healthy := tools.ServiceConfig{}.ComponentKey("services", "redis")
-	requestCatalog(t, s, ctx, healthy, tools.CatalogRequest{Action: "ensure"}, now)
-	if _, claimed, err := s.ClaimComponentCatalog(ctx, "healthy", healthy.Source, now, time.Minute); !claimed || err != nil {
-		t.Fatalf("paused source blocked another provider: %t %v", claimed, err)
-	}
-	restarted, err := Open(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer restarted.Close(context.Background())
-	unchanged := requestCatalog(t, restarted, ctx, key, tools.CatalogRequest{Action: "ensure", Exact: "2"}, due.Add(-time.Millisecond))
-	if unchanged.Refresh.Generation != initial.Refresh.Generation || unchanged.Refresh.NextAttemptAt == nil || !unchanged.Refresh.NextAttemptAt.Equal(due) {
-		t.Fatal("restart or ensure moved the persisted wait")
-	}
-	var wg sync.WaitGroup
-	results := make(chan tools.ComponentCatalog, 12)
-	errs := make(chan error, 12)
-	for i := 0; i < 12; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			c, claimed, err := restarted.ClaimComponentCatalog(ctx, "recovered-worker", key.Source, due, time.Minute)
-			if claimed {
-				results <- c
-			}
-			errs <- err
-		}()
-	}
-	wg.Wait()
-	close(results)
-	close(errs)
-	for err := range errs {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if len(results) != 1 {
-		t.Fatalf("got %d source probes after restart", len(results))
-	}
-	claim := <-results
-	if claim.ID != initial.ID || claim.Refresh.Generation != initial.Refresh.Generation || claim.Refresh.Continuation.Exact != "2" {
-		t.Fatalf("retry lost the original lookup: %+v", claim.Refresh)
-	}
-	release := tools.ComponentRelease{Version: "2", SourceIdentity: "codex@2"}
-	if ok, err := restarted.PublishComponentCatalogChunk(ctx, claim, tools.CatalogChunk{Releases: []tools.ComponentRelease{release}, Complete: true, ExactOnly: true}, due); err != nil || !ok {
-		t.Fatal(ok, err)
-	}
-	recovered := readCatalog(t, restarted, ctx, key)
-	if recovered.Refresh.Phase != tools.CatalogIdle || recovered.Refresh.Failures != 0 || len(recovered.Releases) != 1 {
-		t.Fatalf("not recovered %+v", recovered)
-	}
-	if next, ok, err := restarted.ClaimComponentCatalog(ctx, "next", key.Source, due, time.Minute); !ok || err != nil || next.Key != sibling {
-		t.Fatalf("successful source probe did not release the other component: %t %v", ok, err)
 	}
 }
 

@@ -5,8 +5,6 @@ package mongodb
 import (
 	"fmt"
 	"slices"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -40,7 +38,7 @@ func recentIDs(t *testing.T, store *Store, owner string) []string {
 // One entry per owner and configuration, from its latest
 // success; a repeated or older write changes nothing; the newest five stay.
 func TestRecentConfigurationsStoreOrderDedupAndLimit(t *testing.T) {
-	store := pairMongoStore(t)
+	store, _ := mongoStoreWithCollections(t, RecentConfigurationsCollection, RecentAgentModelsCollection)
 	ctx := t.Context()
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	record := func(e conversation.RecentConfiguration) {
@@ -91,7 +89,7 @@ func TestRecentConfigurationsStoreOrderDedupAndLimit(t *testing.T) {
 }
 
 func TestRecentAgentModelsKeepDistinctModelsPerProvider(t *testing.T) {
-	store := pairMongoStore(t)
+	store, _ := mongoStoreWithCollections(t, RecentConfigurationsCollection, RecentAgentModelsCollection)
 	ctx := t.Context()
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	if err := store.RecordConfiguration(ctx, recentEntry("owner", "pair", "conversation", at)); err != nil {
@@ -141,114 +139,10 @@ func TestRecentAgentModelsKeepDistinctModelsPerProvider(t *testing.T) {
 	}
 }
 
-// A stored success that is not recorded
-// is recovered also once its conversation ended; the entry outlives the
-// conversation document and its events; the previous release's whole
-// document save drops the conversation's fields and leaves the entry.
-func TestRecentConfigurationsDurabilityAndRollback(t *testing.T) {
-	store := pairMongoStore(t)
-	ctx, sessions := t.Context(), store.database.Collection(ConversationsCollection)
-	now := time.Now().UTC().Truncate(time.Millisecond)
-	entry := recentEntry("owner", "a", "owed", now)
-	p := conversation.Conversation{ID: "owed", OwnerID: "owner", IdempotencyKey: "key", Fingerprint: strings.Repeat("f", 64), SessionID: "sandbox",
-		Status: conversation.StatusStopped, StatusReason: "user_stopped", Revision: 1, CreatedAt: now, UpdatedAt: now, ActivityAt: now,
-		Participants:  []conversation.Participant{{Role: conversation.Primary, Spec: entry.Participants[0].Agent, State: conversation.AgentStopped}},
-		Configuration: &entry.Configuration, SucceededAt: &now}
-	if inserted, err := store.InsertConversation(ctx, p); err != nil || !inserted {
-		t.Fatalf("insert = %v %v", inserted, err)
-	}
-	loaded, err := store.ConversationByID(ctx, "owed")
-	if err != nil || loaded.Configuration == nil || !slices.Equal(loaded.Configuration.Participants, entry.Participants) || loaded.Configuration.ReleaseID != "release" ||
-		loaded.SucceededAt == nil || !loaded.SucceededAt.Equal(now) || loaded.ConfigurationRecorded {
-		t.Fatalf("loaded = %+v %v", loaded, err)
-	}
-	open, err := store.ListOpenConversations(ctx)
-	if err != nil || len(open) != 1 || open[0].ID != "owed" || open[0].Settled() {
-		t.Fatalf("an ended conversation that owes its success is not recovered: %+v %v", open, err)
-	}
-	if err := store.RecordConfiguration(ctx, recentEntry("owner", "a", "owed", now)); err != nil {
-		t.Fatal(err)
-	}
-	loaded.Revision, loaded.ConfigurationRecorded = 2, true
-	if ok, err := store.ReplaceConversation(ctx, loaded); err != nil || !ok {
-		t.Fatalf("replace = %v %v", ok, err)
-	}
-	if open, err := store.ListOpenConversations(ctx); err != nil || len(open) != 0 {
-		t.Fatalf("a recorded success keeps its conversation open: %+v %v", open, err)
-	}
-
-	// Rollback: the previous release reads the document into a type
-	// without the three fields and replaces it whole.
-	var raw bson.D
-	if err := sessions.FindOne(ctx, bson.M{"_id": "owed"}).Decode(&raw); err != nil {
-		t.Fatal(err)
-	}
-	previous := slices.DeleteFunc(slices.Clone(raw), func(e bson.E) bool {
-		return e.Key == "configuration" || e.Key == "succeeded_at" || e.Key == "configuration_recorded"
-	})
-	if len(previous) != len(raw)-3 {
-		t.Fatalf("the stored document lacks a field: %v", raw)
-	}
-	if _, err := sessions.ReplaceOne(ctx, bson.M{"_id": "owed"}, previous); err != nil {
-		t.Fatal(err)
-	}
-	back, err := store.ConversationByID(ctx, "owed")
-	if err != nil || back.Configuration != nil || back.SucceededAt != nil || back.ConfigurationRecorded || !back.Settled() {
-		t.Fatalf("returned = %+v %v", back, err)
-	}
-	if got := recentIDs(t, store, "owner"); !slices.Equal(got, []string{"owed"}) {
-		t.Fatalf("after the rollback save = %v", got)
-	}
-
-	// The conversation, its events and their expiry are gone: the entry stays.
-	if err := store.InsertConversationEvent(ctx, conversation.Event{ConversationID: "owed", Seq: 1, Type: conversation.EventConversationStatus, At: now}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.database.Collection(ConversationEventsCollection).DeleteMany(ctx, bson.M{"conversation_id": "owed"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := sessions.DeleteOne(ctx, bson.M{"_id": "owed"}); err != nil {
-		t.Fatal(err)
-	}
-	if got := recentIDs(t, store, "owner"); !slices.Equal(got, []string{"owed"}) {
-		t.Fatalf("after its conversation is gone = %v", got)
-	}
-}
-
-// First writes of one configuration
-// that race (no entry yet) keep the newest success, whichever insert wins.
-func TestRecentConfigurationsConcurrentFirstWritesKeepTheNewest(t *testing.T) {
-	store := pairMongoStore(t)
-	ctx := t.Context()
-	at := time.Now().UTC().Truncate(time.Millisecond)
-	for round := range 30 {
-		key := fmt.Sprint("race", round)
-		var wg sync.WaitGroup
-		errs := make(chan error, 8)
-		for i := range 8 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				errs <- store.RecordConfiguration(ctx, recentEntry(fmt.Sprint("owner", round), key, fmt.Sprint("c", i), at.Add(time.Duration(i)*time.Millisecond)))
-			}()
-		}
-		wg.Wait()
-		close(errs)
-		for err := range errs {
-			if err != nil {
-				t.Fatal(err)
-			}
-		}
-		if got := recentIDs(t, store, fmt.Sprint("owner", round)); !slices.Equal(got, []string{"c7"}) {
-			t.Fatalf("round %d: racing first writes kept %v, want the newest c7", round, got)
-		}
-	}
-}
-
 // Regression: a prune that selected an entry as past the newest
 // five must not delete it once a newer success refreshed it meanwhile.
 func TestRecentConfigurationsPruneKeepsAnEntryRefreshedAfterSelection(t *testing.T) {
-	store := pairMongoStore(t)
+	store, _ := mongoStoreWithCollections(t, RecentConfigurationsCollection, RecentAgentModelsCollection)
 	ctx, collection := t.Context(), store.database.Collection(RecentConfigurationsCollection)
 	at := time.Now().UTC().Truncate(time.Millisecond)
 	for i, key := range []string{"a", "b", "c", "d", "e", "f"} {

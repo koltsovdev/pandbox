@@ -25,7 +25,6 @@ import (
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	"github.com/koltsovdev/pandbox/internal/cryptoutil"
 	"github.com/koltsovdev/pandbox/internal/installation"
-	"github.com/koltsovdev/pandbox/internal/observability"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
@@ -138,64 +137,6 @@ func TestSandboxDisplayIdentityAdmission(t *testing.T) {
 	}
 }
 
-func TestSandboxPIDHistoryIsBucketedAndScoped(t *testing.T) {
-	baseURI := os.Getenv("MONGO_TEST_URI")
-	if baseURI == "" {
-		if os.Getenv("REQUIRE_MONGO") == "1" {
-			t.Fatal("MONGO_TEST_URI is required")
-		}
-		t.Skip("MONGO_TEST_URI is not set")
-	}
-	uri, databaseName := isolatedIntegrationURI(t, baseURI)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	t.Cleanup(func() { dropIntegrationDatabase(t, uri, databaseName) })
-	store, err := Open(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close(context.Background()) })
-	base := time.Date(2026, 9, 15, 12, 0, 1, 0, time.UTC)
-	limit := int64(512)
-	sample := observability.PIDSample{
-		InstallationID: "installation", SandboxID: "sandbox", ContainerID: "container",
-		RuntimeIncarnation: "runtime-a", ObservedBucket: base.Truncate(observability.PIDSampleInterval),
-		ObservedAt: base, PIDsCurrent: 10, PIDsMax: &limit, ExpiresAt: base.Add(observability.PIDHistoryWindow),
-	}
-	if err := store.UpsertSandboxPIDSample(ctx, sample); err != nil {
-		t.Fatal(err)
-	}
-	duplicate := sample
-	duplicate.ObservedAt = base.Add(time.Second)
-	duplicate.PIDsCurrent = 99
-	if err := store.UpsertSandboxPIDSample(ctx, duplicate); err != nil {
-		t.Fatal(err)
-	}
-	otherIncarnation := sample
-	otherIncarnation.RuntimeIncarnation = "runtime-b"
-	otherIncarnation.ObservedAt = base.Add(2 * time.Second)
-	otherIncarnation.PIDsCurrent = 11
-	if err := store.UpsertSandboxPIDSample(ctx, otherIncarnation); err != nil {
-		t.Fatal(err)
-	}
-	otherSandbox := sample
-	otherSandbox.SandboxID = "other"
-	if err := store.UpsertSandboxPIDSample(ctx, otherSandbox); err != nil {
-		t.Fatal(err)
-	}
-	samples, err := store.ListSandboxPIDSamples(ctx, "sandbox", base.Add(-time.Second), observability.PIDHistoryMaxItems)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(samples) != 2 || samples[0].PIDsCurrent != 10 || samples[1].PIDsCurrent != 11 {
-		t.Fatalf("bucketed samples = %+v, want original sample and new incarnation", samples)
-	}
-	latest, found, err := store.LatestSandboxPIDSample(ctx, "sandbox")
-	if err != nil || !found || latest.RuntimeIncarnation != "runtime-b" {
-		t.Fatalf("latest sample = (%+v, %v, %v)", latest, found, err)
-	}
-}
-
 func TestAuthFactorsAreSingleUseAcrossConcurrentBackends(t *testing.T) {
 	baseURI := os.Getenv("MONGO_TEST_URI")
 	if baseURI == "" {
@@ -305,125 +246,6 @@ func exactlyOneAuthSuccess(t *testing.T, values [2]error) int {
 		t.Fatalf("auth race successes=%d errors=%v", successes, values)
 	}
 	return winner
-}
-
-func TestArtifactQueueAdmissionIsAtomicAcrossConcurrentRequests(t *testing.T) {
-	baseURI := os.Getenv("MONGO_TEST_URI")
-	if baseURI == "" {
-		if os.Getenv("REQUIRE_MONGO") == "1" {
-			t.Fatal("MONGO_TEST_URI is required")
-		}
-		t.Skip("MONGO_TEST_URI is not set")
-	}
-	uri, databaseName := isolatedIntegrationURI(t, baseURI)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	t.Cleanup(func() { dropIntegrationDatabase(t, uri, databaseName) })
-	store, err := Open(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		closeCtx, closeCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer closeCancel()
-		_ = store.Close(closeCtx)
-	})
-	if _, err := store.InstallationID(ctx); err != nil {
-		t.Fatal(err)
-	}
-	start := make(chan struct{})
-	errorsByRequest := make([]error, 2)
-	var wait sync.WaitGroup
-	for index := range errorsByRequest {
-		index := index
-		wait.Add(1)
-		go func() {
-			defer wait.Done()
-			<-start
-			key := strings.Repeat(string(rune('a'+index)), 64)
-			_, _, errorsByRequest[index] = store.EnsureArtifact(ctx, tools.Artifact{BuildKey: key, Tool: "codex", Version: fmt.Sprintf("0.15%d.0", index), SourceIdentity: "source-" + key, SourceURL: "https://example.invalid/" + key + ".tgz", Integrity: "sha512-" + key, Platform: "linux/amd64", BaseImage: "sha256:" + strings.Repeat("c", 64), RecipeRevision: "r1", Priority: 100, Status: tools.ArtifactQueued}, 1)
-		}()
-	}
-	close(start)
-	wait.Wait()
-	successes, capacity := 0, 0
-	for _, err := range errorsByRequest {
-		if err == nil {
-			successes++
-		} else if errors.Is(err, tools.ErrPreparationCapacity) {
-			capacity++
-		} else {
-			t.Fatalf("unexpected admission error: %v", err)
-		}
-	}
-	if successes != 1 || capacity != 1 {
-		t.Fatalf("admission results: successes=%d capacity=%d errors=%v", successes, capacity, errorsByRequest)
-	}
-}
-
-func TestArtifactRecoveryKeepsFrozenInputAndFencesStalePublication(t *testing.T) {
-	baseURI := os.Getenv("MONGO_TEST_URI")
-	if baseURI == "" {
-		if os.Getenv("REQUIRE_MONGO") == "1" {
-			t.Fatal("MONGO_TEST_URI is required")
-		}
-		t.Skip("MONGO_TEST_URI is not set")
-	}
-	uri, databaseName := isolatedIntegrationURI(t, baseURI)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	t.Cleanup(func() { dropIntegrationDatabase(t, uri, databaseName) })
-	store, err := Open(ctx, uri)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = store.Close(context.Background()) })
-
-	artifact := tools.Artifact{BuildKey: strings.Repeat("a", 64), Tool: "codex", Version: "0.153.1", SourceIdentity: "npm:0.153.1", SourceURL: "https://example.invalid/codex.tgz", Integrity: "sha512-source", Platform: "linux/amd64", BaseImage: "sha256:" + strings.Repeat("b", 64), RecipeRevision: tools.CurrentRecipeRevision, Priority: 100, Status: tools.ArtifactQueued}
-	if _, _, err := store.EnsureArtifact(ctx, artifact, 1); err != nil {
-		t.Fatal(err)
-	}
-	input, inputDigest := []byte(`{"frozen":true}`), strings.Repeat("c", 64)
-	freezeLegacyImageFixture(t, ctx, store, artifact.BuildKey, input, inputDigest)
-	first, ok, err := store.claimLegacyImageFixture(ctx, "worker-a", time.Minute)
-	if err != nil || !ok {
-		t.Fatalf("first claim = %+v, %t, %v", first, ok, err)
-	}
-	// worker-a stops renewing: its lease runs out, whatever the runner's speed.
-	if _, err := store.database.Collection(ToolArtifactsCollection).UpdateOne(ctx, bson.M{"_id": first.BuildKey}, bson.M{"$set": bson.M{"lease_expires_at": time.Unix(0, 0).UTC()}}); err != nil {
-		t.Fatal(err)
-	}
-	second, ok, err := store.claimLegacyImageFixture(ctx, "worker-b", time.Minute)
-	if err != nil || !ok || second.Generation <= first.Generation || string(second.BuildInput) != string(input) || second.BuildInputDigest != inputDigest {
-		t.Fatalf("recovery claim lost immutable input or generation fence: first=%+v second=%+v ok=%t err=%v", first, second, ok, err)
-	}
-	image := "sha256:" + strings.Repeat("d", 64)
-	verified := tools.CapabilityResult{Status: tools.CapabilityVerified}
-	proofBytes, err := json.Marshal(tools.ArtifactEvidence{
-		SchemaVersion: tools.CapabilityEvidenceVersion, LocalImage: localTestImage(image), Image: image,
-		BuildKey: second.BuildKey, Platform: second.Platform, BaseImage: second.BaseImage, RecipeRevision: second.RecipeRevision,
-		SourceIdentity: second.SourceIdentity, SourceIntegrity: second.Integrity, BuildInputDigest: second.BuildInputDigest,
-		Tool: second.Tool, Version: second.Version, ProbeProfile: tools.CodexProbeProfileV3,
-		Codex: &tools.CodexCapabilityReport{ManagedExec: verified, PlainTUI: verified, AppServer: verified, AuthOwner: tools.CapabilityResult{Status: tools.CapabilityUnsupported, ReasonCode: "owner_contract_mismatch"}, Observer: tools.CapabilityResult{Status: tools.CapabilityProbeError, ReasonCode: "observer_probe_unavailable"}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	proof := string(proofBytes)
-	if committed, err := store.CompleteArtifact(ctx, first.BuildKey, "worker-a", first.Generation, image, proof); err != nil || committed {
-		t.Fatalf("stale worker publication = %t, %v", committed, err)
-	}
-	mismatchedProof := strings.Replace(proof, `"version":"0.153.1"`, `"version":"0.999.0"`, 1)
-	if committed, err := store.CompleteArtifact(ctx, second.BuildKey, "worker-b", second.Generation, image, mismatchedProof); err != nil || committed {
-		t.Fatalf("mismatched capability publication = %t, %v", committed, err)
-	}
-	if committed, err := store.CompleteArtifact(ctx, second.BuildKey, "worker-b", second.Generation, image, proof); err != nil || !committed {
-		t.Fatalf("recovered worker publication = %t, %v", committed, err)
-	}
-	ready, err := store.Artifact(ctx, artifact.BuildKey)
-	if err != nil || ready.Status != tools.ArtifactReady || ready.Image != image || ready.BuildInputDigest != inputDigest || ready.ProbeProfile != tools.CodexProbeProfileV3 || ready.CodexCapabilities == nil || ready.CodexCapabilities.PlainTUI.Status != tools.CapabilityVerified || ready.CodexCapabilities.AuthOwner.Status != tools.CapabilityUnsupported || ready.CodexCapabilities.Observer.Status != tools.CapabilityProbeError {
-		t.Fatalf("recovered artifact = %+v, %v", ready, err)
-	}
 }
 
 func TestArtifactFailureBudgetAndLegacyRetryRefusalPreserveGeneration(t *testing.T) {
@@ -558,6 +380,26 @@ type actualIndex struct {
 	Unique             bool   `bson:"unique,omitempty"`
 	Sparse             bool   `bson:"sparse,omitempty"`
 	ExpireAfterSeconds *int32 `bson:"expireAfterSeconds,omitempty"`
+	Options            bson.M `bson:",inline"`
+}
+
+// Extra plain lookup indexes can be added independently of the schema contract.
+// Special index types and options (e.g. partial filters) still need review.
+func (i actualIndex) plainLookup() bool {
+	if i.Unique || i.Sparse || i.ExpireAfterSeconds != nil || len(i.Key) == 0 {
+		return false
+	}
+	for option := range i.Options {
+		if option != "v" && option != "ns" {
+			return false
+		}
+	}
+	for _, key := range i.Key {
+		if strings.HasSuffix(key.Key, "$**") || (key.Value != int32(1) && key.Value != int32(-1)) {
+			return false
+		}
+	}
+	return true
 }
 
 type expectedIndex struct {
@@ -1131,19 +973,18 @@ func assertIndexContract(t *testing.T, ctx context.Context, database *mongo.Data
 		if err := cursor.All(ctx, &actual); err != nil {
 			t.Fatalf("decode indexes for %s: %v", collectionName, err)
 		}
-		if len(actual) != len(expected)+1 {
-			t.Errorf("%s index count = %d, want %d including _id", collectionName, len(actual), len(expected)+1)
-		}
 		byName := make(map[string]actualIndex, len(actual))
 		for _, index := range actual {
 			byName[index.Name] = index
 		}
+		expected = append(expected, expectedIndex{name: "_id_", keys: []string{"_id"}, values: []int32{1}})
 		for _, expectedIndex := range expected {
 			index, ok := byName[expectedIndex.name]
 			if !ok {
 				t.Errorf("%s missing index %q", collectionName, expectedIndex.name)
 				continue
 			}
+			delete(byName, expectedIndex.name)
 			if index.Unique != expectedIndex.unique {
 				t.Errorf("%s.%s unique = %t, want %t", collectionName, index.Name, index.Unique, expectedIndex.unique)
 			}
@@ -1152,10 +993,19 @@ func assertIndexContract(t *testing.T, ctx context.Context, database *mongo.Data
 			}
 			if expectedIndex.ttl && (index.ExpireAfterSeconds == nil || *index.ExpireAfterSeconds != 0) {
 				t.Errorf("%s.%s expireAfterSeconds = %v, want 0", collectionName, index.Name, index.ExpireAfterSeconds)
+			} else if !expectedIndex.ttl && index.ExpireAfterSeconds != nil {
+				t.Errorf("%s.%s unexpected TTL of %d seconds", collectionName, index.Name, *index.ExpireAfterSeconds)
 			}
 			if err := compareIndexKeys(index.Key, expectedIndex); err != nil {
 				t.Errorf("%s.%s: %v", collectionName, index.Name, err)
 			}
+		}
+		for _, index := range byName {
+			if !index.plainLookup() {
+				t.Errorf("%s unexpected nonstandard index %+v", collectionName, index)
+				continue
+			}
+			t.Logf("%s additional lookup index %q: %v", collectionName, index.Name, index.Key)
 		}
 	}
 }

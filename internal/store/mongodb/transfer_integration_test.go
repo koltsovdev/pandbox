@@ -37,6 +37,29 @@ func rawMongoStore(t *testing.T) *Store {
 	return store
 }
 
+// Tests of individual collections use the production validators and indexes
+// in a fresh database. Startup and migration tests still open the full store.
+func mongoStoreWithCollections(t *testing.T, names ...string) (*Store, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	t.Cleanup(cancel)
+	store := rawMongoStore(t)
+	validators := collectionValidators()
+	for _, name := range names {
+		validator, ok := validators[name]
+		if !ok {
+			t.Fatalf("missing validator for %s", name)
+		}
+		if err := store.database.CreateCollection(ctx, name, validatedCollectionOptions(validator)); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+	}
+	if err := store.ensureIndexesOf(ctx, names); err != nil {
+		t.Fatal(err)
+	}
+	return store, ctx
+}
+
 // The validators and indexes of the release before the transfer, as it
 // created them.
 func legacyEventValidator() bson.M {

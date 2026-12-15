@@ -512,9 +512,6 @@ func (workerRepositoryStub) PublishCoreMetadata(context.Context, string, []Relea
 func (workerRepositoryStub) ClaimArtifact(context.Context, string, time.Duration) (Artifact, bool, error) {
 	return Artifact{}, false, nil
 }
-func (workerRepositoryStub) AdvanceArtifact(context.Context, string, string, int64, string, string) (bool, error) {
-	return true, nil
-}
 func (workerRepositoryStub) CompleteArtifact(context.Context, string, string, int64, string, string) (bool, error) {
 	return true, nil
 }

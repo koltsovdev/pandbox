@@ -567,13 +567,14 @@ func TestALongStreamingTurnMovesItsRowWithBoundedReads(t *testing.T) {
 		conversations.mu.Lock()
 		defer conversations.mu.Unlock()
 		reads := conversations.batches[readsBefore:]
-		// 2 sandboxes × 1200 saves; one batch per 5 s tick.
+		// A tick can fall between the two marks. The single-tick test above
+		// checks batching when all marks are already pending.
 		if limit := int((turn+6*time.Second)/(5*time.Second)) + 1; len(reads) > limit {
 			t.Fatalf("%d metadata reads during the turn, want at most %d", len(reads), limit)
 		}
 		for _, read := range reads {
-			if !slices.Equal(read, streaming) {
-				t.Fatalf("metadata read %v, want one batch of %v", read, streaming)
+			if slices.Contains(read, "idle") {
+				t.Fatalf("activity tick read the idle sandbox: %v", read)
 			}
 		}
 	})

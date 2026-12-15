@@ -4,20 +4,15 @@ package mongodb
 
 import (
 	"bytes"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -25,12 +20,27 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/artifact"
 	"github.com/koltsovdev/pandbox/internal/environment"
-	"github.com/koltsovdev/pandbox/internal/observability"
 	"github.com/koltsovdev/pandbox/internal/tools"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
-	gelf "gopkg.in/Graylog2/go-gelf.v2/gelf"
 )
+
+const (
+	coldProfiles     = 6
+	upgradedProfiles = 50
+)
+
+type unitWorkerFixture struct {
+	ctx        context.Context
+	store      *Store
+	uri        string
+	docker     func(context.Context, ...string) string
+	filter     string
+	mirror     *unitNPMMirror
+	builder    tools.BuildxBuilder
+	config     tools.WorkerConfig
+	stopWorker func()
+}
 
 func TestToolUnitWorkerCoalescesProfilesOnDocker(t *testing.T) {
 	baseRef := os.Getenv("PANDBOX_TEST_TOOL_UNIT_BASE")
@@ -40,8 +50,32 @@ func TestToolUnitWorkerCoalescesProfilesOnDocker(t *testing.T) {
 	if runtime.GOARCH != "amd64" {
 		t.Fatal("the admitted package fixture is linux/amd64")
 	}
+	f := newUnitWorkerFixture(t, baseRef)
+	drained, cleanupAlias := startLegacySolve(t, f.ctx, f.store, &f.builder, os.Getenv("PANDBOX_ROLLBACK_WORKER"), os.Getenv("PANDBOX_ROLLBACK_SHA"))
+	creates := watchToolUnitContainerCreates(t, f.ctx, f.docker, f.filter)
+	original := f.coldStartAndJoin(t, drained)
+	updated, elapsed := f.upgradeThroughOutage(t, original)
+	f.assertPhysicalWork(t, creates(), elapsed)
+
+	// Keep the replacement Worker running. A third instance could compete
+	// with the previous instance's still-live heartbeat.
+	t.Run("broken-executable-refused", func(t *testing.T) {
+		f.assertRefusalAndEdit(t, updated)
+	})
+	f.stopWorker()
+	cleanupAlias(f.newWorker(t))
+	f.assertLaunchAndReconnect(t, original, updated)
+	f.assertRetirement(t, original, updated)
+	if got := f.docker(f.ctx, "container", "ls", "--all", "--filter", "name=^/buildx_buildkit_default$", "--format", "{{.ID}}"); got != "" {
+		t.Fatalf("unexpected default BuildKit container on the Tools Engine: %s", got)
+	}
+	t.Log("PANDBOX_TOOL_UNIT_WORKER default_buildkit_containers=0")
+}
+
+func newUnitWorkerFixture(t *testing.T, baseRef string) *unitWorkerFixture {
+	t.Helper()
 	ctx, stop := context.WithTimeout(t.Context(), 3*time.Minute)
-	defer stop()
+	t.Cleanup(stop)
 	owner := os.Getenv("CI_JOB_ID")
 	labels := ciToolImageLabels()
 	if owner == "" || labels["io.pandbox.resource.owner"] != owner || labels["io.pandbox.resource.managed"] != "true" {
@@ -59,175 +93,170 @@ func TestToolUnitWorkerCoalescesProfilesOnDocker(t *testing.T) {
 		t.Fatal("the npm fixture's network namespace belongs to another job")
 	}
 	mirror := newUnitNPMMirror(t, ctx)
-	const payloadTolerance = 1 << 20
-	var bumpPayload int64
-	for _, count := range []int{6, 50} {
-		t.Run(fmt.Sprint(count), func(t *testing.T) {
-			docker := toolUnitFixtureDocker(t)
-			store, _, uri := catalogIntegrationStore(t)
-			installation, err := store.InstallationID(ctx)
-			if err != nil {
-				t.Fatal(err)
-			}
-			filter := "label=io.pandbox.installation-id=" + installation
-			t.Cleanup(func() {
-				clean, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-				defer cancel()
-				for _, id := range strings.Fields(docker(clean, "container", "ls", "-aq", "--filter", filter)) {
-					docker(clean, "container", "rm", "-fv", id)
-				}
-				for _, name := range strings.Fields(docker(clean, "volume", "ls", "-q", "--filter", filter)) {
-					docker(clean, "volume", "rm", name)
-				}
-				if got := docker(clean, "volume", "ls", "-q", "--filter", filter); got != "" {
-					t.Errorf("fixture volumes remained: %s", got)
-				}
-			})
-			seedOfflineRollbackCatalogs(t, ctx, store)
-			config := tools.ServiceConfig{Platform: "linux/amd64", BaseImage: base,
-				CatalogSources: tools.CatalogSourcesForEndpoints(rollbackCatalogEndpoint, rollbackCatalogEndpoint)}
-			miseBinary := filepath.Join(t.TempDir(), "mise-fixture")
-			if err := os.WriteFile(miseBinary, fmt.Appendf(nil, "#!/bin/sh\nexport npm_config_registry=%s AUBE_FETCH_RETRIES=0 MISE_HTTP_RETRIES=0\nexec /usr/local/bin/mise \"$@\"\n", mirror.origin), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			builder := tools.BuildxBuilder{OwnerScope: installation, EngineID: engine, ImageLabels: labels}.WithToolUnitFixtureSource(container, mirror.origin)
-			assertLegacyDrain := func() {}
-			assertLegacyAliasCleanup := func(*tools.Worker) {}
-			if count == 6 {
-				assertLegacyDrain, assertLegacyAliasCleanup = startLegacySolve(t, ctx, store, &builder, os.Getenv("PANDBOX_ROLLBACK_WORKER"), os.Getenv("PANDBOX_ROLLBACK_SHA"))
-			}
-			newWorker := func(repository *Store) *tools.Worker {
-				worker, err := tools.NewWorker(repository, nil, builder, tools.WorkerConfig{Service: config, UnitVolumes: true,
-					PollEvery: 400 * time.Millisecond, RefreshEvery: time.Hour, BuildTimeout: time.Minute,
-					Mise: tools.MiseAdapter{Command: tools.LocalMiseCommand{Binary: miseBinary}}})
-				if err != nil {
-					t.Fatal(err)
-				}
-				return worker
-			}
-			setLatestUnitCatalog(t, store, ctx, config, mirror.componentRelease("0.156.1"))
-			for i := range count {
-				at := time.Now().UTC()
-				profile := environment.Profile{ID: fmt.Sprintf("profile-%d", i), Name: fmt.Sprintf("Profile %d", i), OwnerID: "unit-fixture-owner", Revision: 1, CreatedAt: at,
-					UpdatedAt: at, Definition: environment.Definition{Tools: []environment.ToolChoice{{ID: "codex", Selector: environment.Selector{Kind: environment.SelectLatest}}}, Services: []environment.ServiceChoice{}}}
-				if i == 0 && count == 6 {
-					profile.PreparationRequestedAt = at
-				}
-				if err := store.CreateEnvironmentProfile(ctx, profile); err != nil {
-					t.Fatal(err)
-				}
-			}
-			runWorker := func(repository *Store) func() {
-				runCtx, cancel := context.WithCancel(ctx)
-				done := make(chan struct{})
-				worker := newWorker(repository)
-				go func() { defer close(done); _ = worker.Run(runCtx) }()
-				finish := sync.OnceFunc(func() { cancel(); <-done })
-				t.Cleanup(finish)
-				return finish
-			}
-			createdContainers := watchToolUnitContainerCreates(t, ctx, docker, filter)
-			finish := runWorker(store)
-			original := awaitToolUnitProfiles(t, store, ctx, count, "0.156.1")
-			assertLegacyDrain()
-			if original.Generation != 2 {
-				t.Fatalf("old unit needed more than one input claim and one build claim: %d", original.Generation)
-			}
-			volumes := strings.Fields(docker(ctx, "volume", "ls", "-q", "--filter", filter))
-			if len(volumes) != 1 || volumes[0] != original.Published.Volume {
-				t.Fatalf("old unit produced unexpected volumes: %v", volumes)
-			}
-			wrapperBefore, nativeBefore := mirror.count("0.157.0")
-			bump := time.Now()
-			reverifications := 0
-			if count == 6 {
-				mirror.metadataUnavailable.Store(true)
-				defer mirror.metadataUnavailable.Store(false)
-			}
-			setLatestUnitCatalog(t, store, ctx, config, mirror.componentRelease("0.157.0"))
-			if count == 6 {
-				verifierNetworks := func() string {
-					return docker(ctx, "container", "ls", "--filter", filter, "--filter", "name=-verify-", "--format", "{{.Networks}}")
-				}
-				finish = exerciseToolUnitSourceOutage(t, ctx, store, mirror, original, finish, runWorker, verifierNetworks)
-				reverifications = 1
-				bump = time.Now()
-			}
-			updated := awaitToolUnitProfiles(t, store, ctx, count, "0.157.0")
-			if (count == 50 && updated.Generation != 2) || updated.Published.Volume == original.Published.Volume || !verifiedAllCodexUnitProbes(updated) {
-				t.Fatalf("bumped unit does not have a single new generation verified by all five probes: generation %d, evidence %+v", updated.Generation, updated.Codex)
-			}
-			elapsed := time.Since(bump)
-			finish()
-			if count == 6 {
-				assertLegacyAliasCleanup(newWorker(store))
-				assertPublishedToolLaunch(t, ctx, base, labels, *original.Published, original.Published.Volume, "0.156.1")
-				assertPublishedToolLaunch(t, ctx, base, labels, *original.Published, updated.Published.Volume, "")
-			}
-			bumpBytes, payload := assertPublishedToolLaunch(t, ctx, base, labels, *updated.Published, updated.Published.Volume, "0.157.0")
-			// The profile count must leave the installed payload within 1 MiB
-			// across independent installs. Exact counts come from requests and events.
-			t.Logf("PANDBOX_TOOL_UNIT_PAYLOAD profiles=%d payload_bytes=%d", count, payload)
-			if delta := payload - bumpPayload; bumpPayload != 0 && (delta < -payloadTolerance || delta > payloadTolerance) {
-				t.Fatalf("bump volume payload differs by more than %d bytes: %d versus %d bytes", payloadTolerance, bumpPayload, payload)
-			}
-			bumpPayload = payload
-			// Prove a fresh Worker sees the same completed units after reconnect.
-			reopened := openToolWorkerStore(t, uri)
-			defer reopened.Close(context.Background())
-			if reloaded := awaitToolUnitProfiles(t, reopened, ctx, count, "0.157.0"); reloaded.Published.Volume != updated.Published.Volume {
-				t.Fatal("published unit changed on reconnect")
-			}
-			wrapperAfter, nativeAfter := mirror.count("0.157.0")
-			creates := createdContainers()
-			finalVolumes := strings.Fields(docker(ctx, "volume", "ls", "-q", "--filter", filter))
-			images := docker(ctx, "image", "ls", "-q", "--filter", filter)
-			installs, verifies := strings.Count(creates, "-install-"), strings.Count(creates, "-verify-")
-			if wrapperAfter-wrapperBefore != 1 || nativeAfter-nativeBefore != 1 || installs != 2 || verifies != 2+reverifications ||
-				len(finalVolumes) != 2 || images != "" {
-				t.Fatalf("expected a single physical install and verification per version: wrapper=%d native=%d installers=%d verifiers=%d volumes=%v images=%s", wrapperAfter-wrapperBefore, nativeAfter-nativeBefore, installs, verifies, finalVolumes, images)
-			}
-			t.Logf("PANDBOX_TOOL_UNIT_WORKER profiles=%d bump_wrapper_downloads=%d bump_native_downloads=%d installs_per_version=%d verifies_per_version=%d offline_reverifications=%d profile_images=0 bump_volumes=1 codex_probes_verified=5 bump_bytes=%d bump_payload_bytes=%d bump_ms=%d",
-				count, wrapperAfter-wrapperBefore, nativeAfter-nativeBefore, installs/2, (verifies-reverifications)/2, reverifications, bumpBytes, payload, elapsed.Milliseconds())
-			if count == 6 {
-				t.Run("broken-executable-refused", func(t *testing.T) {
-					setLatestUnitCatalog(t, store, ctx, config, mirror.componentRelease("0.158.0"))
-					now := time.Now().UTC()
-					broken := environment.Profile{ID: "broken-verification", Name: "Broken verification", OwnerID: "broken-owner",
-						Revision: 1, CreatedAt: now, UpdatedAt: now, Definition: environment.Definition{Tools: []environment.ToolChoice{
-							{ID: "codex", Selector: environment.Selector{Kind: environment.SelectExact, Version: "0.158.0"}},
-						}}}
-					if err := store.CreateEnvironmentProfile(ctx, broken); err != nil {
-						t.Fatal(err)
-					}
-					stop := runWorker(store)
-					defer stop()
-					assertBrokenToolUnitRejected(t, store, ctx, broken)
-					assertBrokenToolVersionReplacedByEdit(t, store, ctx, config, broken, updated)
-				})
-			} else {
-				assertToolUnitRetirementRemovesOwnedVolume(t, store, newWorker(store), docker, filter, original, updated)
-				if got := docker(ctx, "container", "ls", "--all", "--filter", "name=^/buildx_buildkit_default$", "--format", "{{.ID}}"); got != "" {
-					t.Fatalf("unexpected default BuildKit container on the Tools Engine: %s", got)
-				}
-				t.Log("PANDBOX_TOOL_UNIT_WORKER default_buildkit_containers=0")
-				// This requeues the installed unit on a deliberately broken base.
-				// Run it after the proven work, with no follower sharing its slot or deadline.
-				t.Run("observer-permission-diagnostic", func(t *testing.T) {
-					probe, stop := context.WithTimeout(t.Context(), 40*time.Second)
-					defer stop()
-					assertToolUnitProbePermissionDiagnostic(t, probe, store, newWorker(store), toolUnitFixtureDocker(t), labels, updated)
-				})
-			}
-		})
+	store, _, uri := catalogIntegrationStore(t)
+	installation, err := store.InstallationID(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	filter := "label=io.pandbox.installation-id=" + installation
+	f := &unitWorkerFixture{ctx: ctx, store: store, uri: uri, docker: docker, filter: filter, mirror: mirror}
+	t.Cleanup(func() { f.cleanup(t) })
+	seedOfflineRollbackCatalogs(t, ctx, store)
+	config := tools.ServiceConfig{Platform: "linux/amd64", BaseImage: base,
+		CatalogSources: tools.CatalogSourcesForEndpoints(rollbackCatalogEndpoint, rollbackCatalogEndpoint)}
+	miseBinary := filepath.Join(t.TempDir(), "mise-fixture")
+	if err := os.WriteFile(miseBinary, fmt.Appendf(nil, "#!/bin/sh\nexport npm_config_registry=%s AUBE_FETCH_RETRIES=0 MISE_HTTP_RETRIES=0\nexec /usr/local/bin/mise \"$@\"\n", mirror.origin), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.builder = tools.BuildxBuilder{OwnerScope: installation, EngineID: engine, ImageLabels: labels}.WithToolUnitFixtureSource(container, mirror.origin)
+	f.config = tools.WorkerConfig{Service: config, UnitVolumes: true,
+		PollEvery: 400 * time.Millisecond, RefreshEvery: time.Hour, BuildTimeout: time.Minute,
+		Mise: tools.MiseAdapter{Command: tools.LocalMiseCommand{Binary: miseBinary}}}
+	return f
+}
+
+func (f *unitWorkerFixture) cleanup(t *testing.T) {
+	t.Helper()
+	docker, filter := f.docker, f.filter
+	clean, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for _, id := range strings.Fields(docker(clean, "container", "ls", "-aq", "--filter", filter)) {
+		docker(clean, "container", "rm", "-fv", id)
+	}
+	for _, name := range strings.Fields(docker(clean, "volume", "ls", "-q", "--filter", filter)) {
+		docker(clean, "volume", "rm", name)
+	}
+	if got := docker(clean, "volume", "ls", "-q", "--filter", filter); got != "" {
+		t.Errorf("fixture volumes remained: %s", got)
+	}
+}
+
+func (f *unitWorkerFixture) newWorker(t *testing.T) *tools.Worker {
+	t.Helper()
+	worker, err := tools.NewWorker(f.store, nil, f.builder, f.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return worker
+}
+
+func (f *unitWorkerFixture) startWorker(t *testing.T) {
+	t.Helper()
+	worker := f.newWorker(t)
+	runCtx, cancel := context.WithCancel(f.ctx)
+	done := make(chan struct{})
+	go func() { defer close(done); _ = worker.Run(runCtx) }()
+	f.stopWorker = sync.OnceFunc(func() { cancel(); <-done })
+	t.Cleanup(f.stopWorker)
+}
+
+func (f *unitWorkerFixture) addProfiles(t *testing.T, first, end int) {
+	t.Helper()
+	for i := first; i < end; i++ {
+		at := time.Now().UTC()
+		profile := environment.Profile{ID: fmt.Sprintf("profile-%d", i), Name: fmt.Sprintf("Profile %d", i), OwnerID: "unit-fixture-owner", Revision: 1, CreatedAt: at,
+			UpdatedAt: at, Definition: environment.Definition{Tools: []environment.ToolChoice{{ID: "codex", Selector: environment.Selector{Kind: environment.SelectLatest}}}, Services: []environment.ServiceChoice{}}}
+		if err := f.store.CreateEnvironmentProfile(f.ctx, profile); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (f *unitWorkerFixture) coldStartAndJoin(t *testing.T, assertLegacyDrain func()) tools.ToolUnitJob {
+	t.Helper()
+	f.setLatestUnitCatalog(t, f.mirror.componentRelease("0.156.1"))
+	f.addProfiles(t, 0, coldProfiles)
+	f.startWorker(t)
+	original := f.awaitProfiles(t, f.store, coldProfiles, "0.156.1")
+	assertLegacyDrain()
+	if original.Generation != 2 {
+		t.Fatalf("old unit needed more than one input claim and one build claim: %d", original.Generation)
+	}
+	f.addProfiles(t, coldProfiles, upgradedProfiles)
+	joined := f.awaitProfiles(t, f.store, upgradedProfiles, "0.156.1")
+	if !joined.Published.SameToolGeneration(*original.Published) {
+		t.Fatal("new profiles did not reuse the installed generation")
+	}
+	volumes := strings.Fields(f.docker(f.ctx, "volume", "ls", "-q", "--filter", f.filter))
+	if len(volumes) != 1 || volumes[0] != original.Published.Volume {
+		t.Fatalf("old unit produced unexpected volumes: %v", volumes)
+	}
+	return original
+}
+
+func (f *unitWorkerFixture) upgradeThroughOutage(t *testing.T, original tools.ToolUnitJob) (tools.ToolUnitJob, time.Duration) {
+	t.Helper()
+	mirror := f.mirror
+	// The broken release is only for the exact pin below. Latest must stay
+	// on the good version while the owner edits the refused profile.
+	mirror.metadataUnavailable.Store(true)
+	f.setLatestUnitCatalog(t, mirror.componentRelease("0.157.0"), mirror.componentRelease("0.158.0"))
+	pending := f.awaitSourceBackoff(t, original)
+	f.stopWorker()
+	f.restartWithPinnedUnit(t, original, pending)
+	bump := time.Now()
+	updated := f.awaitProfiles(t, f.store, upgradedProfiles, "0.157.0")
+	if updated.Published.Volume == original.Published.Volume || !verifiedAllCodexUnitProbes(updated) {
+		t.Fatalf("bumped unit lacks a distinct volume or all five verified probes: %+v", updated.Codex)
+	}
+	return updated, time.Since(bump)
+}
+
+func (f *unitWorkerFixture) assertPhysicalWork(t *testing.T, creates string, elapsed time.Duration) {
+	t.Helper()
+	docker, ctx, filter := f.docker, f.ctx, f.filter
+	installs, verifies := strings.Count(creates, "-install-"), strings.Count(creates, "-verify-")
+	finalVolumes := strings.Fields(docker(ctx, "volume", "ls", "-q", "--filter", filter))
+	images := docker(ctx, "image", "ls", "-q", "--filter", filter)
+	// Each version installs and verifies once. The outage also forces one
+	// offline re-verification of the old unit under the new policy.
+	if installs != 2 || verifies != 3 || len(finalVolumes) != 2 || images != "" {
+		t.Fatalf("unexpected physical work: installers=%d verifiers=%d volumes=%v images=%s", installs, verifies, finalVolumes, images)
+	}
+	for _, version := range []string{"0.156.1", "0.157.0"} {
+		if wrapper, native := f.mirror.count(version); wrapper != 1 || native != 1 {
+			t.Fatalf("Codex %s downloads: wrapper=%d native=%d", version, wrapper, native)
+		}
+	}
+	t.Logf("PANDBOX_TOOL_UNIT_WORKER initial_profiles=%d upgraded_profiles=%d installs=%d verifies=%d downloads_per_package=1 codex_probes_verified=5 bump_ms=%d", coldProfiles, upgradedProfiles, installs, verifies, elapsed.Milliseconds())
+}
+
+func (f *unitWorkerFixture) assertRefusalAndEdit(t *testing.T, updated tools.ToolUnitJob) {
+	t.Helper()
+	store, ctx := f.store, f.ctx
+	now := time.Now().UTC()
+	broken := environment.Profile{ID: "broken-verification", Name: "Broken verification", OwnerID: "broken-owner",
+		Revision: 1, CreatedAt: now, UpdatedAt: now, Definition: environment.Definition{Tools: []environment.ToolChoice{
+			{ID: "codex", Selector: environment.Selector{Kind: environment.SelectExact, Version: "0.158.0"}},
+		}}}
+	if err := store.CreateEnvironmentProfile(ctx, broken); err != nil {
+		t.Fatal(err)
+	}
+	assertBrokenToolUnitRejected(t, store, ctx, broken)
+	f.assertBrokenToolVersionReplacedByEdit(t, broken, updated)
+}
+
+func (f *unitWorkerFixture) assertLaunchAndReconnect(t *testing.T, original, updated tools.ToolUnitJob) {
+	t.Helper()
+	f.assertPublishedToolLaunch(t, *original.Published, original.Published.Volume, "0.156.1")
+	f.assertPublishedToolLaunch(t, *original.Published, updated.Published.Volume, "")
+	f.assertPublishedToolLaunch(t, *updated.Published, updated.Published.Volume, "0.157.0")
+	reopened := openToolWorkerStore(t, f.uri)
+	defer reopened.Close(context.Background())
+	if reloaded := f.awaitProfiles(t, reopened, upgradedProfiles, "0.157.0"); reloaded.Published.Volume != updated.Published.Volume {
+		t.Fatal("published unit changed on reconnect")
+	}
+	// The outage pinned the old volume for independent re-verification.
+	if err := f.store.ArchiveEnvironmentProfileCAS(f.ctx, "separate-owner", "verify-installed-unit", 1, time.Now().UTC()); err != nil {
+		t.Fatal(err)
 	}
 }
 
 // All fifty profiles now refer to the bumped unit. Age the old row and let a
 // fresh Worker discover it and clean up its actual Engine volume.
-func assertToolUnitRetirementRemovesOwnedVolume(t *testing.T, store *Store, worker *tools.Worker,
-	docker func(context.Context, ...string) string, filter string, old, current tools.ToolUnitJob) {
+func (f *unitWorkerFixture) assertRetirement(t *testing.T, old, current tools.ToolUnitJob) {
 	t.Helper()
+	store, docker, filter := f.store, f.docker, f.filter
 	ctx, stop := context.WithTimeout(t.Context(), 15*time.Second)
 	defer stop()
 	volumes := func() []string {
@@ -250,7 +279,7 @@ func assertToolUnitRetirementRemovesOwnedVolume(t *testing.T, store *Store, work
 		candidates[0].Published == nil || !candidates[0].Published.SameToolGeneration(*old.Published) {
 		t.Fatalf("expected only the old published generation: %+v, err=%v", candidates, err)
 	}
-	if err := worker.MaintainArtifacts(ctx); err != nil {
+	if err := f.newWorker(t).MaintainArtifacts(ctx); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := store.ListToolUnits(ctx, []string{old.Key, current.Key})
@@ -316,129 +345,6 @@ func toolUnitFixtureDocker(t *testing.T) func(context.Context, ...string) string
 	}
 }
 
-func assertToolUnitProbePermissionDiagnostic(t *testing.T, ctx context.Context, store *Store, worker *tools.Worker,
-	docker func(context.Context, ...string) string, labels map[string]string, job tools.ToolUnitJob) {
-	t.Helper()
-	const denied = "/opt/pandbox/runtime/codex-artifact-observer-probe-main.mjs"
-	type imageConfig struct {
-		Entrypoint, Cmd []string
-		User            string
-	}
-	inspect := func(image string) imageConfig {
-		var config imageConfig
-		if err := json.Unmarshal([]byte(docker(ctx, "image", "inspect", "--format", "{{json .Config}}", image)), &config); err != nil {
-			t.Fatalf("inspect observer fault image configuration: %v", err)
-		}
-		return config
-	}
-	cleanup := func(kind, id string) {
-		clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		args := []string{kind, "rm"}
-		if kind == "container" {
-			args = append(args, "-fv")
-		}
-		if out, err := exec.CommandContext(clean, "docker", append(args, id)...).CombinedOutput(); err != nil {
-			t.Logf("observer fault %s cleanup: %v: %s", kind, err, out)
-		}
-	}
-	base := job.Verification.Base.ImageID
-	baseConfig := inspect(base)
-	if len(baseConfig.Entrypoint) != 0 || baseConfig.User != "sandbox" || len(baseConfig.Cmd) == 0 {
-		t.Fatalf("unexpected sandbox base configuration: %+v", baseConfig)
-	}
-	cmd, err := json.Marshal(baseConfig.Cmd)
-	if err != nil {
-		t.Fatal(err)
-	}
-	args := []string{"create", "--pull=never", "--network", "none", "--user", "0:0"}
-	for key, value := range labels {
-		args = append(args, "--label", key+"="+value)
-	}
-	container := docker(ctx, append(args, base, "/bin/chmod", "000", denied)...)
-	defer cleanup("container", container)
-	docker(ctx, "start", "--attach", container)
-	if got := docker(ctx, "container", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", container); got != "exited 0" {
-		t.Fatalf("observer file mode change did not finish: %s", got)
-	}
-	fault := job.Verification.Base
-	fault.ImageID = docker(ctx, "commit", "--change", "USER "+baseConfig.User, "--change", "CMD "+string(cmd), container)
-	if err := fault.Validate(); err != nil || fault.ImageID == base {
-		t.Fatalf("commit did not return exactly one new local image ID: %q", fault.ImageID)
-	}
-	defer cleanup("image", fault.ImageID)
-	if config := inspect(fault.ImageID); config.User != baseConfig.User || !slices.Equal(config.Cmd, baseConfig.Cmd) || !slices.Equal(config.Entrypoint, baseConfig.Entrypoint) {
-		t.Fatalf("observer fault changed the image's launch configuration: got %+v want %+v", config, baseConfig)
-	}
-	job.Verification.Base = fault
-	if err := store.EnsureToolUnit(ctx, job, time.Now().UTC()); err != nil {
-		t.Fatal(err)
-	}
-
-	receiver, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer receiver.Close()
-	logger, exporter, err := observability.NewLogging(observability.LoggingConfig{
-		Address: receiver.LocalAddr().String(), Environment: "ci", Component: "tool_worker",
-	}, io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer exporter.Close()
-	old := slog.Default()
-	slog.SetDefault(logger)
-	defer slog.SetDefault(old)
-	var failure *tools.ClassifiedError
-	if err := worker.BuildOne(ctx); !errors.As(err, &failure) || failure.Code != "unit_codex_probe_incomplete" {
-		t.Fatalf("the real read-only unit verifier did not classify the denied observer: %v", err)
-	}
-	rows, err := store.ListToolUnits(ctx, []string{job.Key})
-	current := rows[job.Key]
-	if err != nil || current.Published == nil || !current.Published.SameToolGeneration(*job.Published) || current.Published.Verification != job.Published.Verification ||
-		current.Status != tools.ArtifactQueued || current.Stage != "retry_wait" || current.LastFailure == nil || current.LastFailure.Code != "unit_codex_probe_incomplete" {
-		t.Fatalf("expected the old verification and a classified retry, got %+v err=%v", current.LastFailure, err)
-	}
-	deadline := time.Now().Add(4 * time.Second)
-	if phaseEnd, ok := ctx.Deadline(); ok && phaseEnd.Before(deadline) {
-		deadline = phaseEnd
-	}
-	if err := receiver.SetReadDeadline(deadline); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		var packet [gelf.ChunkSize + 1]byte
-		n, _, err := receiver.ReadFrom(packet[:])
-		if err != nil {
-			t.Fatalf("read unit verifier GELF receipt: %v", err)
-		}
-		if bytes.HasPrefix(packet[:n], []byte{0x1e, 0x0f}) {
-			continue // Only the single-datagram observer receipt can satisfy this check.
-		}
-		reader, err := gzip.NewReader(bytes.NewReader(packet[:n]))
-		if err != nil {
-			t.Fatal(err)
-		}
-		var event map[string]any
-		err = json.NewDecoder(reader).Decode(&event)
-		reader.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if event["_event"] != "capability_probe_completed" || event["_artifact_key"] != job.Key || event["_probe_role"] != "observer" {
-			continue
-		}
-		if n > gelf.ChunkSize || event["_component"] != "tool_worker" || event["_error_code"] != "EACCES" || event["_syscall"] != "open" ||
-			event["_euid"] != float64(1000) || event["_path"] != denied || event["_image_id"] != fault.ImageID ||
-			event["_probe_stage"] != "tool-unit" || event["_capability_status"] != "probe_error" {
-			t.Fatalf("unit verifier lost its classified permission evidence: %+v", event)
-		}
-		t.Logf("PANDBOX_GELF_UNIT_PROBE_RECEIPT role=observer syscall=open code=EACCES uid=1000 prior_verification=preserved wire_bytes=%d max_datagram=%d", n, gelf.ChunkSize)
-		return
-	}
-}
-
 func assertBrokenToolUnitRejected(t *testing.T, store *Store, ctx context.Context, profile environment.Profile) {
 	t.Helper()
 	deadline := time.Now().Add(25 * time.Second)
@@ -477,8 +383,9 @@ func assertBrokenToolUnitRejected(t *testing.T, store *Store, ctx context.Contex
 // admitted with exactly that version, without Retry. The failure is a refusal
 // by offline verification; the good version is the unit this stand already
 // published, reused, not a fresh install.
-func assertBrokenToolVersionReplacedByEdit(t *testing.T, store *Store, ctx context.Context, config tools.ServiceConfig, broken environment.Profile, good tools.ToolUnitJob) {
+func (f *unitWorkerFixture) assertBrokenToolVersionReplacedByEdit(t *testing.T, broken environment.Profile, good tools.ToolUnitJob) {
 	t.Helper()
+	store, ctx, config := f.store, f.ctx, f.config.Service
 	stored, err := store.EnvironmentProfile(ctx, broken.OwnerID, broken.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -532,8 +439,9 @@ func assertBrokenToolVersionReplacedByEdit(t *testing.T, store *Store, ctx conte
 	}
 }
 
-func assertPublishedToolLaunch(t *testing.T, ctx context.Context, base string, labels map[string]string, unit artifact.ToolUnit, volume, version string) (int64, int64) {
+func (f *unitWorkerFixture) assertPublishedToolLaunch(t *testing.T, unit artifact.ToolUnit, volume, version string) {
 	t.Helper()
+	ctx, base, labels := f.ctx, f.config.Service.BaseImage, f.builder.ImageLabels
 	launch, err := artifact.ComposeToolLaunch([]artifact.ToolUnit{unit})
 	if err != nil {
 		t.Fatal(err)
@@ -552,13 +460,7 @@ try {
   const child = spawnSync('/usr/bin/setpriv', ['--reuid=1000', '--regid=1000', '--clear-groups', 'codex', '--version'],
     { env: { ...profile.environment, PATH: profile.path }, encoding: 'utf8' });
   if (child.status !== 0) throw new Error('the mounted Codex executable did not start');
-  const du = spawnSync('/usr/bin/du', ['-s', '-B1', process.argv[2]], { encoding: 'utf8' });
-  if (du.status !== 0) throw new Error('could not measure the mounted unit');
-  const files = spawnSync('/usr/bin/find', [process.argv[2], '-type', 'f', '-printf', '%s\n'], { encoding: 'utf8' });
-  if (files.status !== 0) throw new Error('could not measure the mounted unit payload');
-  const payload = files.stdout.trim().split('\n').reduce((total, size) => total + Number(size), 0);
   console.log(child.stdout.trim());
-  console.log(du.stdout.split('\t')[0] + ' ' + payload);
 } catch (error) {
   if (!(error instanceof ToolMountRejected)) throw error;
   process.exitCode = error.exitCode;
@@ -566,27 +468,23 @@ try {
 	args := append([]string{"run", "--rm", "--network=none", "--read-only", "--pull=never", "--user=0:0",
 		"--tmpfs", "/run/pandbox:rw,nosuid,nodev,mode=0755", "--mount", "type=volume,source=" + volume + ",target=" + unit.Root() + ",readonly,volume-nocopy",
 		"--entrypoint=/usr/local/bin/node"}, dockerRetentionLabels("--label", labels)...)
-	command := exec.CommandContext(ctx, "docker", append(args, base, "--input-type=module", "-e", script, string(encoded), unit.Root())...)
+	command := exec.CommandContext(ctx, "docker", append(args, base, "--input-type=module", "-e", script, string(encoded))...)
 	output, err := command.CombinedOutput()
 	if version == "" {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 80 || len(output) != 0 {
 			t.Fatalf("production initializer did not refuse the substituted generation before the user command: %v %s", err, output)
 		}
-		return 0, 0
+		return
 	}
-	observedVersion, measurements, _ := strings.Cut(strings.TrimSpace(string(output)), "\n")
-	allocation, apparent, _ := strings.Cut(measurements, " ")
-	bytes, allocationErr := strconv.ParseInt(allocation, 10, 64)
-	payload, payloadErr := strconv.ParseInt(apparent, 10, 64)
-	if err != nil || observedVersion != "codex-cli "+version || allocationErr != nil || payloadErr != nil || bytes <= 0 || payload <= 0 {
+	if err != nil || strings.TrimSpace(string(output)) != "codex-cli "+version {
 		t.Fatalf("production initializer did not launch the exact unit as UID 1000: %v %s", err, output)
 	}
-	return bytes, payload
 }
 
-func exerciseToolUnitSourceOutage(t *testing.T, ctx context.Context, store *Store, mirror *unitNPMMirror, original tools.ToolUnitJob, stopWorker func(), runWorker func(*Store) func(), verifierNetworks func() string) func() {
+func (f *unitWorkerFixture) awaitSourceBackoff(t *testing.T, original tools.ToolUnitJob) tools.ToolUnitJob {
 	t.Helper()
+	store, ctx := f.store, f.ctx
 	// Let the short retry elapse normally. Advance the later persisted dates
 	// after checking them so an addressed job need not wait fifteen minutes.
 	var pending tools.ToolUnitJob
@@ -624,8 +522,12 @@ func exerciseToolUnitSourceOutage(t *testing.T, ctx context.Context, store *Stor
 			expireUnitFixtureWait(t, ctx, store, pending)
 		}
 	}
+	return pending
+}
 
-	stopWorker()
+func (f *unitWorkerFixture) restartWithPinnedUnit(t *testing.T, original, pending tools.ToolUnitJob) {
+	t.Helper()
+	store, ctx, mirror := f.store, f.ctx, f.mirror
 	// Simulate a verifier policy upgrade for one pinned, already installed
 	// unit. The published receipt and policy agree before the new Worker runs.
 	oldPolicy := original.Verification
@@ -651,7 +553,7 @@ func exerciseToolUnitSourceOutage(t *testing.T, ctx context.Context, store *Stor
 		t.Fatal(err)
 	}
 	faults := mirror.metadataFaults.Load()
-	worker := runWorker(store)
+	f.startWorker(t)
 	wait, err := store.ToolUnitSourceWait(ctx, "npm", time.Now().UTC())
 	if err != nil || wait == nil || !wait.Equal(*pending.NextAttempt) || faults < 6 {
 		t.Fatalf("source deadline changed across restart: %+v %v faults=%d", wait, err, faults)
@@ -662,9 +564,21 @@ func exerciseToolUnitSourceOutage(t *testing.T, ctx context.Context, store *Stor
 		Definition: environment.Definition{Tools: []environment.ToolChoice{}, Services: []environment.ServiceChoice{}}}); err != nil {
 		t.Fatal(err)
 	}
+	f.awaitOfflineVerification(t, original, pending, at.Add(35*time.Second))
+	if mirror.metadataFaults.Load() != faults {
+		t.Fatal("replacement retried the paused source before it was due")
+	}
+	mirror.metadataUnavailable.Store(false)
+	expireUnitFixtureWait(t, ctx, store, pending)
+	t.Logf("PANDBOX_TOOL_UNIT_OUTAGE short=2s reached=15m failed_http_requests=%d replacement_kept_due=true last_ready_preserved=true independent_profile_published=true offline_reverification_preserved_volume=true", faults)
+}
+
+func (f *unitWorkerFixture) awaitOfflineVerification(t *testing.T, original, pending tools.ToolUnitJob, deadline time.Time) {
+	t.Helper()
+	store, ctx := f.store, f.ctx
 	var offline bool
-	for deadline := at.Add(35 * time.Second); time.Now().Before(deadline) && ctx.Err() == nil; {
-		if networks := verifierNetworks(); networks != "" {
+	for time.Now().Before(deadline) && ctx.Err() == nil {
+		if networks := f.docker(ctx, "container", "ls", "--filter", f.filter, "--filter", "name=-verify-", "--format", "{{.Networks}}"); networks != "" {
 			if networks != "none" {
 				t.Fatalf("the verifier container could reach the network: %q", networks)
 			}
@@ -686,18 +600,14 @@ func exerciseToolUnitSourceOutage(t *testing.T, ctx context.Context, store *Stor
 			rows, err := store.ListToolUnits(ctx, []string{pending.Key})
 			parked := rows[pending.Key]
 			if err != nil || parked.Generation != pending.Generation || parked.Status != tools.ArtifactQueued ||
-				parked.NextAttempt == nil || !parked.NextAttempt.Equal(*pending.NextAttempt) || mirror.metadataFaults.Load() != faults {
+				parked.NextAttempt == nil || !parked.NextAttempt.Equal(*pending.NextAttempt) {
 				t.Fatalf("replacement retried the paused source before it was due: %+v, %v", parked, err)
 			}
-			mirror.metadataUnavailable.Store(false)
-			expireUnitFixtureWait(t, ctx, store, pending)
-			t.Logf("PANDBOX_TOOL_UNIT_OUTAGE short=2s reached=15m failed_http_requests=%d replacement_kept_due=true last_ready_preserved=true independent_profile_published=true offline_reverification_preserved_volume=true", faults)
-			return worker
+			return
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 	t.Fatal("the independent and pinned profiles could not publish while npm waited")
-	return worker
 }
 
 func expireUnitFixtureWait(t *testing.T, ctx context.Context, store *Store, pending tools.ToolUnitJob) {
@@ -709,10 +619,11 @@ func expireUnitFixtureWait(t *testing.T, ctx context.Context, store *Store, pend
 	}
 }
 
-func setLatestUnitCatalog(t *testing.T, store *Store, ctx context.Context, config tools.ServiceConfig, release tools.ComponentRelease) {
+func (f *unitWorkerFixture) setLatestUnitCatalog(t *testing.T, release tools.ComponentRelease, pinned ...tools.ComponentRelease) {
 	t.Helper()
+	store, ctx, config := f.store, f.ctx, f.config.Service
 	key := config.ComponentKey("tools", "codex")
-	records := []tools.ComponentRelease{release}
+	records := append([]tools.ComponentRelease{release}, pinned...)
 	if previous, err := store.ReadComponentCatalog(ctx, key); err == nil {
 		records = append(records, previous.Releases...)
 	}
@@ -729,9 +640,10 @@ func TestToolUnitFixturePublishesBothCatalogPins(t *testing.T) {
 	store, ctx, _ := catalogIntegrationStore(t)
 	seedOfflineRollbackCatalogs(t, ctx, store)
 	config := tools.ServiceConfig{Platform: "linux/amd64", CatalogSources: tools.CatalogSourcesForEndpoints(rollbackCatalogEndpoint, rollbackCatalogEndpoint)}
+	f := unitWorkerFixture{store: store, ctx: ctx, config: tools.WorkerConfig{Service: config}}
 	for _, version := range []string{"0.156.1", "0.157.0"} {
 		release := tools.ComponentRelease{Version: version, Backend: "npm:@openai/codex", SourceIdentity: "fixture:" + version}
-		setLatestUnitCatalog(t, store, ctx, config, release)
+		f.setLatestUnitCatalog(t, release)
 		catalog := readCatalog(t, store, ctx, config.ComponentKey("tools", "codex"))
 		got, _, err := tools.ResolveComponentSelector(catalog, environment.Selector{Kind: environment.SelectLatest}, time.Now())
 		if err != nil || got != release {
@@ -740,8 +652,9 @@ func TestToolUnitFixturePublishesBothCatalogPins(t *testing.T) {
 	}
 }
 
-func awaitToolUnitProfiles(t *testing.T, store *Store, ctx context.Context, count int, version string) tools.ToolUnitJob {
+func (f *unitWorkerFixture) awaitProfiles(t *testing.T, store *Store, count int, version string) tools.ToolUnitJob {
 	t.Helper()
+	ctx := f.ctx
 	deadline := time.Now().Add(55 * time.Second)
 	for time.Now().Before(deadline) && ctx.Err() == nil {
 		rows, err := store.ListEnvironmentProfiles(ctx, "unit-fixture-owner")

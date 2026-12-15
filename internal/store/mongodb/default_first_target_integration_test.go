@@ -85,12 +85,9 @@ func (r *firstTargetRepository) RequestComponentCatalog(ctx context.Context, key
 	return r.Store.RequestComponentCatalog(ctx, key, request, now)
 }
 
-// countingMise has no registry, so the Worker's own registry refresh asks
-// for no catalog; every lock call is counted and refused, or answered by
-// lock through the real adapter when a test sets it.
+// countingMise refuses live discovery and counts unexpected lock requests.
 type countingMise struct {
 	locks atomic.Int64
-	lock  tools.InstallerCommand
 }
 
 func (*countingMise) Registry(context.Context) ([]tools.MiseRegistryEntry, error) {
@@ -101,11 +98,8 @@ func (*countingMise) Versions(context.Context, tools.MiseRegistryEntry) (tools.M
 	return tools.MiseVersionSnapshot{}, errors.New("no versions in this test")
 }
 
-func (m *countingMise) FreezeInput(ctx context.Context, selections []environment.Tool, platform string) (tools.MiseFrozenInput, error) {
+func (m *countingMise) FreezeInput(context.Context, []environment.Tool, string) (tools.MiseFrozenInput, error) {
 	m.locks.Add(1)
-	if m.lock != nil {
-		return tools.MiseAdapter{Command: m.lock}.FreezeInput(ctx, selections, platform)
-	}
 	return tools.MiseFrozenInput{}, errors.New("no live lock in this test")
 }
 
