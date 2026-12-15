@@ -97,6 +97,17 @@ LABEL io.pandbox.artifact.kind="go-binaries-v1" \
       org.opencontainers.image.source=$PANDBOX_SOURCE \
       org.opencontainers.image.version=$PANDBOX_VERSION
 
+# Export once the downloads are ready. The runner can verify this pair
+# independently of the remaining release targets, even after a timeout.
+FROM helpers AS module-archive
+ARG PANDBOX_MODULE_KEY
+RUN tar -C /go/pkg/mod/cache/download -cf /modules.tar . \
+    && digest=$(sha256sum /modules.tar) \
+    && printf '%s %s\n' "$PANDBOX_MODULE_KEY" "${digest%% *}" > /modules.sum
+
+FROM scratch AS module-downloads
+COPY --from=module-archive /modules.tar /modules.sum /
+
 # Only reusable compiler data crosses source revisions. Never retain the full
 # previous compiler filesystem (SDK, source tree and acceptance executables).
 FROM alpine:3.22.2@sha256:4bcff63911fcb4448bd4fdacec207030997caf25e9bea4045fa6c8c44de311d1 AS compiler-output
