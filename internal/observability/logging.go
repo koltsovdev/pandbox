@@ -1,10 +1,10 @@
 package observability
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -190,11 +190,26 @@ func (e *Exporter) enqueue(m *gelf.Message, transportDiagnostics bool) error {
 	if e.address == "" {
 		return nil
 	}
-	raw, err := json.Marshal(m)
-	if err != nil {
+	if transportDiagnostics {
+		// Reserve room for the send timestamp, which the writer sets later.
+		m.Extra["_exported_at"] = time.RFC3339Nano
+	}
+	var raw bytes.Buffer
+	if err := m.MarshalJSONBuf(&raw); err != nil {
 		return err
 	}
-	size := len(raw)
+	if _, attached := m.Extra["_snapshot_data"]; raw.Len() > logEventBytes && attached {
+		// Keep the projection and correlation fields so an oversized sample
+		// cannot stall delivery of later runtime events.
+		for _, key := range []string{"_snapshot_data", "_part_index", "_part_count", "_checksum"} {
+			delete(m.Extra, key)
+		}
+		raw.Reset()
+		if err := m.MarshalJSONBuf(&raw); err != nil {
+			return err
+		}
+	}
+	size := raw.Len()
 	e.mu.Lock()
 	if e.closed {
 		e.mu.Unlock()
@@ -372,7 +387,7 @@ func addLogAttr(fields map[string]any, groups []string, a slog.Attr) {
 			limit = 1536
 		}
 		if key == "snapshot_data" {
-			limit = 12 << 10
+			limit = snapshotBase64Bytes
 		}
 		if key == "projection_unavailable" {
 			limit = 4 << 10 // bounded by the projection allowlist

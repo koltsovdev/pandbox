@@ -35,6 +35,7 @@ FROM helpers AS product-source
 COPY cmd/ cmd/
 COPY internal/ internal/
 COPY runtime-agent/diagnostics.go runtime-agent/diagnostics.go
+COPY runtime-agent/src/periodic-snapshot-limit.json runtime-agent/src/periodic-snapshot-limit.json
 COPY runtime-agent/src/failure-diagnostics.mjs runtime-agent/src/failure-diagnostics.mjs
 COPY runtime-agent/src/probe-failure-loader.mjs runtime-agent/src/probe-failure-loader.mjs
 COPY runtime-agent/src/project-preparation.mjs runtime-agent/src/project-preparation.mjs

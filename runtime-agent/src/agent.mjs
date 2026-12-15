@@ -46,7 +46,7 @@ import { createTerminalEngine, defaultVTState, VT_PROFILE, XTERM_PATCH_VERSION }
 import { startClaudeObserverProcess } from './claude-observer-process.mjs';
 import { startCodexObserverProcess } from './codex-observer.mjs';
 import { createControlHelperBudget } from './bounded-control-helpers.mjs';
-import { DiagnosticJournal, uncoveredInterval } from './diagnostic-journal.mjs';
+import { DiagnosticJournal } from './diagnostic-journal.mjs';
 import { startExecutionDiagnostics } from './execution-diagnostics.mjs';
 import { diagnosticMetadata } from './diagnostic-metadata.mjs';
 import { startCodexAuthOwner } from './codex-auth-owner.mjs';
@@ -233,6 +233,15 @@ export async function startAgent(options = {}) {
 		audit_events_dropped_total: 0,
 		audit_append_failures_total: 0,
 	};
+	const flushRetentionGap = async () => {
+		const flushed = await diagnosticJournal.flushRetentionGap(performance.now(), (loss, sequence) => ({
+			action: 'diagnostic_delivery_gap', runtime_incarnation: identity.incarnation, resource_type: 'runtime',
+			resource_id: identity.incarnation, reason: 'local_capacity', outcome: 'dropped',
+			occurred_at: new Date().toISOString(), sequence,
+			liveness: { authority: 'trusted_runtime', phase: 'retention', ...loss },
+		}));
+		if (flushed) auditState = { latest_sequence: diagnosticJournal.latest };
+	};
 	const recordAudit = (action, fields = {}) => {
 		if (!auditOpen) return Promise.resolve(null);
 		if (auditQueue.size + auditQueue.pending >= AUDIT_PENDING_LIMIT) {
@@ -262,12 +271,7 @@ export async function startAgent(options = {}) {
 		stagedSequence = event.sequence;
 		await diagnosticJournal.append(fields.reason==='periodic'?'periodic':'critical',Buffer.from(JSON.stringify(event)));
         auditState = {latest_sequence:diagnosticJournal.latest};
-        if(diagnosticJournal.dropped.length){
-         const ranges=diagnosticJournal.dropped.splice(0);
-         const gap={action:'diagnostic_delivery_gap',runtime_incarnation:identity.incarnation,resource_type:'runtime',resource_id:identity.incarnation,reason:'local_capacity',outcome:'dropped',occurred_at:new Date().toISOString(),sequence:diagnosticJournal.latest+1,liveness:{authority:'trusted_runtime',phase:'retention',dropped_count:ranges.length,source_sequence:ranges.reduce((n,x)=>Math.min(n,x.from),Infinity),source_offset:ranges.reduce((n,x)=>Math.max(n,x.through),0),...uncoveredInterval(ranges)}};
-         await diagnosticJournal.append('critical',Buffer.from(JSON.stringify(gap)));
-         auditState = {latest_sequence:diagnosticJournal.latest};
-        }
+		await flushRetentionGap();
 		return event;
 		}).catch(error => {
 			metricTotals.audit_append_failures_total++;
@@ -2369,7 +2373,13 @@ export async function startAgent(options = {}) {
 		if (!admissionOpen && message.type === 'execution.start' && message.admission_operation_id !== admission.operation_id) throw protocolError('admission_closed','sandbox lifecycle admission is closed');
 		if (message.type === 'runtime.diagnostics') {
 			if (!Number.isSafeInteger(message.after_sequence) || message.after_sequence < 0) throw protocolError('invalid_cursor', 'diagnostic audit cursor is invalid');
-			await auditQueue.add(() => {});
+			await auditQueue.add(async () => {
+				try { await flushRetentionGap(); }
+				catch (error) {
+					metricTotals.audit_append_failures_total++;
+					options.logger?.warn?.('persist diagnostic retention gap', { error });
+				}
+			});
 			const earliest = diagnosticJournal.earliest;
 			const through = message.through_sequence === undefined ? auditState.latest_sequence : message.through_sequence;
 			if (!Number.isSafeInteger(through) || through < message.after_sequence || through > auditState.latest_sequence) throw protocolError('invalid_cursor', 'diagnostic audit traversal bound is invalid');
