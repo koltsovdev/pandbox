@@ -2,6 +2,6 @@
   "name": "mise-npm-install",
   "private": true,
   "dependencies": {
-    "@anthropic-ai/claude-code": "2.1.341"
+    "@openai/codex": "0.177.4"
   }
 }
