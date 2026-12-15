@@ -12,7 +12,8 @@ import type { HistorySource } from "./messageFilterCategories";
 import type { ConversationParticipant } from "./types";
 import type { useConversationHistory } from "./useConversationHistory";
 
-const autoLoadPages = 3;
+const maxEmptyOlderPages = 3;
+const maxUnchangedOlderPages = 8;
 const nearTopPixels = 180;
 const nearBottomPixels = 100;
 
@@ -47,7 +48,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const [focused, setFocused] = useState<string>();
   const [showJump, setShowJump] = useState(false);
   const [seenThrough, setSeenThrough] = useState(0);
-  const [autoRemaining, setAutoRemaining] = useState(autoLoadPages);
+  const [olderBatch, setOlderBatch] = useState<{ height?: number; posts?: number; unchanged: number }>({ unchanged: 0 });
   const viewport = useRef<HTMLDivElement>(null);
   const initialScroll = useRef(false);
   const [inset, setInset] = useState({ height: 0, follow: false });
@@ -65,7 +66,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     observer.observe(composerOverlay, { box: "border-box" });
     return () => observer.disconnect();
   }, [composerOverlay]);
-  const autoRequestBefore = useRef<number | undefined>(undefined);
+  const olderRequest = useRef<{ before: number; height: number; posts: number } | undefined>(undefined);
   const touchStart = useRef<number | undefined>(undefined);
   const olderAnchor = useRef<{ before: number; key: string; offset: number } | undefined>(undefined);
 
@@ -154,6 +155,8 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const nearTop = (virtual.scrollOffset ?? 0) <= nearTopPixels;
   const before = state.history?.before;
   const failures = state.olderFailures ?? 0;
+  const hasOlder = Boolean(state.history?.older);
+  const loadingOlder = Boolean(state.loadingOlder);
   const hiddenSourcesKey = [...hidden].sort().join(",");
   useLayoutEffect(() => {
     const anchor = olderAnchor.current;
@@ -164,9 +167,19 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     const offset = virtual.getOffsetForIndex(index, "start")?.[0];
     if (offset !== undefined) virtual.scrollToOffset(offset + anchor.offset, { behavior: "instant" });
   }, [before, entries, virtual]);
-  const requestOlder = useEffectEvent((cursor: number) => {
-    if (cursor !== before || (viewport.current?.scrollTop ?? 0) > nearTopPixels) return;
-    autoRequestBefore.current = cursor;
+  const contentHeight = virtual.getTotalSize();
+  const viewportHeight = virtual.scrollRect?.height ?? 0;
+  const fillHeight = viewportHeight + nearTopPixels;
+  const startingHeight = olderBatch.height ?? contentHeight;
+  // Fill a short feed first. At the top of an already scrollable feed, fetch
+  // up to one more screen of visible history per trip.
+  const batchHeight = startingHeight < fillHeight ? fillHeight : startingHeight + viewportHeight;
+  const exhausted = olderBatch.height !== undefined && contentHeight >= batchHeight;
+  // Filtered events and folded tool continuations may add no visible height.
+  const stalled = olderBatch.unchanged >= ((olderBatch.posts ?? rows.length) ? maxUnchangedOlderPages : maxEmptyOlderPages);
+
+  function requestOlder(cursor: number) {
+    olderRequest.current = { before: cursor, height: contentHeight, posts: rows.length };
     const offset = virtual.scrollOffset ?? 0;
     const first = virtual.getVirtualItemForOffset(offset);
     // A same-day prepend can replace the opening divider. Anchor to its
@@ -176,32 +189,58 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
       : undefined;
     olderAnchor.current = post ? { before: cursor, key: entries[post.index].key, offset: offset - post.start } : undefined;
     void state.loadOlder();
+  }
+  const requestOlderAtTop = useEffectEvent(() => {
+    if (before !== undefined && (viewport.current?.scrollTop ?? 0) <= nearTopPixels) requestOlder(before);
   });
 
   // A new trip to the top or a filter change starts a fresh batch. A save
   // acknowledgement can recreate the set while keeping the same filters.
-  useEffect(() => { setAutoRemaining(autoLoadPages); }, [hiddenSourcesKey, nearTop]);
+  useEffect(() => { setOlderBatch({ unchanged: 0 }); }, [hiddenSourcesKey, nearTop]);
 
   useEffect(() => {
     const atTop = nearTop && (viewport.current?.scrollTop ?? 0) <= nearTopPixels;
-    const requestedBefore = autoRequestBefore.current;
-    if (before !== undefined && requestedBefore !== undefined && before < requestedBefore) {
-      autoRequestBefore.current = undefined;
+    const request = olderRequest.current;
+    if (request && before !== undefined && before < request.before) {
+      olderRequest.current = undefined;
       if (atTop) {
-        // Count fetched pages, including pages that only add to a loaded post.
-        setAutoRemaining(remaining => remaining - 1);
+        const grew = rows.length > request.posts;
+        setOlderBatch(batch => ({
+          height: batch.height ?? request.height,
+          posts: batch.posts ?? request.posts,
+          unchanged: grew ? 0 : batch.unchanged + 1,
+        }));
         return;
       }
     }
-    if (!atTop || before === undefined || !state.history?.older || state.loadingOlder || autoRemaining === 0) return;
-    if (failures === 0) { requestOlder(before); return; }
-    const retry = window.setTimeout(() => requestOlder(before), 1000 * 2 ** Math.min(failures - 1, 3));
-    return () => window.clearTimeout(retry);
-  }, [nearTop, before, state.history?.older, state.loadingOlder, failures, autoRemaining, hiddenSourcesKey]);
+    if (atTop && viewportHeight > 0 && hasOlder && !loadingOlder && !failures && !exhausted && !stalled) {
+      requestOlderAtTop();
+    }
+  }, [nearTop, before, hasOlder, loadingOlder, failures, olderBatch, contentHeight, viewportHeight,
+    rows.length, exhausted, stalled, hiddenSourcesKey]);
 
-  const olderPaused = nearTop && state.history?.older && !state.loadingOlder && autoRemaining === 0;
-  function continueOlder() {
-    if (olderPaused && (viewport.current?.scrollTop ?? 0) <= nearTopPixels) setAutoRemaining(autoLoadPages);
+  useEffect(() => {
+    if (!failures || !nearTop || !hasOlder || loadingOlder) return;
+    const retry = window.setTimeout(requestOlderAtTop, 1000 * 2 ** Math.min(failures - 1, 3));
+    return () => window.clearTimeout(retry);
+  }, [failures, nearTop, hasOlder, loadingOlder]);
+
+  const olderPaused = nearTop && hasOlder && !loadingOlder && (exhausted || stalled);
+  const olderFailed = nearTop && hasOlder && failures > 0;
+  const showOlderAction = olderPaused || olderFailed;
+  const restoreFocusOnRetryRemoval = useCallback((button: HTMLButtonElement | null) => {
+    if (!button) return;
+    return () => {
+      if (button.ownerDocument.activeElement === button && button.hasAttribute("data-older-retry")) {
+        viewport.current?.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  function continueOlder(allowRetry = false) {
+    if (loadingOlder || (!olderPaused && !(allowRetry && olderFailed)) ||
+        before === undefined || (viewport.current?.scrollTop ?? 0) > nearTopPixels) return;
+    setOlderBatch({ unchanged: 0 });
+    requestOlder(before);
   }
 
   const setOpen = useCallback((key: string, open: boolean) => {
@@ -219,6 +258,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     ? <div className="history-notice" role="alert">History could not be loaded. <Button appearance="compact" variant="link" onClick={state.retryInitial}>Retry</Button></div>
     : <p className="history-muted" role="status">Loading conversation…</p>;
 
+  const olderFailureMessage = "Earlier messages could not be loaded.";
   const empty = !rows.length && <p className="history-muted">{hidden.size
     ? "No messages in the loaded history match your filters."
     : "No messages are available yet."}</p>;
@@ -228,13 +268,19 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
       {state.forwardError ? "New events could not be loaded." : "Live updates disconnected."} <Button appearance="compact" variant="link" onClick={() => void state.retryForward()}>Retry</Button>
     </div>}
     {state.history.floor > 0 && <p className="history-notice">Earlier events expired from history.</p>}
+    {failures > 0 && <span className="history-older-announcement" role="alert">{olderFailureMessage}</span>}
     <div className="history-scroll-area">
-      {olderPaused && <div className="history-older-action">
+      {showOlderAction && <div className="history-older-action">
+        {olderFailed && <p className="history-muted">
+          <span aria-hidden="true">{olderFailureMessage}</span>
+          <span role="status">{loadingOlder ? " Retrying…" : ""}</span>
+        </p>}
         {empty}
-        <Button appearance="compact" variant="secondary" onClick={() => {
-          viewport.current?.focus({ preventScroll: true });
-          continueOlder();
-        }}>Show earlier messages</Button>
+        <Button appearance="compact" variant="secondary" aria-disabled={loadingOlder || undefined}
+          data-older-retry={olderFailed ? "" : undefined} ref={restoreFocusOnRetryRemoval} onClick={() => {
+          if (!olderFailed) viewport.current?.focus({ preventScroll: true });
+          continueOlder(true);
+        }}>{olderFailed ? "Retry" : "Load earlier messages"}</Button>
       </div>}
       <div className="history-viewport" tabIndex={0} role="region" aria-label="Conversation events" ref={viewport}
         onWheel={event => { if (event.deltaY < 0) continueOlder(); }}
@@ -245,7 +291,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
         onTouchMove={event => {
           if (touchStart.current !== undefined && (event.touches[0]?.clientY ?? 0) > touchStart.current + 16) continueOlder();
         }}>
-        {!olderPaused && empty}
+        {!showOlderAction && empty}
         <ol className="history-virtual-list" style={{ height: virtual.getTotalSize() }}>
           {virtual.getVirtualItems().map(item => {
             const entry = entries[item.index];
@@ -268,10 +314,9 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
           })}
         </ol>
       </div>
-      {nearTop && (failures > 0 || state.loadingOlder) && <p className="history-older-notice" role="status">
-          {failures ? "Older events could not be loaded. Retrying…" : "Loading older events…"}
-        </p>}
+      {nearTop && loadingOlder && !olderFailed && <p className="history-older-notice" role="status">Loading earlier messages…</p>}
       {showJump && rows.length > 0 && <JumpToLatest hasNewMessages={latest > seenThrough} onJump={() => {
+        olderAnchor.current = undefined;
         viewport.current?.focus({ preventScroll: true });
         virtual.scrollToEnd({ behavior: "instant" });
       }} />}
