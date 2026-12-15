@@ -2,35 +2,76 @@
 
 ## Install a public release
 
-Use native Linux AMD64 or ARM64 with a local rootful Docker Engine 28+, cgroup
-v2, Docker Compose v2 and Buildx. Install Bash, Python
-3.9+, OpenSSL 3, curl, jq, GNU coreutils, util-linux, `getent` and `ss`. Allow at least 5
-GiB on the installation state filesystem and additional space in Docker for
-images and builds. A public release downloads and pulls anonymously.
-
-Choose a published tag to replace `vX.Y.Z`, an owner name and an unused local
-port. [Pandbox Releases](https://github.com/koltsovdev/pandbox/releases)
+Run this command in a terminal on the Linux computer or Mac you want to use.
+Start from your regular account with sudo access, Bash and curl.
 
 ```sh
-bash -c 'v=$1; shift; f=$(mktemp --tmpdir=/tmp) || exit
-  cleanup() { rm -f -- "$f"; }; trap cleanup EXIT
-  curl -q -fsSL --proto "=https" --proto-redir "=https" -o "$f" \
-    "https://github.com/koltsovdev/pandbox/releases/download/$v/install.py" &&
-  sudo --preserve-env=DOCKER_CONTEXT python3 -I "$f" --version "$v" "$@"
-' -- vX.Y.Z --owner alice --port 8080
+curl -fsSL https://koltsov.dev/pandbox/install.sh | bash
 ```
 
-The first run trusts the bootstrap downloaded from the official GitHub HTTPS
-URL. Its pinned keys then verify the exact release manifest, archive and image
-references before installation. For a named Docker context, set `DOCKER_CONTEXT`
-and make the context available to root.
+This runs the [setup script](https://koltsov.dev/pandbox/install.sh) from
+koltsov.dev. It lists missing packages and asks before installing them.
+It checks the SHA-256 of the downloaded `install.py` against the digest in
+the script. The installer verifies the signed manifest and release artifacts.
+Public downloads and image pulls are anonymous.
+
+Both platforms require a local rootful Linux Docker Engine 28+ with a matching
+native AMD64 or ARM64 architecture, cgroup v2, Docker Compose v2 and Buildx.
+Allow 5 GiB for state plus space for images, builds and workspaces.
+
+- **Mac.** Setup uses Homebrew for Python 3.9+, OpenSSL 3, jq and GNU
+  coreutils (`gtimeout`). It can install Homebrew and Docker Desktop.
+  Follow any first-run prompts in Docker Desktop. Setup downloads the
+  release images before asking for permission to set file ownership.
+  The installer runs as the Docker Desktop user. State lives in
+  `~/.local/share/pandbox-v1` by default.
+- **Linux.** On Debian 12+ and Ubuntu 22.04+, setup uses apt for missing
+  tools and the official Docker repository for a fresh Engine installation.
+  On other distributions provide Docker, Python 3.9+, OpenSSL 3, jq, GNU
+  coreutils, util-linux, `getent` and `ss` first. The installer runs with
+  sudo. For a named Docker context, export `DOCKER_CONTEXT` and make that
+  context available to root. State defaults to `/var/lib/pandbox-v1`.
+
+Setup uses your login name. If it is invalid, choose a name with 3–64 ASCII
+letters, digits, dots, underscores or hyphens.
+
+### Install a specific release or choose a port
+
+If you already have the dependencies, you can run the release installer
+directly. Choose an owner and a free port. For another version, change both
+the tag and the SHA-256 digest of `install.py` from
+[Pandbox Releases](https://github.com/koltsovdev/pandbox/releases).
+
+```sh
+(
+  set -e
+  v=v0.1.3
+  expected=b32c24690aeaf7529510e2a0e001c386bf11d24647e161cadf2bcc01302bf127
+  f=$(mktemp /tmp/pandbox.XXXXXXXXXX)
+  trap 'rm -f "$f"' EXIT
+  curl -q -fsSL --proto "=https" --proto-redir "=https" -o "$f" \
+    "https://github.com/koltsovdev/pandbox/releases/download/$v/install.py"
+  set -- python3 -I "$f" --version "$v" --owner alice --port 8080
+  if [ "$(uname -s)" = Darwin ]; then
+    printf '%s  %s\n' "$expected" "$f" | shasum -a 256 -c -
+    sudo -v
+    "$@"
+  else
+    printf '%s  %s\n' "$expected" "$f" | sha256sum -c -
+    sudo --preserve-env=DOCKER_CONTEXT "$@"
+  fi
+)
+```
+
+### Sign in
 
 Open the URL printed by the installer, sign in with the temporary password and
 set a permanent password. Keep this terminal output private. Repeating the same
 command keeps the existing owner, installation ID and encryption key. If the
 temporary password is lost before first sign-in, use the running Manager to
 reissue it. Set `project` to the installed project name and keep the same
-Docker context as installation.
+Docker context as installation. The example uses sudo on Linux. On a Mac,
+run the Docker calls directly as the Docker Desktop installation owner.
 
 ```sh
 project=pandbox-v1
@@ -43,7 +84,7 @@ generation=$(sudo --preserve-env=DOCKER_CONTEXT docker exec "$manager" \
     /app/pandbox auth bootstrap-reissue --expected-generation "$generation"
 ```
 
-The installer records progress in `/var/lib/pandbox-v1/install-status.json`.
+The installer records progress in `install-status.json` in the state directory.
 
 Pandbox listens on `127.0.0.1` over HTTP by default. Use `--bind-address` for an
 explicit IPv4 interface. An explicit `--public-url` sets the browser origin and
