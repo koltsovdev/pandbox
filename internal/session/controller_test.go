@@ -1094,3 +1094,115 @@ func TestControllerStoppedRuntimeCommitsProofBeforeChildRecovery(t *testing.T) {
 		})
 	}
 }
+
+type cleanupInspectRuntime struct {
+	fakeRuntime
+	inspects int
+}
+
+func (r *cleanupInspectRuntime) Inspect(ctx context.Context, id string) (appRuntime.Sandbox, error) {
+	r.inspects++
+	return r.fakeRuntime.Inspect(ctx, id)
+}
+
+func TestFailedProvisioningKeepsOriginalFailureAfterCleanup(t *testing.T) {
+	lifecycle := NewLifecycle("initialization", time.Now().UTC())
+	lifecycle.Provision.Step = StepVerifyPreparation
+	lifecycle.OwnerGeneration = 1
+	const original = "Could not verify repository."
+	record := Record{ID: "initialization", OwnerID: "owner", ContainerID: "removed-workspace", Status: StateProvisioning, Lifecycle: lifecycle}
+	repo := &sessionRepo{records: map[string]Record{record.ID: record}, byKey: map[string]string{}}
+	runtime := &cleanupInspectRuntime{}
+	controller, err := NewController(t.Context(), 1, repo, runtime, runtime, passProvisioner{}, fixedImages("image"), DefaultControllerConfig(), slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer controller.Close()
+	events := &lifecycleEvents{}
+	controller.SetObserver(events)
+	clock := time.Now().UTC()
+	controller.now = func() time.Time { return clock }
+	if err := controller.fail(record, lifecycle.Provision.OperationID, original); err != nil {
+		t.Fatal(err)
+	}
+	if !repo.records[record.ID].CleanupPending {
+		t.Fatal("expected cleanup after provisioning failed")
+	}
+	advance := func() Record {
+		t.Helper()
+		clock = clock.Add(2 * time.Second)
+		if err := controller.advance(record.ID); err != nil {
+			t.Fatal(err)
+		}
+		return repo.records[record.ID]
+	}
+	for i := 0; i < 10 && repo.records[record.ID].CleanupPending; i++ {
+		advance()
+	}
+	if !repo.records[record.ID].failedProvisioningSettled() {
+		t.Fatal("failed provisioning did not settle after cleanup")
+	}
+	if runtime.deletes != 1 {
+		t.Fatalf("expected one cleanup, got %d", runtime.deletes)
+	}
+	inspects := runtime.inspects
+	for _, generation := range []int64{1, 2} {
+		controller.generation = generation
+		got := advance()
+		if runtime.inspects != inspects || events.action("runtime_lost") != nil || got.Lifecycle.OwnerGeneration != generation {
+			t.Fatalf("generation %d revisited the removed workspace", generation)
+		}
+		if got.Failure != original || !got.failedProvisioningSettled() || got.Lifecycle.Provision.FailedStep != StepVerifyPreparation {
+			t.Fatalf("generation %d replaced failure: %q step=%s", generation, got.Failure, got.Lifecycle.Provision.FailedStep)
+		}
+	}
+	// After the restart claim the owner deletes the settled sandbox. The
+	// accepted intent is recorded as service.Delete records it, without its
+	// synchronous drive, so every stage before the tombstone is observed: each
+	// keeps the original setup failure. The tombstone clears the message as
+	// for every deletion and keeps the failed step.
+	service, err := NewService(repo, runtime, passProvisioner{}, fixedImages("image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.now = controller.now
+	if err := service.SetController(controller); err != nil {
+		t.Fatal(err)
+	}
+	removals := runtime.deletes
+	operationID, err := service.requestDeletion(t.Context(), repo.records[record.ID], true)
+	if err != nil || operationID == "" {
+		t.Fatalf("delete intent: %q, %v", operationID, err)
+	}
+	deleted := repo.records[record.ID]
+	stages, steps := 0, map[LifecycleStep]bool{}
+	for deleted.Status != StateDeleted {
+		if stages == 10 {
+			t.Fatalf("delete did not finish after %d stages: status=%s cursor=%+v", stages, deleted.Status, deleted.Lifecycle.Delete)
+		}
+		if deleted.Failure != original || events.action("runtime_lost") != nil ||
+			(deleted.Lifecycle.PendingDelete == nil && deleted.Lifecycle.Delete == nil) {
+			t.Fatalf("delete stage %d: failure %q status=%s pending=%+v cursor=%+v", stages, deleted.Failure, deleted.Status, deleted.Lifecycle.PendingDelete, deleted.Lifecycle.Delete)
+		}
+		if deleted.Lifecycle.Delete != nil {
+			steps[deleted.Lifecycle.Delete.Step] = true
+		}
+		stages++
+		deleted = advance()
+	}
+	// The accepted intent, then the removal and its confirmation.
+	if stages != 3 || !steps[StepDeleteResources] || !steps[StepConfirmDeleted] {
+		t.Fatalf("observed %d stage(s) before the tombstone with steps %v", stages, steps)
+	}
+	result := deleted.Lifecycle.LastDeleteResult
+	if deleted.CleanupPending || deleted.Lifecycle.Delete != nil || result == nil || result.Outcome != "deleted" || result.OperationID != operationID {
+		t.Fatalf("delete did not finish: cleanup=%v cursor=%+v result=%+v", deleted.CleanupPending, deleted.Lifecycle.Delete, result)
+	}
+	if deleted.Failure != "" || deleted.Lifecycle.Provision.FailedStep != StepVerifyPreparation || events.action("runtime_lost") != nil {
+		t.Fatalf("tombstone: failure %q step=%s runtime_lost=%v", deleted.Failure, deleted.Lifecycle.Provision.FailedStep, events.action("runtime_lost") != nil)
+	}
+	// The deletion itself removed the workspace once more, idempotently.
+	if runtime.deletes != removals+1 {
+		t.Fatalf("delete did not remove the workspace: removals %d -> %d", removals, runtime.deletes)
+	}
+}
