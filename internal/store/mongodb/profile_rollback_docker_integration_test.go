@@ -264,6 +264,19 @@ func (f profileRollbackFixture) verifyCatalogs(store *Store, catalogs []tools.Co
 	f.t.Log("PANDBOX_PROFILE_ROLLBACK_CATALOGS pinned=true")
 }
 
+// The candidate refreshes published catalogs on Worker startup. Park all
+// fixture sources, including exact Node and Mongo versions, so rollback must
+// use persisted releases. verifyCatalogs still compares the entire record.
+func offlineRollbackRefresh(key tools.ComponentCatalogKey, now time.Time) tools.CatalogRefresh {
+	due := now.Add(time.Hour)
+	return tools.CatalogRefresh{Phase: tools.CatalogRetryWait, Generation: 1, Fence: 1, Attempts: 1, Failures: 1,
+		StartedAt: now, ServedAt: now, Deadline: due.Add(tools.CatalogRequestBudget),
+		NextAttemptAt: &due, RetryAvailableAt: &due,
+		Failure: &tools.CatalogFailure{Provider: key.Source, Code: "source_unavailable", Stage: "discovery",
+			Retryable: true, RetryAfter: time.Hour, Message: "Fixture catalog offline.", OccurredAt: now},
+		Continuation: tools.CatalogContinuation{Visited: []string{}, Releases: []tools.ComponentRelease{}}}
+}
+
 func seedOfflineRollbackCatalogs(t *testing.T, ctx context.Context, store *Store) []tools.ComponentCatalog {
 	t.Helper()
 	// Park Default's unrelated inputs. The callers separately seed the exact
@@ -271,17 +284,11 @@ func seedOfflineRollbackCatalogs(t *testing.T, ctx context.Context, store *Store
 	config := tools.ServiceConfig{Platform: "linux/amd64",
 		CatalogSources: tools.CatalogSourcesForEndpoints(rollbackCatalogEndpoint, rollbackCatalogEndpoint)}
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	due := now.Add(time.Hour)
 	var catalogs []tools.ComponentCatalog
 	for _, choice := range environment.DefaultDefinition().Tools {
 		key := config.ComponentKey("tools", choice.ID)
 		pending := tools.ComponentCatalog{ID: key.StorageID(), Key: key, Releases: []tools.ComponentRelease{},
-			Refresh: tools.CatalogRefresh{Phase: tools.CatalogRetryWait, Generation: 1, Fence: 1, Attempts: 1, Failures: 1,
-				StartedAt: now, ServedAt: now, Deadline: due.Add(tools.CatalogRequestBudget),
-				NextAttemptAt: &due, RetryAvailableAt: &due,
-				Failure: &tools.CatalogFailure{Provider: key.Source, Code: "source_unavailable", Stage: "discovery",
-					Retryable: true, RetryAfter: time.Hour, Message: "Fixture catalog offline.", OccurredAt: now},
-				Continuation: tools.CatalogContinuation{Visited: []string{}, Releases: []tools.ComponentRelease{}}}}
+			Refresh: offlineRollbackRefresh(key, now)}
 		catalogs = append(catalogs, pending)
 	}
 	if _, err := store.database.Collection(ToolCatalogsCollection).InsertMany(ctx, catalogs); err != nil {
@@ -904,7 +911,7 @@ func (f profileRollbackFixture) seedNode(store *Store) tools.ComponentCatalog {
 	release := tools.ComponentRelease{Backend: "core:node", Version: rollbackNodeVersion, SourceIdentity: "core:node@" + rollbackNodeVersion}
 	catalog := tools.ComponentCatalog{ID: key.StorageID(), Key: key, Releases: []tools.ComponentRelease{release}, Complete: true, PublishedAt: &now,
 		Latest:  &tools.ComponentLatest{Release: release, ObservedAt: now, ValidUntil: now.Add(time.Hour)},
-		Refresh: tools.CatalogRefresh{Phase: tools.CatalogIdle, Continuation: tools.CatalogContinuation{Visited: []string{}, Releases: []tools.ComponentRelease{}}}}
+		Refresh: offlineRollbackRefresh(key, now)}
 	if _, err := store.database.Collection(ToolCatalogsCollection).InsertOne(f.ctx, catalog); err != nil {
 		f.t.Fatalf("seed pinned Node catalog: %v", err)
 	}
@@ -1005,7 +1012,7 @@ func (f profileRollbackFixture) seedMongoService(store *Store) tools.ComponentCa
 	release := tools.ComponentRelease{Version: "7.0", IndexDigest: index, PlatformDigest: native}
 	catalog := tools.ComponentCatalog{ID: key.StorageID(), Key: key, Releases: []tools.ComponentRelease{release}, Complete: true, PublishedAt: &now,
 		Latest:  &tools.ComponentLatest{Release: release, ObservedAt: now, ValidUntil: now.Add(time.Hour)},
-		Refresh: tools.CatalogRefresh{Phase: tools.CatalogIdle, Continuation: tools.CatalogContinuation{Visited: []string{}, Releases: []tools.ComponentRelease{}}}}
+		Refresh: offlineRollbackRefresh(key, now)}
 	if _, err := store.database.Collection(ToolCatalogsCollection).InsertOne(f.ctx, catalog); err != nil {
 		f.t.Fatal(err)
 	}
