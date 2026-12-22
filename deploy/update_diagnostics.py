@@ -219,7 +219,7 @@ def safe_failure(error):
         'cutover_engine_unproven', 'cutover_lock_lost', 'candidate_identity_unproven', 'cutover_runtime_unproven',
         'cutover_mutation_unconfirmed', 'cutover_observation_timed_out', 'candidate_failure_unproven',
         'candidate_binding_drift', 'candidate_not_ready', 'candidate_runtime_drift', 'cutover_budget_exhausted',
-        'rollback_image_unavailable',
+        'rollback_image_unavailable', 'open_rooms', 'rooms_unconfirmed', 'sandbox_slice_unavailable',
     }
     category = getattr(error, 'details', {}).get('category')
     if category in allowed:
