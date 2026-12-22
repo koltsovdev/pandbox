@@ -207,6 +207,12 @@ export interface AuthState {
   recheck_at?: string;
   session_expires_at?: string;
 }
+// Manager names the diagnostics it collects; a missing flag is off.
+export interface CurrentSessionReply {
+  owner: Owner;
+  auth: AuthState;
+  diagnostics?: { feed_open_timing?: boolean };
+}
 export interface LoginResult {
   next_action: "authenticated" | "set_password" | "verify_two_factor";
   owner: Owner;
@@ -1047,7 +1053,7 @@ export const api = {
       "/api/v1/auth/status",
     ),
   me: (signal?: AbortSignal) =>
-    request<{ owner: Owner; auth: AuthState }>("/api/v1/auth/me", { signal }),
+    request<CurrentSessionReply>("/api/v1/auth/me", { signal }),
   login: (username: string, password: string) =>
     request<LoginResult>("/api/v1/auth/login", {
       method: "POST",

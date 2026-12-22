@@ -33,6 +33,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/integrationicons"
 	"github.com/koltsovdev/pandbox/internal/integrations"
 	"github.com/koltsovdev/pandbox/internal/observability"
+	"github.com/koltsovdev/pandbox/internal/observability/feedopen"
 	"github.com/koltsovdev/pandbox/internal/openai"
 	"github.com/koltsovdev/pandbox/internal/provisioning"
 	"github.com/koltsovdev/pandbox/internal/publicrelease"
@@ -736,6 +737,15 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		releaseChecker = publicrelease.NewChecker(auth.OwnerID, preferences, manager.InstallationID(), cfg.ToolPlatform)
 		releaseUpdates = releaseChecker
 	}
+	// Feed opening metrics stay off unless the operator configured InfluxDB.
+	var feedOpens feedopen.Sink
+	if influx := feedopen.OpenInflux(feedopen.InfluxConfigPath, logger); influx != nil {
+		feedOpens = influx
+		metricsCtx, stopMetrics := context.WithCancel(workCtx)
+		metricsDone := make(chan struct{})
+		go func() { defer close(metricsDone); influx.Run(metricsCtx) }()
+		defer func() { stopMetrics(); <-metricsDone }()
+	}
 	handler, err := httpapi.NewHandler(httpapi.HandlerConfig{
 		Readiness:              readiness,
 		Dependencies:           dependencyGroup{store, runtime},
@@ -777,6 +787,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		PublicOrigin:           cfg.PublicOrigin,
 		Logger:                 logger,
 		LifecycleContext:       workCtx,
+		FeedOpens:              feedOpens,
 	})
 	if err != nil {
 		return fmt.Errorf("build HTTP handler: %w", err)

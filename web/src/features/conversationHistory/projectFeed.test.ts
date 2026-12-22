@@ -37,6 +37,7 @@ describe("conversation feed anchors", () => {
     const [partial] = projectFeed(first.events, first.anchors);
     expect(partial).toMatchObject({ seq: 1, continuation: true, outcome: done, tools: [{ continuation: true }] });
     const second = mergePage(first, page([anchor, start]), true);
+    expect([first.pages, second.pages]).toEqual([1, 2]);
     expect(second.anchors).toEqual([]);
     const [full] = projectFeed(second.events, second.anchors);
     expect(full).toMatchObject({ seq: 1, key: partial.key, continuation: false, event: anchor, outcome: done });
@@ -51,6 +52,8 @@ describe("conversation feed anchors", () => {
     const second = mergePage(first, page([uncertain]), false);
     expect(second.events[1]).toEqual(complete);
     const pruned = mergePage(second, page([], { floor: 2 }), false);
+    // Live and empty catch-up pages are not history pages.
+    expect([first.pages, second.pages, pruned.pages]).toEqual([1, 1, 1]);
     expect(pruned.anchors).toEqual([]);
     expect(pruned.events.map(event => event.seq)).toEqual([3, 4]);
     expect(projectFeed(pruned.events).map(post => [post.seq, post.continuation])).toEqual([[3, true], [4, true]]);

@@ -23,6 +23,7 @@ import { outboxFor, type ConversationOutbox } from "./features/conversationHisto
 import type { TerminalVoice } from "./Terminal";
 import { useConversationHistory } from "./features/conversationHistory/useConversationHistory";
 import { useSessionConversation } from "./features/conversationHistory/useSessionConversation";
+import { useFeedOpenAttempt } from "./features/conversationHistory/feedOpenTiming";
 import { contextMeasurement, useConversationSnapshot } from "./features/conversationHistory/useConversationSnapshot";
 import type { ConversationIntegration, ConversationParticipant } from "./features/conversationHistory/types";
 import { aboutSandbox } from "./features/about-sandbox/AboutSandbox";
@@ -113,6 +114,7 @@ export function HeadlessSandboxView({ sandbox, workspace, onDelete, retained, hi
   const view = useSessionConversation(sandbox.id, historyId, onHistoryAvailable, conversationListVersion, workspaceGeneration);
   const resolution = view?.resolution;
   const conversationID = archive ? (resolution?.archiveAvailable ? historyId : undefined) : resolution?.current?.id;
+  useFeedOpenAttempt(sandbox.id, !readOnly, conversationID, Boolean(resolution) && !conversationID);
   const history = useConversationHistory(conversationID, !readOnly);
   // Each conversation's draft and pending sends live here, above the feed and the composer,
   // so a remount or a conversation switch keeps them.

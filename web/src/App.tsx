@@ -119,6 +119,7 @@ import { VoiceDock } from "./features/voice/VoicePanel";
 import { VoiceController, browserVoiceDependencies } from "./features/voice/voiceController";
 import { acceptCreation, advanceAcceptedCreation, observedCreation, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
 import type { ConversationOutbox } from "./features/conversationHistory/outbox";
+import { interruptFeedOpen, opensFeed, startFeedOpen } from "./features/conversationHistory/feedOpenTiming";
 import type { TerminalVoice } from "./Terminal";
 import { SandboxServices } from "./features/sandbox/SandboxServices";
 
@@ -396,6 +397,10 @@ function WorkspaceContent({
     if (accessSuspended) voice.suspend();
     else void voice.restore();
   }, [accessSuspended, voice]);
+  // A feed opening that waits for an access check is not measured.
+  useEffect(() => {
+    if (accessSuspended) interruptFeedOpen();
+  }, [accessSuspended]);
   // Voice belongs to live agent terminals only, wherever they are shown.
   const voiceFor = (tab?: TerminalResource): TerminalVoice | undefined =>
     tab && isAgentTab(tab)
@@ -2499,7 +2504,10 @@ function WorkspaceContent({
         onSettings={() => selectSettings("account")}
         onSelectCreation={selectCreation}
         onSelectSandbox={(item) => {
+          const opened = currentRoute.current.route;
+          const start = performance.now();
           if (!navigate({ kind: "sandbox", sandboxId: item.id })) return false;
+          if (opensFeed(item, opened)) startFeedOpen(item.id, start);
           clearPendingCreationView();
           leaveCodexLoginForNavigation();
           if (

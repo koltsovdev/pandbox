@@ -452,6 +452,10 @@ class ComposeEnvironmentContract(unittest.TestCase):
                                  f'{service} has unclassified environment keys')
                 volumes, = [field for field in fields if field.startswith('volumes:\n')]
                 self.assertIn('      - pandbox-probe-ipc:/var/lib/pandbox/ipc', volumes.splitlines())
+                # Only the Manager reads the optional metrics settings, read-only.
+                metrics = '      - ${PANDBOX_STATE_DIR:?set PANDBOX_STATE_DIR}/metrics:/run/pandbox-metrics:ro'
+                self.assertEqual(metrics in volumes.splitlines(), service == 'pandbox')
+        self.assertEqual(compose.count('/run/pandbox-metrics'), 1)
         self.assertEqual(seen_settings, settings)
         self.assertEqual(seen_constants, constants)
 

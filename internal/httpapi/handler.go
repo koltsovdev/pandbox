@@ -24,6 +24,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/integrationicons"
 	"github.com/koltsovdev/pandbox/internal/integrations"
 	"github.com/koltsovdev/pandbox/internal/observability"
+	"github.com/koltsovdev/pandbox/internal/observability/feedopen"
 	"github.com/koltsovdev/pandbox/internal/openai"
 	"github.com/koltsovdev/pandbox/internal/resources"
 	"github.com/koltsovdev/pandbox/internal/session"
@@ -100,6 +101,9 @@ type HandlerConfig struct {
 	CookieSecure bool
 	PublicOrigin string
 	Logger       *slog.Logger
+	// FeedOpens is optional; nil keeps feed opening timing off in the browser
+	// and discards any sample a browser sends.
+	FeedOpens feedopen.Sink
 }
 
 type DependencyChecker interface {
@@ -142,7 +146,7 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 	if cfg.Auth != nil {
-		authEndpoints := authAPI{service: cfg.Auth, cookieSecure: cfg.CookieSecure, publicOrigin: cfg.PublicOrigin, limiter: newAttemptLimiter()}
+		authEndpoints := authAPI{service: cfg.Auth, cookieSecure: cfg.CookieSecure, publicOrigin: cfg.PublicOrigin, limiter: newAttemptLimiter(), feedOpens: cfg.FeedOpens}
 		authEndpoints.register(mux)
 		if cfg.Mattermost != nil {
 			mattermostAPI{service: cfg.Mattermost, auth: authEndpoints}.register(mux)
