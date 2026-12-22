@@ -1,6 +1,7 @@
 package agents_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -8,18 +9,31 @@ import (
 	"github.com/koltsovdev/pandbox/internal/session"
 )
 
-// Fable 5.2 replaces Fable 5.1 in the same position for new selections.
-func TestClaudeOffersFable52InPlaceOfFable51(t *testing.T) {
+// The first model is the default. Keep both 5.5 selections available and
+// offer Fable 5.2 in place of 5.1.
+func TestClaudeCatalog(t *testing.T) {
 	claude, ok := agents.Lookup(agents.Claude)
-	if !ok {
-		t.Fatal("Claude agent is missing")
+	want := []agents.Model{
+		{ID: "claude-opus-5-5", Label: "Opus 5.5", SupportsEffort: true},
+		{ID: "claude-opus-5-6", Label: "Opus 5.6", SupportsEffort: true},
+		{ID: "claude-sonnet-5-6", Label: "Sonnet 5.6", SupportsEffort: true},
+		{ID: "claude-haiku-5-5", Label: "Haiku 5.5", SupportsEffort: true},
+		{ID: "claude-fable-5-2", Label: "Fable 5.2", SupportsEffort: true},
+		{ID: "claude-sonnet-5-5", Label: "Sonnet 5.5", SupportsEffort: true},
 	}
-	model, ok := claude.Model("claude-fable-5-2")
-	if !ok || model.Label != "Fable 5.2" || !model.SupportsEffort || claude.Models[2] != model {
-		t.Fatalf("Fable 5.2 = %+v, %v in %+v", model, ok, claude.Models)
+	if !ok || !slices.Equal(claude.Models, want) {
+		t.Fatalf("Claude models = %+v, want %+v", claude.Models, want)
 	}
-	if old, ok := claude.Model("claude-fable-5-1"); ok {
-		t.Fatalf("Fable 5.1 is still offered: %+v", old)
+}
+
+func TestClaudeAdmitsOpusAndSonnet56(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		for _, effort := range []string{"low", "medium", "high", "xhigh", "max"} {
+			selection := session.AgentSelection{Kind: agents.Claude, Model: model, Effort: effort}
+			if err := selection.Offered(); err != nil {
+				t.Errorf("%+v is not admitted: %v", selection, err)
+			}
+		}
 	}
 }
 
