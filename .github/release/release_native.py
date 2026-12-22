@@ -23,7 +23,6 @@ from release_oci_layout import MAX_JSON_BYTES, PAYLOAD_PARSE_ERRORS, Layout, doc
 from release_receipts import verify_run
 from release_tag import git, read_tag
 from release_upstream import resolve_upstream
-import release_trial
 
 
 NOTICE_SOURCE = ".github/release/third-party-notices.txt"
@@ -122,14 +121,9 @@ def main():
         tag.verify_live(repo)
         verify_run(tag)
         if args.step == "build":
-            if tag.rehearsal:
-                release_trial.build(tag, args.platform, args.work, args.builder)
-            else:
-                build(repo, tag, args.platform, args.work, args.builder)
+            build(repo, tag, args.platform, args.work, args.builder)
         elif args.output is None:
             raise ValueError("the audit requires an output directory")
-        elif tag.rehearsal:
-            release_trial.audit(tag, args.platform, args.work, args.output)
         else:
             audit(repo, tag, args.platform, args.work, args.output)
     except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError, *PAYLOAD_PARSE_ERRORS):

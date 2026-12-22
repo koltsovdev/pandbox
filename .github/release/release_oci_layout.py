@@ -16,7 +16,7 @@ import tempfile
 from typing import Optional
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 import zlib
 
 
@@ -112,18 +112,16 @@ class RejectRedirect(HTTPRedirectHandler):
 class Registry:
     """Digest-only GETs from the configured private transport."""
 
-    def __init__(self, origin, repository, *, authorization=None, loopback=False, cache_scope=None):
+    def __init__(self, origin, repository, *, authorization=None):
         parsed = urlsplit(origin)
-        insecure_fixture = loopback and parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "::1")
-        if ((parsed.scheme != "https" and not insecure_fixture) or not parsed.hostname
+        if (parsed.scheme != "https" or not parsed.hostname
                 or parsed.username is not None or parsed.password is not None
                 or parsed.path not in ("", "/") or parsed.query or parsed.fragment
                 or not REPOSITORY.fullmatch(repository)):
             raise ValueError("invalid private OCI transport")
         self.repository = origin.rstrip("/") + "/v2/" + repository
         self.authorization = authorization
-        self.cache_scope = cache_scope if loopback else None
-        self.opener = build_opener(RejectRedirect(), ProxyHandler({})) if loopback else build_opener(RejectRedirect())
+        self.opener = build_opener(RejectRedirect())
 
     @contextmanager
     def open(self, descriptor, *, manifest=False):
@@ -361,8 +359,7 @@ def verify_layer(store, layer, diff_id, expanded):
 def verify_image(store, leaf, platform, collect, checked_layers, *, upstream_layers=frozenset()):
     image = read_image(store, leaf, platform)
     for layer, diff_id in zip(image.layers, image.diff_ids):
-        scope = getattr(store, "cache_scope", None) or store
-        raw_key = scope, layer, diff_id
+        raw_key = store, layer, diff_id
         contents_key = layer, diff_id
         inherited = contents_key in upstream_layers
         if inherited or contents_key in checked_layers:

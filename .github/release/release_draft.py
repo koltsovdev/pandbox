@@ -97,7 +97,7 @@ def checked_draft(client, tag, signed, draft_id, *, published=False):
 
 
 def draft_release(repo, tag, signed, token, *, check_aliases=None):
-    client = GitHubDrafts(token, tag.repository)
+    client = GitHubDrafts(token)
     if check_aliases is not None:
         check_aliases()
     try:
@@ -142,7 +142,7 @@ def draft_release(repo, tag, signed, token, *, check_aliases=None):
 
 
 def publish_release(repo, tag, signed, token, approved, *, finalize=None):
-    client = GitHubDrafts(token, tag.repository)
+    client = GitHubDrafts(token)
     draft_id = approved["draft_id"]
 
     def check_draft(*, published=False):
