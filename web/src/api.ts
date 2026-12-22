@@ -79,21 +79,43 @@ export interface GitIdentitySettings extends GitIdentity {
   default: GitIdentity;
 }
 
-export type SandboxLimitIssueCode = "unconfirmed" | "identity_conflict" | "cpu_quota_conflict" | "update_rejected";
+export interface SandboxPoolAmount {
+  nano_cpus: number;
+  memory_bytes: number;
+}
 
-export interface SandboxLimitApplication {
-  total: number | null;
-  applied: number;
-  failed: number;
-  unconfirmed: number;
-  code?: "inventory_unconfirmed";
-  issues?: { container_id: string; code: SandboxLimitIssueCode }[];
+/** The saved sandbox limits. Revision 0: none were ever saved. */
+export interface SandboxLimitSettings {
+  revision: number;
+  cpu_percent?: number;
+  memory_gb?: number;
+}
+
+/** Null until Docker Engine capacity is known and current. */
+export interface SandboxEngineCapacity {
+  cpus: number;
+  memory_bytes: number;
+  observed_at: string;
 }
 
 export interface SandboxLimits {
-  settings: { revision: number; cpu_percent?: number; memory_gb?: number };
-  capacity: { cpus: number; memory_bytes: number; observed_at: string } | null;
-  apply?: SandboxLimitApplication;
+  settings: SandboxLimitSettings;
+  capacity: SandboxEngineCapacity | null;
+  pool?: SandboxPool;
+}
+
+export interface SandboxPool {
+  state: "active" | "blocked" | "unavailable";
+  outcome: "protected" | "unavailable" | "close_sandboxes" | "not_confirmed";
+  reason?: string;
+  container_id?: string;
+  budget?: { host_physical_cpus?: number; capacity: SandboxPoolAmount; reserved: SandboxPoolAmount; budget: SandboxPoolAmount };
+  applied?: SandboxPoolAmount;
+  cpu_update_pending?: boolean;
+  sandbox?: SandboxPoolAmount;
+  usage?: SandboxPoolAmount;
+  affected?: string[];
+  containers?: { sandboxes: number; services: number; preparation: number; outside: number };
 }
 
 export type OwnerFeedSource = MessageFilterCategory["ownerSources"][number];
@@ -1516,18 +1538,6 @@ export const api = {
     }),
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),
-  saveSandboxLimits: (expected_revision: number, cpu_percent: number, memory_gb: number, signal?: AbortSignal) =>
-    request<SandboxLimits>("/v1/settings/sandbox-limits", {
-      method: "PUT",
-      body: JSON.stringify({ expected_revision, cpu_percent, memory_gb }),
-      signal,
-    }),
-  reapplySandboxLimits: (expected_revision: number, signal?: AbortSignal) =>
-    request<SandboxLimits>("/v1/settings/sandbox-limits/reapply", {
-      method: "POST",
-      body: JSON.stringify({ expected_revision }),
-      signal,
-    }),
   recapDefaults: (signal?: AbortSignal) =>
     request<RecapDefaults>("/v1/settings/session-recap", { signal, cache: "no-store" }),
   saveRecapDefaults: (expected_revision: number, recap_enabled: boolean) =>

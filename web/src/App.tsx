@@ -99,7 +99,6 @@ import { TimeZoneSettings } from "./features/account/TimeZoneSettings";
 import { RecapDefaultsSettings } from "./features/account/RecapDefaultsSettings";
 import { ReleaseUpdateNotice, ReleaseUpdateSettings } from "./features/account/ReleaseUpdateControls";
 import { ReleaseUpdatesProvider } from "./features/account/ReleaseUpdatesProvider";
-import { SandboxLimitsSettings } from "./features/account/SandboxLimitsSettings";
 import { GitIdentitySettings } from "./features/account/GitIdentitySettings";
 import { useTitleRename, type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
@@ -119,15 +118,16 @@ import { VoiceDock } from "./features/voice/VoicePanel";
 import { VoiceController, browserVoiceDependencies } from "./features/voice/voiceController";
 import { acceptCreation, advanceAcceptedCreation, observedCreation, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
 import type { ConversationOutbox } from "./features/conversationHistory/outbox";
-import { interruptFeedOpen, opensFeed, startFeedOpen } from "./features/conversationHistory/feedOpenTiming";
+import { interruptFeedOpen } from "./features/conversationHistory/feedOpenTiming";
+import { openFromResources, openFromSidebar } from "./sandboxOpening";
 import type { TerminalVoice } from "./Terminal";
 import { SandboxServices } from "./features/sandbox/SandboxServices";
 
 const Terminal = lazy(() =>
   import("./Terminal").then((module) => ({ default: module.Terminal })),
 );
-const StatisticsPanel = lazy(() =>
-  import("./features/statistics/StatisticsPanel").then(({ StatisticsPanel }) => ({ default: StatisticsPanel })),
+const ResourcesTab = lazy(() =>
+  import("./features/statistics/ResourcesTab").then(({ ResourcesTab }) => ({ default: ResourcesTab })),
 );
 const ProcessChart = lazy(() =>
   import("./ProcessChart").then((module) => ({ default: module.ProcessChart })),
@@ -136,7 +136,7 @@ const settingsTabs = [
   { id: "account", label: "Account" },
   { id: "profiles", label: "Profiles" },
   { id: "integrations", label: "Integrations" },
-  { id: "statistics", label: "Statistics" },
+  { id: "statistics", label: "Resources" },
 ] as const satisfies ReadonlyArray<{ id: SettingsSection; label: string }>;
 type SettingsTab = SettingsSection;
 const accountMFAWarning = "Two-factor authentication is not enabled";
@@ -2461,6 +2461,13 @@ function WorkspaceContent({
     return true;
   };
   const modalOpen = newSandbox || Boolean(openIn) || Boolean(closeReport) || Boolean(tabCloseQuestion);
+  const openSandbox = (item: Session) => {
+    if (!navigate({ kind: "sandbox", sandboxId: item.id })) return false;
+    clearPendingCreationView();
+    leaveCodexLoginForNavigation();
+    if (creation?.sessionId === item.id && readyCreations.current.has(creation.key)) retireCreation(creation.key);
+    return true;
+  };
   const aboutActions = {
     openProfile: () => { selectSettings("profiles"); },
     newSandboxWithProfile: (profile: string) => {
@@ -2503,20 +2510,7 @@ function WorkspaceContent({
         }}
         onSettings={() => selectSettings("account")}
         onSelectCreation={selectCreation}
-        onSelectSandbox={(item) => {
-          const opened = currentRoute.current.route;
-          const start = performance.now();
-          if (!navigate({ kind: "sandbox", sandboxId: item.id })) return false;
-          if (opensFeed(item, opened)) startFeedOpen(item.id, start);
-          clearPendingCreationView();
-          leaveCodexLoginForNavigation();
-          if (
-            creation?.sessionId === item.id &&
-            readyCreations.current.has(creation.key)
-          )
-            retireCreation(creation.key);
-          return true;
-        }}
+        onSelectSandbox={(item) => openFromSidebar(openSandbox, item, currentRoute.current.route)}
         onSelectTab={selectTab}
         onOpenTab={(item) => {
           leaveCodexLoginForNavigation();
@@ -2561,6 +2555,7 @@ function WorkspaceContent({
           />
         ) : settings ? (
           <Settings
+            openSandbox={(item) => openFromResources(openSandbox, item, () => workspaceRef.current?.focus())}
             sessions={sandboxes}
             tabs={tabs}
             workspaceCoordinator={workspaceCoordinator}
@@ -3589,6 +3584,7 @@ function CodexLoginView({
 }
 
 function Settings({
+  openSandbox,
   sessions,
   tabs,
   workspaceCoordinator,
@@ -3603,6 +3599,7 @@ function Settings({
   onDisableMFA,
   onCodexAction,
 }: {
+  openSandbox: (session: Session) => boolean;
   sessions: Session[];
   tabs: Record<string, TerminalResource[]>;
   workspaceCoordinator?: WorkspaceCoordinator;
@@ -3688,8 +3685,8 @@ function Settings({
           ) : active === "profiles" ? (
             <ProfilesPanel onDirtyChange={onProfileDirty} />
           ) : active === "statistics" ? (
-            <Suspense fallback={<p role="status">Loading metrics…</p>}>
-              <StatisticsPanel sessions={sessions} tabs={tabs} workspace={workspaceCoordinator} />
+            <Suspense fallback={<p role="status">Loading resources…</p>}>
+              <ResourcesTab navigation={{ open: openSandbox }} sessions={sessions} tabs={tabs} workspace={workspaceCoordinator} />
             </Suspense>
           ) : (
             <AccountPanel
@@ -3828,7 +3825,6 @@ function AccountPanel({
       <AppearanceSettings />
       <TimeZoneSettings />
       <RecapDefaultsSettings />
-      <SandboxLimitsSettings />
       <GitIdentitySettings />
       <section aria-labelledby="account-preferences-title">
         <h3 id="account-preferences-title">Sandbox preferences</h3>

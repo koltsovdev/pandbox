@@ -251,8 +251,11 @@ cleanup_docker() {
 docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required"
 docker buildx version >/dev/null 2>&1 || fail "Docker Buildx is required"
 docker info >/dev/null 2>&1 || fail "the local Docker Engine is unavailable"
+pool_overlay=
 if [ "$INSTALL_HOST" = Darwin ]; then
  docker info --format '{{.OperatingSystem}}' | grep -F 'Docker Desktop' >/dev/null || fail "the selected Engine must be local Docker Desktop"
+ pool_overlay=$(python3 -B "$ROOT_DIR/deploy/desktop_cpu.py") || fail "could not read physical Mac CPU count"
+ [ -n "$pool_overlay" ] || fail "missing physical Mac CPU count"
 fi
 engine_host=$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null || true)
 case $engine_host in unix://*) ;; *) fail "installer supports only a local rootful Docker Engine";; esac
@@ -376,9 +379,30 @@ exec 9>"$STATE_DIR/install.lock"
 host_lock "$LOCK_FD" || fail "another installer is already using $STATE_DIR"
 # Keep the new public state fresh until the exact authenticated inputs commit.
 if [ -z "$PUBLIC_RELEASE_DIR" ]; then INSTALL_STATE_OWNED=1; fi
+pool_file=
+# Between the stop for a slice change and its preparation, any refusal or
+# interruption starts again exactly the services that ran before the stop,
+# as the same containers. A slice unit already changed keeps its new limits.
+slice_owners=
+slice_window=0
+restore_slice_owners() {
+ local owner service
+ [ "$slice_window" = 1 ] || return 0
+ slice_window=0
+ for owner in $slice_owners; do
+  service=${owner%%:*}
+  if cleanup_docker start "${owner#*:}" >/dev/null 2>&1; then
+   printf '%s: started %s again as it ran before; the sandbox slice may already have its new limits\n' "$PROGRAM" "$service" >&2
+  else
+   printf '%s: %s did not start again; repeat this same apply command after Docker recovers\n' "$PROGRAM" "$service" >&2
+  fi
+ done
+}
 finish_install() {
  result=$?
  trap - EXIT
+ restore_slice_owners
+ if [ -n "${pool_file:-}" ]; then rm -f -- "$pool_file"; fi
  if [ "$result" -ne 0 ] && [ "$INSTALL_FAILURE_RECORDED" = 0 ]; then INSTALL_REASON_CODE=${INSTALL_REASON_CODE:-${CURRENT_STAGE}_operation_failed}; record_install_status failed "command failed during $CURRENT_STAGE (exit $result)" || true; fi
  if command -v cleanup_source >/dev/null 2>&1; then cleanup_source; fi
  exit "$result"
@@ -390,6 +414,7 @@ interrupt_install() {
  INSTALL_FAILURE_RECORDED=1
  INSTALL_REASON_CODE=installation_interrupted
  record_install_status interrupted "installation interrupted"
+ restore_slice_owners
  if command -v stop_source_build >/dev/null 2>&1; then stop_source_build; fi
  exit 130
 }
@@ -602,11 +627,80 @@ set_stage quiesce
 if [ -f "$STATE_DIR/applied-release.json" ]; then
  [ "$(jq -r '.docker_context' "$STATE_DIR/applied-release.json")" = "$PINNED_DOCKER_CONTEXT" ] && [ "$(jq -r '.engine_id' "$STATE_DIR/applied-release.json")" = "$(docker info --format '{{.ID}}')" ] || fail "state belongs to another Docker context/Engine"
 fi
+# A local systemd Engine runs sandboxes in this installation's slice. Only
+# that case depends on the running Manager below; cgroupfs, an Engine without
+# systemd and Docker Desktop keep the ordinary repair path.
+engine_info=
+slice_used=false
+# Every slice step shares the remaining work budget. systemd_pool.py bounds
+# its own systemctl calls by --seconds on its monotonic clock; the outer
+# timeout, with room for its kill, ends before the work deadline, so the
+# cleanup reserve stays for restoring the previous services. A spent budget
+# returns 124, as timeout(1) does, and only the caller records the reason:
+# fail inside a command substitution would not reach the parent shell.
+SLICE_KILL_SECONDS=3
+# A slice change on a repeated install needs the stop of both services (20 s
+# and its check) and then the preparation with its activation reserve.
+SLICE_STOP_SECONDS=25
+SLICE_PREPARE_SECONDS=20
+slice_cli() {
+ local seconds=$((INSTALL_WORK_DEADLINE - $(date +%s) - SLICE_KILL_SECONDS))
+ [ "$seconds" -gt 0 ] || { printf '%s: installation work deadline reached before the sandbox slice step\n' "$PROGRAM" >&2; return 124; }
+ printf '%s' "$engine_info" | command "$TIMEOUT_BIN" --signal=TERM --kill-after=2s "${seconds}s" python3 -I "$ROOT_DIR/deploy/systemd_pool.py" --seconds "$seconds" "$@"
+}
+slice_failed() {
+ [ "$1" -ne 124 ] || INSTALL_REASON_CODE=installation_deadline_exceeded
+ shift
+ fail "$*"
+}
+if [ "$INSTALL_HOST" = Linux ]; then
+ engine_info=$(docker info --format '{{json .}}') || fail "the local Docker Engine is unavailable"
+ printf '%s' "$engine_info" | jq -e --arg engine "$SELECTED_ENGINE_ID" '.ID == $engine' >/dev/null || { INSTALL_REASON_CODE=local_engine_mismatch; fail "the selected Docker Engine changed"; }
+ slice_used=$(printf '%s' "$engine_info" | python3 -I "$ROOT_DIR/deploy/systemd_pool.py" --applies) || fail "cannot confirm the systemd sandbox slice"
+fi
+# On a repeated install the running Manager confirms its installation ID and
+# the slice is checked, without changes, before anything stops. The services
+# that run are remembered by container ID, so a refusal after the stop starts
+# exactly them again. Owners that run, restart or pause without a confirmed
+# ID are not stopped. A fresh installation prepares the slice once it has ID.
+slice_id=
+if [ "$slice_used" = true ] && [ "$EXISTING_MANIFEST" -eq 1 ]; then
+ manager_running=0
+ for service in pandbox tool-worker; do
+  owner_id=$(compose ps -a -q "$service") || fail "cannot observe $service before the stop; nothing was stopped"
+  [ -n "$owner_id" ] || continue
+  case $owner_id in *[!A-Za-z0-9]*) fail "cannot observe one $service container before the stop; nothing was stopped";; esac
+  owner_state=$(docker inspect --format '{{.State.Running}} {{.State.Restarting}} {{.State.Paused}}' "$owner_id") || fail "cannot observe $service before the stop; nothing was stopped"
+  case $owner_state in
+   'true false false') slice_owners="$slice_owners $service:$owner_id"; [ "$service" = tool-worker ] || manager_running=1;;
+   'false false false') ;;
+   *) fail "$service is restarting or paused, so the installation ID cannot be confirmed; nothing was stopped";;
+  esac
+ done
+ if [ "$manager_running" -eq 1 ]; then
+  running_status=$(compose exec -T --interactive=false pandbox /app/pandbox auth bootstrap-status --output json) || fail "the running Manager did not confirm the installation ID; nothing was stopped"
+  slice_id=$(printf '%s' "$running_status" | jq -er '.installation_id | select(type == "string" and test("^[a-f0-9]{32}$"))') || fail "the running Manager did not confirm the installation ID; nothing was stopped"
+  [ -z "$INSTALLATION_ID" ] || [ "$INSTALLATION_ID" = "$slice_id" ] || fail "the running Manager belongs to another installation; nothing was stopped"
+ elif [ -n "$slice_owners" ]; then
+  fail "the tool worker runs without a Manager that confirms the installation ID; nothing was stopped"
+ fi
+ if [ -n "$slice_id" ]; then
+  slice_cli --check "$slice_id" >/dev/null || slice_failed $? "cannot confirm the systemd sandbox slice; nothing was stopped"
+  [ $((INSTALL_WORK_DEADLINE - $(date +%s))) -ge $((SLICE_STOP_SECONDS + SLICE_PREPARE_SECONDS + SLICE_KILL_SECONDS)) ] || { INSTALL_REASON_CODE=installation_deadline_exceeded; fail "too little installation time remains to stop the services and prepare the sandbox slice; nothing was stopped"; }
+ fi
+fi
+[ -z "$slice_id" ] || slice_window=1
 compose --profile tools stop --timeout 20 pandbox tool-worker || fail "could not stop installation mutation owners"
 for service in pandbox tool-worker; do
  old_id=$(compose ps -a -q "$service")
  [ -z "$old_id" ] || [ "$(docker inspect --format '{{.State.Running}}' "$old_id")" = false ] || fail "mutation owner remains running"
 done
+# A room can start between the check and the stop, so the decision is taken
+# again now, with the write and activation, before any dependency changes.
+if [ -n "$slice_id" ]; then
+ pool_overlay=$(slice_cli "$slice_id") || slice_failed $? "cannot prepare the systemd sandbox slice after the stop"
+ slice_window=0
+fi
 if [ "$PRIVATE_GATEWAY" -eq 1 ] && [ "$HTTPS_MODE" = edge ]; then
  # Stop only this installation's previously managed ingress, when switching
  # to an existing edge. Never touch the legacy project's ingress or ports.
@@ -677,6 +771,7 @@ fi
 status=$(machine_run pandbox auth bootstrap-status --output json)
 INSTALLATION_ID=$(printf '%s' "$status" | jq -er .installation_id)
 case $INSTALLATION_ID in ''|*[!a-f0-9]*) fail "installation ID could not be verified";; esac
+[ -z "$slice_id" ] || [ "$INSTALLATION_ID" = "$slice_id" ] || fail "installation ID changed after the sandbox slice was prepared"
 write_manifest_json
 
 progress "verifying real manager Docker capabilities"
@@ -687,8 +782,18 @@ printf '%s\n' "$manager_probe" | atomic_write "$STATE_DIR/runtime-verification.j
 
 progress "starting backend and tool worker"
 set_stage application_readiness
-compose --profile tools up -d --no-build pandbox tool-worker
-if [ "$PRIVATE_GATEWAY" -eq 1 ] && [ "$HTTPS_MODE" = managed ]; then compose up -d --no-build public-gateway; fi
+if [ "$slice_used" = true ] && [ -z "$slice_id" ]; then
+ pool_overlay=$(slice_cli "$INSTALLATION_ID") || slice_failed $? "cannot confirm the systemd sandbox slice"
+fi
+if [ -n "$pool_overlay" ]; then
+ pool_file=$(mktemp "$STATE_DIR/pool-override.XXXXXX")
+ printf '%s\n' "$pool_overlay" >"$pool_file"
+fi
+# Every start that can create or recreate the Manager uses the same host
+# overlay. The gateway depends on a healthy Manager, so Compose reconciles it.
+runtime_compose() { if [ -n "$pool_file" ]; then compose --file "$pool_file" "$@"; else compose "$@"; fi; }
+runtime_compose --profile tools up -d --no-build pandbox tool-worker
+if [ "$PRIVATE_GATEWAY" -eq 1 ] && [ "$HTTPS_MODE" = managed ]; then runtime_compose up -d --no-build public-gateway; fi
 for _ in $(awk 'BEGIN { for (i=1; i<=60; i++) print i }'); do compose exec -T --interactive=false pandbox /app/pandbox healthcheck >/dev/null 2>&1 && break; sleep 1; done
 if ! compose exec -T --interactive=false pandbox /app/pandbox healthcheck >/dev/null 2>&1; then
 	compose ps --all >&2 || true

@@ -295,6 +295,20 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if err != nil {
 		return fmt.Errorf("resolve immutable sandbox base image: %w", err)
 	}
+	// The shared sandbox pool is confirmed at startup. Its state never fails
+	// startup: a blocked pool only closes new sandbox starts.
+	if pool, ok := runtime.(interface {
+		ConfigureResourcePool(appRuntime.ResourcePoolRepository, string, string)
+		PrepareResourcePool(context.Context) appRuntime.ResourcePoolStatus
+	}); ok {
+		poolStore, ok := store.(appRuntime.ResourcePoolRepository)
+		if !ok {
+			return errors.New("sandbox pool store is unavailable")
+		}
+		pool.ConfigureResourcePool(poolStore, immutableBaseImage, getenv(appRuntime.MacPhysicalCPUsEnv))
+		status := pool.PrepareResourcePool(mutationCtx)
+		logger.Info("Sandbox resource pool checked", status.LogFields()...)
+	}
 	if verifier, ok := runtime.(interface {
 		VerifyCapabilities(context.Context, string) error
 	}); ok {
@@ -481,6 +495,12 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		}
 		limitsRuntime.ConfigureWorkspaceLimits(limitsStore, resourceService.EngineCapacity)
 		workspaceLimits = limitsRuntime
+	}
+	if pool, ok := runtime.(interface{ RunPoolCPUReconciliation(context.Context) }); ok {
+		cpuCtx, stopCPU := context.WithCancel(mutationCtx)
+		cpuDone := make(chan struct{})
+		go func() { defer close(cpuDone); pool.RunPoolCPUReconciliation(cpuCtx) }()
+		defer func() { stopCPU(); <-cpuDone }()
 	}
 	stopCollector := startResourceCollector(ctx, manager, resourceService)
 	defer stopCollector()

@@ -263,9 +263,16 @@ func TestObserveServiceRunningStartsAStoppedServiceWithoutItsCheck(t *testing.T)
 
 func TestServiceContainersHavePrivateResourcesAndExactFence(t *testing.T) {
 	runtime := &Runtime{installationID: "installation-a"}
+	workspace, err := buildCreateOptions(appRuntime.SandboxSpec{SessionID: "sandbox-a", Image: "test"}, runtime.installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, service := range []string{"mongo", "postgres", "redis"} {
 		spec := appRuntime.ServiceResourceSpec{SessionID: "sandbox-a", OperationID: "operation-a", SpecFingerprint: "fingerprint-a", Manifest: environment.Service{ID: service, Version: "4.4.29", Image: "registry.example/" + service + "@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", PlatformDigest: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
 		created := serviceContainerOptions(runtime, spec)
+		if created.HostConfig.CPUShares == 0 || created.HostConfig.CPUShares != workspace.HostConfig.CPUShares || created.HostConfig.NanoCPUs != 0 {
+			t.Fatalf("%s must compete with the workspace at equal weight without a fixed quota: %+v", service, created.HostConfig.Resources)
+		}
 		if string(created.HostConfig.NetworkMode) != serviceNetworkName(spec.SessionID) || len(created.HostConfig.PortBindings) != 0 || len(created.HostConfig.Mounts) != 1 || created.HostConfig.Mounts[0].Source != serviceVolumeName(spec.SessionID, service) {
 			t.Fatalf("%s resources are not scoped to the sandbox: %+v", service, created.HostConfig)
 		}

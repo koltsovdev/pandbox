@@ -17,10 +17,13 @@ import (
 
 type localEngineDetails struct {
 	artifact.LocalImage
-	Containerd    bool
-	CPUs          int
-	CgroupVersion string
-	SwapLimit     bool
+	Containerd      bool
+	CPUs            int
+	MemoryBytes     int64
+	CgroupDriver    string
+	CgroupVersion   string
+	OperatingSystem string
+	SwapLimit       bool
 }
 
 func (b BuildxBuilder) engineIdentity(ctx context.Context) (artifact.LocalImage, error) {
@@ -34,10 +37,12 @@ func (b BuildxBuilder) inspectLocalEngine(ctx context.Context) (localEngineDetai
 		return localEngineDetails{}, classifyArtifactExecution(err, out, "engine_inspect", ctx.Err())
 	}
 	var info struct {
-		ID, OSType, Architecture, CgroupVersion string
-		SwapLimit                               bool
-		DriverStatus                            [][]string
-		NCPU                                    int
+		ID, OSType, Architecture, CgroupDriver, CgroupVersion string
+		OperatingSystem                                       string
+		SwapLimit                                             bool
+		DriverStatus                                          [][]string
+		NCPU                                                  int
+		MemTotal                                              int64
 	}
 	if json.Unmarshal(out, &info) != nil || info.ID == "" {
 		return localEngineDetails{}, &ClassifiedError{Class: FailureConfiguration, Code: "engine_identity_missing", Stage: "engine_inspect", Message: "Docker did not report its Engine identity."}
@@ -53,10 +58,13 @@ func (b BuildxBuilder) inspectLocalEngine(ctx context.Context) (localEngineDetai
 		return localEngineDetails{}, &ClassifiedError{Class: FailureConfiguration, Code: "artifact_engine_mismatch", Stage: "engine_inspect", Message: "The worker is connected to another Docker Engine."}
 	}
 	details := localEngineDetails{
-		LocalImage:    artifact.LocalImage{EngineID: info.ID, Platform: info.OSType + "/" + arch},
-		CPUs:          info.NCPU,
-		CgroupVersion: info.CgroupVersion,
-		SwapLimit:     info.SwapLimit,
+		LocalImage:      artifact.LocalImage{EngineID: info.ID, Platform: info.OSType + "/" + arch},
+		CPUs:            info.NCPU,
+		MemoryBytes:     info.MemTotal,
+		CgroupDriver:    info.CgroupDriver,
+		CgroupVersion:   info.CgroupVersion,
+		OperatingSystem: info.OperatingSystem,
+		SwapLimit:       info.SwapLimit,
 	}
 	for _, status := range info.DriverStatus {
 		if len(status) == 2 && status[0] == "driver-type" && status[1] == "io.containerd.snapshotter.v1" {

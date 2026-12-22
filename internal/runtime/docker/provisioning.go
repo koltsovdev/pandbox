@@ -109,8 +109,16 @@ func (r *Runtime) EnsureSandbox(ctx context.Context, spec appRuntime.Provisionin
 			return notDispatchedResult(err)
 		}
 	}
-	if r.workspaceLimits != nil && expected.Role == appRuntime.RoleWorkspace {
-		if _, err := r.workspaceLimits.loadWorkspaceResourceLimits(ctx, &options.HostConfig.Resources); err != nil {
+	if expected.Role == appRuntime.RoleLogin {
+		r.ownerResources(ctx, &options.HostConfig.Resources)
+	}
+	admission, err := r.admitPoolCreate(ctx, options.Config.Labels)
+	if err != nil {
+		return notDispatchedResult(err)
+	}
+	options.HostConfig.CgroupParent = admission.parent
+	if expected.Role == appRuntime.RoleWorkspace {
+		if err := r.newWorkspaceResources(ctx, &options.HostConfig.Resources, admission.budget); err != nil {
 			return notDispatchedResult(err)
 		}
 	}
@@ -198,6 +206,11 @@ func (r *Runtime) EnsureToolInstaller(ctx context.Context, spec appRuntime.ToolI
 	options.Config.Labels[stepLabel] = spec.StepID
 	options.Config.Labels[specFingerprintLabel] = spec.SpecFingerprint
 	identity := appRuntime.OperationIdentity{InstallationID: r.installationID, SessionID: spec.Workspace.SessionID, Role: toolInstallerRole, OperationID: spec.OperationID, StepID: spec.StepID, SpecFingerprint: spec.SpecFingerprint, ImageID: spec.Bundle.Image}
+	admission, err := r.admitPoolCreate(ctx, options.Config.Labels)
+	if err != nil {
+		return notDispatchedResult(err)
+	}
+	options.HostConfig.CgroupParent = admission.parent
 	if err := r.checkMutation(ctx); err != nil {
 		return appRuntime.ProvisioningResult{}, err
 	}
@@ -228,6 +241,9 @@ func (r *Runtime) EnsureToolInstaller(ctx context.Context, spec appRuntime.ToolI
 	if !observed.EverStarted {
 		if err := r.checkMutation(ctx); err != nil {
 			return appRuntime.ProvisioningResult{}, err
+		}
+		if err := r.admitPoolStart(ctx, observed.ContainerID); err != nil {
+			return notDispatchedResult(err)
 		}
 		if _, err := r.engine.ContainerStart(ctx, observed.ContainerID, client.ContainerStartOptions{}); err != nil {
 			return result(appRuntime.OutcomeUnknown, observed, "installer start outcome unknown"), err
@@ -328,6 +344,9 @@ func (r *Runtime) EnsureInitialStart(ctx context.Context, expected appRuntime.Sa
 	}
 	if err := r.checkMutation(ctx); err != nil {
 		return appRuntime.ProvisioningResult{}, err
+	}
+	if err := r.admitPoolStart(ctx, observed.ContainerID); err != nil {
+		return notDispatchedResult(err)
 	}
 	if _, err := r.engine.ContainerStart(ctx, observed.ContainerID, client.ContainerStartOptions{}); err != nil {
 		return result(appRuntime.OutcomeUnknown, observed, "workspace start outcome unknown"), err

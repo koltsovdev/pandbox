@@ -112,6 +112,12 @@ sed -n '/^record_secrets_ready() {$/,/^}$/p' "$INSTALLER" >"$TEST_BIN/secrets-pr
  done
 )
 printf 'PANDBOX_INSTALLER_TEST_PASS:durable-bootstrap-progress\n'
+# The handlers restart slice owners stopped for a slice change. Load the
+# installer's own empty owner list, closed window and restore function, so an
+# interruption outside that window restarts nothing.
+sed -n '/^slice_owners=$/,/^}$/p' "$INSTALLER" >>"$status_functions"
+grep -Fx 'slice_window=0' "$status_functions" >/dev/null
+grep -Fx 'restore_slice_owners() {' "$status_functions" >/dev/null
 sed -n '/^finish_install() {$/,/^}$/p' "$INSTALLER" >>"$status_functions"
 sed -n '/^interrupt_install() {$/,/^}$/p' "$INSTALLER" >>"$status_functions"
 if (

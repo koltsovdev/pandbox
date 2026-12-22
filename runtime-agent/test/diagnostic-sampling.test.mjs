@@ -106,3 +106,13 @@ test('a large periodic inventory fits one part and retains the indexed projectio
  assert.ok(incident.part_count>1);
  assert.equal(snapshots(events)[0].processes.length,256);
 });
+
+test('the sampled sandbox oom_kill count is kept for the keepalive, an unreadable one is not',async()=>{
+ const clock={now:1_800_000_000_000};let events={oom_kill:2};
+ const sampling=createDiagnosticSampling({now:()=>clock.now,readDenials:async()=>0,role:'workspace',recordAudit:async()=>({}),
+  snapshot:async()=>{const sample=fixture(()=>clock.now);sample.groups[0].fields['memory.events']=events;return sample;}});
+ assert.equal(sampling.oomKills(),undefined,'nothing before the first sample');
+ await sampling.sample([],true,async()=>{});assert.equal(sampling.oomKills(),2);
+ events={unavailable:'ENOENT'};clock.now+=30_000;await sampling.sample([],true,async()=>{});
+ assert.equal(sampling.oomKills(),undefined,'an unreadable count is not the previous one');
+});

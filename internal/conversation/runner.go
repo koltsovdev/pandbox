@@ -190,6 +190,9 @@ type liveAgent struct {
 	accepting bool
 	// A terminal frame is waiting for the asynchronous sandbox lookup.
 	checkingSandboxAtExit bool
+	// memoryNoticeAt is when this process's agent was last told of a
+	// memory kill in its sandbox.
+	memoryNoticeAt time.Time
 }
 
 func newLiveAgent(generation int) *liveAgent {

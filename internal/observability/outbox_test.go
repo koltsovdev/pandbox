@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/diagnostics"
+	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	gelf "gopkg.in/Graylog2/go-gelf.v2/gelf"
 )
 
@@ -60,6 +61,19 @@ func TestGELFSchema(t *testing.T) {
 	if current["_event"] != "fixture" || current["_attempt"] != float64(7) ||
 		current["_cause_chain"] == nil || gelfFields.Dropped() != before+3 {
 		t.Fatalf("current GELF did not match the registry: %v", current)
+	}
+	budget := &appRuntime.ResourcePoolBudget{Capacity: appRuntime.ResourceAmount{NanoCPUs: 10_000_000_000}, HostPhysicalCPUs: 8, CPUSet: "0-5", Budget: appRuntime.ResourceAmount{NanoCPUs: 6_000_000_000}}
+	pool := appRuntime.ResourcePoolStatus{State: appRuntime.ResourcePoolBlocked, Budget: budget, Reason: "parent_unverified", Affected: []string{"room"}}
+	logger.Info("waiting", pool.LogFields()...)
+	waiting := readSchemaRecord(t, events)
+	if waiting["_pool_requested_cpu_set"] != "0-5" || waiting["_pool_requested_nano_cpus"] != 6e9 || waiting["_host_physical_cpus"] != float64(8) || waiting["_affected"] != float64(1) || waiting["_pool_cpu_set"] != nil || waiting["_pool_nano_cpus"] != nil {
+		t.Fatalf("unconfirmed CPU budget: %+v", waiting)
+	}
+	pool.State, pool.Applied, pool.Reason, pool.Affected = appRuntime.ResourcePoolActive, &budget.Budget, "", nil
+	logger.Info("ready", pool.LogFields()...)
+	ready := readSchemaRecord(t, events)
+	if ready["_pool_cpu_set"] != "0-5" || ready["_pool_nano_cpus"] != 6e9 || gelfFields.Dropped() != before+3 {
+		t.Fatalf("confirmed CPU budget: %+v", ready)
 	}
 }
 

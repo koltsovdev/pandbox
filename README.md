@@ -62,8 +62,12 @@ your code checked out.
 [![A developer selects the Go API with Postgres profile, checks its tool versions and creates a sandbox where Codex starts a pagination task.](https://koltsov.dev/pandbox/demo/setup.gif)](https://koltsov.dev/pandbox/#live)
 
 Each workspace runs in its own Docker container with a read-only root
-filesystem, restricted capabilities and explicit mounts. You can set CPU and
-memory limits. With Full access, the agent can run commands and edit files in
+filesystem, restricted capabilities and explicit mounts. On supported hosts,
+sandboxes share spare CPU automatically within a common resource limit.
+Use **Settings → Resources** to check usage and find busy sandboxes.
+It has no CPU or memory editor. A memory limit saved earlier still
+applies to new sandboxes, and running ones keep theirs.
+With Full access, the agent can run commands and edit files in
 that workspace without the CLI's approval prompts. Keep up to 32 sandboxes,
 subject to host resources.
 

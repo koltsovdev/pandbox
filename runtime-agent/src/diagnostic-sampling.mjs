@@ -40,6 +40,9 @@ class DiagnosticSampling {
     const inventory = started - this.lastInventory >= INVENTORY_SAMPLE_MS;
     if (inventory) this.lastInventory = started;
     const sample = await this.snapshot({ inventory, role: this.role });
+    // The sandbox's own hierarchical oom_kill count, kept for the keepalive.
+    const kills = sample.groups?.find(group => group.group === 'sandbox')?.fields?.['memory.events']?.oom_kill;
+    this.oomKills = Number.isSafeInteger(kills) && kills >= 0 ? kills : undefined;
     if (inventory) this.previousProcesses = projectProcessInventory(sample, this.previousProcesses, this.now());
     // An intentional cadence change is not a gap: expect the longer of the
     // period chosen at the previous sample and the current one.
@@ -79,5 +82,6 @@ export function createDiagnosticSampling(options) {
     sample: (active, resourcesActive, incident, tickStartedAt) => sampling.sample(active, resourcesActive, incident, tickStartedAt),
     skippedTick() { sampling.skippedTicks++; },
     intensify() { sampling.intenseUntil = sampling.now() + INTENSE_WINDOW_MS; },
+    oomKills: () => sampling.oomKills,
   };
 }

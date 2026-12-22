@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/koltsovdev/pandbox/internal/artifact"
+	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 )
 
 //go:embed tool_unit_install.mjs
@@ -348,8 +349,86 @@ func (b BuildxBuilder) makeUnitVolume(ctx context.Context, attempt ToolUnitAttem
 	return nil
 }
 
+// poolCgroupArgs places a preparation unit in the installation's sandbox
+// pool, checked before every run: the parent must be this installation's,
+// running, and hold exactly the budget the Manager computes for this
+// Engine, read back from its cgroup. A unit never starts below a stopped or
+// unconfirmed parent, and never outside a pool this Engine supports.
+func (b BuildxBuilder) poolCgroupArgs(ctx context.Context) ([]string, error) {
+	if b.PoolRecord == nil {
+		return nil, nil
+	}
+	record, err := b.PoolRecord(ctx)
+	if err != nil {
+		return nil, refusedPool(err)
+	}
+	engine, err := b.inspectLocalEngine(ctx)
+	if err != nil {
+		return nil, err
+	}
+	platform := appRuntime.ResourcePoolEngine{CgroupDriver: engine.CgroupDriver, CgroupVersion: engine.CgroupVersion,
+		SliceMounted: b.PoolSlice != nil, OperatingSystem: engine.OperatingSystem, MacPhysicalCPUs: b.MacPhysicalCPUs}
+	budget, unsupported, err := appRuntime.PlanResourcePool(platform,
+		&appRuntime.EngineCapacity{CPUs: engine.CPUs, MemoryBytes: engine.MemoryBytes})
+	kind := appRuntime.ChoosePoolParent(platform, record, unsupported)
+	// Only an installation that never had a pool runs without one.
+	if kind == appRuntime.PoolParentNone && record == (appRuntime.ResourcePoolRecord{}) {
+		return nil, nil
+	}
+	parent, pathErr := record.CgroupParent()
+	if kind == appRuntime.PoolParentNone || err != nil || pathErr != nil {
+		return nil, refusedPool(errors.Join(err, pathErr))
+	}
+	switch kind {
+	case appRuntime.PoolParentSlice:
+		err = b.confirmPoolSlice(record, parent, budget)
+	case appRuntime.PoolParentContainer:
+		err = b.confirmPoolContainer(ctx, record.ContainerID, budget)
+	default:
+		err = refusedPool(errors.New("pool driver changed"))
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []string{"--cgroup-parent", parent}, nil
+}
+
+func refusedPool(err error) error {
+	return unitLocalError("resource_pool_unavailable", "The shared sandbox resource limit is not confirmed; tool preparation waits for it.", err)
+}
+
+// confirmPoolSlice requires this installation's recorded slice and reads
+// its limits back from the read-only mount.
+func (b BuildxBuilder) confirmPoolSlice(record appRuntime.ResourcePoolRecord, parent string, budget appRuntime.ResourcePoolBudget) error {
+	if parent != appRuntime.PoolSliceName(b.OwnerScope) || record.Revision == 0 {
+		return refusedPool(errors.New("unconfirmed pool slice"))
+	}
+	if _, err := appRuntime.ReadPoolSlice(b.PoolSlice, budget); err != nil {
+		return refusedPool(err)
+	}
+	return nil
+}
+
+// confirmPoolContainer requires the running parent container of this
+// installation and reads its limits back from inside it.
+func (b BuildxBuilder) confirmPoolContainer(ctx context.Context, id string, budget appRuntime.ResourcePoolBudget) error {
+	out, err := b.unitDocker(ctx, nil, "container", "inspect", "--format", `{{.State.Running}} {{index .Config.Labels "io.pandbox.role"}} {{index .Config.Labels "io.pandbox.installation-id"}}`, id)
+	if err != nil || strings.TrimSpace(string(out)) != "true "+appRuntime.ResourcePoolParentRole+" "+b.OwnerScope {
+		return refusedPool(err)
+	}
+	out, err = b.unitDocker(ctx, nil, "exec", id, "/bin/sh", "-c", budget.ReadScript())
+	if err := errors.Join(err, budget.VerifyLimits(string(out))); err != nil {
+		return refusedPool(err)
+	}
+	return nil
+}
+
 func (b BuildxBuilder) startUnitContainer(ctx context.Context, job ToolUnitJob, limits []string, name, network string, mounts ...string) error {
-	args := append([]string{"run", "-d"}, limits...)
+	pool, err := b.poolCgroupArgs(ctx)
+	if err != nil {
+		return err
+	}
+	args := append(append([]string{"run", "-d"}, limits...), pool...)
 	args = append(args, "--name", name, "--pull=never", "--read-only", "--init", "--network", network, "--user=0:0",
 		"--cap-drop", "ALL", "--cap-add", "CHOWN", "--cap-add", "DAC_OVERRIDE", "--cap-add", "FOWNER", "--cap-add", "SETUID", "--cap-add", "SETGID", "--cap-add", "KILL",
 		"--security-opt", "no-new-privileges=true")
