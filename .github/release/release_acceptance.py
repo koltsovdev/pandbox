@@ -17,13 +17,13 @@ import public_release as release
 import service_profile_smoke as service_smoke
 
 
-BASELINE_VERSION = "v0.1.4"
-BASELINE_SOURCE = "c6353a771d4aad8650a7c03cf5be281edab6eee8"
+BASELINE_VERSION = "v0.1.5"
+BASELINE_SOURCE = "9062cc5d38a115bc5b0098a3de8a218011421e9b"
 BASELINE = {
     "install.py": "b32c24690aeaf7529510e2a0e001c386bf11d24647e161cadf2bcc01302bf127",
-    "pandbox-v0.1.4-linux-arm64.tar.gz": "70afad4a6233db742a8f7db72e849b0ae9c4fc0eeda150de6519e4f0c88991a2",
-    "release-manifest.json": "81c870f15e98c3aef3b495bf5a080dc58fe2214147603e8f1e711f3d2ebda65b",
-    "release-manifest.signatures.json": "d940fe720c3764b3b8bd2806c8a73b115553e70fb9946dea1105fbc28208ffd7",
+    "pandbox-v0.1.5-linux-arm64.tar.gz": "42d60d2c5e4e317fa0f148ea3c34187cd02934a6b58542a574994304e42bbd0b",
+    "release-manifest.json": "11e6304d3d31f559f03a880b890f30bf71ef241aa2508ba862034bd43a975310",
+    "release-manifest.signatures.json": "e3f409c50c8adce89cc8642633a995d8e8937f1b5e6ffc05c2c445fa458ac595",
 }
 ASSET_PATH = "/koltsovdev/pandbox/releases/download"
 # The cold pull: a MongoDB other than the installation's own 7.0.30.
