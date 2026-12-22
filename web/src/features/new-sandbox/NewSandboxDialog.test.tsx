@@ -422,8 +422,9 @@ describe('NewSandboxDialog repository validity', () => {
 
     expect(onCreate).toHaveBeenCalledOnce()
     expect(onCreate.mock.calls[0][0].draft.profile).toEqual({ id: 'default', revision: 1 })
-    fireEvent.click(screen.getByRole('button', { name: 'Details' }))
-    expect(screen.getByText(/Codex · Latest \(0.155.0\)/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile Default' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(300) })
+    expect(screen.getByRole('list', { name: 'Default components' })).toHaveTextContent(/Codex\s*Latest \(0\.155\.0\)/)
   })
 
   it('expires a selected Latest profile without a new server response', async () => {

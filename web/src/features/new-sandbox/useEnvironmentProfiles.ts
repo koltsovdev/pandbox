@@ -107,14 +107,14 @@ export function useEnvironmentProfiles(
     selectedIDRef.current = profile.id;
     selectedRef.current(profile);
   };
-  const publish = (profile: EnvironmentProfile) => {
+  const publish = (profile: EnvironmentProfile, selectProfile = true) => {
     publishProfile(profile);
     setProfiles((current) =>
       current.some((item) => item.id === profile.id)
         ? current.map((item) => (item.id === profile.id ? profile : item))
         : [...current, profile],
     );
-    select(profile);
+    if (selectProfile) select(profile);
     archiveError.current = false;
     setError("");
   };
@@ -220,7 +220,9 @@ export function useEnvironmentProfiles(
   // The live definition keeps serving; a stale revision reports the usual reload hint.
   const discardCandidate = async (base: EnvironmentProfile) => {
     try {
-      publish((await api.discardEnvironmentCandidate(base)).profile);
+      const { profile } = await api.discardEnvironmentCandidate(base);
+      // A pencil can edit another card. Refresh the choice only if it is still this profile.
+      publish(profile, selectedIDRef.current === profile.id);
     } catch (reason) {
       await saveFailure(reason);
       throw reason;

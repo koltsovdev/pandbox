@@ -25,11 +25,8 @@ import type {
 } from "../../api";
 import { RepositoryPicker } from "./RepositoryPicker";
 import { anySourceConnected, incompleteSourcesText, repositorySourceName, sourceConnected } from "./RepositorySource";
-import { ProfileCards } from "./EnvironmentProfiles";
-import {
-  startEditor,
-  type Editor,
-} from "./ProfileEditor";
+import { ProfileCards, useProfileCardEditor } from "./EnvironmentProfiles";
+import { startEditor } from "./ProfileEditor";
 import { ProfileDialog } from "./ProfileDialog";
 import { useAPIAgentSelection } from "./useAPIAgentSelection";
 import { useEnvironmentProfiles } from "./useEnvironmentProfiles";
@@ -116,10 +113,8 @@ export function NewSandboxDialog({
   const [confirmationProblem, setConfirmationProblem] = useState("");
   const [selected, setSelected] = useState<EnvironmentProfile | null>(null),
     [selectedID, setSelectedID] = useState(defaults?.profile?.id ?? "default");
-  const [editor, setEditor] = useState<Editor | null>(null), [saving, setSaving] = useState(false);
-  const profileOpener = useRef<HTMLButtonElement | null>(null);
-  const title = useRef<HTMLHeadingElement>(null),
-    scroll = useRef<HTMLDivElement>(null);
+  const [saving, setSaving] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const wasOpened = useRef(false);
   if (
@@ -137,6 +132,7 @@ export function NewSandboxDialog({
   };
   const connectionList = useAPIConnectionList(opened);
   const data = useEnvironmentProfiles(opened, selectedID, select);
+  const { editor, setEditor, restoreFocus, cardActions } = useProfileCardEditor(data.selected);
   // The pinned footer covers the end of the scroll area. Its height, kept as
   // scroll padding, keeps a focused control above it.
   const [footer, setFooter] = useState<HTMLElement | null>(null);
@@ -292,16 +288,6 @@ export function NewSandboxDialog({
     onCreate(submission);
   };
   const closeEditor = () => { setEditor(null); data.setError(""); };
-  const restoreEditorFocus = () => {
-    if (!opened || suspended || editor) return;
-    const trigger = profileOpener.current;
-    if (trigger?.isConnected && !trigger.hidden) trigger.focus({ preventScroll: true });
-    else scroll.current?.querySelector<HTMLElement>(".design-profile-actions > button")?.focus({ preventScroll: true });
-  };
-  const openEditor = (opener: HTMLButtonElement, edit = false) => {
-    profileOpener.current = opener;
-    setEditor(startEditor(data.selected, edit));
-  };
   const currentProfile = data.profiles.find(profile => profile.id === editor?.base?.id);
   // A selected repository needs its own source to be connected.
   const selectedSource = selectedRepository?.id === repository ? selectedRepository.source : undefined;
@@ -340,7 +326,7 @@ export function NewSandboxDialog({
                 }
               }}
             >
-              <div className="design-scroll" ref={scroll} style={{ "--new-sandbox-footer-height": `${footerHeight}px` } as CSSProperties}>
+              <div className="design-scroll" style={{ "--new-sandbox-footer-height": `${footerHeight}px` } as CSSProperties}>
                 <header className="design-header">
                   <button
                     type="button"
@@ -399,8 +385,7 @@ export function NewSandboxDialog({
                       statusID={preparationStatusID}
                       selected={data.selected}
                       onSelect={data.select}
-                      onCreate={(event) => openEditor(event.currentTarget)}
-                      onEdit={(event) => openEditor(event.currentTarget, true)}
+                      {...cardActions}
                       onRetry={() => void data.retry()}
                     />
                     <section className="design-section design-launch-section">
@@ -541,7 +526,7 @@ export function NewSandboxDialog({
           </FocusTrap>
         </Portal>
       )}
-      {opened && <ProfileDialog editor={editor} onChange={setEditor} onClose={closeEditor} onClosed={restoreEditorFocus}
+      {opened && <ProfileDialog editor={editor} onChange={setEditor} onClose={closeEditor} onClosed={suspended ? undefined : restoreFocus} returnFocus={false}
         saving={saving} current={currentProfile} connectionList={connectionList} error={data.error}
         onReload={() => {
           if (currentProfile) setEditor(startEditor(currentProfile, true));
@@ -550,8 +535,21 @@ export function NewSandboxDialog({
         onDeletingChange={setSaving}
         onDelete={async base => {
           await data.archive(base);
-          const fallback = data.profiles.find(profile => profile.id === "default");
-          if (fallback) saveDraft(ownerID, { ...preference, profile: { id: fallback.id, revision: fallback.revision }, agentFullAccess: fallback.definition.tools.some(tool => tool.id === preference.launch) && preference.agentFullAccess });
+          const deletingSelection = base.id === data.selected?.id;
+          const saved = loadDraft(ownerID);
+          // Editing another card need not change the draft. Repair it only
+          // if it still refers to the profile that was just deleted.
+          const replacement = deletingSelection
+            ? data.profiles.find(profile => profile.id === "default")
+            : data.selected;
+          if (replacement && (deletingSelection || saved?.profile.id === base.id)) {
+            const draft = deletingSelection ? preference : saved ?? preference;
+            saveDraft(ownerID, {
+              ...draft,
+              profile: { id: replacement.id, revision: replacement.revision },
+              agentFullAccess: replacement.definition.tools.some(tool => tool.id === draft.launch) && draft.agentFullAccess,
+            });
+          }
           closeEditor();
         }}
         onDiscardCandidate={base => {
