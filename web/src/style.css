@@ -167,6 +167,30 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .check input { width: auto; }
 .icon-button { padding: .25rem .55rem; color: var(--color-secondary); background: transparent; font-size: 1.4rem; }
 .change-list { display: grid; gap: .4rem; padding: .8rem; border-radius: .55rem; background: var(--color-panel); }
+/* Deleting a sandbox: only the entries list shrinks and scrolls, vertically.
+   Every other row keeps its height, so nothing overlaps; past the space the
+   dialog itself scrolls. A long path wraps whole without a side scroll. */
+.deletion-dialog .ui-legacy-dialog { display: flex; max-height: calc(100dvh - 2rem); flex-direction: column; overflow: hidden auto; }
+.deletion-dialog .ui-legacy-dialog > .mantine-Modal-header { flex: none; }
+.deletion-dialog .ui-legacy-dialog > .mantine-Modal-body { display: flex; min-height: 0; flex-direction: column; }
+.deletion-dialog .mantine-Modal-body > *, .deletion-entries-head { flex: none; }
+/* The count row and the list are rows of the dialog body itself. */
+.deletion-entries { display: contents; }
+.deletion-entries-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .8rem; margin-bottom: .45rem; }
+.deletion-dialog .mantine-Modal-body .deletion-entries-head p { margin: 0; }
+.deletion-entries-head .ui-button { padding-block: .3rem; }
+.deletion-dialog .mantine-Modal-body > .deletion-entries > .change-list { flex: 0 1 auto; min-height: 4.5rem; margin: 0 0 1rem; overflow: hidden auto; overscroll-behavior: contain; list-style: none; }
+.deletion-entries .change-list li { min-width: 0; overflow-wrap: anywhere; }
+.deletion-dialog .dialog-actions { flex-wrap: wrap; }
+/* A short or narrow screen: a smaller title, tighter spacing and buttons. */
+@media (max-height: 600px), (max-width: 420px) {
+  .deletion-dialog .ui-legacy-dialog { padding: .9rem 1rem; }
+  .deletion-dialog .ui-legacy-dialog .mantine-Modal-title { margin-bottom: .2rem; font-size: 1.3rem; line-height: 1.25; }
+  .deletion-dialog .mantine-Modal-body p { margin-bottom: .55rem; line-height: 1.4; }
+  .deletion-dialog .mantine-Modal-body > .deletion-entries > .change-list { min-height: 3.5rem; margin-bottom: .6rem; padding: .5rem .6rem; }
+  .deletion-dialog .dialog-actions { gap: .45rem; }
+  .deletion-dialog .dialog-actions button { padding-inline: .7rem; }
+}
 .warning-text, .error { color: var(--color-danger); }
 .security-warning { display: inline-block; flex: none; width: 1.25rem; height: 1.25rem; margin-left: .4rem; color: var(--color-danger); vertical-align: -.22rem; }
 .mfa-enrollment { display: grid; width: min(28rem, 100%); text-align: center; }
