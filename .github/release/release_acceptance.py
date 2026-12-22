@@ -5,6 +5,7 @@ import http.cookiejar
 import json
 import os
 import re
+import time
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 
 from release_build import bounded_file, write_new
@@ -17,6 +18,11 @@ import public_release as release
 import service_profile_smoke as service_smoke
 
 
+# On a fresh ARM64 installation, background work started after 8 seconds
+# and finished by second 41. Require a full quiet window between jobs.
+BASELINE_IDLE_SECONDS = 45
+BASELINE_POLL_SECONDS = 2
+BASELINE_WAIT_SECONDS = 300
 BASELINE_VERSION = "v0.1.5"
 BASELINE_SOURCE = "9062cc5d38a115bc5b0098a3de8a218011421e9b"
 BASELINE = {
@@ -244,11 +250,44 @@ def markers(engine, container):
     return [row["_id"] for row in json.loads(mongo_command(engine, container, query))]
 
 
+def baseline_idle(status):
+    # v0.1.5 counts delayed retries separately from the runnable queue.
+    counts = [status[key] for key in ("active_count", "queued_count", "retry_count")]
+    available = status["available_count"]
+    if (any(type(n) is not int or n < 0 for n in counts)
+            or available is not None and (type(available) is not int or available < 0)):
+        raise ValueError("invalid baseline preparation counters")
+    return status["worker_state"] == "ready" and available is not None and available > 0 and not any(counts)
+
+
+def await_baseline_idle(browser):
+    """Allow newer tools to finish after the first Default before the installer's room checks."""
+    deadline = time.monotonic() + browser.engine.remaining(BASELINE_WAIT_SECONDS)
+    idle_since = None
+    print("Waiting for baseline preparation to settle", flush=True)
+    while time.monotonic() < deadline:
+        idle = baseline_idle(browser.request("/v1/preparation"))
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        if not idle:
+            idle_since = None
+        elif idle_since is None:
+            idle_since = now
+        elif now - idle_since >= BASELINE_IDLE_SECONDS:
+            print("Baseline preparation idle", flush=True)
+            return
+        time.sleep(min(BASELINE_POLL_SECONDS, deadline - now))
+    raise AcceptanceError("baseline_preparation_timeout")
+
+
 def update_restore(engine, work, state, signed, assets_a, selected_a, assets_b, selected_b):
     platform = "linux/arm64"
     browser, owner_id, password = clean_install(engine, work, state, BASELINE_VERSION, assets_a["install.py"])
     receipt_a, current_a = assert_release(engine, state, platform, selected_a, assets_a)
     container_a, volume_a = mongo(engine)
+    with acceptance_phase("baseline_preparation"):
+        await_baseline_idle(browser)
     insert(engine, container_a, "before-cutoff")
     saved = state / "public/install.py"
     routes = asset_routes(signed.tag.version, assets_b, selected_b)
