@@ -3,8 +3,13 @@ import "./Input.css";
 
 export type InputProps = ComponentPropsWithRef<"input"> & { unstyled?: boolean };
 
+/** A technical value (a name, an ID, a branch, a URL, a token, a key or a
+ * search) is kept as typed: no browser autocorrection, capitals or spelling.
+ * Every Input has it; other fields and search boxes spread it themselves. */
+export const technicalText = { autoCorrect: "off", autoCapitalize: "none", spellCheck: false } as const;
+
 export function Input({ className, unstyled = false, ...props }: InputProps) {
-  return <input {...props} className={unstyled ? className : fieldClassName(className)} />;
+  return <input {...technicalText} {...props} className={unstyled ? className : fieldClassName(className)} />;
 }
 
 export type TextAreaProps = ComponentPropsWithRef<"textarea"> & {

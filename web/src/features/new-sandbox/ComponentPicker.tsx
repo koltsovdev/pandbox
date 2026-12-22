@@ -243,9 +243,6 @@ const notice=catalogState?catalogNotice(catalogState,query):"";
         aria-expanded="true"
         aria-autocomplete="list"
         autoComplete="off"
-        spellCheck={false}
-        autoCorrect="off"
-        autoCapitalize="none"
         aria-label={
           toolName ? "Search versions for " + toolName : "Search components"
         }

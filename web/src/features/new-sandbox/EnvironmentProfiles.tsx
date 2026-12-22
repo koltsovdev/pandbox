@@ -2,6 +2,7 @@ import { useAPIConnectionList } from "../api-connections/useAPIConnectionList";
 import {preparationFailed, PreparationHelp, preparationReason, PreparationStatus, releaseLabel, ReleaseStatus} from "./PreparationStatus";
 import { useId, useState, type MouseEventHandler } from "react";
 import type { EnvironmentProfile, PreparationQueue } from "../../api";
+import { technicalText } from "../../ui/Input";
 import { composition } from "./components";
 import {
   EnvironmentSummary,
@@ -72,6 +73,7 @@ export function ProfileCards({
       </div>
       <div className="design-profile-search" hidden={!all}>
         <input
+          {...technicalText}
           type="search"
           aria-label="Search profiles"
           placeholder="Search profiles…"
