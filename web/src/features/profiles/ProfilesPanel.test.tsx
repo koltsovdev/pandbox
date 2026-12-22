@@ -110,9 +110,9 @@ it("has one selected preparation line, no tile detail or footer repeat, and swit
   render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: "not_connected" } }} onCancel={() => {}} onCreate={() => {}} /></MantineProvider>);
   const readyTile = await screen.findByRole("radio", { name: "Default" });
   fireEvent.click(screen.getByRole("radio", { name: "Terminal" }));
-  expect(within(readyTile).queryByText(/Ready|Not ready|Environment ready/)).toBeNull();
+  expect(within(readyTile.closest<HTMLElement>(".design-profile-card")!).queryByText(/Ready|Not ready|Environment ready/)).toBeNull();
   const queuedTile = screen.getByRole("radio", { name: "Queued profile" });
-  expect(within(queuedTile).getByText("Not ready")).toBeVisible();
+  expect(within(queuedTile.closest<HTMLElement>(".design-profile-card")!).getByText("Not ready")).toBeVisible();
   fireEvent.click(queuedTile);
   expect(await screen.findByText("Queued · 2/2 builders busy · 3 jobs waiting")).toBeVisible();
   expect(screen.getAllByText("Queued · 2/2 builders busy · 3 jobs waiting")).toHaveLength(1);
