@@ -1234,7 +1234,7 @@ paths:
           description: Environment profile was not found (profile_not_found).
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
-          description: The request conflicts with session, profile or launch state. The response may include the session or profile.
+          description: The request conflicts with session, profile or launch state. The response may include the session or profile. A permanently closed key returns creation_not_admitted without a session.
           content: { application/json: { schema: { $ref: "#/components/schemas/SessionCreateError" } } }
         "415":
           description: Content-Type must be application/json (unsupported_media_type).
@@ -1247,6 +1247,53 @@ paths:
           description: Provisioning or launch verification is unavailable. The response may include the failed session. Temporary launch verification errors include Retry-After.
           headers: { Retry-After: { schema: { type: integer, minimum: 1 } } }
           content: { application/json: { schema: { $ref: "#/components/schemas/SessionCreateError" } } }
+  /v1/sessions/resolve-creation:
+    post:
+      operationId: resolveSessionCreation
+      description: >-
+        Resolve a lost create response with its original Idempotency-Key and body.
+        If no creation won, this irreversibly closes the key and returns not_admitted.
+        An accepted result identifies the original session, including a failed or
+        deleted session. It does not promise readiness. A different owner or
+        request receives no session identity.
+        As with other cookie writes, Origin must match the public origin when
+        one is configured. Bearer authentication does not depend on Origin.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSession" }
+      responses:
+        "200":
+          description: Confirmed outcome for the original creation key and request.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [outcome, session]
+                    properties:
+                      outcome: { const: accepted }
+                      session: { $ref: "#/components/schemas/Session" }
+                  - type: object
+                    additionalProperties: false
+                    required: [outcome]
+                    properties:
+                      outcome: { const: not_admitted }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "503":
+          description: Unknown outcome. Repeat resolution with the original key and body.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/diagnostics:
     get:
       operationId: getDiagnostics
@@ -5369,6 +5416,7 @@ components:
                   observed_at: { type: string, format: date-time }
         status: { type: string, enum: [provisioning, ready, running, checking_close, deleting, deleted, failed, incompatible] }
         failure: { type: string, description: Stable operator-safe failure reason. }
+        cleanup_pending: { type: boolean }
         provisioning_phase: { type: string, description: Current durable controller phase; not a progress percentage. }
         provisioning: { $ref: "#/components/schemas/ProvisioningProjection" }
         recovery: { $ref: "#/components/schemas/SandboxRecovery" }

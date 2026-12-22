@@ -396,7 +396,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	terminalService.SetAgentFailureNotifier(integrationService.NotifyAgentFailure)
 	if checkStore, ok := store.(interface {
 		session.EnvironmentAdmissionRepository
-		SessionByIdempotencyKey(context.Context, string) (session.Record, error)
+		session.CreationLookup
 	}); ok {
 		integrationService.ConfigureClaudeChecks(sessionService, checkStore)
 	}

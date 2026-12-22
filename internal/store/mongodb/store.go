@@ -1548,15 +1548,6 @@ func (s *Store) SessionByID(ctx context.Context, id string) (session.Record, err
 	return record, err
 }
 
-func (s *Store) SessionByIdempotencyKey(ctx context.Context, key string) (session.Record, error) {
-	var record session.Record
-	err := s.database.Collection(SessionsCollection).FindOne(ctx, bson.M{"idempotency_key": key}).Decode(&record)
-	if errors.Is(err, mongo.ErrNoDocuments) {
-		return session.Record{}, session.ErrNotFound
-	}
-	return record, err
-}
-
 func (s *Store) ListSessions(ctx context.Context, ownerID string) ([]session.Record, error) {
 	cursor, err := s.database.Collection(SessionsCollection).Find(ctx, bson.M{"owner_id": ownerID, "status": bson.M{"$ne": session.StateDeleted}}, options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}}))
 	if err != nil {

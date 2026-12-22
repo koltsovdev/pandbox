@@ -670,6 +670,7 @@ export interface Session {
   services?: SessionService[];
   status: string;
   failure?: string;
+  cleanup_pending?: boolean;
   provisioning_phase?: string;
   provisioning?: Provisioning;
   deletion_requested_at?: string;
