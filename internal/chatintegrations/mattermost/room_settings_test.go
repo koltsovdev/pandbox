@@ -31,6 +31,7 @@ type roomSettingsFixture struct {
 	ownerMember   atomic.Bool
 	botMember     atomic.Bool
 	memberError   atomic.Bool
+	accessReads   atomic.Int32
 	link          roomSettingsLinks
 	snapshot      conversation.Conversation
 	configs       []conversation.RecentConfiguration
@@ -79,6 +80,9 @@ func (l *roomSettingsLinks) MattermostLink(ctx context.Context, instance, channe
 }
 
 func (f *roomSettingsFixture) ServeHTTP(out http.ResponseWriter, req *http.Request) {
+	if req.Method == http.MethodGet && (req.URL.Path == "/api/v4/channels/channel" || strings.Contains(req.URL.Path, "/members/")) {
+		f.accessReads.Add(1)
+	}
 	reply := json.NewEncoder(out)
 	if f.channelInput.ID != "" && req.URL.Path == "/api/v4/posts/"+f.channelInput.ID && req.Method == http.MethodGet {
 		_ = reply.Encode(f.channelInput)

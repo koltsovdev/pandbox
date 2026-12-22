@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-const ChatDisconnected = "Chat disconnected. The session is still running."
+const ChatDisconnected = "Chat disconnected."
 
 func ConnectedTo(name string) string { return "Connected to " + name + "." }
 
@@ -29,8 +29,12 @@ type ConnectScreen struct {
 // ConnectPresentation owns one picker in an adapter's room lock. The
 // adapter attaches the resulting choices to its existing callback fence.
 type ConnectPresentation struct {
+	PageSize    int
+	Describe    ConnectDescription
+	FormatRow   func(number int, room ConnectRoom, here bool) (text, button string)
 	Connections *RoomConnections
 	Owner       string
+	Endpoint    func(ChatLink) ChatDetach
 	ReadLink    func(context.Context) (ChatLink, error)
 	Reset       func(ChatLink)
 	Render      func(context.Context, ChatLink, ConnectScreen)
@@ -41,9 +45,13 @@ type ConnectPresentation struct {
 func (p ConnectPresentation) Open(ctx context.Context) {
 	current, err := p.ReadLink(ctx)
 	if err == nil {
-		p.Reset(current)
-		p.show(ctx, current, 0, "")
+		p.OpenCurrent(ctx, current)
 	}
+}
+
+func (p ConnectPresentation) OpenCurrent(ctx context.Context, current ChatLink) {
+	p.Reset(current)
+	p.show(ctx, current, 0, "")
 }
 
 func VerifyChatLink(ctx context.Context, expected ChatLink, read func(context.Context) (ChatLink, error)) error {
@@ -58,7 +66,7 @@ func (p ConnectPresentation) show(ctx context.Context, current ChatLink, page in
 	if VerifyChatLink(ctx, current, p.ReadLink) != nil {
 		return false
 	}
-	rooms, err := p.Connections.Picker(ctx, p.Owner)
+	rooms, err := p.Connections.picker(ctx, p.Owner, p.Describe)
 	if VerifyChatLink(ctx, current, p.ReadLink) != nil || ctx.Err() != nil {
 		return false
 	}
@@ -75,14 +83,19 @@ func (p ConnectPresentation) pickerScreen(current ChatLink, rooms []ConnectRoom,
 	if len(rooms) == 0 {
 		return ConnectScreen{Text: "No running sandboxes are available to connect."}
 	}
-	rows, page, more := connectPickerPage(rooms, page)
+	rows, page, more := connectPickerPage(rooms, page, p.PageSize)
 	screen := ConnectScreen{Text: connectPickerTitle}
-	for _, room := range rows {
+	for i, room := range rows {
+		here := room.Link != (ChatLink{}) && room.Link == current
 		row := ConnectRow{Text: room.Description}
-		if room.Link != (ChatLink{}) && room.Link == current {
+		label := "Connect to " + room.Name
+		if p.FormatRow != nil {
+			row.Text, label = p.FormatRow(page*p.PageSize+i+1, room, here)
+		} else if here {
 			row.Text += "\nConnected here"
-		} else {
-			row.Action = ConnectAction{"Connect to " + room.Name, func(ctx context.Context) { p.selectRoom(ctx, current, room) }}
+		}
+		if !here {
+			row.Action = ConnectAction{label, func(ctx context.Context) { p.selectRoom(ctx, current, room) }}
 		}
 		screen.Rows = append(screen.Rows, row)
 	}
@@ -99,7 +112,11 @@ func (p ConnectPresentation) selectRoom(ctx context.Context, current ChatLink, r
 	if VerifyChatLink(ctx, current, p.ReadLink) != nil {
 		return
 	}
-	confirmation, err := p.Connections.Confirmation(ctx, p.Owner, current, room)
+	var endpoint ChatDetach
+	if current != (ChatLink{}) {
+		endpoint = p.Endpoint(current)
+	}
+	confirmation, err := p.Connections.Confirmation(ctx, p.Owner, current, &room, endpoint)
 	if err != nil {
 		notice := ConnectFailure(err)
 		if !p.show(ctx, current, 0, notice) {
@@ -134,7 +151,7 @@ func (p ConnectPresentation) apply(ctx context.Context, current ChatLink, room C
 	latest, readErr := p.ReadLink(ctx)
 	if readErr == nil {
 		if latest != current {
-			p.Reset(latest)
+			return // A stale action must not reset the new generation's controls.
 		}
 		if p.show(ctx, latest, 0, notice) {
 			return

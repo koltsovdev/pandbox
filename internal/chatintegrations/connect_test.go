@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
@@ -133,6 +134,21 @@ func TestConnectPickerFiltersAndMarksExistingProvider(t *testing.T) {
 	}
 }
 
+func TestCompactConnectPickerKeepsTwoRoomsPerPage(t *testing.T) {
+	f, c := newConnectFixture()
+	f.add("sandbox-c", "room-c", "third")
+	rows, err := c.Picker(t.Context(), "owner")
+	if err != nil || len(rows) != 3 {
+		t.Fatalf("compact picker: %d rooms, %v", len(rows), err)
+	}
+	p := ConnectPresentation{Connections: c}
+	first, last := p.pickerScreen(ChatLink{}, rows, 0), p.pickerScreen(ChatLink{}, rows, 1)
+	if len(first.Rows) != 2 || len(first.Actions) != 1 || first.Actions[0].Label != "Next page" ||
+		len(last.Rows) != 1 || last.Rows[0].Text != rows[2].Description || len(last.Actions) != 1 || last.Actions[0].Label != "Previous page" {
+		t.Fatal("unexpected compact picker pagination")
+	}
+}
+
 type connectDetacher func(context.Context, string, ChatLink) (ChatDetach, func(), error)
 
 func (d connectDetacher) ReserveChatDetach(ctx context.Context, owner string, target ChatLink) (ChatDetach, func(), error) {
@@ -153,7 +169,7 @@ func TestChatSwitchUsesBothGenerationsAndThePersistedOutbox(t *testing.T) {
 			leaving.ConversationID, leaving.Generation = "room-a", "departing"
 			f.links["room-b"], f.links["room-a"] = from, leaving
 			choice := ConnectRoom{SessionID: "sandbox-b", ConversationID: "room-b", Name: "europa", Link: from}
-			text, err := c.Confirmation(t.Context(), "owner", leaving, choice)
+			text, err := c.Confirmation(t.Context(), "owner", leaving, &choice, ChatDetach{})
 			if err != nil || !strings.Contains(text, "himalia") || !strings.Contains(text, from.ProviderName()) {
 				t.Fatalf("confirmation = %q, %v", text, err)
 			}
@@ -434,4 +450,61 @@ func TestConcurrentUnlinkedChatsCannotBothTakeTheSameConversation(t *testing.T) 
 	if first != nil || !errors.Is(second, ErrConnectRoomChanged) || len(f.links) != 1 {
 		t.Fatalf("concurrent connects = %v, %v; stored links = %+v", first, second, f.links)
 	}
+}
+
+func TestContinueChecksCloseUnderGateBeforeEitherDetach(t *testing.T) {
+	f, c := newConnectFixture()
+	current := ChatLink{IntegrationMattermost, "server", "here", "room-a", "local"}
+	occupied := ChatLink{IntegrationTelegram, "bot", "there", "room-b", "other"}
+	f.links["room-a"], f.links["room-b"] = current, occupied
+	target := ConnectRoom{SessionID: "sandbox-b", ConversationID: "room-b", Name: "europa", Link: occupied}
+	endpoint := ChatDetach{Check: func(context.Context) error { return nil }, Unlink: func(context.Context) error { t.Fatal("detached during close"); return nil }}
+	text, err := c.Confirmation(t.Context(), "owner", current, &target, endpoint)
+	if err != nil || !strings.Contains(text, "another chat") {
+		t.Fatalf("confirmation: %q, %v", text, err)
+	}
+	c.Telegram = connectDetacher(func(context.Context, string, ChatLink) (ChatDetach, func(), error) {
+		return endpoint, func() {}, nil
+	})
+	f.closes = []terminal.CloseOperation{{OwnerID: "owner", SessionID: "sandbox-a", State: terminal.CloseQuestion}}
+	_, err = c.Switch(t.Context(), ConnectRequest{Owner: "owner", Address: current.address(), Current: current, Target: target, Receive: endpoint})
+	if !errors.Is(err, ErrLinkFinishing) || len(f.acquired) != 2 {
+		t.Fatalf("Continue: %v, gates=%v", err, f.acquired)
+	}
+
+	f.closes = nil
+	f.sandboxes[0].Status = session.StateDeleted
+	room := f.rooms[current.ConversationID]
+	room.Unpublished, room.Outbox = 0, nil
+	f.rooms[current.ConversationID] = room
+	endpoint.Checkpoint = func(context.Context) (delivery.Checkpoint, error) {
+		return delivery.Checkpoint{Generation: current.Generation, Seeded: true, Seq: room.EventSeq}, nil
+	}
+	retry := func() {
+		t.Helper()
+		f.acquired = nil
+		_, err := c.Switch(t.Context(), ConnectRequest{Owner: "owner", Address: current.address(), Current: current, Target: target, Receive: endpoint})
+		if !errors.Is(err, ErrConnectRoomChanged) || len(f.acquired) != 2 {
+			t.Fatalf("unwarned Continue: %v, gates=%v", err, f.acquired)
+		}
+	}
+	retry()
+	text, err = c.Confirmation(t.Context(), "owner", current, &target, endpoint)
+	if err != nil || !strings.Contains(text, DeletedSandboxNotice) {
+		t.Fatalf("warning: %q, %v", text, err)
+	}
+	current.Generation = "replacement"
+	f.links[current.ConversationID] = current
+	retry()
+}
+
+func (s *connectFixture) OpenChatConversations(context.Context, string, []string) ([]conversation.Conversation, error) {
+	var rooms []conversation.Conversation
+	for _, room := range s.rooms {
+		rooms = append(rooms, room)
+	}
+	return rooms, nil
+}
+func (s *connectFixture) ChatProfileNames(context.Context, string, []string) (map[string]string, error) {
+	return nil, nil
 }

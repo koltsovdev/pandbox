@@ -6,6 +6,8 @@ import (
 	"strconv"
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
+	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/environment"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -59,4 +61,51 @@ func (s *Store) ChatLinksForConversations(ctx context.Context, ids []string) ([]
 		}
 	}
 	return links, nil
+}
+
+// OpenChatConversations mirrors OpenConversationIDOn, including the order
+// for older rooms without an open_session claim. The first ID wins before
+// callers filter stopping and service-controlled rooms.
+func (s *Store) OpenChatConversations(ctx context.Context, owner string, sessions []string) ([]conversation.Conversation, error) {
+	filter := openConversationFilter(owner, "")
+	filter["session_id"] = bson.M{"$in": sessions}
+	projection := bson.M{
+		"owner_id": 1, "session_id": 1, "status": 1, "stop_status": 1, "service_controlled": 1,
+		"agents.role": 1, "agents.spec": 1, "agents.context": 1,
+		// Keep the evidence for Participant.runningSelectionView.
+		"agents.generation": 1, "agents.execution_id": 1, "agents.state": 1, "agents.wait": 1,
+		"agents.process_ended": 1, "agents.confirmed": 1, "agents.ending": 1,
+	}
+	cursor, err := s.database.Collection(ConversationsCollection).Find(ctx, filter, options.Find().SetProjection(projection).SetSort(bson.D{{Key: "_id", Value: 1}}))
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var rooms []conversation.Conversation
+	if err := cursor.All(ctx, &rooms); err != nil {
+		return nil, err
+	}
+	return rooms, nil
+}
+
+// ChatProfileNames needs neither build readiness nor service start marks.
+func (s *Store) ChatProfileNames(ctx context.Context, owner string, ids []string) (map[string]string, error) {
+	filter := bson.M{"active": true, "_id": bson.M{"$in": ids}, "$or": bson.A{
+		bson.M{"owner_id": owner, "_id": bson.M{"$ne": environment.DefaultProfileID}},
+		bson.M{"owner_id": defaultProfileOwner, "_id": environment.DefaultProfileID},
+	}}
+	cursor, err := s.profileCollection().Find(ctx, filter, options.Find().SetProjection(bson.M{"_id": 1, "name": 1}))
+	if err != nil {
+		return nil, err
+	}
+	defer cursor.Close(ctx)
+	var profiles []environment.Profile
+	if err := cursor.All(ctx, &profiles); err != nil {
+		return nil, err
+	}
+	names := make(map[string]string, len(profiles))
+	for _, profile := range profiles {
+		names[profile.ID] = profile.Name
+	}
+	return names, nil
 }

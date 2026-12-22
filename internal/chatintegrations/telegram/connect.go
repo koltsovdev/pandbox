@@ -7,7 +7,9 @@ import (
 	"strings"
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
+	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/terminal"
 )
 
 func (w *worker) chatAddress(r *room) chatintegrations.ChatLink {
@@ -41,6 +43,9 @@ func (w *worker) linkedChat(r *room, link chatintegrations.ChatLink) linkedRoom 
 func (w *worker) openConnect(ctx context.Context, r *room, user int64) {
 	view := chatintegrations.ConnectPresentation{
 		Connections: w.service.deps.Connections, Owner: w.owner,
+		Endpoint: func(link chatintegrations.ChatLink) chatintegrations.ChatDetach {
+			return w.connectEndpoint(r, user, link)
+		},
 		ReadLink: func(ctx context.Context) (chatintegrations.ChatLink, error) { return w.connectLink(ctx, r, user) },
 		Reset: func(link chatintegrations.ChatLink) {
 			r.stopWizardObserver()
@@ -120,8 +125,12 @@ func (w *worker) presentConnectedRoom(r *room, user int64, confirmed chatintegra
 }
 
 func (w *worker) connectEndpoint(r *room, user int64, expected chatintegrations.ChatLink) chatintegrations.ChatDetach {
+	target := w.linkedChat(r, expected)
 	return chatintegrations.ChatDetach{
-		Check: func(ctx context.Context) error {
+		Closing: r.closing.target == target && (r.closing.state.Pending() || r.closing.state == terminal.CloseQuestion),
+		Checkpoint: func(ctx context.Context) (delivery.Checkpoint, error) {
+			return w.service.deps.Links.TelegramCheckpoint(ctx, target.link)
+		}, Check: func(ctx context.Context) error {
 			return chatintegrations.VerifyChatLink(ctx, expected, func(ctx context.Context) (chatintegrations.ChatLink, error) {
 				return w.connectLink(ctx, r, user)
 			})

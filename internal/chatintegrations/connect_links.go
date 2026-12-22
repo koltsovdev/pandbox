@@ -113,6 +113,9 @@ func (c *RoomConnections) Disconnect(ctx context.Context, owner string, link Cha
 	if err := endpoint.Check(ctx); err != nil {
 		return err
 	}
+	if _, err := c.checkDeparture(ctx, owner, link, endpoint); err != nil {
+		return err
+	}
 	err = endpoint.Unlink(ctx)
 	if err != nil && c.Logger != nil {
 		c.Logger.Warn("Messenger detach could not be confirmed", "provider", link.Provider, "session_id", room.SessionID, "conversation_id", room.ID)
