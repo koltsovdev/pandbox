@@ -41,7 +41,9 @@ func (r *Runtime) DiscoverResources(ctx context.Context) (appRuntime.ResourceInv
 	}
 	starts := r.recentContainerStarts(ctx, listedAt)
 	for _, item := range listed.Items {
-		if item.State != "running" {
+		if item.State != "running" || r.poolParentContainer(item.Labels) {
+			// The pool parent's usage is the sum of its sandboxes, which
+			// are sampled themselves.
 			continue
 		}
 		entry := appRuntime.ResourceContainer{ID: item.ID, Status: string(item.State)}

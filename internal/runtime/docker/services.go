@@ -183,7 +183,7 @@ func serviceContainerOptions(r *Runtime, spec appRuntime.ServiceResourceSpec) cl
 			NetworkMode:   containertypes.NetworkMode(serviceNetworkName(spec.SessionID)),
 			AutoRemove:    false,
 			RestartPolicy: containertypes.RestartPolicy{Name: containertypes.RestartPolicyDisabled},
-			Resources:     containertypes.Resources{Memory: memory, PidsLimit: &pids},
+			Resources:     containertypes.Resources{CPUShares: sandboxCPUShares, Memory: memory, PidsLimit: &pids},
 			CapDrop:       []string{"ALL"},
 			CapAdd:        []string{"CHOWN", "DAC_OVERRIDE", "SETGID", "SETUID"},
 			SecurityOpt:   []string{"no-new-privileges:true"},
@@ -213,7 +213,13 @@ func (r *Runtime) ensureServiceContainer(ctx context.Context, spec appRuntime.Se
 	if err := r.checkMutation(ctx); err != nil {
 		return "", notDispatchedFault(err)
 	}
-	created, createErr := r.engine.ContainerCreate(ctx, serviceContainerOptions(r, spec))
+	options := serviceContainerOptions(r, spec)
+	admission, err := r.admitPoolCreate(ctx, options.Config.Labels)
+	if err != nil {
+		return "", err
+	}
+	options.HostConfig.CgroupParent = admission.parent
+	created, createErr := r.engine.ContainerCreate(ctx, options)
 	if createErr != nil && !errdefs.IsConflict(createErr) && appRuntime.PermanentProvisioningError(createErr) {
 		return "", rejectedMutationFault(createErr)
 	}
@@ -270,6 +276,9 @@ func (r *Runtime) observeServiceRunning(ctx context.Context, spec appRuntime.Ser
 		return "", false, errors.New("service container state is unavailable")
 	}
 	if !inspected.Container.State.Running {
+		if err := r.admitPoolStart(ctx, inspected.Container.ID); err != nil {
+			return "", false, err
+		}
 		if _, err := r.engine.ContainerStart(ctx, inspected.Container.ID, client.ContainerStartOptions{}); err != nil {
 			return "", false, err
 		}
@@ -621,7 +630,9 @@ func (r *Runtime) ObserveServiceStart(ctx context.Context, spec appRuntime.Servi
 		}
 		value.Ready = !check.running && check.exitCode == 0
 	case state.Status == containertypes.StateCreated:
-		_, err = r.engine.ContainerStart(ctx, inspected.Container.ID, client.ContainerStartOptions{})
+		if err = r.admitPoolStart(ctx, inspected.Container.ID); err == nil {
+			_, err = r.engine.ContainerStart(ctx, inspected.Container.ID, client.ContainerStartOptions{})
+		}
 	case terminalServiceState(state.Status):
 		value.Exited, value.ExitCode = true, state.ExitCode
 	}

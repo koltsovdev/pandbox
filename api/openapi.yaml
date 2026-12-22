@@ -2488,7 +2488,10 @@ paths:
     get:
       operationId: getSandboxLimits
       security: [{ cookieAuth: [] }]
-      description: Reads the installation's desired limits per workspace container and its latest Docker Engine capacity. Revision 0 has no saved limits.
+      description: >-
+        Reads the installation's saved limits per workspace container, its latest Docker Engine capacity and, with a
+        shared pool, the pool. Revision 0 has no saved limits. Saved limits apply only on an Engine without a pool;
+        under a pool they stay saved for a release without it.
       responses:
         "200": { $ref: "#/components/responses/SandboxLimits" }
         "401": { $ref: "#/components/responses/Error" }
@@ -2497,7 +2500,12 @@ paths:
     put:
       operationId: saveSandboxLimits
       security: [{ cookieAuth: [] }]
-      description: Saves a desired revision, then applies it to workspace containers and reports verified outcomes. Engine capacity must be current.
+      description: >-
+        Only on an Engine without a shared pool: saves a desired revision, then applies it to workspace containers and
+        reports verified outcomes. A fresh Engine capacity sample is required: it checks cpu_percent and memory_gb.
+        While the installation has a shared pool, active or waiting for a check, the pool sets the limits of new
+        workspaces and the request is refused with 409 sandbox_limits_automatic before the revision check; neither the
+        saved limits nor any container change.
       requestBody:
         required: true
         content:
@@ -2522,7 +2530,12 @@ paths:
     post:
       operationId: reapplySandboxLimits
       security: [{ cookieAuth: [] }]
-      description: Applies the saved revision to existing workspace containers using the latest Engine CPU capacity. Returns an error if a fresh capacity sample is unavailable.
+      description: >-
+        Only on an Engine without a shared pool: applies the saved revision to existing workspace containers, using
+        the latest Engine CPU capacity, and returns an error if a fresh capacity sample is unavailable. While the
+        installation has a shared pool, active or waiting for a check, the request is refused with 409
+        sandbox_limits_automatic before the revision check; existing workspaces keep their memory and swap, and only
+        the pool's background pass raises their CPU to the pool limit.
       requestBody:
         required: true
         content:
@@ -4406,6 +4419,72 @@ components:
                 properties:
                   container_id: { type: string }
                   code: { type: string, enum: [unconfirmed, identity_conflict, cpu_quota_conflict, update_rejected] }
+        pool: { $ref: "#/components/schemas/SandboxPool" }
+    SandboxPool:
+      type: object
+      additionalProperties: false
+      description: >-
+        The shared CPU and memory limit of all sandboxes, their services and tool preparation. Absent when the
+        runtime has no pool support. outcome summarizes state and reason for the owner: protected (confirmed),
+        unavailable (this Engine has no shared limit; sandboxes keep their own limits), close_sandboxes (new starts
+        wait until the sandboxes in affected are closed normally) or not_confirmed (new starts wait and are retried).
+      required: [state, outcome]
+      properties:
+        state: { type: string, enum: [active, blocked, unavailable] }
+        outcome: { type: string, enum: [protected, unavailable, close_sandboxes, not_confirmed] }
+        reason: { type: string, description: Machine reason of a blocked or unavailable pool. }
+        container_id: { type: string, description: The pool parent container. }
+        cpu_update_pending:
+          type: boolean
+          description: >-
+            Present and true while existing sandboxes with a lower CPU quota have not all been raised to the confirmed
+            pool CPU limit yet. Absent otherwise.
+        budget:
+          type: object
+          additionalProperties: false
+          required: [capacity, reserved, budget]
+          description: >-
+            Docker capacity, the part kept outside sandboxes and the pool. It limits Docker only, not the host. Until
+            the pool is confirmed this is the planned budget; applied is present only once it is confirmed. Once a
+            systemd slice has been confirmed, a later blocked check returns the last confirmed budget; its capacity can
+            predate a change of the Docker capacity.
+          properties:
+            capacity: { $ref: "#/components/schemas/SandboxPoolAmount" }
+            reserved: { $ref: "#/components/schemas/SandboxPoolAmount" }
+            budget: { $ref: "#/components/schemas/SandboxPoolAmount" }
+            host_physical_cpus:
+              type: integer
+              minimum: 1
+              description: >-
+                Physical CPU cores reported by the Mac installer for Docker Desktop. The pool CPU limit is then
+                calculated on the smaller of these cores and the Docker VM CPUs. Absent elsewhere.
+        applied: { $ref: "#/components/schemas/SandboxPoolAmount", description: The pool limits read back from the kernel. }
+        sandbox:
+          $ref: "#/components/schemas/SandboxPoolAmount"
+          description: >-
+            Limits a new sandbox gets under the pool: the pool CPU limit and half of the pool memory, whatever limits
+            were saved before the pool. Existing sandboxes keep their own memory.
+        usage: { $ref: "#/components/schemas/SandboxPoolAmount", description: Current use of the whole pool, while it is active. }
+        affected: { type: array, items: { type: string }, description: Sandboxes that keep new starts waiting. }
+        containers:
+          type: object
+          additionalProperties: false
+          required: [sandboxes, services, preparation, outside]
+          description: >-
+            Running containers of the installation inside the pool and outside it. Present only while the pool is
+            active, when no participant runs outside it; the parent must still run the confirmed run.
+          properties:
+            sandboxes: { type: integer, minimum: 0 }
+            services: { type: integer, minimum: 0 }
+            preparation: { type: integer, minimum: 0 }
+            outside: { type: integer, minimum: 0 }
+    SandboxPoolAmount:
+      type: object
+      additionalProperties: false
+      required: [nano_cpus, memory_bytes]
+      properties:
+        nano_cpus: { type: integer, format: int64, minimum: 0 }
+        memory_bytes: { type: integer, format: int64, minimum: 0 }
     ConversationAnchorKind:
       type: string
       enum: [thinking, text, working, standalone]

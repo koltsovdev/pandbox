@@ -2750,8 +2750,11 @@ export async function startAgent(options = {}) {
     socket.on('data', decoder);
   });
   const executionKeepalive = setInterval(() => {
+    // The last sampled sandbox oom_kill count rides along when known; the
+    // Manager tells a working agent when it rises.
+    const kills = executionDiagnostics.sandboxOOMKills?.();
     for (const client of clients) for (const id of client.executionSubscriptions ?? []) {
-      send(client, {type:'execution.keepalive',execution_id:id,runtime_incarnation:identity.incarnation});
+      send(client, {type:'execution.keepalive',execution_id:id,runtime_incarnation:identity.incarnation,...(Number.isSafeInteger(kills) ? {sandbox_oom_kills:kills} : {})});
     }
   }, 10000);
   executionKeepalive.unref?.();

@@ -34,6 +34,15 @@ test('the persisted environment.json renders the delivered guide, including API 
  assert.throws(()=>renderEnvironmentGuide(JSON.stringify({version:1,tools:[],services:[]})),/environment_context_invalid/);
 });
 
+test('the environment explains how to recognize a memory kill without blaming a command',()=>{
+ const {md,guide}=renderEnvironmentContext(dto);
+ assert.match(md,/## Memory\n\nExit code 137 or "Killed" alone does not prove a memory kill\./);
+ assert.match(md,/oom_kill in \/sys\/fs\/cgroup\/memory\.events means the kernel stopped a process/);
+ assert.match(md,/oom in \/sys\/fs\/cgroup\/memory\.events\.local means this sandbox reached its own memory limit/);
+ assert.match(md,/share one memory limit/);assert.match(md,/reduce parallelism or batch size/);
+ assert.doesNotMatch(guide,/oom_kill/,'the bounded guide stays unchanged');
+});
+
 test('Go instruction names the selected toolchain and ordinary race command without claiming a live probe',()=>{
  const rendered=renderEnvironmentContext({...dto,tools:[{command:'go',version:'1.19.13'}]});
  assert.match(rendered.md,/Selected Go: 1.19.13/);assert.match(rendered.md,/go test -race/);assert.match(rendered.md,/project modules may still require network access/);

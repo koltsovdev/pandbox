@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/diagnostics"
 	"github.com/koltsovdev/pandbox/internal/environment"
+	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"golang.org/x/mod/semver"
 )
@@ -878,6 +880,12 @@ type BuildxBuilder struct {
 	// OCI artifact. Production can leave this empty; isolated CI uses it so a
 	// canceled job's resources are reaped by the same job/slot fence.
 	ImageLabels map[string]string
+	// MacPhysicalCPUs is the host measurement supplied by the installer.
+	MacPhysicalCPUs string
+	// A configured worker waits for the Manager to record the pool, then
+	// verifies the kernel limits before running each preparation unit.
+	PoolRecord func(context.Context) (appRuntime.ResourcePoolRecord, error)
+	PoolSlice  fs.FS
 }
 
 func (b BuildxBuilder) VerifyArtifact(ctx context.Context, a Artifact) error {

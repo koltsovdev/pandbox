@@ -19,6 +19,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/config"
 	"github.com/koltsovdev/pandbox/internal/environmentprobe"
 	"github.com/koltsovdev/pandbox/internal/observability"
+	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	dockerRuntime "github.com/koltsovdev/pandbox/internal/runtime/docker"
 	"github.com/koltsovdev/pandbox/internal/storage"
 	"github.com/koltsovdev/pandbox/internal/store/mongodb"
@@ -125,6 +126,8 @@ func run(ctx context.Context) error {
 	operationalIdentity := strings.Join([]string{os.Getenv("DOCKER_HOST"), os.Getenv("BUILDX_CONFIG"), os.Getenv("XDG_CACHE_HOME"), os.Getenv("TMPDIR")}, "\x00")
 	mise := tools.MiseAdapter{Command: tools.LocalMiseCommand{Binary: "/usr/local/bin/mise", CacheRoot: "/opt/pandbox/mise-cache"}}
 	builder := newBuildxBuilder(installationID, resourceLabels)
+	builder.PoolRecord = store.LoadResourcePool
+	builder.PoolSlice = appRuntime.MountedPoolSlice()
 	engine, err := storage.NewDockerEngine()
 	if err != nil {
 		return err
@@ -182,7 +185,8 @@ func waitForDeployHold(ctx context.Context, path string) error {
 }
 
 func newBuildxBuilder(owner string, resourceLabels map[string]string) tools.BuildxBuilder {
-	return tools.BuildxBuilder{EngineID: os.Getenv("PANDBOX_ENGINE_ID"), ManagedBuilder: true, BuilderOwner: strings.TrimSpace(os.Getenv("PANDBOX_DEPLOYMENT_OWNER")), OwnerScope: owner, ImageLabels: resourceLabels}
+	return tools.BuildxBuilder{MacPhysicalCPUs: os.Getenv(appRuntime.MacPhysicalCPUsEnv),
+		EngineID: os.Getenv("PANDBOX_ENGINE_ID"), ManagedBuilder: true, BuilderOwner: strings.TrimSpace(os.Getenv("PANDBOX_DEPLOYMENT_OWNER")), OwnerScope: owner, ImageLabels: resourceLabels}
 }
 
 func startWorkerHeartbeat(ctx context.Context, path string) (markReady, stop func()) {

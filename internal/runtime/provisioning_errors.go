@@ -3,13 +3,16 @@ package runtime
 import (
 	"context"
 	"errors"
-	"github.com/containerd/errdefs"
 	"time"
+
+	"github.com/containerd/errdefs"
+	"github.com/koltsovdev/pandbox/internal/resourcegroup"
 )
 
 const networkSubnetPoolExhaustedReason = "network_subnet_pool_exhausted"
 
 const (
+	CgroupKillMissing              = "cgroup_kill_missing"
 	ServiceImagePrefetchMissing    = "service_image_prefetch_missing"
 	GitLabRateLimitedReason        = "gitlab_rate_limited"
 	GitLabRateLimitExhaustedReason = "gitlab_rate_limit_exhausted"
@@ -27,6 +30,8 @@ func ProvisioningReason(err error) string {
 		return fault.Reason
 	}
 	switch {
+	case errors.Is(err, resourcegroup.ErrKillMissing):
+		return CgroupKillMissing
 	case errors.Is(err, ErrWorkspaceCapacityUnknown):
 		return "engine_capacity_unknown"
 	case errors.Is(err, ErrNetworkSubnetPoolExhausted):
@@ -47,6 +52,8 @@ func ProvisioningReason(err error) string {
 }
 func PermanentProvisioningError(err error) bool {
 	switch ProvisioningReason(err) {
+	case CgroupKillMissing:
+		return true
 	case ServiceImagePrefetchMissing, "permission_denied", "identity_conflict", "invalid_runtime_spec", "local_image_missing", "engine_mismatch", "image_identity_mismatch", "image_platform_mismatch", networkSubnetPoolExhaustedReason:
 		return true
 	}

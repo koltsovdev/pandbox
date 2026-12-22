@@ -81,8 +81,9 @@ func TestBuildxBuilderReceivesConsumerResourceLabels(t *testing.T) {
 		"io.pandbox.resource.owner":   "consumer-job",
 		"io.pandbox.resource.fence":   "consumer-attempt",
 	}
+	t.Setenv("PANDBOX_MAC_PHYSICAL_CPUS", "8")
 	builder := newBuildxBuilder("installation", labels)
-	if builder.OwnerScope != "installation" {
+	if builder.MacPhysicalCPUs != "8" || builder.OwnerScope != "installation" {
 		t.Fatalf("builder identity = %#v", builder)
 	}
 	if builder.ImageLabels["io.pandbox.resource.owner"] != "consumer-job" || builder.ImageLabels["io.pandbox.resource.fence"] != "consumer-attempt" {

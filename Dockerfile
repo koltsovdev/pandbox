@@ -84,7 +84,9 @@ LABEL org.opencontainers.image.revision=$PANDBOX_REVISION \
       org.opencontainers.image.source=$PANDBOX_SOURCE \
       org.opencontainers.image.version=$PANDBOX_VERSION \
       io.pandbox.tool-unit.mode=volumes-v1 \
-      io.pandbox.install.defaults=v1
+      io.pandbox.install.defaults=v1 \
+      io.pandbox.sandbox-pool=true \
+      io.pandbox.sandbox-slice=true
 WORKDIR /app
 COPY --from=probe-ipc /ipc/ /var/lib/pandbox/ipc/
 COPY --link --from=go-build /opt/pandbox/go/pandbox /app/pandbox
