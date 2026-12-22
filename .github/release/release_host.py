@@ -26,9 +26,6 @@ CONTEXT = "pandbox-release-acceptance"
 PROJECT = "pandbox-release-proof"
 PORT = 18080
 COMPOSE_ENGINE = "unix:///var/run/docker.sock"
-QUOTA_IMAGE = "curlimages/curl:8.16.0@sha256:463eaf6072688fe96ac64fa623fe73e1dbe25d8ad6c34404a669ad3ce1f104b6"
-GITHUB_CORE_RESERVE = 20
-QUOTA_PROBE_SECONDS = 20
 GITHUB_ASSET_HOSTS = ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
 # Docker Hub's registry, token service and blob CDN, as the Engine reaches them.
 DOCKER_HUB_REGISTRY = ("registry-1.docker.io", "auth.docker.io", "index.docker.io", "production.cloudflare.docker.com")
@@ -164,40 +161,6 @@ def verify_github_dns(engine=None, worker=None):
     print(f"harness_github_dns_ok resolver={'worker' if worker else 'host'}", flush=True)
 
 
-def read_core_quota(engine, network):
-    with acceptance_phase("github_api_quota_probe"):
-        raw = engine.call([
-            "run", "--rm", "--network", network, "--read-only", "--cap-drop=ALL",
-            "--security-opt=no-new-privileges", QUOTA_IMAGE, "--disable", "--noproxy", "*", "--ipv4",
-            "--silent", "--fail", "--max-time", "10", "--max-filesize", "65536",
-            "https://api.github.com/rate_limit",
-        ], timeout=QUOTA_PROBE_SECONDS)
-        core = release.decode_json(raw.encode(), "GitHub rate limit")["resources"]["core"]
-        remaining, limit, reset = (core[key] for key in ("remaining", "limit", "reset"))
-        if (any(type(value) is not int for value in (remaining, limit, reset))
-                or not 0 <= remaining <= limit or reset <= 0):
-            raise ValueError("invalid anonymous GitHub core quota")
-        return remaining, reset
-
-
-def require_core_quota(engine, worker, reserve):
-    network = "container:" + worker if worker else "bridge"
-    egress = "worker_network_namespace" if worker else "isolated_docker_bridge"
-    remaining, reset = read_core_quota(engine, network)
-    if remaining >= GITHUB_CORE_RESERVE:
-        return
-    wait = max(0, reset - time.time()) + 1
-    if wait + reserve + QUOTA_PROBE_SECONDS <= engine.deadline - time.monotonic():
-        print(f"Waiting for anonymous GitHub core quota, remaining={remaining} reset={reset} egress={egress}",
-              flush=True)
-        time.sleep(wait)
-        remaining, reset = read_core_quota(engine, network)
-        if remaining >= GITHUB_CORE_RESERVE:
-            return
-    print(f"github_api_quota_exhausted remaining={remaining} reset={reset} egress={egress}", flush=True)
-    raise AcceptanceError("github_api_quota_exhausted")
-
-
 def diagnostic_fields(value):
     # Project only known structured fields. Messages, URLs, command output
     # and arbitrary nested values can carry secrets.
@@ -327,20 +290,11 @@ class Engine:
         item, = json.loads(self.call([kind, "inspect", identity]))
         return item
 
-    def install(self, bootstrap, *args, quota_reserve, success=True, clean_state=None, worker=None, asset_route=None):
-        """Run the installer after the GitHub DNS checks.
-
-        quota_reserve is the time this call keeps for the rest of the
-        acceptance while it waits for anonymous GitHub core quota, or None
-        for a call that never waits for Default's version lookups. worker is
-        the running Worker whose resolver is checked, and whose network the
-        quota is read from.
-        """
+    def install(self, bootstrap, *args, success=True, clean_state=None, worker=None, asset_route=None):
+        """Check GitHub DNS on the host and any running Worker before invoking the installer."""
         verify_github_dns()
         if worker is not None:
             verify_github_dns(self, worker)
-        if quota_reserve is not None:
-            require_core_quota(self, worker, quota_reserve)
         bootstrap = bootstrap.absolute()
         launcher = ["-c", ASSET_LAUNCHER, str(bootstrap), *asset_route] if asset_route else [str(bootstrap)]
         try:
