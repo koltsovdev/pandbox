@@ -25,6 +25,7 @@ type claudeWorkspaceFixture struct {
 	profile          environment.Profile
 	created, deleted int
 	createErr        error
+	lookupErr        error
 	lastCreate       session.CreateRequest
 }
 
@@ -34,6 +35,9 @@ func (f *claudeWorkspaceFixture) EnvironmentProfileForAdmission(context.Context,
 func (f *claudeWorkspaceFixture) SessionByIdempotencyKey(_ context.Context, key string) (session.Record, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.lookupErr != nil {
+		return session.Record{}, f.lookupErr
+	}
 	r, ok := f.records[key]
 	if !ok {
 		return r, session.ErrNotFound
@@ -332,3 +336,24 @@ func TestClaudeSandboxCreationFailureDoesNotRejectToken(t *testing.T) {
 }
 
 var _ appRuntime.SandboxRuntime = (*claudePublisherFixture)(nil)
+
+func TestClaudeCheckCleanupSkipsCreationReservation(t *testing.T) {
+	s, _, w := newClaudeCheckFixture(t)
+	ctx := t.Context()
+	c, r, err := s.loadClaude(ctx, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Check = &claudeCheck{ID: "reserved", Revision: 1, Phase: "prepare", StartedAt: time.Now()}
+	if err := s.saveClaude(ctx, "owner", r, c); err != nil {
+		t.Fatal(err)
+	}
+	w.lookupErr = &session.CreationReservation{OwnerID: "owner", RequestFingerprint: strings.Repeat("a", 64)}
+	if err := s.recoverClaudeCheck(ctx, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	saved, _, err := s.loadClaude(ctx, "owner")
+	if err != nil || saved.Check != nil || w.deleted != 0 || w.created != 0 {
+		t.Fatalf("cleanup touched a reserved key: %v", err)
+	}
+}

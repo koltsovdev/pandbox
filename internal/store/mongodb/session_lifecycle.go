@@ -33,12 +33,12 @@ func (s *Store) InsertSessionIntentRecord(ctx context.Context, record session.Re
 	}
 	// Resolve a retry before assigning a namespace slot. The original request
 	// remains idempotent even when the owner's namespace is now full.
-	var existing session.Record
-	lookupErr := s.lifecycleCollection().FindOne(ctx, bson.M{"idempotency_key": record.IdempotencyKey}).Decode(&existing)
-	if lookupErr == nil {
+	existing, lookupErr := s.SessionByIdempotencyKey(ctx, record.IdempotencyKey)
+	var reserved *session.CreationReservation
+	if lookupErr == nil || errors.As(lookupErr, &reserved) {
 		return existing, session.LifecycleConflict, nil
 	}
-	if !errors.Is(lookupErr, mongo.ErrNoDocuments) {
+	if !errors.Is(lookupErr, session.ErrNotFound) {
 		return session.Record{}, "", lookupErr
 	}
 	if record.DisplayIdentity == nil || record.NamespaceSlot == nil {
@@ -55,20 +55,14 @@ func (s *Store) InsertSessionIntentRecord(ctx context.Context, record session.Re
 		if err == nil {
 			break
 		}
-		if !mongo.IsDuplicateKeyError(err) {
-			var accepted session.Record
-			readErr := s.lifecycleCollection().FindOne(ctx, bson.M{"idempotency_key": record.IdempotencyKey}).Decode(&accepted)
-			if readErr == nil {
-				return accepted, session.LifecycleConflict, nil
-			}
-			return session.Record{}, "", err
-		}
-		var accepted session.Record
-		readErr := s.lifecycleCollection().FindOne(ctx, bson.M{"idempotency_key": record.IdempotencyKey}).Decode(&accepted)
-		if readErr == nil {
+		accepted, readErr := s.SessionByIdempotencyKey(ctx, record.IdempotencyKey)
+		if readErr == nil || errors.As(readErr, &reserved) {
 			return accepted, session.LifecycleConflict, nil
 		}
-		if !errors.Is(readErr, mongo.ErrNoDocuments) {
+		if !mongo.IsDuplicateKeyError(err) {
+			return session.Record{}, "", err
+		}
+		if !errors.Is(readErr, session.ErrNotFound) {
 			return session.Record{}, "", readErr
 		}
 		if assignErr := s.assignSessionDisplayIdentity(ctx, &record); assignErr != nil {

@@ -306,8 +306,8 @@ type EnvironmentAdmissionRepository interface {
 type EnvironmentProfileProjector func(context.Context, []environment.Profile, time.Time) ([]environment.Profile, error)
 
 type Repository interface {
+	CreationLookup
 	SessionByID(context.Context, string) (Record, error)
-	SessionByIdempotencyKey(context.Context, string) (Record, error)
 	ListSessions(context.Context, string) ([]Record, error)
 	ListRecoverableSessions(context.Context) ([]Record, error)
 }
@@ -510,45 +510,12 @@ func (s *Service) checkMutation() error {
 func (s *Service) Create(ctx context.Context, request CreateRequest) (_ Record, err error) {
 	ctx, releaseGuard := s.guardMutation(ctx)
 	defer releaseGuard()
-	request.RepositoryID = strings.TrimSpace(request.RepositoryID)
-	request.IdempotencyKey = strings.TrimSpace(request.IdempotencyKey)
-	request.ProfileID = strings.TrimSpace(request.ProfileID)
-	if request.LaunchMode == "" {
-		request.LaunchMode = LaunchInteractive
-	}
-	if request.TaskDescription != recap.Normalize(request.TaskDescription) {
-		return Record{}, ErrInvalidInput
-	}
-	request.AgentSelection = cloneAgentSelection(request.AgentSelection)
-	if request.InitialTerminal != nil {
-		request.InitialTerminal = cloneInitialTerminal(request.InitialTerminal)
-		if request.InitialTerminal.LaunchKind == "" {
-			request.InitialTerminal.LaunchKind = inferredInitialLaunchKind(request.InitialTerminal.Argv)
-		}
-		if request.InitialTerminal.Columns == 0 {
-			request.InitialTerminal.Columns = 120
-		}
-		if request.InitialTerminal.Rows == 0 {
-			request.InitialTerminal.Rows = 32
-		}
-	}
-	if err := validateCreate(request); err != nil {
+	request, fingerprint, err := prepareCreation(request)
+	if err != nil {
 		return Record{}, err
 	}
-	if request.Checkout != nil {
-		checkout := *request.Checkout
-		request.Checkout = &checkout
-	}
-	request.Capabilities = normalizedCapabilities(request.Capabilities)
-	fingerprint, err := createRequestFingerprint(request)
-	if err != nil {
-		return Record{}, fmt.Errorf("fingerprint session request: %w", err)
-	}
-	existing, lookupErr := s.repository.SessionByIdempotencyKey(ctx, request.IdempotencyKey)
+	existing, lookupErr := s.lookupCreation(ctx, request, fingerprint)
 	if lookupErr == nil {
-		if existing.OwnerID != request.OwnerID || existing.RequestFingerprint != fingerprint {
-			return Record{}, ErrInvalidInput
-		}
 		if existing.Status == StateDeleted {
 			return publicRecord(existing), &CreationConflictError{Session: publicRecord(existing), Code: "session_deleted"}
 		}
@@ -742,12 +709,9 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (_ Record, 
 		return Record{}, fmt.Errorf("persist provisioning session: %w", err)
 	}
 	if outcome != LifecycleApplied {
-		existing, lookupErr := s.repository.SessionByIdempotencyKey(ctx, request.IdempotencyKey)
+		existing, lookupErr := s.lookupCreation(ctx, request, fingerprint)
 		if lookupErr != nil {
 			return Record{}, fmt.Errorf("load idempotent session: %w", lookupErr)
-		}
-		if existing.OwnerID != request.OwnerID || existing.RequestFingerprint != fingerprint {
-			return Record{}, ErrInvalidInput
 		}
 		if existing.Status == StateDeleted {
 			return publicRecord(existing), &CreationConflictError{Session: publicRecord(existing), Code: "session_deleted"}

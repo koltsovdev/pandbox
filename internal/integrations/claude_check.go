@@ -27,7 +27,7 @@ type claudeCheckSessions interface {
 }
 type claudeCheckRepository interface {
 	session.EnvironmentAdmissionRepository
-	SessionByIdempotencyKey(context.Context, string) (session.Record, error)
+	session.CreationLookup
 }
 
 func (s *Service) ConfigureClaudeChecks(sessions claudeCheckSessions, repository claudeCheckRepository) {

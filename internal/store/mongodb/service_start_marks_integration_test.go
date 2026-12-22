@@ -22,6 +22,9 @@ import (
 // read never looks at the profile's owner, only at the viewer.
 func TestServiceStartMarksReadOnlyTheViewersLaunchesOfTheRelease(t *testing.T) {
 	store, ctx, _ := catalogIntegrationStore(t)
+	reserved := creationIntent("service-history")
+	reserved.OwnerID = "viewer"
+	requireReservation(t, store, ctx, reserved)
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	profile := environment.Profile{ID: "service-start-marks", OwnerID: "viewer", Name: "Service start marks", Revision: 1,
 		Definition: environment.Definition{Services: []environment.ServiceChoice{{ID: "mongo", Selector: environment.Selector{Kind: environment.SelectExact, Version: "8.0.29"}, MongoMode: "standalone"}}},

@@ -1609,3 +1609,106 @@ func TestPublishedReleaseAdmissionPinsIdempotentCreationAcrossRefreshFailure(t *
 		t.Fatal("conflicting release created a Sandbox")
 	}
 }
+
+type resolutionRepo struct {
+	*sessionRepo
+	reservation *CreationReservation
+	resolveErr  error
+	afterLookup func()
+}
+
+func (r *resolutionRepo) SessionByIdempotencyKey(ctx context.Context, key string) (Record, error) {
+	if r.reservation != nil {
+		return Record{}, r.reservation
+	}
+	record, err := r.sessionRepo.SessionByIdempotencyKey(ctx, key)
+	if r.afterLookup != nil {
+		r.afterLookup()
+	}
+	return record, err
+}
+
+func (r *resolutionRepo) ResolveSessionCreation(ctx context.Context, owner, key, fp string) (Record, error) {
+	if r.resolveErr != nil {
+		return Record{}, r.resolveErr
+	}
+	if record, err := r.sessionRepo.SessionByIdempotencyKey(ctx, key); err == nil {
+		return record, nil
+	}
+	if r.reservation == nil {
+		r.reservation = &CreationReservation{OwnerID: owner, RequestFingerprint: fp}
+	}
+	return Record{}, r.reservation
+}
+
+func TestResolveCreationPreservesOriginalSessionWithoutProvisioning(t *testing.T) {
+	repo := &resolutionRepo{sessionRepo: &sessionRepo{records: map[string]Record{}, byKey: map[string]string{}}}
+	setTestReadyProfile(repo.sessionRepo, environment.Tool{ID: "codex", Version: "0.154.0"})
+	runtime := &fakeRuntime{repository: repo.sessionRepo}
+	service, err := NewService(repo, runtime, passProvisioner{}, fixedImages("fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := CreateRequest{OwnerID: "owner", IdempotencyKey: "first", ProfileID: environment.DefaultProfileID, ProfileRevision: 1, RepositoryID: "42", Capabilities: []string{"gitlab", "codex"}}
+	original, err := service.Create(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.LaunchMode = LaunchInteractive
+	input.Capabilities = []string{"codex", "gitlab"}
+	input.ProfileID = " " + input.ProfileID + " "
+	for _, state := range []State{StateProvisioning, StateReady, StateFailed, StateDeleting, StateDeleted} {
+		saved := repo.records[original.ID]
+		saved.Status = state
+		repo.records[original.ID] = saved
+		record, err := service.ResolveCreation(t.Context(), input)
+		if err != nil || record.ID != original.ID || record.Status != state || runtime.creates != 1 {
+			t.Fatalf("resolution %s: %q, %s, %v", state, record.ID, record.Status, err)
+		}
+	}
+	for _, field := range []string{"owner", "release", "profile", "task", "repository"} {
+		other := input
+		switch field {
+		case "owner":
+			other.OwnerID = "other"
+		case "release":
+			other.ReleaseID = "changed"
+		case "profile":
+			other.ProfileRevision++
+		case "task":
+			other.TaskDescription = "changed"
+		case "repository":
+			other.RepositoryID = "43"
+		}
+		if rec, err := service.ResolveCreation(t.Context(), other); !errors.Is(err, ErrInvalidInput) || rec.ID != "" {
+			t.Fatalf("%s exposed %q: %v", field, rec.ID, err)
+		}
+	}
+}
+
+func TestResolveCreationWinsBeforeStaleReleaseRefusal(t *testing.T) {
+	repo := &resolutionRepo{sessionRepo: &sessionRepo{records: map[string]Record{}, byKey: map[string]string{}}}
+	setTestReadyProfile(repo.sessionRepo)
+	service, err := NewService(repo, &fakeRuntime{repository: repo.sessionRepo}, passProvisioner{}, fixedImages("fixture"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := CreateRequest{OwnerID: "owner", IdempotencyKey: "late", ProfileID: environment.DefaultProfileID, ProfileRevision: 1, ReleaseID: "old"}
+	repo.afterLookup = func() {
+		if r, err := service.ResolveCreation(t.Context(), request); r.ID != "" || !errors.Is(err, ErrCreationNotAdmitted) {
+			t.Fatal(r.ID, err)
+		}
+	}
+	if r, err := service.Create(t.Context(), request); r.ID != "" || !errors.Is(err, environment.ErrReleaseConflict) {
+		t.Fatal(r.ID, err)
+	}
+	if r, err := service.Create(t.Context(), request); r.ID != "" || !errors.Is(err, ErrCreationNotAdmitted) || len(repo.records) != 0 {
+		t.Fatal("late create", r.ID, err)
+	}
+	for _, err := range []error{ErrNotFound, context.DeadlineExceeded} {
+		repo.resolveErr = err
+		if r, e := service.Create(t.Context(), request); r.ID != "" || e == nil || errors.Is(e, ErrNotFound) || errors.Is(e, ErrCreationNotAdmitted) || errors.Is(e, environment.ErrReleaseConflict) {
+			t.Fatal("uncertain barrier allowed replay", r.ID, e)
+		}
+	}
+}
