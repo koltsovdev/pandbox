@@ -77,12 +77,12 @@ export function GitIdentitySettings() {
         <p className="git-identity-state">{current ? `New sandboxes commit as ${current}.` : error ? "The saved Git identity is unavailable." : "Loading…"}</p>
         <div className="git-identity-fields">
           <Field label="Name" htmlFor={id + "-name"}>
-            <Input id={id + "-name"} value={name} placeholder={saved?.default.name} autoComplete="off" spellCheck={false}
+            <Input id={id + "-name"} value={name} placeholder={saved?.default.name} autoComplete="off"
               aria-describedby={id + "-hint"} disabled={!saved || busy}
               onChange={event => { setName(event.currentTarget.value); setConfirmed(false); }} />
           </Field>
           <Field label="Email" htmlFor={id + "-email"}>
-            <Input id={id + "-email"} inputMode="email" value={email} placeholder={saved?.default.email} autoComplete="off" spellCheck={false}
+            <Input id={id + "-email"} inputMode="email" value={email} placeholder={saved?.default.email} autoComplete="off"
               aria-describedby={id + "-hint"} disabled={!saved || busy}
               onChange={event => { setEmail(event.currentTarget.value); setConfirmed(false); }} />
           </Field>

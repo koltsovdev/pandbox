@@ -47,6 +47,7 @@ it("uses one inline rename flow with Unicode validation and retryable errors", a
   fireEvent.click(screen.getByRole("button", { name: tab.title }));
   fireEvent.click(screen.getByRole("menuitem", { name: "Rename session" }));
   const input = screen.getByLabelText("Session name");
+  expect([input.getAttribute("spellcheck"), input.getAttribute("autocorrect"), input.getAttribute("autocapitalize")]).toEqual(["false", "off", "none"]);
   fireEvent.change(input, { target: { value: "界".repeat(81) } });
   fireEvent.keyDown(input, { key: "Enter" });
   expect(await screen.findByRole("alert")).toHaveTextContent("80 characters");

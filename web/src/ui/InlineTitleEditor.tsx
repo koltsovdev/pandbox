@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { technicalText } from "./Input";
 import "./InlineTitleEditor.css";
 
 type RenameTarget = { id: string; title: string };
@@ -94,7 +95,7 @@ export function InlineTitleEditor({ controller }: { controller: RenameController
     if (event.key === "Escape") { event.preventDefault(); controller.cancel(); }
   };
   return <div className="header-title-editor" data-editing={state.id}>
-    <input ref={input} autoFocus dir="auto" className="header-title-input" aria-label="Session name" value={state.draft} disabled={state.busy} onChange={(event) => controller.change(event.target.value)} onKeyDown={onKeyDown} />
+    <input ref={input} {...technicalText} autoFocus dir="auto" className="header-title-input" aria-label="Session name" value={state.draft} disabled={state.busy} onChange={(event) => controller.change(event.target.value)} onKeyDown={onKeyDown} />
     <button type="button" className="inline-save" aria-label="Save Session name" disabled={state.busy} onClick={() => void controller.save()}>✓</button>
     {state.error ? <small className="rename-error" role="alert">{state.error}</small> : null}
   </div>;

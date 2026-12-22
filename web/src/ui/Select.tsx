@@ -1,5 +1,6 @@
 import { Combobox, useCombobox } from "@mantine/core";
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { technicalText } from "./Input";
 import { ListboxOption } from "./ListboxOption";
 import "./Input.css";
 import "./Select.css";
@@ -172,7 +173,7 @@ export function Select({
           </button>
         </Combobox.Target>
         <Combobox.Dropdown className="ui-select-dropdown" data-fit-viewport={fitViewport || undefined}>
-          {searchLabel && <Combobox.Search value={query} onChange={event => changeQuery(event.currentTarget.value)}
+          {searchLabel && <Combobox.Search {...technicalText} value={query} onChange={event => changeQuery(event.currentTarget.value)}
             aria-label={searchLabel} placeholder={searchLabel} role="combobox" type="search"
             aria-autocomplete="list" aria-expanded={dropdownOpened}
             aria-controls={dropdownOpened ? listID : undefined}

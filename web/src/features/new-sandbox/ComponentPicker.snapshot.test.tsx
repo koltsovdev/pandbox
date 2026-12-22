@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import {createElement} from 'react';
+import {MantineProvider} from '@mantine/core';
 import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {afterEach, expect, it, vi} from 'vitest';
 import {api} from "../../api";
+import {Input, TextArea} from "../../ui/Input";
+import {Select} from "../../ui/Select";
 import {ComponentPicker} from "./ComponentPicker";
 
-afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers()});
+afterEach(()=>{cleanup();vi.restoreAllMocks();vi.useRealTimers();vi.unstubAllGlobals();Reflect.deleteProperty(HTMLElement.prototype,'scrollIntoView')});
 
 it('disables browser correction for component and version queries', () => {
  const props = {
@@ -28,6 +31,28 @@ it('disables browser correction for component and version queries', () => {
   picker: {type: 'versions', kind: 'services', name: 'MongoDB', choice: {id: 'mongo', selector: {kind: 'latest'}}},
  }));
  expectCorrectionDisabled('Search versions for MongoDB');
+});
+
+it('keeps every Input and the select search as typed, with its autocomplete, and leaves ordinary text alone', () => {
+ vi.stubGlobal('matchMedia', vi.fn().mockReturnValue({matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn()}));
+ // jsdom has no scrollIntoView; the open select reveals its current option.
+ Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {configurable: true, value: vi.fn()});
+ render(createElement(MantineProvider, null,
+  createElement(Input, {'aria-label': 'Branch'}),
+  createElement(Input, {'aria-label': 'Bot token', type: 'password', autoComplete: 'new-password'}),
+  createElement(TextArea, {'aria-label': 'Description'}),
+  createElement(Select, {label: 'Time zone', searchLabel: 'Search time zones', value: 'UTC', display: 'UTC', onChange: () => {},
+   getOptions: () => ({groups: [{options: [{value: 'UTC', title: 'UTC'}]}]})})));
+ const token = screen.getByLabelText('Bot token');
+ for (const field of [screen.getByLabelText('Branch'), token]) {
+  expect([field.getAttribute('spellcheck'), field.getAttribute('autocorrect'), field.getAttribute('autocapitalize')]).toEqual(['false', 'off', 'none']);
+ }
+ expect(token.getAttribute('autocomplete')).toBe('new-password');
+ const description = screen.getByLabelText('Description');
+ expect([description.getAttribute('spellcheck'), description.getAttribute('autocorrect'), description.getAttribute('autocapitalize')]).toEqual([null, null, null]);
+ fireEvent.click(screen.getByRole('button', {name: 'Time zone'}));
+ const search = screen.getByRole('combobox', {name: 'Search time zones'});
+ expect([search.getAttribute('spellcheck'), search.getAttribute('autocorrect'), search.getAttribute('autocapitalize')]).toEqual(['false', 'off', 'none']);
 });
 
 it('does not append a late history page from an earlier catalog revision',async()=>{
