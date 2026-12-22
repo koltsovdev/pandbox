@@ -67,6 +67,8 @@ var catalog = []Agent{
 		ObserverCapability: "claude_hooks_observer_v1", Label: "Claude",
 		Models: []Model{
 			{"claude-opus-5-5", "Opus 5.5", true},
+			{"claude-opus-5-6", "Opus 5.6", true},
+			{"claude-sonnet-5-6", "Sonnet 5.6", true},
 			{"claude-haiku-5-5", "Haiku 5.5", true},
 			{"claude-fable-5-2", "Fable 5.2", true},
 			{"claude-sonnet-5-5", "Sonnet 5.5", true},
