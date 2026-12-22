@@ -9,6 +9,7 @@ import { DeleteSandboxButton, DeleteSandboxMenuItem } from "./DeleteSandboxButto
 import { aboutSandbox, AboutSandboxActions } from "./features/about-sandbox/AboutSandbox";
 import { useTabClose, useCloseQuestion } from "./useTabClose";
 import { TabCloseDialog } from "./TabCloseDialog";
+import { DeletionEntries } from "./features/sandbox/DeletionEntries";
 import { sandboxDeletionNotice } from "./features/sandbox/deletionNotice";
 import { APIConnectionsPanel } from "./features/api-connections/APIConnectionsPanel";
 import { ProfilesPanel } from "./features/profiles/ProfilesPanel";
@@ -3878,7 +3879,7 @@ function CloseDialog({
     ...(report?.ignored_files ?? []),
   ];
   return (
-    <Dialog appearance="legacy" trapFocus={accessReady} title="Delete sandbox?" onCancel={onCancel}>
+    <Dialog appearance="legacy" className="deletion-dialog" size="48rem" trapFocus={accessReady} title="Delete sandbox?" onCancel={onCancel}>
       {!report && (
         <p>
           Unsaved work cannot be checked because the sandbox could not be
@@ -3889,13 +3890,8 @@ function CloseDialog({
         {sandboxDeletionNotice}
       </p>
       {unavailableRequest && <p>Diagnostic reference: {unavailableRequest}</p>}
-      {files.length > 0 && (
-        <div className="change-list">
-          {files.map((value) => (
-            <code key={value}>{value}</code>
-          ))}
-        </div>
-      )}
+      <DeletionEntries count={`Files and folders: ${files.length}`}
+        entries={files.map((value, index) => ({ key: `file-${index}`, content: <code>{value}</code> }))} />
       <p>
         {report?.active_terminal ? "Open Tabs will stop. " : ""}
         {report?.active_executions
