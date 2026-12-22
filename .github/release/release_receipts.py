@@ -148,8 +148,8 @@ def pin_native(tag, platform, root, uploaded_id, uploaded_digest):
     receipt = document(raw)
     if receipt.get("release") != asdict(tag) or receipt.get("platform") != platform:
         raise ValueError("native audit receipt differs from the completed job")
-    payload = "Infrastructure trial" if tag.rehearsal else receipt.get("payload_sha256", "")
-    if not tag.rehearsal and not public_release.SHA256.fullmatch(payload):
+    payload = receipt.get("payload_sha256", "")
+    if not public_release.SHA256.fullmatch(payload):
         raise ValueError("native audit receipt has no payload binding")
     artifact["receipt_sha256"] = sha256(raw)
     pin = {"artifact": artifact, "release": asdict(tag), "platform": platform}

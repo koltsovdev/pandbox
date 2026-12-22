@@ -10,7 +10,6 @@ import subprocess
 import sys
 
 import release_acceptance
-import release_trial
 from release_build import PLATFORMS, REPOSITORIES, json_bytes, write_new
 from release_bundle import read_signed, seal
 from release_ci import exact_ci
@@ -73,14 +72,6 @@ def perform(repo, tag, args, signing_key, token):
         native_root = args.input / "native"
         artifacts = native_downloads(args.input / "downloads", native_root, tag,
                                      os.environ["PANDBOX_NATIVE_ADMISSION"])
-    if tag.rehearsal:
-        if args.step == "sign":
-            release_trial.sign(native_root, args.output, tag, signing_key, artifacts)
-        elif args.step == "promote":
-            release_trial.promote(repo, args.input, args.work, tag, token, artifacts)
-        else:
-            raise ValueError("production release steps require the public release repository")
-        return
     if args.step == "sign":
         job_output("receipt_sha256", seal(repo, tag, native_root, args.output, signing_key, artifacts))
         job_output("attempt", tag.run_attempt)
