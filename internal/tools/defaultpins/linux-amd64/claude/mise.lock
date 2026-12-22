@@ -3,7 +3,7 @@
 lockfile_version = 3
 
 [[tools."npm:@anthropic-ai/claude-code"]]
-version = "2.1.346"
-aube = { path = ".mise/locks/npm-anthropic-ai-claude-code/2.1.346", digest = "sha256:2fc521948acfeffcaf2bf1259d27200736b2eb77f586416602ff37dfbfe6d3dc" }
+version = "2.1.354"
+aube = { path = ".mise/locks/npm-anthropic-ai-claude-code/2.1.354", digest = "sha256:6667820f12c0816d7a9419e5071c27a5e0a3c3b04dcf158365635fb54b6d163b" }
 backend = "npm:@anthropic-ai/claude-code"
-specifiers = ["2.1.346"]
+specifiers = ["2.1.354"]
