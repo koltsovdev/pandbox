@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 
+	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
@@ -27,6 +28,8 @@ func (link ChatLink) address() ChatLink {
 }
 
 type RoomConnectionStore interface {
+	OpenChatConversations(context.Context, string, []string) ([]conversation.Conversation, error)
+	ChatProfileNames(context.Context, string, []string) (map[string]string, error)
 	PendingTabCloses(context.Context, terminal.CloseFilter) ([]terminal.CloseOperation, error)
 	OpenConversationIDOn(context.Context, string, string) (string, error)
 	ConversationByID(context.Context, string) (conversation.Conversation, error)
@@ -56,9 +59,12 @@ type ChatLinkFence interface {
 // A reserved detach holds the remote room lock. Check and Unlink never take
 // another room lock. Both calls run under the sandbox gates during cutover.
 type ChatDetach struct {
-	Check  func(context.Context) error
-	Unlink func(context.Context) error
-	Notice func(context.Context)
+	Checkpoint func(context.Context) (delivery.Checkpoint, error)
+	Closing    bool // the local close watcher still owns its result
+	Silent     bool // automatic retirement requires a confirmed sandbox close
+	Check      func(context.Context) error
+	Unlink     func(context.Context) error
+	Notice     func(context.Context)
 }
 
 type ChatLinkDetacher interface {
@@ -172,10 +178,26 @@ func (c *RoomConnections) switchLocked(ctx context.Context, req ConnectRequest, 
 	if err != nil || link != req.Target.Link {
 		return conversation.Conversation{}, errors.Join(ErrConnectRoomChanged, err)
 	}
+	if remote.Closing {
+		return conversation.Conversation{}, ErrLinkFinishing
+	}
 	if remote.Check != nil {
 		if err := remote.Check(ctx); err != nil {
 			return conversation.Conversation{}, err
 		}
+	}
+	// Neither chat may be detached before rechecking the departing room
+	// under its gate. A close can start while Continue is on screen.
+	if req.Current != (ChatLink{}) {
+		departing, err := c.checkDeparture(ctx, req.Owner, req.Current, req.Receive)
+		if err != nil {
+			return conversation.Conversation{}, err
+		}
+		if departing.State == LinkDeletedAwaitingStop && req.Target.warnedFor != req.Current {
+			return conversation.Conversation{}, ErrConnectRoomChanged
+		}
+	}
+	if remote.Unlink != nil {
 		if err := remote.Unlink(ctx); err != nil {
 			return conversation.Conversation{}, err
 		}

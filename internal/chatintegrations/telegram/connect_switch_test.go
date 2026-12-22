@@ -10,6 +10,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/session"
+	"github.com/koltsovdev/pandbox/internal/terminal"
 )
 
 type telegramSwitchSource struct {
@@ -78,11 +79,22 @@ func (s telegramSwitchSource) Events(ctx context.Context, owner, id string, _ ui
 }
 
 func TestTelegramSwitchLinkedChatReplacesReaderAndMenu(t *testing.T) {
+	checkTelegramSwitch(t, false)
+}
+
+func TestTelegramContinueRequiresWarningAfterDeletion(t *testing.T) {
+	checkTelegramSwitch(t, true)
+}
+
+func checkTelegramSwitch(t *testing.T, deleteBeforeContinue bool) {
+	t.Helper()
 	f := setupChatFixture(t)
 	w, r := f.worker, f.worker.room(testGroup)
 	r.pacer = delivery.NewPacer(0, nil)
 	previous := f.source.current.Clone()
 	previous.OwnerID, previous.SessionID, previous.Status = w.owner, "prior-sandbox", conversation.StatusActive
+	previous.EventSeq = 5
+	f.links.seq.Store(previous.EventSeq)
 	selected := previous.Clone()
 	selected.ID, selected.SessionID, selected.EventSeq = "new-conversation", "next-sandbox", 42
 	selected.Participants = append(selected.Participants, conversation.Participant{Role: conversation.Peer, Spec: conversation.AgentSpec{Kind: "claude", Model: "claude-opus-5-5"}})
@@ -96,7 +108,7 @@ func TestTelegramSwitchLinkedChatReplacesReaderAndMenu(t *testing.T) {
 	w.service.deps.Links = store
 	w.service.deps.Conversations = telegramSwitchSource{Conversations: f.source, rooms: store}
 	other := &departingMattermost{link: &remote, busy: true}
-	w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: store, Fence: store, Mattermost: other}
+	w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: &store, Fence: store, Mattermost: other}
 	w.installUnlinkedGroupCommands(t.Context(), testOwner)
 	w.installLinkCommands(t.Context(), f.links.link, false)
 	if err := w.followOutput(t.Context(), r, f.links.link); err != nil {
@@ -131,6 +143,21 @@ func TestTelegramSwitchLinkedChatReplacesReaderAndMenu(t *testing.T) {
 	assertGroupMenu(t, f, r.id, telegramRoomCommands(false))
 	other.busy = false
 	w.handleCallback(telegramConnectTap(t, r, cmd.Chat, "Connect to europa"))
+	if deleteBeforeContinue {
+		if !strings.Contains(r.form.card.text, "will keep running") {
+			t.Fatalf("live confirmation: %q", r.form.card.text)
+		}
+		local, occupied := f.links.link, remote
+		store.previousSandbox.Status, store.previousSandbox.RuntimeReachable = session.StateDeleted, false
+		w.handleCallback(telegramConnectTap(t, r, cmd.Chat, "Continue"))
+		if remote != occupied || f.links.link != local || r.output.Reader != old || !strings.Contains(r.form.card.text, "Choose a running sandbox") {
+			t.Fatalf("stale Continue changed a link: remote=%+v local=%+v text=%q", remote, f.links.link, r.form.card.text)
+		}
+		w.handleCallback(telegramConnectTap(t, r, cmd.Chat, "Connect to europa"))
+		if !strings.Contains(r.form.card.text, chatintegrations.DeletedSandboxNotice) || !strings.Contains(r.form.card.text, "another chat") {
+			t.Fatalf("missing warning: %q", r.form.card.text)
+		}
+	}
 	w.handleCallback(telegramConnectTap(t, r, cmd.Chat, "Continue"))
 	if remote != (chatintegrations.ChatLink{}) || f.links.link.ConversationID != selected.ID || f.links.seq.Load() != selected.EventSeq || r.output.Reader == old {
 		t.Fatalf("switch did not establish the new generation: link=%+v seq=%d", f.links.link, f.links.seq.Load())
@@ -168,4 +195,54 @@ func telegramConnectTap(t *testing.T, r *room, chat chat, label string) callback
 	}
 	t.Fatalf("missing %q in the connect keyboard", label)
 	return callbackQuery{}
+}
+
+func TestTelegramConnectProtectsFinalDeliveryAndCloseQuestion(t *testing.T) {
+	for _, scenario := range []string{"ended", "delivery pending", "question before Continue"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := setupChatFixture(t)
+			w, r := f.worker, f.worker.room(testGroup)
+			r.pacer = delivery.NewPacer(0, nil)
+			old := f.links.link
+			prior := f.source.current.Clone()
+			prior.OwnerID, prior.SessionID, prior.EventSeq = w.owner, "old-session", 5
+			prior.Status, prior.StatusReason = conversation.StatusStopped, conversation.ReasonSandboxClosed
+			f.links.seq.Store(5)
+			if scenario == "delivery pending" {
+				f.links.seq.Store(4)
+			}
+			selected := conversation.Conversation{ID: "selected", SessionID: "new-session", OwnerID: w.owner, Status: conversation.StatusActive}
+			store := telegramConnections{testLinks: f.links, current: selected, previous: prior,
+				previousSandbox: session.Record{ID: prior.SessionID, OwnerID: w.owner, LaunchMode: session.LaunchHeadless, Status: session.StateReady},
+				sandbox:         session.Record{ID: selected.SessionID, OwnerID: w.owner, LaunchMode: session.LaunchHeadless, Status: session.StateReady, RuntimeReachable: true, DisplayIdentity: &session.DisplayIdentity{Name: "europa"}}}
+			w.service.deps.Links = store
+			w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: store, Fence: store}
+			group := chat{ID: r.id, Type: chatGroup}
+			w.openConnect(t.Context(), r, testOwner)
+			w.handleCallback(telegramConnectTap(t, r, group, "Connect to europa"))
+			if f.links.link != old || strings.Contains(r.form.card.text, "keep running") {
+				t.Fatalf("lost current link or incorrect confirmation: %q", r.form.card.text)
+			}
+			if scenario == "delivery pending" {
+				if !strings.Contains(r.form.card.text, "final updates") || f.links.seq.Load() != 4 {
+					t.Fatalf("skipped pending delivery: %q", r.form.card.text)
+				}
+				return
+			}
+			if !strings.Contains(r.form.card.text, "has ended") {
+				t.Fatalf("missing explicit confirmation: %q", r.form.card.text)
+			}
+			tap := telegramConnectTap(t, r, group, "Continue")
+			if scenario == "question before Continue" {
+				target := linkedRoom{old, *f.links.generation.Load()}
+				r.closing = closeView{controlView: controlView{target: target}, operation: "close"}
+				w.presentClose(t.Context(), r, target, terminal.CloseOperation{ID: "close", State: terminal.CloseQuestion, Answers: []terminal.CloseAnswer{terminal.AnswerKeep, terminal.AnswerDelete}})
+				menu := r.closing.menu
+				w.handleCallback(tap)
+				if f.links.link != old || menu == nil || r.closing.menu != menu || len(menu.choices) != 2 || !strings.Contains(r.form.card.text, "final updates") {
+					t.Fatalf("Continue lost the close question: %q", r.form.card.text)
+				}
+			}
+		})
+	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
+	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 )
 
@@ -30,13 +32,22 @@ func (w *worker) connectLink(ctx context.Context, r *room, user string) (chatint
 	return result, err
 }
 
-func (w *worker) openConnect(ctx context.Context, r *room, user string) {
+func (w *worker) openConnect(ctx context.Context, r *room, user string, current chatintegrations.ChatLink) {
+	config, err := w.client.clientConfig(ctx)
+	if err != nil {
+		w.say(ctx, r.id, "Pandbox could not read the message size limit. Send connect to retry.")
+		return
+	}
 	view := chatintegrations.ConnectPresentation{
+		PageSize: connectPageSize, Describe: connectDescription, FormatRow: connectListRow,
 		Connections: w.service.deps.Connections, Owner: w.owner,
+		Endpoint: func(link chatintegrations.ChatLink) chatintegrations.ChatDetach {
+			return w.connectEndpoint(r, user, link)
+		},
 		ReadLink: func(ctx context.Context) (chatintegrations.ChatLink, error) { return w.connectLink(ctx, r, user) },
 		Reset:    func(link chatintegrations.ChatLink) { r.beginCommand("", link.Generation) },
 		Render: func(ctx context.Context, _ chatintegrations.ChatLink, screen chatintegrations.ConnectScreen) {
-			w.renderConnect(ctx, r, screen)
+			w.renderConnect(ctx, r, screen, config.postLimit)
 		},
 		Notice: func(ctx context.Context, text string) {
 			if allowed, _ := w.roomMembership(ctx, r.id, user); allowed {
@@ -47,30 +58,38 @@ func (w *worker) openConnect(ctx context.Context, r *room, user string) {
 			return w.applyConnect(ctx, r, user, link, target)
 		},
 	}
-	view.Open(ctx)
+	view.OpenCurrent(ctx, current)
 }
 
-func (w *worker) renderConnect(ctx context.Context, r *room, screen chatintegrations.ConnectScreen) {
-	var groups []controlGroup
-	for _, row := range screen.Rows {
-		group := controlGroup{text: strings.ReplaceAll(row.Text, "\n", "  \n")}
-		if row.Action.Run != nil {
-			group.choices = append(group.choices, connectChoice(row.Action))
-		}
-		groups = append(groups, group)
+func (w *worker) renderConnect(ctx context.Context, r *room, screen chatintegrations.ConnectScreen, postLimit int) {
+	// Never truncate a confirmation while still offering Continue.
+	if utf8.RuneCountInString(screen.Text) > postLimit {
+		w.say(ctx, r.id, cutCardText("The connect menu exceeds this server’s post limit.", postLimit))
+		return
 	}
-	if len(screen.Actions) != 0 {
-		group := controlGroup{}
-		for _, action := range screen.Actions {
-			group.choices = append(group.choices, connectChoice(action))
-		}
-		groups = append(groups, group)
-	}
-	if len(groups) == 0 {
+	if len(screen.Rows) == 0 && len(screen.Actions) == 0 {
 		w.say(ctx, r.id, screen.Text)
 		return
 	}
-	w.publishControls(ctx, r, screen.Text, true, groups...)
+	var group controlGroup
+	if len(screen.Rows) > 0 {
+		group.title = "Running sandboxes"
+		lines := make([]string, 0, len(screen.Rows))
+		for _, row := range screen.Rows {
+			lines = append(lines, row.Text)
+			if row.Action.Run != nil {
+				group.choices = append(group.choices, connectChoice(row.Action))
+			}
+		}
+		group.text = strings.Join(lines, "\n")
+	}
+	for _, action := range screen.Actions {
+		if len(screen.Rows) > 0 {
+			action.Label = strings.TrimSuffix(action.Label, " page")
+		}
+		group.choices = append(group.choices, connectChoice(action))
+	}
+	w.publishControls(ctx, r, screen.Text, true, group)
 }
 
 func connectChoice(action chatintegrations.ConnectAction) choice {
@@ -131,13 +150,16 @@ func (w *worker) presentConnectedRoom(r *room, user string, confirmed chatintegr
 
 func (w *worker) connectEndpoint(r *room, user string, expected chatintegrations.ChatLink) chatintegrations.ChatDetach {
 	return chatintegrations.ChatDetach{
+		// watchClose may still owe the final edit after CloseDeleted was saved.
+		Closing:    r.commandGeneration == expected.Generation && r.closeOperation != "" && r.interaction != nil,
+		Checkpoint: roomCheckpoints{store: w.service.deps.Links, link: Link{w.server, r.id, expected.ConversationID}}.LoadCheckpoint,
 		Check: func(ctx context.Context) error {
 			return chatintegrations.VerifyChatLink(ctx, expected, func(ctx context.Context) (chatintegrations.ChatLink, error) {
 				return w.connectLink(ctx, r, user)
 			})
 		},
 		Unlink: func(ctx context.Context) error {
-			return w.detachChat(ctx, r, user, expected)
+			return w.detachChat(ctx, r, user, expected, false)
 		},
 	}
 }
@@ -164,7 +186,7 @@ func (s *Service) ReserveChatDetach(ctx context.Context, owner string, link chat
 	return endpoint, r.mu.Unlock, nil
 }
 
-func (w *worker) detachChat(ctx context.Context, r *room, user string, expected chatintegrations.ChatLink) error {
+func (w *worker) detachChat(ctx context.Context, r *room, user string, expected chatintegrations.ChatLink, silent bool) error {
 	link := Link{w.server, r.id, expected.ConversationID}
 	sessionID, err := w.service.deps.Connections.ConfirmOriginRetired(ctx, w.owner, link.ConversationID)
 	if err != nil {
@@ -173,22 +195,29 @@ func (w *worker) detachChat(ctx context.Context, r *room, user string, expected 
 	if err := w.retireCompetingCreations(ctx, r, link); err != nil {
 		return err
 	}
+	hadReader := r.output.Reader != nil
 	r.output.Stop()
 	w.clearLinkPresence(ctx, r, link, expected.Generation)
-	if err := w.connectEndpoint(r, user, expected).Check(ctx); err != nil {
+	err = w.connectEndpoint(r, user, expected).Check(ctx)
+	if err == nil {
+		deleted := w.service.deps.Links.DeleteMattermostLink(ctx, link, expected.Generation)
+		err = chatintegrations.ConfirmChatDelete(ctx, deleted, func(ctx context.Context) bool {
+			_, err := w.link(ctx, r)
+			return errors.Is(err, ErrNoLink)
+		})
+	}
+	if err != nil {
+		if hadReader {
+			// A failed check or delete may leave a live chat. Re-read
+			// the link after releasing the room lock before resuming.
+			w.launch(func() { w.resumeLinkedRoom(r.id) })
+		}
 		return err
 	}
-	if r.postID != "" {
+	if !silent && r.postID != "" {
 		clear, cancel := context.WithTimeout(ctx, chatintegrations.ChatCleanupTimeout)
 		_ = w.client.editPost(clear, r.postID, "Chat disconnected.", map[string]any{"attachments": []attachment{}})
 		cancel()
-	}
-	deleted := w.service.deps.Links.DeleteMattermostLink(ctx, link, expected.Generation)
-	if err := chatintegrations.ConfirmChatDelete(ctx, deleted, func(ctx context.Context) bool {
-		_, err := w.link(ctx, r)
-		return errors.Is(err, ErrNoLink)
-	}); err != nil {
-		return err
 	}
 	r.clearControls()
 	r.writtenHeader.Store(nil)
@@ -200,18 +229,36 @@ func (w *worker) detachChat(ctx context.Context, r *room, user string, expected 
 	return nil
 }
 
+// The input position is settled before this command. Continue through the
+// same history only after a confirmed refusal on the original generation.
 func (w *worker) disconnectChat(ctx context.Context, r *room, target commandTarget) error {
 	expected := w.chatAddress(r)
 	expected.ConversationID, expected.Generation = target.link.ConversationID, target.generation
-	endpoint := w.connectEndpoint(r, target.post.UserID, expected)
-	if err := w.service.deps.Connections.Disconnect(ctx, w.owner, expected, endpoint); err != nil {
-		if endpoint.Check(ctx) == nil {
-			w.say(ctx, r.id, "Pandbox could not confirm disconnection. Send disconnect to try again.")
-		}
-		return err
+	user := target.post.UserID
+	endpoint := w.connectEndpoint(r, user, expected)
+	err := w.service.deps.Connections.Disconnect(ctx, w.owner, expected, endpoint)
+	// A lost delete acknowledgement can exhaust the command's deadline.
+	reply, cancel := context.WithTimeout(w.ctx, chatintegrations.ChatCleanupTimeout)
+	defer cancel()
+	if allowed, _ := w.roomMembership(reply, r.id, user); !allowed {
+		return errRoomAccessDenied
 	}
-	if allowed, _ := w.roomMembership(ctx, r.id, target.post.UserID); allowed {
-		w.say(ctx, r.id, chatintegrations.ChatDisconnected)
+	if err == nil {
+		w.say(reply, r.id, chatintegrations.ChatDisconnected)
+		return delivery.ErrLinkChanged
+	}
+	generation, readErr := w.roomGeneration(reply, r, target.link)
+	if errors.Is(readErr, delivery.ErrLinkChanged) || errors.Is(readErr, ErrNoLink) || readErr == nil && generation != target.generation {
+		return delivery.ErrLinkChanged
+	}
+	if readErr != nil {
+		w.say(reply, r.id, "Pandbox could not confirm disconnection. Send `connect` to check this chat.")
+		return readErr
+	}
+	if errors.Is(err, chatintegrations.ErrLinkFinishing) {
+		w.say(reply, r.id, chatintegrations.ConnectFailure(err))
+	} else {
+		w.say(reply, r.id, "This chat is still connected. Send `disconnect` again to retry.")
 	}
 	return nil
 }

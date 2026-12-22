@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/session"
@@ -568,5 +569,41 @@ func TestMattermostDurableInputRoutesDuringPauseWithoutAReader(t *testing.T) {
 	checkpoint, err := links.MattermostCheckpoint(t.Context(), link)
 	if err != nil || checkpoint.Seq != 0 || room.output.Reader != nil || !worker.outputPaused(link) || len(source.input) != 0 {
 		t.Fatalf("input changed the output reader or sent an unauthorized reply: %+v, %v", checkpoint, err)
+	}
+}
+
+func TestMattermostEmptyChannelCommandGetsFreshBudget(t *testing.T) {
+	for _, command := range []string{"new", "connect"} {
+		t.Run(command, func(t *testing.T) {
+			f, original, _ := newRoomSettingsFixture(t, false)
+			synctest.Test(t, func(t *testing.T) {
+				w := connectMembershipTestWorker(t, original.service, original.config.ServerURL)
+				w.config.PublicURL = original.config.PublicURL
+				w.client.http.Transport = fileTestTransport(func(req *http.Request) (*http.Response, error) {
+					if err := req.Context().Err(); err != nil {
+						return nil, err
+					}
+					response := httptest.NewRecorder()
+					f.ServeHTTP(response, req)
+					return response.Result(), nil
+				})
+				r := w.room("channel")
+				store := &linkAfterEmptyRead{newAfterCloseLinks: &newAfterCloseLinks{mattermostConnections: mattermostConnections{createdRoomLinks: &createdRoomLinks{}}}}
+				w.service.deps.Links = store
+				w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: store, Fence: store}
+				// A mutex wait cannot advance synctest time. Simulate the
+				// previous action holding the lock between lookup and routing.
+				r.mu.Lock()
+				store.install = func() {
+					time.Sleep(inboundTimeout + time.Second)
+					r.mu.Unlock()
+				}
+				event := post{ID: "input", ChannelID: r.id, UserID: w.boundUser(), Message: command}
+				w.readChannelInput(r, event, store)
+				if command == "new" && r.wizard == nil || command == "connect" && !strings.Contains(strings.Join(f.messages(), " "), "No running sandboxes") {
+					t.Fatalf("lost %s after waiting for the room: %q", command, f.messages())
+				}
+			})
+		})
 	}
 }

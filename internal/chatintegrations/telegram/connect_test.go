@@ -213,9 +213,9 @@ func TestTelegramDisconnectCommandKeepsTheConversationRunning(t *testing.T) {
 	r.pacer = delivery.NewPacer(0, nil)
 	room := f.source.current.Clone()
 	room.OwnerID, room.SessionID, room.Status = w.owner, "sandbox", conversation.StatusActive
-	store := telegramConnections{testLinks: f.links, current: room}
+	store := telegramConnections{testLinks: f.links, current: room, sandbox: session.Record{ID: room.SessionID, OwnerID: w.owner, LaunchMode: session.LaunchHeadless, Status: session.StateReady}}
 	w.service.deps.Links = store
-	w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Fence: store}
+	w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: store, Fence: store}
 	f.links.linkedAt = time.Unix(20, 0)
 	w.installUnlinkedGroupCommands(t.Context(), testOwner)
 	w.installLinkCommands(t.Context(), f.links.link, false)
@@ -225,7 +225,7 @@ func TestTelegramDisconnectCommandKeepsTheConversationRunning(t *testing.T) {
 	}
 	cmd.ID, cmd.Date = 11, 21
 	if err := w.handleMessage(cmd, &roomInput{}); err != nil || f.links.link != (Link{}) || store.current.Status != conversation.StatusActive ||
-		f.count("Chat disconnected. The session is still running.", r.id) != 1 {
+		f.count(chatintegrations.ChatDisconnected, r.id) != 1 {
 		t.Fatalf("disconnect did not leave an active unlinked conversation: %v", err)
 	}
 	assertGroupMenu(t, f, r.id, unlinkedOwnerCommands)
@@ -293,4 +293,11 @@ func assertGroupMenu(t *testing.T, f *chatFixture, chatID int64, want []botComma
 	if !slices.Equal(got, want) {
 		t.Fatalf("effective group commands = %+v, want %+v", got, want)
 	}
+}
+
+func (s telegramConnections) OpenChatConversations(context.Context, string, []string) ([]conversation.Conversation, error) {
+	return []conversation.Conversation{s.previous, s.current}, nil
+}
+func (s telegramConnections) ChatProfileNames(context.Context, string, []string) (map[string]string, error) {
+	return nil, nil
 }

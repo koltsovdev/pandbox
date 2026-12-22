@@ -19,6 +19,8 @@ import (
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	"github.com/koltsovdev/pandbox/internal/cryptoutil"
+	"github.com/koltsovdev/pandbox/internal/environment"
+	"github.com/koltsovdev/pandbox/internal/execution"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 )
@@ -111,6 +113,7 @@ func TestMattermostLinkUniquenessAndRollback(t *testing.T) {
 	t.Run("checkpoint", func(t *testing.T) { checkMattermostCheckpoint(t, store, link) })
 	t.Run("accepted room and input position", func(t *testing.T) { checkMattermostCreatedRoom(t, store) })
 	t.Run("reserved export reference", func(t *testing.T) { checkFileExportOutbox(t, store) })
+	t.Run("connect projections", func(t *testing.T) { checkConnectProjections(t, store) })
 	t.Run("connect generations", func(t *testing.T) { checkChatConnectionGenerations(t, store) })
 }
 
@@ -399,4 +402,64 @@ func checkFileExportOutbox(t *testing.T, store *Store) {
 	loaded.StopStatus = conversation.StatusStopped
 	save()
 	checkOpen(loaded.OwnerID, loaded.ID, false)
+}
+
+func checkConnectProjections(t *testing.T, s *Store) {
+	ctx := t.Context()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	const owner = "picker-owner"
+	for _, id := range []string{"private", "archived", "foreign"} {
+		profile := environment.Profile{ID: id, OwnerID: owner, Revision: 1, Name: "Profile " + id, Definition: environment.DefaultDefinition(), CreatedAt: now, UpdatedAt: now}
+		if id == "foreign" {
+			profile.OwnerID = "different-owner"
+		}
+		if err := s.CreateEnvironmentProfile(ctx, profile); err != nil {
+			t.Fatal(err)
+		}
+		if id == "archived" {
+			if err := s.ArchiveEnvironmentProfileCAS(ctx, owner, id, 1, now); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	names, err := s.ChatProfileNames(ctx, owner, []string{"foreign", "private", "archived", environment.DefaultProfileID})
+	if err != nil || !reflect.DeepEqual(names, map[string]string{"private": "Profile private", environment.DefaultProfileID: "Default"}) {
+		t.Fatalf("profile names=%v err=%v", names, err)
+	}
+
+	model, effort, window := "gpt-6.1-sol", "high", int64(100)
+	agent := conversation.Participant{Role: conversation.Primary, State: conversation.AgentReady, Generation: 2, ExecutionID: "current",
+		Spec:      conversation.AgentSpec{Kind: "codex", Model: "previous", Effort: "low"},
+		Confirmed: conversation.Confirmation{Model: &model, Effort: &effort},
+		Context:   &execution.ClaudeContext{Used: 42, Window: &window, Model: model}}
+	for _, id := range []string{"b", "a", "stopped", "foreign", "other-session"} {
+		room := conversation.Conversation{ID: "picker-" + id, OwnerID: owner, IdempotencyKey: "picker-" + id, Fingerprint: strings.Repeat("c", 64), SessionID: "picker-session", Status: conversation.StatusActive, Revision: 1, CreatedAt: now, UpdatedAt: now, ActivityAt: now, Participants: []conversation.Participant{agent}}
+		switch id {
+		case "foreign":
+			room.OwnerID = "another-owner"
+		case "other-session":
+			room.SessionID = "not-requested"
+		case "stopped":
+			room.Status = conversation.StatusStopped
+		case "b":
+			room.ServiceControlled = true
+			room.StopStatus = conversation.StatusStopped
+			room.Participants[0].ProcessEnded = true
+		}
+		if inserted, err := s.InsertConversation(ctx, room); err != nil || !inserted {
+			t.Fatalf("insert %s: %v", id, err)
+		}
+	}
+	first, err := s.OpenConversationIDOn(ctx, owner, "picker-session")
+	if err != nil || first != "picker-a" {
+		t.Fatalf("first room: %q, %v", first, err)
+	}
+	rooms, err := s.OpenChatConversations(ctx, owner, []string{"picker-session"})
+	if err != nil || len(rooms) != 2 || rooms[0].ID != first || rooms[1].ID != "picker-b" || !rooms[1].ServiceControlled || rooms[1].StopStatus == "" {
+		t.Fatalf("open projection: %+v, %v", rooms, err)
+	}
+	p := rooms[0].Snapshot().Participants[0]
+	if p.Selection == nil || p.Selection.Model != model || p.Selection.Effort != effort || p.Context == nil || p.Context.Used != 42 || rooms[1].Snapshot().Participants[0].Selection != nil || rooms[0].IdempotencyKey != "" {
+		t.Fatalf("wrong participant projection: %+v", p)
+	}
 }

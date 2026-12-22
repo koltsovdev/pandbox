@@ -974,6 +974,7 @@ func TestTelegramNewTextStatusCancelAndClose(t *testing.T) {
 				if err != nil || config.WizardMessenger != string(session.MessengerProject) {
 					t.Fatalf("No repository changed the saved Messenger choice: %v", err)
 				}
+				f.source.current.Status = conversation.StatusActive
 				send(10, testOwner, "new", false)
 				if f.count("Close it first with /close.", testOwner) != 1 || len(f.source.created) != 1 {
 					t.Fatal("new in the linked chat did not refuse to create a second room")

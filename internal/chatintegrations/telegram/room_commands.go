@@ -102,6 +102,9 @@ func (w *worker) handleCommand(ctx context.Context, r *room, link Link, m messag
 				kind = "pair"
 			}
 			text := "A " + kind + " is running in this channel. Close it first with /close."
+			if current.Status.Terminal() {
+				text = "This conversation has ended. Send /disconnect before starting a new one."
+			}
 			if r.wizardBlockedID == current.ID && r.wizardBlocked != "" && r.wizardCard != nil {
 				w.show(ctx, r, link, text)
 			} else {

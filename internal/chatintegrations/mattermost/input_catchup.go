@@ -44,14 +44,20 @@ func (w *worker) readChannelInput(r *room, event post, store InputPositions) {
 	ctx, cancel := context.WithTimeout(w.ctx, inboundTimeout)
 	defer cancel()
 	link, err := w.link(ctx, r)
-	generation, generationErr := w.roomGeneration(ctx, r, link)
 	if errors.Is(err, ErrNoLink) {
 		command := commandWord(event)
 		if event.ID != "" && event.RootID == "" && (command == "new" || w.service.deps.Connections != nil && (command == "connect" || command == "disconnect")) {
-			w.onPost(r, event)
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			// An earlier action can hold the lock beyond the lookup
+			// deadline. An empty chat has no cursor to retry this command.
+			routeCtx, finish := context.WithTimeout(w.ctx, inboundTimeout)
+			defer finish()
+			w.routePost(routeCtx, r, event, &commandTarget{post: event})
 		}
 		return
 	}
+	generation, generationErr := w.roomGeneration(ctx, r, link)
 	if err != nil || generationErr != nil {
 		return // discovery or the next wake retries from the stored boundary
 	}
@@ -195,10 +201,7 @@ func (w *worker) settleChannelPost(ctx context.Context, r *room, store InputPosi
 		if err := saveInputPosition(ctx, store, target, previous, next); err != nil {
 			return err
 		}
-		if w.disconnectChat(ctx, r, target) == nil {
-			return delivery.ErrLinkChanged
-		}
-		return nil
+		return w.disconnectChat(ctx, r, target)
 	}
 	if command == "recap" && p.RootID == "" {
 		// Settle the non-idempotent command before applying it. A restart
@@ -228,7 +231,7 @@ func (w *worker) settleChannelPost(ctx context.Context, r *room, store InputPosi
 		}
 	} else {
 		r.mu.Lock()
-		link, send, err := w.routePost(ctx, r, p)
+		link, send, err := w.routePost(ctx, r, p, &target)
 		r.mu.Unlock()
 		if err != nil {
 			return err

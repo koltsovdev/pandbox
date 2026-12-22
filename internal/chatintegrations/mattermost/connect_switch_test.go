@@ -45,11 +45,11 @@ func TestMattermostDisconnectRepairsDuplicateChatLinks(t *testing.T) {
 		t.Fatal("the receiving channel did not get the disconnect reply")
 	}
 	postRoomCommand(w, r, "connect-after-disconnect", "", "connect")
-	_ = roomButton(t, w, r, "Connect to himalia")
+	_ = roomButton(t, w, r, "himalia")
 	f.mu.Lock()
 	row := f.groups[0].Text
 	f.mu.Unlock()
-	if !strings.Contains(row, "Connected to Telegram") {
+	if !strings.Contains(row, " · in Telegram") {
 		t.Fatalf("picker did not show the remaining provider: %q", row)
 	}
 }
@@ -97,6 +97,13 @@ func (s mattermostSwitchSource) Events(ctx context.Context, owner, id string, _ 
 func (mattermostSwitchSource) ReleaseWaiter(string, <-chan struct{}) {}
 
 func TestMattermostSwitchJoinsOldReaderAndSeedsNewLink(t *testing.T) {
+	for _, status := range []session.State{session.StateReady, session.StateFailed, session.StateIncompatible, session.StateDeleted} {
+		t.Run(string(status), func(t *testing.T) { checkSwitchFromSandbox(t, status) })
+	}
+}
+
+func checkSwitchFromSandbox(t *testing.T, status session.State) {
+	t.Helper()
 	f, w, r := newRoomSettingsFixture(t, true)
 	previous := f.snapshot.Clone()
 	previous.OwnerID, previous.SessionID, previous.Status = w.owner, "previous-sandbox", conversation.StatusActive
@@ -108,6 +115,8 @@ func TestMattermostSwitchJoinsOldReaderAndSeedsNewLink(t *testing.T) {
 	}
 	store := mattermostConnections{createdRoomLinks: &createdRoomLinks{accepted: selected}, previous: previous,
 		sandbox: sandbox(selected.SessionID, "europa"), previousSandbox: sandbox(previous.SessionID, "himalia")}
+	store.previousSandbox.Status = status
+	store.previousSandbox.RuntimeReachable = status == session.StateReady
 	oldLink := Link{w.server, r.id, previous.ID}
 	if err := store.InsertMattermostLinkAt(t.Context(), oldLink, previous.EventSeq); err != nil {
 		t.Fatal(err)
@@ -131,14 +140,24 @@ func TestMattermostSwitchJoinsOldReaderAndSeedsNewLink(t *testing.T) {
 	}
 
 	w.onPost(r, post{ID: "switch-room", ChannelID: r.id, UserID: w.boundUser(), Message: "connect"})
-	click("Connect to europa")
+	click("europa")
 	r.mu.Lock() // The action publishes its confirmation before releasing the room.
 	f.mu.Lock()
 	confirmation := f.card.Text
 	f.mu.Unlock()
 	r.mu.Unlock()
-	if !strings.Contains(confirmation, "This chat will disconnect from himalia.") {
-		t.Fatalf("confirmation did not identify the departing sandbox: %q", confirmation)
+	want := "This chat will disconnect from himalia."
+	switch status {
+	case session.StateFailed, session.StateIncompatible:
+		want = "This chat will disconnect from the previous room. Its sandbox is unavailable."
+	case session.StateDeleted:
+		want = "Delivery of the last message is not confirmed."
+	}
+	if !strings.Contains(confirmation, want) || strings.Contains(confirmation, "has ended") || strings.Contains(confirmation, "keep running") != (status == session.StateReady) {
+		t.Fatalf("unexpected confirmation: %q", confirmation)
+	}
+	if link, err := w.link(t.Context(), r); err != nil || link != oldLink {
+		t.Fatalf("detached before Continue: %+v %v", link, err)
 	}
 	click("Continue")
 	r.mu.Lock()
@@ -159,5 +178,57 @@ func TestMattermostSwitchJoinsOldReaderAndSeedsNewLink(t *testing.T) {
 	cp, err := store.MattermostCheckpoint(t.Context(), link)
 	if err != nil || cp.Seq != selected.EventSeq || cp.Generation == old.Generation {
 		t.Fatalf("connected checkpoint = %+v, %v", cp, err)
+	}
+}
+
+type departingTelegram struct{ link *chatintegrations.ChatLink }
+
+func (d departingTelegram) ReserveChatDetach(_ context.Context, _ string, expected chatintegrations.ChatLink) (chatintegrations.ChatDetach, func(), error) {
+	if *d.link != expected {
+		return chatintegrations.ChatDetach{}, nil, chatintegrations.ErrConnectRoomChanged
+	}
+	return chatintegrations.ChatDetach{Unlink: func(context.Context) error {
+		*d.link = chatintegrations.ChatLink{}
+		return nil
+	}}, func() {}, nil
+}
+
+func TestMattermostContinueRequiresWarningAfterDeletion(t *testing.T) {
+	f, w, r, links := pickerAfterClose(t)
+	f.channelInput = post{}
+	links.previous.Status, links.previous.StatusReason = conversation.StatusActive, ""
+	links.previousSandbox.Status = session.StateReady
+	links.previousSandbox.DisplayIdentity = &session.DisplayIdentity{Name: "europa"}
+	occupied := chatintegrations.ChatLink{Provider: chatintegrations.IntegrationTelegram, Instance: "bot", ChatID: "group", ConversationID: links.accepted.ID, Generation: "other"}
+	links.remote = occupied
+	w.service.deps.Connections.Telegram = departingTelegram{link: &links.remote}
+	w.service.deps.Conversations = mattermostSwitchSource{Conversations: f, rooms: links.mattermostConnections, wake: make(chan struct{})}
+	click := func(label string) string {
+		t.Helper()
+		response, err := w.service.Action(roomButton(t, w, r, label))
+		if err != nil || response.EphemeralText != "" {
+			t.Fatalf("%s: %+v, %v", label, response, err)
+		}
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		return f.currentCard().Text
+	}
+	postRoomCommand(w, r, "show-picker", "", "connect")
+	if text := click("himalia"); !strings.Contains(text, "will keep running") {
+		t.Fatalf("live confirmation: %q", text)
+	}
+
+	links.previousSandbox.Status = session.StateDeleted
+	text := click("Continue")
+	if links.remote != occupied || links.deletes != 0 || links.link != f.link.link || !strings.Contains(text, "Choose a running sandbox") {
+		t.Fatalf("stale Continue changed a link: remote=%+v local=%+v deletes=%d text=%q", links.remote, links.link, links.deletes, text)
+	}
+	text = click("himalia")
+	if !strings.Contains(text, chatintegrations.DeletedSandboxNotice) || !strings.Contains(text, "another chat") {
+		t.Fatalf("missing warning: %q", text)
+	}
+	click("Continue")
+	if links.remote != (chatintegrations.ChatLink{}) || links.deletes != 1 || links.link.ConversationID != links.accepted.ID {
+		t.Fatalf("confirmed switch failed: remote=%+v local=%+v deletes=%d", links.remote, links.link, links.deletes)
 	}
 }
