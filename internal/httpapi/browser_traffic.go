@@ -70,5 +70,5 @@ func validBrowserObservation(input browserConnectionObservation) bool {
 	if safeDiagnosticID(input.BrowserID) == "" {
 		return false
 	}
-	return enum(input.Event, "auth_transition", "workspace_received", "workspace_applied", "workspace_state", "workspace_disconnect", "workspace_resync", "integration_applied", "integration_ignored", "connection_effective", "connection_expired", "connection_check", "action_request", "action_result", "creation_accepted", "action_blocked", "diagnostics_dropped", "browser_traffic_stats") != "unrecognized"
+	return enum(input.Event, browserObservationEvents...) != "unrecognized"
 }

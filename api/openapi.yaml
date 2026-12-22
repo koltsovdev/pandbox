@@ -3696,6 +3696,12 @@ components:
             properties:
               owner: { $ref: "#/components/schemas/Owner" }
               auth: { $ref: "#/components/schemas/BrowserAuthState" }
+              diagnostics:
+                type: object
+                additionalProperties: false
+                description: Present only when Manager collects feed opening timing; absent means off.
+                properties:
+                  feed_open_timing: { type: boolean, enum: [true] }
     LoginResult:
       description: The next authentication step. A full browser cookie is only issued for authenticated.
       content:
@@ -4823,6 +4829,18 @@ components:
         resyncs: { type: integer, format: int64, minimum: 0 }
         visible_ms: { type: integer, format: int64, minimum: 0 }
         hidden_ms: { type: integer, format: int64, minimum: 0 }
+    BrowserFeedOpen:
+      type: object
+      additionalProperties: false
+      description: One opening of a conversation feed after a sidebar click, in ms after the click. Stages never decrease and never exceed elapsed_ms.
+      required: [entry, outcome, elapsed_ms]
+      properties:
+        entry: { type: string, enum: [sidebar] }
+        outcome: { type: string, enum: [shown, empty, error, hidden, interrupted, timeout] }
+        elapsed_ms: { type: integer, format: int64, minimum: 0, maximum: 120000 }
+        conversation_ms: { type: integer, format: int64, minimum: 0, maximum: 120000 }
+        history_request_ms: { type: integer, format: int64, minimum: 0, maximum: 120000 }
+        history_ms: { type: integer, format: int64, minimum: 0, maximum: 120000 }
     BrowserConnectionObservation:
       type: object
       additionalProperties: false
@@ -4839,7 +4857,14 @@ components:
         last_observed_at: { type: string, maxLength: 4096 }
         blocked_reason: { type: string, maxLength: 4096 }
         traffic: { $ref: "#/components/schemas/BrowserTrafficStats" }
-        event: { type: string, enum: [browser_traffic_stats, workspace_received, workspace_applied, workspace_state, workspace_disconnect, workspace_resync, integration_applied, integration_ignored, connection_effective, connection_expired, connection_check, action_request, action_result, action_blocked, creation_accepted, diagnostics_dropped, auth_transition] }
+        feed_opens:
+          type: array
+          maxItems: 8
+          description: Only on browser_traffic_stats while auth/me enables feed_open_timing. Manager checks each sample on its own and skips invalid ones.
+          items: { $ref: "#/components/schemas/BrowserFeedOpen" }
+        feed_opens_completed: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: "Feed openings finished since the last report, including those not sent." }
+        feed_opens_dropped: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991, description: Feed opening samples the browser could not keep. }
+        event: { type: string, enum: [history_settled, browser_traffic_stats, workspace_received, workspace_applied, workspace_state, workspace_disconnect, workspace_resync, integration_applied, integration_ignored, connection_effective, connection_expired, connection_check, action_request, action_result, action_blocked, creation_accepted, diagnostics_dropped, auth_transition] }
         last_received_runtime_revision: { type: integer, format: int64 }
         last_received_connection_revision: { type: integer, format: int64 }
         last_received_credential_revision: { type: integer, format: int64 }
@@ -4879,6 +4904,16 @@ components:
         cursor: { type: string, maxLength: 4096 }
         profile_id: { type: string, maxLength: 4096 }
         sandbox_id: { type: string, maxLength: 4096 }
+        conversation_id: { type: string, maxLength: 4096 }
+        history_pages: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        history_posts: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        history_before: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        history_floor: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
+        history_older: { type: boolean }
+        history_fills: { type: boolean }
+        history_button: { type: boolean }
+        history_first_continuation: { type: boolean }
+        history_reason: { type: string, enum: [no_older, away_from_top, retry, stalled, batch_limit, auto_load] }
       examples:
         - event: auth_transition
           browser_id: aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa

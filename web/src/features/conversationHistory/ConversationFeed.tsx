@@ -5,6 +5,8 @@ import { Button } from "../../ui/Button";
 import { DateTime, useDateTime } from "../../ui/DateTime";
 import { JumpToLatest } from "../../ui/JumpToLatest";
 import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
+import { lastSavedSeq, useFeedOpenShown } from "./feedOpenTiming";
+import { historyReason, useHistorySettledObservation } from "./historySettled";
 import { HistoryRowContent } from "./HistoryRow";
 import type { ConversationOutbox } from "./outbox";
 import { filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
@@ -228,6 +230,15 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const olderPaused = nearTop && hasOlder && !loadingOlder && (exhausted || stalled);
   const olderFailed = nearTop && hasOlder && failures > 0;
   const showOlderAction = olderPaused || olderFailed;
+  useHistorySettledObservation({
+    conversationID, sandbox, pages: state.history?.pages, before, floor: state.history?.floor,
+    older: hasOlder, loading: loadingOlder,
+    button: olderPaused && !olderFailed, firstContinuation: Boolean(rows[0]?.continuation),
+    reason: historyReason({ hasOlder, nearTop, failed: olderFailed, stalled, exhausted }),
+    measured: viewportHeight > 0, fills: viewportHeight > 0 && contentHeight > viewportHeight,
+  }, rows.length);
+  useFeedOpenShown(conversationID, viewport, lastSavedSeq(rows), inset.height, Boolean(state.history), !hasOlder || olderPaused);
+
   const restoreFocusOnRetryRemoval = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;
     return () => {

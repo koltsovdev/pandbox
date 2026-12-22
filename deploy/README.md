@@ -177,6 +177,48 @@ installer's read-only projection of the verified current release and keeps the
 GitHub result in memory. It hides the notice if the installed identity is
 unavailable or the GitHub check fails.
 
+### Optional feed opening metrics
+
+The Manager can record how long a headless conversation takes to show after a
+sidebar click and write it to an InfluxDB v1 database. It is off by default:
+without settings the browser measures nothing and Manager sends nothing.
+
+Add the settings after a normal installation, because a fresh public install
+refuses a state directory with unknown entries. Put them in
+`metrics/influx.json` inside the installation's state directory; the Manager
+sees that folder read-only at `/run/pandbox-metrics`. The folder and the file
+must be readable by the Manager, which runs as uid 65532. Keep them private
+to the owner of the state directory and the Manager group (for example 0750
+and 0640) on Linux. On Docker Desktop, create them as the host user that owns
+the state directory: Desktop file sharing gives the Manager that user's access.
+
+```json
+{"endpoint":"https://metrics.example.org/pandbox-influx/write","database":"pandbox_metrics","username":"pandbox","password":"change-me"}
+```
+
+Manager reads the file only when it starts, so restart the `pandbox` service
+afterwards. `endpoint` is the exact HTTPS write URL with no query, fragment or
+credentials; Manager adds `db` and `precision=ns`. `username` and `password`
+are optional Basic Auth: leave both out behind a trusted proxy. A missing file
+or an empty `endpoint` keeps the metrics off. An unreadable, linked or invalid
+file also keeps them off and logs one `feed_open_metrics_invalid` warning that
+names the problem but no value. Writes have a 5-second timeout, follow no
+redirect and are not retried. A release without the metrics mount ignores the
+file.
+
+Each opening is a `pandbox_feed_open` point with the tags `entry` (`sidebar`)
+and `outcome` (`shown`, `empty`, `error`, `hidden`, `interrupted`, `timeout`)
+and integer millisecond fields: `elapsed_ms`, `shown_ms` (only when shown),
+`conversation_ms`, `history_request_ms`, `history_ms` and the stage lengths
+`history_wait_ms`, `history_fetch_ms` and `render_ms`. Each browser report
+also writes `pandbox_feed_open_delivery` with `completed` and `dropped`. No
+IDs, text or URLs are sent. For example, the hourly P90:
+
+```sql
+SELECT percentile("shown_ms", 90), percentile("history_fetch_ms", 90), percentile("render_ms", 90)
+FROM "pandbox_feed_open" WHERE "outcome" = 'shown' AND time > now() - 7d GROUP BY time(1h)
+```
+
 ## Source installations
 
 For development or a custom build, use a Git checkout with a readable `HEAD`

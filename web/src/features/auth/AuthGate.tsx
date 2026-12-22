@@ -7,6 +7,7 @@ import { DialogActions } from '../../ui/DialogActions'
 import { Field } from '../../ui/Field'
 import { Input } from '../../ui/Input'
 import { advanceAuthContext, api, APIError, Owner } from '../../api'
+import { enableFeedOpens } from '../../connectionDiagnostics'
 
 import { voiceDrafts } from "../voice/voiceDrafts"
 import { cancelAuthAttempt, retireAuthAttempt } from './authAttempt'
@@ -75,6 +76,7 @@ export function AuthGate({ children }: { children: (owner: Owner, controls: Auth
 	const hydrated = { ...(nextOwner ?? result.owner), mfa_enabled: state.mfa_enabled }
 	mfaChallengeActive.current = state.mfa_required
 	setOwner(hydrated); setAuthState(state); clearSecrets()
+    enableFeedOpens(result.diagnostics?.feed_open_timing === true)
     if (state.mfa_required) setAccessPhase('recheck_required')
     else confirmAccessReady()
 	setScreen(state.mfa_required ? 'verify-mfa' : 'app')
