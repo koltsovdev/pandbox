@@ -83,8 +83,10 @@ func TestRunRejectsCredentialBearingCloneURL(t *testing.T) {
 	}
 }
 
-// A handed-over workspace must reach every branch, not only the default one.
-func TestRunClonesEveryBranchWithTheStandardRefspec(t *testing.T) {
+// serveTestRepo serves a bare repository over HTTPS, with a main branch and
+// a feature/handoff branch, and returns its clone URL.
+func serveTestRepo(t *testing.T) string {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
@@ -105,8 +107,67 @@ func TestRunClonesEveryBranchWithTheStandardRefspec(t *testing.T) {
 	server := httptest.NewTLSServer(http.FileServer(http.Dir(served)))
 	t.Cleanup(server.Close)
 
+	return server.URL + "/repo.git"
+}
+
+// Exit codes are trusted only from a payload that exited; a timeout is its own
+// category and anything else is the generic failure.
+func TestClassifyFailureTrustsOnlyExitedPayloads(t *testing.T) {
+	code := func(value int) *int { return &value }
+	for _, tc := range []struct {
+		reason string
+		exit   *int
+		want   string
+	}{
+		{payloadExited, code(cloneFailed), "repository_clone_failed"},
+		{payloadExited, code(checkoutFailed), "repository_checkout_failed"},
+		{payloadExited, code(receiptFailed), "repository_receipt_failed"},
+		{payloadExited, code(publishFailed), "repository_publish_failed"},
+		{payloadExited, code(1), "repository_initialization_failed"},
+		{payloadExited, nil, "repository_initialization_failed"},
+		{"supervisor_lost", code(cloneFailed), "repository_initialization_failed"},
+		{deadlineExceeded, code(cloneFailed), "repository_initialization_timeout"},
+		{deadlineExceeded, nil, "repository_initialization_timeout"},
+	} {
+		if got := ClassifyFailure(tc.reason, tc.exit); got.Code != tc.want || got.Message == "" {
+			t.Errorf("%s/%v: got %+v, want %s", tc.reason, tc.exit, got, tc.want)
+		}
+	}
+	// The clone always uses the repository's default branch.
+	if message := ClassifyFailure(payloadExited, code(cloneFailed)).Message; !strings.Contains(message, "default branch") || strings.Contains(message, "selected") {
+		t.Errorf("clone failure message: %q", message)
+	}
+}
+
+func TestInitializerFailureExitCodes(t *testing.T) {
+	url := serveTestRepo(t)
+	bad := Request{Workspace: t.TempDir(), OperationID: "bad-checkout", SpecFingerprint: strings.Repeat("b", 64), CloneURL: url, Branch: "missing"}
+	blocked := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(blocked, []byte("occupied"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		code int
+		err  error
+	}{
+		{"clone", 40, Run(t.Context(), bad)},
+		{"checkout", 41, validateCheckout(t.Context(), t.TempDir(), Receipt{Commit: "missing"})},
+		{"receipt", 42, saveAndPublish(blocked, t.TempDir(), Receipt{})},
+		{"publish", 43, saveAndPublish(t.TempDir(), blocked, Receipt{})},
+		{"fallback", 1, os.ErrInvalid},
+	} {
+		if tc.err == nil || ExitCode(tc.err) != tc.code {
+			t.Errorf("%s: expected %d, got %d (%v)", tc.name, tc.code, ExitCode(tc.err), tc.err)
+		}
+	}
+}
+
+// A handed-over workspace must reach every branch, not only the default one.
+func TestRunClonesEveryBranchWithTheStandardRefspec(t *testing.T) {
+	url := serveTestRepo(t)
 	root := t.TempDir()
-	request := Request{Workspace: root, OperationID: "prepare-session", SpecFingerprint: strings.Repeat("b", 64), CloneURL: server.URL + "/repo.git", Branch: "main"}
+	request := Request{Workspace: root, OperationID: "prepare-session", SpecFingerprint: strings.Repeat("b", 64), CloneURL: url, Branch: "main"}
 	if err := Run(context.Background(), request); err != nil {
 		t.Fatal(err)
 	}

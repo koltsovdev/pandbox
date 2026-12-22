@@ -14,6 +14,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/diagnostics"
 	"github.com/koltsovdev/pandbox/internal/environment"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
+	"github.com/koltsovdev/pandbox/internal/workspaceinit"
 )
 
 func environmentFingerprint(value *environment.Resolution) string {
@@ -568,7 +569,8 @@ func (c *Controller) verifyPreparation(record Record) error {
 		return err
 	}
 	if execution.Status != "succeeded" || execution.ExitCode == nil || *execution.ExitCode != 0 {
-		return c.fail(record, record.Lifecycle.Provision.OperationID, "repository initialization failed")
+		failure := workspaceinit.ClassifyFailure(execution.Reason, execution.ExitCode)
+		return c.failWithCode(record, record.Lifecycle.Provision.OperationID, failure.Message, failure.Code)
 	}
 	reader, ok := c.sandbox.(appRuntime.FileReader)
 	if !ok {
@@ -587,7 +589,7 @@ func (c *Controller) verifyPreparation(record Record) error {
 		Commit          string `json:"commit"`
 	}
 	if json.Unmarshal(data, &receipt) != nil || receipt.OperationID != plan.OperationID || receipt.SpecFingerprint != plan.SpecFingerprint {
-		return c.fail(record, record.Lifecycle.Provision.OperationID, "preparation receipt identity mismatch")
+		return c.failWithCode(record, record.Lifecycle.Provision.OperationID, "The repository initialization record does not match this sandbox.", "repository_receipt_mismatch")
 	}
 	lifecycle := record.Lifecycle.Clone()
 	lifecycle.Provision.Spec.Preparation.ResultConfirmed = true

@@ -277,6 +277,15 @@ func (r Record) failedProvisioningCleanup() bool {
 		(r.Lifecycle.Delete == nil || r.Lifecycle.Delete.OperationID == r.Lifecycle.Provision.OperationID)
 }
 
+// failedProvisioningSettled matches the terminal state written by cleanupFailed.
+// A late wakeup must not inspect the removed container and replace the failure.
+func (r Record) failedProvisioningSettled() bool {
+	l := r.Lifecycle
+	return r.Status == StateFailed && r.FirstReadyAt == nil && !r.CleanupPending &&
+		l.Provision.Step == StepFailed && l.RuntimeStoppedAt != nil && l.NextAttemptAt == nil &&
+		l.PendingDelete == nil && l.Delete == nil && l.Recovery == nil
+}
+
 // Stop proof is deliberately independent of guest reachability. Child recovery
 // may release execution ownership only after this durable Docker observation.
 func (r Record) RetainedWorkspaceStopped() bool {

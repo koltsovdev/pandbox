@@ -358,6 +358,9 @@ func (c *Controller) advance(id string) (failure error) {
 			return e
 		}
 	}
+	if record.failedProvisioningSettled() {
+		return nil
+	}
 	failedCleanup := record.failedProvisioningCleanup()
 	d := record.Lifecycle.Delete
 	// An accepted close supersedes retention. A confirmed removal no longer
@@ -568,12 +571,11 @@ func boundedJitter(base time.Duration, key string, attempt int) time.Duration {
 }
 
 func (c *Controller) fail(record Record, operationID, reason string) error {
-	return c.failObserved(record, operationID, reason, nil)
+	return c.failWithCode(record, operationID, reason, record.Lifecycle.Retry.Reason)
 }
 
-// failObserved is fail with an optional service observation attached to the
-// provisioning_failed audit event.
-func (c *Controller) failObserved(record Record, operationID, reason string, service *ServiceObservation) error {
+// The audit code must be a fixed category, never an initializer error string.
+func (c *Controller) failWithCode(record Record, operationID, reason, code string) error {
 	lifecycle := record.Lifecycle.Clone()
 	lifecycle.RuntimeStoppedAt = nil
 	lifecycle.Provision.FailedStep = lifecycle.Provision.Step
@@ -588,7 +590,7 @@ func (c *Controller) failObserved(record Record, operationID, reason string, ser
 	}
 	_, applied, err := c.commit(record, operationID, LifecyclePatch{Status: &status, Failure: &reason, CleanupPending: &cleanup, RuntimeReachable: &reachable, Lifecycle: lifecycle})
 	if err == nil && applied {
-		c.audit(LifecycleObservation{Action: "provisioning_failed", SessionID: record.ID, OperationID: operationID, Step: string(lifecycle.Provision.FailedStep), Reason: lifecycle.Retry.Reason, Outcome: "failed", PhaseDurationMillis: c.now().Sub(lifecycle.Provision.StartedAt).Milliseconds(), Service: service})
+		c.audit(LifecycleObservation{Action: "provisioning_failed", SessionID: record.ID, OperationID: operationID, Step: string(lifecycle.Provision.FailedStep), Reason: code, Outcome: "failed", PhaseDurationMillis: c.now().Sub(lifecycle.Provision.StartedAt).Milliseconds()})
 	}
 	if err == nil && !applied {
 		return fmt.Errorf("lifecycle failure commit conflicted")

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -153,5 +154,97 @@ func TestRecordShowsRepositoryPageAndCheckoutFromPreparation(t *testing.T) {
 		if got, want := shown(id), map[string]any{"repository_web_url": nil, "checkout_branch": nil, "checkout_commit": nil}; !reflect.DeepEqual(got, want) {
 			t.Fatalf("%s record = %v, want %v", id, got, want)
 		}
+	}
+}
+
+// preparationCheck is a sandbox at verify_preparation whose initializer
+// ended as execution describes and left receipt in the workspace.
+func preparationCheck(t *testing.T, execution map[string]any, receipt string, plan PreparationPlan) (*Controller, *sessionRepo, *lifecycleEvents) {
+	t.Helper()
+	r := &receiptRuntime{receipt: receipt}
+	r.reply = map[string]any{"type": "execution.subscribe.result", "execution": execution}
+	r.onSend = func(value any) { r.reply["request_id"] = value.(map[string]any)["request_id"] }
+	repo := &sessionRepo{records: map[string]Record{}}
+	service, err := NewService(repo, r, passProvisioner{}, fixedImages("image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := service.lifecycleController()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	events := &lifecycleEvents{}
+	c.SetObserver(events)
+	l := NewLifecycle("checkout", time.Now().UTC())
+	l.OwnerGeneration = c.generation
+	l.Provision.Step = StepVerifyPreparation
+	l.Provision.Spec.Preparation = plan
+	repo.records["checkout"] = Record{ID: "checkout", OwnerID: "owner", ContainerID: "workspace", Status: StateProvisioning, Lifecycle: l}
+	return c, repo, events
+}
+
+func TestPreparationFailurePreservesSafeStage(t *testing.T) {
+	for _, tc := range []struct {
+		exit               int
+		reason, code, text string
+	}{
+		{40, "payload_exited", "repository_clone_failed", "clone"},
+		{41, "payload_exited", "repository_checkout_failed", "commit"},
+		{42, "payload_exited", "repository_receipt_failed", "save"},
+		{43, "payload_exited", "repository_publish_failed", "move"},
+		{1, "payload_exited", "repository_initialization_failed", "initialization failed"},
+		{40, "deadline_exceeded", "repository_initialization_timeout", "timed out"},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			c, repo, events := preparationCheck(t, map[string]any{
+				"id": "pandbox-init-checkout", "status": "failed", "reason": tc.reason, "exit_code": tc.exit, "failure": "PRIVATE_URL"},
+				"", PreparationPlan{ExecutionID: "pandbox-init-checkout", TargetIncarnation: "incarnation"})
+			if err := c.verifyPreparation(repo.records["checkout"]); err != nil {
+				t.Fatal(err)
+			}
+			event := events.action("provisioning_failed")
+			message := repo.records["checkout"].Failure
+			if event == nil || event.Reason != tc.code || !strings.Contains(message, tc.text) || strings.Contains(message, "PRIVATE_URL") {
+				t.Fatalf("message %q, event %+v", message, event)
+			}
+		})
+	}
+}
+
+// Even after the initializer exits successfully, the manager must reject a
+// malformed receipt or one for another operation or specification.
+func TestPreparationRejectsAForeignOrUnreadableReceipt(t *testing.T) {
+	const message = "The repository initialization record does not match this sandbox."
+	plan := PreparationPlan{ExecutionID: "pandbox-init-checkout", TargetIncarnation: "incarnation", OperationID: "prepare-checkout", SpecFingerprint: "spec"}
+	receipt := func(operation, spec string) string {
+		return `{"version":1,"operation_id":"` + operation + `","spec_fingerprint":"` + spec +
+			`","clone_url":"https://PRIVATE_RECEIPT@gitlab.example/team/repo.git","branch":"main","commit":"PRIVATE_COMMIT"}`
+	}
+	for name, content := range map[string]string{
+		"operation_id":     receipt("prepare-other", "spec"),
+		"spec_fingerprint": receipt("prepare-checkout", "other-spec"),
+		"invalid_json":     `{"operation_id":"prepare-checkout","spec_fingerprint":"spec","commit":"PRIVATE_COMMIT"`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, repo, events := preparationCheck(t, map[string]any{"id": "pandbox-init-checkout", "status": "succeeded", "exit_code": 0}, content, plan)
+			if err := c.verifyPreparation(repo.records["checkout"]); err != nil {
+				t.Fatal(err)
+			}
+			got := repo.records["checkout"]
+			event := events.action("provisioning_failed")
+			if got.Status != StateFailed || got.Failure != message || event == nil || event.Reason != "repository_receipt_mismatch" {
+				t.Fatalf("status %s, failure %q, event %+v", got.Status, got.Failure, event)
+			}
+			observed, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			preparation := got.Lifecycle.Provision.Spec.Preparation
+			if strings.Contains(got.Failure, "PRIVATE") || strings.Contains(string(observed), "PRIVATE") ||
+				got.Lifecycle.Provision.FailedStep != StepVerifyPreparation || preparation.ResultConfirmed || preparation.Commit != "" {
+				t.Fatalf("failed step %s, confirmed %v, commit %q, event %s", got.Lifecycle.Provision.FailedStep, preparation.ResultConfirmed, preparation.Commit, observed)
+			}
+		})
 	}
 }
