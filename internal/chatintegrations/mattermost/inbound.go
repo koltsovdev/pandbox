@@ -252,13 +252,15 @@ func (w *worker) startRoomCommand(ctx context.Context, r *room, p post, command 
 		}
 		return nil
 	}
-	endpoint.Silent = true
-	endpoint.Unlink = func(ctx context.Context) error { return w.detachChat(ctx, r, p.UserID, current, true) }
-	if err := connections.Disconnect(ctx, w.owner, current, endpoint); err != nil {
+	if err := connections.Disconnect(ctx, w.owner, current, w.silentEndpoint(r, p.UserID, current)); err != nil {
 		if endpoint.Check(ctx) != nil {
 			return delivery.ErrLinkChanged
 		}
-		w.say(ctx, r.id, "Pandbox could not confirm disconnection. Send the command again to retry.")
+		text := "Pandbox could not confirm disconnection. Send the command again to retry."
+		if errors.Is(err, chatintegrations.ErrLinkFinishing) {
+			text = chatintegrations.ConnectFailure(err)
+		}
+		w.say(ctx, r.id, text)
 		return nil
 	}
 	// Readback may have confirmed deletion after the original deadline.

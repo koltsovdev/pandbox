@@ -301,3 +301,153 @@ func (s telegramConnections) OpenChatConversations(context.Context, string, []st
 func (s telegramConnections) ChatProfileNames(context.Context, string, []string) (map[string]string, error) {
 	return nil, nil
 }
+
+type closedTelegram struct {
+	telegramConnections
+	closes []terminal.CloseOperation
+}
+
+func (s *closedTelegram) PendingTabCloses(context.Context, terminal.CloseFilter) ([]terminal.CloseOperation, error) {
+	return s.closes, nil
+}
+
+func telegramAfterClose(t *testing.T) (*chatFixture, *room, *closedTelegram) {
+	t.Helper()
+	f := setupChatFixture(t)
+	w, r := f.worker, f.worker.room(testGroup)
+	r.pacer = delivery.NewPacer(0, nil)
+	room := f.source.current.Clone()
+	room.OwnerID, room.SessionID, room.EventSeq = w.owner, "sandbox", 7
+	room.Status, room.StatusReason = conversation.StatusStopped, conversation.ReasonSandboxClosed
+	f.links.seq.Store(room.EventSeq)
+	f.links.linkedAt = time.Unix(20, 0)
+	store := &closedTelegram{telegramConnections: telegramConnections{testLinks: f.links, current: room,
+		sandbox: session.Record{ID: room.SessionID, OwnerID: w.owner, LaunchMode: session.LaunchHeadless, Status: session.StateDeleted}}}
+	w.service.deps.Links = store
+	w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: store, Fence: store}
+	return f, r, store
+}
+
+// discoverDrained runs the discovery pass that finds the finished reader.
+// The first pass starts the reader when the worker has just started.
+func discoverDrained(t *testing.T, w *worker, r *room) {
+	t.Helper()
+	w.discover()
+	r.mu.Lock()
+	reader := r.output.Reader
+	r.mu.Unlock()
+	if reader == nil {
+		return // already detached
+	}
+	select {
+	case <-reader.Done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader of the finished room did not stop")
+	}
+	w.discover()
+}
+
+func TestTelegramWebDeletionDetachesChatWithoutCommand(t *testing.T) {
+	f, r, store := telegramAfterClose(t)
+	w, linked := f.worker, f.links.link
+	var changed []string
+	w.service.deps.ConversationChanged = func(_, sessionID string) { changed = append(changed, sessionID) }
+	// The conversation stops before the web close finishes deleting.
+	store.sandbox.Status = session.StateDeleting
+	store.closes = []terminal.CloseOperation{{OwnerID: w.owner, SessionID: store.current.SessionID, State: terminal.CloseDeleting}}
+	discoverDrained(t, w, r)
+	if f.links.link != linked {
+		t.Fatalf("a pending close lost its link: %+v", f.links.link)
+	}
+	f.postsMu.Lock()
+	posts, edits := len(f.posted), len(f.edits)
+	f.postsMu.Unlock()
+	store.sandbox.Status = session.StateDeleted
+	store.closes[0].State = terminal.CloseDeleted
+	w.discover()
+	if f.links.link != (Link{}) || r.output.Reader != nil || !slices.Equal(changed, []string{store.current.SessionID}) {
+		t.Fatalf("web deletion kept the chat connected: link=%+v changed=%v", f.links.link, changed)
+	}
+	f.postsMu.Lock()
+	defer f.postsMu.Unlock()
+	if len(f.posted) != posts || len(f.edits) != edits {
+		t.Fatalf("automatic detach wrote to the chat: %+v %+v", f.posted, f.edits)
+	}
+}
+
+func TestTelegramRestartDetachesDeliveredClosedRoom(t *testing.T) {
+	f, r, _ := telegramAfterClose(t)
+	discoverDrained(t, f.worker, r)
+	if f.links.link != (Link{}) || f.count(chatintegrations.ChatDisconnected, r.id) != 0 {
+		t.Fatalf("restart kept the closed room or announced its detach: %+v", f.links.link)
+	}
+}
+
+func TestTelegramWebOnlyFileDoesNotHoldAClosedRoom(t *testing.T) {
+	f, r, store := telegramAfterClose(t)
+	f.source.current = store.current
+	f.source.events = []conversation.Event{{Seq: store.current.EventSeq, Type: conversation.EventAgentFileExport, Role: conversation.Primary,
+		Data: map[string]any{"name": "report.txt", "size": int64(4)}, FileExport: &conversation.FileExportRef{SessionID: store.current.SessionID}}}
+	f.links.seq.Store(store.current.EventSeq - 1)
+	discoverDrained(t, f.worker, r)
+	if f.links.link != (Link{}) || f.links.seq.Load() != store.current.EventSeq || f.count("Shared a file.", r.id) != 0 {
+		t.Fatalf("a web-only file kept the closed room: link=%+v checkpoint=%d", f.links.link, f.links.seq.Load())
+	}
+}
+
+func TestTelegramDiscoveryKeepsUnfinishedRoom(t *testing.T) {
+	for _, scenario := range []string{"live", "final event undelivered", "close question", "sandbox kept", "access lost"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, r, store := telegramAfterClose(t)
+			linked := f.links.link
+			switch scenario {
+			case "live":
+				store.sandbox.Status = session.StateReady
+				store.current.Status, store.current.StatusReason = conversation.StatusActive, ""
+			case "final event undelivered":
+				f.links.seq.Store(store.current.EventSeq - 1)
+			case "close question":
+				store.closes = []terminal.CloseOperation{{OwnerID: f.worker.owner, SessionID: store.current.SessionID, State: terminal.CloseQuestion}}
+			case "sandbox kept":
+				store.sandbox.Status = session.StateReady
+				store.current.StatusReason = "user_stopped"
+			case "access lost":
+				f.ownerStatus = "left"
+			}
+			discoverDrained(t, f.worker, r)
+			if f.links.link != linked {
+				t.Fatalf("discovery detached the room: %+v", f.links.link)
+			}
+		})
+	}
+}
+
+func TestTelegramNewAfterSandboxClosed(t *testing.T) {
+	f, r, _ := telegramAfterClose(t)
+	if err := f.worker.handleMessage(telegramCommand(1, time.Unix(19, 0), "/new"), &roomInput{}); err != nil || f.links.link == (Link{}) || r.wizard != nil {
+		t.Fatalf("a command from before the link detached the room: %v", err)
+	}
+	if err := f.worker.handleMessage(telegramCommand(2, time.Unix(21, 0), "/new"), &roomInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if f.links.link != (Link{}) || r.wizard == nil || f.count("/disconnect", r.id) != 0 || f.count(chatintegrations.ChatDisconnected, r.id) != 0 {
+		t.Fatalf("new did not replace the closed room: link=%+v posts=%+v", f.links.link, f.posted)
+	}
+}
+
+func TestTelegramCommandsExplainUnfinishedClose(t *testing.T) {
+	for _, command := range []string{"/new", "/disconnect"} {
+		t.Run(command, func(t *testing.T) {
+			f, r, store := telegramAfterClose(t)
+			linked := f.links.link
+			store.closes = []terminal.CloseOperation{{OwnerID: f.worker.owner, SessionID: store.current.SessionID, State: terminal.CloseDeleting}}
+			if err := f.worker.handleMessage(telegramCommand(1, time.Unix(21, 0), command), &roomInput{}); err != nil {
+				t.Fatal(err)
+			}
+			if f.links.link != linked || r.wizard != nil || len(f.posted) != 1 ||
+				f.posted[0].Text != chatintegrations.ConnectFailure(chatintegrations.ErrLinkFinishing) {
+				t.Fatalf("refusal: link=%+v posts=%+v", f.links.link, f.posted)
+			}
+		})
+	}
+}

@@ -560,6 +560,9 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		conversationService.SetAuditRecorder(audit)
 		conversationService.SetConversationChangeNotifier(workspaceManager.InvalidateConversations)
 		conversationService.SetConversationActivityNotifier(workspaceManager.InvalidateConversationActivity)
+		// Recovery can start agent processes, and their tools are fixed at the
+		// start. The chat resolver follows when the integrations exist.
+		conversationService.SetChatFileExports(sessionService, nil)
 		recoveryCtx, recoveryCancel := context.WithTimeout(mutationCtx, 30*time.Second)
 		if err := conversationService.Recover(recoveryCtx); err != nil {
 			logger.Warn("conversation recovery failed; retrying in the background", "error", err)
@@ -724,11 +727,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if telegramService != nil {
 		fileTargets = append(fileTargets, telegramService.ResolveChatFileTarget)
 	}
-	if len(fileTargets) > 0 {
-		conversationService.SetChatFileExports(sessionService, chatintegrations.ChatFileTargets(fileTargets...), func(ownerID string) bool {
-			return mattermostService != nil && mattermostService.CanOfferChatFileTool(ownerID) ||
-				telegramService != nil && telegramService.CanOfferChatFileTool(ownerID)
-		})
+	if conversationService != nil {
+		conversationService.SetChatFileExports(sessionService, chatintegrations.ChatFileTargets(fileTargets...))
 	}
 	if mattermostService != nil || telegramService != nil {
 		chatCtx, stopChats := delivery.WithShutdownDrain(mutationCtx)

@@ -61,10 +61,6 @@ func (s *Service) fileWorker(ownerID string) *worker {
 	return w
 }
 
-func (s *Service) CanOfferChatFileTool(ownerID string) bool {
-	return s.fileWorker(ownerID) != nil
-}
-
 func (s *Service) ResolveChatFileTarget(ctx context.Context, ownerID, roomID string) (conversation.FileExportRef, int64, error) {
 	w := s.fileWorker(ownerID)
 	if w == nil {

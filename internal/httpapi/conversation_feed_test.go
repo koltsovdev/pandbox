@@ -3,7 +3,10 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -15,9 +18,12 @@ import (
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/observability"
+	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 )
 
-func TestConversationFeedRoutesRequireOwnerBrowser(t *testing.T) {
+// feedBrowserAuth accepts the owner's browser session "browser-secret".
+func feedBrowserAuth(t *testing.T) *auth.Service {
+	t.Helper()
 	now := time.Now().UTC()
 	factorAt := now.Add(-time.Minute)
 	store := &tokenActionStore{
@@ -29,6 +35,11 @@ func TestConversationFeedRoutesRequireOwnerBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return service
+}
+
+func TestConversationFeedRoutesRequireOwnerBrowser(t *testing.T) {
+	service := feedBrowserAuth(t)
 	mux := http.NewServeMux()
 	mattermostLinked, telegramLinked, mattermostUnavailable := true, false, false
 	conversations := newPairServiceFixture()
@@ -107,6 +118,80 @@ func TestConversationFeedRoutesRequireOwnerBrowser(t *testing.T) {
 	}
 	get("/v1/conversations/foreign/history", "cookie", 404)
 	get("/v1/conversations/p1/history/2/file", "cookie", 404)
+}
+
+// webOnlyFileHistory stores one file that was admitted without a chat.
+type webOnlyFileHistory struct {
+	conversation.Repository
+	event conversation.Event
+}
+
+func (h webOnlyFileHistory) HistorySession(_ context.Context, ownerID, id string) (string, error) {
+	if ownerID != auth.OwnerID || id != h.event.ConversationID {
+		return "", conversation.ErrNotFound
+	}
+	return h.event.FileExport.SessionID, nil
+}
+
+func (h webOnlyFileHistory) ConversationHistoryWindow(_ context.Context, _ string, query conversation.HistoryQuery) (conversation.HistoryWindow, error) {
+	window := conversation.HistoryWindow{PublishedThrough: h.event.Seq}
+	if query.After != nil && *query.After == h.event.Seq-1 {
+		window.Events = []conversation.Event{h.event}
+	}
+	return window, nil
+}
+
+// savedCopies serves only copies by "owner/sandbox/name": the source of the
+// export was overwritten.
+type savedCopies map[string]string
+
+func (savedCopies) ReadWorkspaceFile(context.Context, string, string, string, string, int64) ([]byte, error) {
+	return []byte("later"), nil
+}
+
+func (savedCopies) UploadFile(context.Context, string, string, string, []byte) (string, error) {
+	return "", errors.New("a download saved a file")
+}
+
+func (c savedCopies) ReadFile(_ context.Context, ownerID, sessionID, name string) ([]byte, error) {
+	content, ok := c[ownerID+"/"+sessionID+"/"+name]
+	if !ok {
+		return nil, appRuntime.ErrFileNotFound
+	}
+	return []byte(content), nil
+}
+
+func TestConversationFileWithoutAChatIsDownloaded(t *testing.T) {
+	const content = "image"
+	sum := sha256.Sum256([]byte(content))
+	digest := hex.EncodeToString(sum[:])
+	copyKey := auth.OwnerID + "/sandbox/export-" + digest
+	copies := savedCopies{copyKey: content}
+	conversations := conversation.NewService(webOnlyFileHistory{event: conversation.Event{
+		ConversationID: "room", Seq: 7, Type: conversation.EventAgentFileExport, Role: conversation.Primary,
+		Data: map[string]any{"name": "shot.png", "size": int32(len(content))},
+		FileExport: &conversation.FileExportRef{SessionID: "sandbox", RuntimeIncarnation: "live",
+			RelativePath: "repo/shot.png", SHA256: digest},
+	}}, nil, nil, nil)
+	defer conversations.Close()
+	conversations.SetChatFileExports(copies, nil)
+	mux := http.NewServeMux()
+	conversationAPI{service: conversations, sessions: sessionAPI{auth: authAPI{service: feedBrowserAuth(t)}}}.register(mux)
+	get := func() *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "/v1/conversations/room/history/7/file", nil)
+		r.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "browser-secret"})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w
+	}
+	if w := get(); w.Code != http.StatusOK || w.Body.String() != content ||
+		w.Header().Get("Content-Disposition") != "attachment; filename=shot.png" {
+		t.Fatalf("download = %d, headers=%v, body=%q", w.Code, w.Header(), w.Body.String())
+	}
+	copies[copyKey] = "other"
+	if w := get(); w.Code != http.StatusNotFound {
+		t.Fatalf("changed copy = %d: %s", w.Code, w.Body.String())
+	}
 }
 
 func TestCurrentConversationSelectionWithRetainedLaunches(t *testing.T) {

@@ -154,7 +154,7 @@ func TestHistoryFileVerifiesRetainedExportAndCurrentBytes(t *testing.T) {
 	repo.pairs["history"] = Conversation{ID: "history", OwnerID: "owner", SessionID: "sandbox"}
 	content := "test"
 	digest := sha256.Sum256([]byte(content))
-	ref := &FileExportRef{SessionID: "sandbox", RelativePath: "private/report.txt", RuntimeIncarnation: "live", SHA256: hex.EncodeToString(digest[:])}
+	ref := &FileExportRef{Provider: "mattermost", Instance: "instance", ChannelID: "channel", LinkGeneration: "link", SessionID: "sandbox", RelativePath: "private/report.txt", RuntimeIncarnation: "live", SHA256: hex.EncodeToString(digest[:])}
 	repo.events["history"] = []Event{{ConversationID: "history", Seq: 3, Type: EventAgentFileExport,
 		Data: map[string]any{"name": "report.txt", "size": int32(4)}, FileExport: ref}}
 	service := &Service{repository: repo, chatFileSlots: make(chan struct{}, 1)}

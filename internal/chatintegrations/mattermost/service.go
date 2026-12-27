@@ -493,5 +493,7 @@ func (w *worker) resumeLinkedRoom(channelID string) {
 		return
 	}
 	w.wakeInput(r, link)
-	_ = w.resumeReader(ctx, r, link)
+	if w.resumeReader(ctx, r, link) == nil {
+		w.retireFinishedRoom(ctx, r, link)
+	}
 }

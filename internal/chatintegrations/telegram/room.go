@@ -543,7 +543,9 @@ func (w *worker) checkLinkedChat(chatID int64) {
 	link, err := w.link(ctx, r)
 	if err == nil && link != (Link{}) {
 		w.startPresence(ctx, r, link)
-		_ = w.followOutput(ctx, r, link)
+		if w.followOutput(ctx, r, link) == nil {
+			w.retireFinishedRoom(ctx, r, link)
+		}
 	} else if err == nil {
 		r.stopPresence()
 	}
