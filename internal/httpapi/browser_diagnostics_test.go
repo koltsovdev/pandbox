@@ -243,7 +243,14 @@ func TestBrowserHistoryCountersOutOfRangeKeepTheBatch(t *testing.T) {
 	}
 }
 
-type recordedFeedOpens struct{ batches []feedopen.Batch }
+type recordedFeedOpens struct {
+	batches []feedopen.Batch
+	groups  []string
+}
+
+func (r *recordedFeedOpens) RecordHTTP(group string, _ int, _, _ time.Duration, _ int64) {
+	r.groups = append(r.groups, group)
+}
 
 func (r *recordedFeedOpens) Record(batch feedopen.Batch) { r.batches = append(r.batches, batch) }
 
@@ -285,6 +292,7 @@ func TestBrowserFeedOpensReachOnlyAConfiguredSink(t *testing.T) {
 		body := `{"events":[{"event":"connection_expired","browser_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",` +
 			`"feed_opens":[{"entry":"sidebar","outcome":"shown","elapsed_ms":5}]},` +
 			`{"event":"browser_traffic_stats","browser_id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","traffic":{"visible_ms":1},` +
+			`"performance":[{"group":"limits","outcome":"2xx","total_ms":2990},{"group":"PRIVATE","outcome":"2xx","total_ms":1}],` +
 			`"feed_opens_completed":3,"feed_opens_dropped":1.5,"feed_opens":[` +
 			`{"entry":"sidebar","outcome":"shown","elapsed_ms":900,"history_ms":600},` +
 			`{"entry":"sidebar","outcome":"shown","elapsed_ms":-5},"PRIVATE_SAMPLE"]}]}`
@@ -298,8 +306,12 @@ func TestBrowserFeedOpensReachOnlyAConfiguredSink(t *testing.T) {
 		if sink == nil {
 			continue
 		}
-		want := []feedopen.Batch{{Completed: 3, Samples: []feedopen.Sample{
-			{Outcome: "shown", ElapsedMS: 900, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: 600}}}}
+		if !reflect.DeepEqual(sink.groups, []string{"auth", "diagnostics"}) {
+			t.Fatal(sink.groups)
+		}
+		total := int64(2990)
+		want := []feedopen.Batch{{Browser: []feedopen.BrowserSample{{Group: "limits", Outcome: "2xx", Total: &total}}, Completed: 3, Samples: []feedopen.Sample{
+			{Entry: "sidebar", Outcome: "shown", ElapsedMS: 900, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: 600}}}}
 		if !reflect.DeepEqual(sink.batches, want) {
 			t.Fatalf("batches=%+v", sink.batches)
 		}

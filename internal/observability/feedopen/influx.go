@@ -46,6 +46,7 @@ func (reason invalidInflux) Error() string { return string(reason) }
 // Influx writes feed openings to InfluxDB v1 from one goroutine. Record only
 // queues: a slow or unreachable server never delays a browser request.
 type Influx struct {
+	http     httpMinute
 	write    string
 	username string
 	password string
@@ -158,7 +159,7 @@ func printable(value string) bool {
 
 // Record queues one batch without waiting; a full queue loses it.
 func (s *Influx) Record(batch Batch) {
-	if batch.Completed == 0 && batch.Dropped == 0 && len(batch.Samples) == 0 {
+	if len(batch.Browser) == 0 && batch.BrowserDropped == 0 && batch.Completed == 0 && batch.Dropped == 0 && len(batch.Samples) == 0 {
 		return
 	}
 	select {
@@ -170,10 +171,14 @@ func (s *Influx) Record(batch Batch) {
 // Run writes queued batches until ctx ends, one request at a time and
 // without retries.
 func (s *Influx) Run(ctx context.Context) {
+	ticker := time.NewTicker(time.Minute)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-ticker.C:
+			s.FlushHTTP(ctx)
 		case batch := <-s.queue:
 			s.send(ctx, batch)
 		}
@@ -181,7 +186,11 @@ func (s *Influx) Run(ctx context.Context) {
 }
 
 func (s *Influx) send(ctx context.Context, batch Batch) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.write, bytes.NewReader(s.lines(batch)))
+	s.writeLines(ctx, s.lines(batch))
+}
+
+func (s *Influx) writeLines(ctx context.Context, body []byte) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, s.write, bytes.NewReader(body))
 	if err != nil {
 		return
 	}
@@ -210,6 +219,10 @@ func (s *Influx) send(ctx context.Context, batch Batch) {
 // the delivery counts. Every point has its own nanosecond.
 func (s *Influx) lines(batch Batch) []byte {
 	var body bytes.Buffer
+	s.browserLines(&body, batch)
+	if len(batch.Samples) == 0 && batch.Completed == 0 && batch.Dropped == 0 {
+		return body.Bytes()
+	}
 	for _, sample := range batch.Samples {
 		fields := []string{"elapsed_ms=" + strconv.FormatInt(sample.ElapsedMS, 10) + "i"}
 		add := func(name string, value int64) {
@@ -236,7 +249,7 @@ func (s *Influx) lines(batch Batch) []byte {
 		if shown && sample.HistoryMS >= 0 {
 			add("render_ms", sample.ElapsedMS-sample.HistoryMS)
 		}
-		body.WriteString("pandbox_feed_open,entry=sidebar,outcome=" + sample.Outcome + " " + strings.Join(fields, ",") +
+		body.WriteString("pandbox_feed_open,entry=" + sample.Entry + ",outcome=" + sample.Outcome + " " + strings.Join(fields, ",") +
 			" " + strconv.FormatInt(s.stamp(), 10) + "\n")
 	}
 	body.WriteString("pandbox_feed_open_delivery completed=" + strconv.FormatInt(batch.Completed, 10) +

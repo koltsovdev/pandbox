@@ -1,5 +1,6 @@
+import { lazySection } from "./lazySection";
 import { Popover } from "@mantine/core";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { DeleteSandboxMenuItem } from "./DeleteSandboxButton";
 import { DeletionStatus } from "./DeletionStatus";
 import { useAgentCatalog } from "./agentCatalog";
@@ -29,8 +30,8 @@ import { aboutSandbox } from "./features/about-sandbox/AboutSandbox";
 import type { WorkspaceCoordinator } from "./workspaceStream";
 import "./features/conversationHistory/ConversationFeed.css";
 
-const ConversationFeed = lazy(() => import("./features/conversationHistory/ConversationFeed")
-  .then(module => ({ default: module.ConversationFeed })));
+const ConversationFeed = lazySection("ConversationFeed", async () =>
+  (await import("./features/conversationHistory/ConversationFeed")).ConversationFeed);
 
 function IntegrationStatus({ provider, participants, catalog, recap, setting, editable }: {
   provider: ConversationIntegration; participants?: ConversationParticipant[]; catalog: AgentCatalog;
@@ -52,8 +53,8 @@ function IntegrationStatus({ provider, participants, catalog, recap, setting, ed
   </Popover>;
 }
 
-export function HeadlessSandboxView({ sandbox, workspace, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
-  sandbox: Session; workspace?: WorkspaceCoordinator; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
+export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
+  sandbox: Session; initial?: boolean; workspace?: WorkspaceCoordinator; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
   historyId?: string; onReturnToConversation?: () => void;
   onRecapChanged?: (value: Session) => void;
   rename?: RenameController;
@@ -76,7 +77,7 @@ export function HeadlessSandboxView({ sandbox, workspace, onDelete, retained, hi
   const view = useSessionConversation(sandbox.id, historyId, onHistoryAvailable, conversationListVersion, workspaceGeneration);
   const resolution = view?.resolution;
   const conversationID = archive ? (resolution?.archiveAvailable ? historyId : undefined) : resolution?.current?.id;
-  useFeedOpenAttempt(sandbox.id, !readOnly, conversationID, Boolean(resolution) && !conversationID);
+  useFeedOpenAttempt(sandbox.id, !readOnly, conversationID, Boolean(resolution) && !conversationID, initial);
   const history = useConversationHistory(conversationID, !readOnly);
   // Each conversation's draft and pending sends live here, above the feed and the composer,
   // so a remount or a conversation switch keeps them.

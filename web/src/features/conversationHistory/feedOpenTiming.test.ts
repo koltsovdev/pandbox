@@ -8,7 +8,7 @@ vi.mock("../../connectionDiagnostics", () => ({
   feedOpenEpoch: () => transport.epoch,
   reportFeedOpen: (sample: unknown, epoch: number) => transport.reports.push({ ...(sample as object), epoch }),
 }));
-const { failFeedHistory, interruptFeedOpen, lastSavedSeq, markFeedHistory, opensFeed, startFeedOpen, useFeedOpenAttempt, useFeedOpenShown } = await import("./feedOpenTiming");
+const { failFeedHistory, interruptFeedOpen, lastSavedSeq, markFeedHistory, opensFeed, startFeedOpen, startInitialFeed, useFeedOpenAttempt, useFeedOpenShown } = await import("./feedOpenTiming");
 
 let now = 0;
 let frames: FrameRequestCallback[] = [];
@@ -140,4 +140,24 @@ it("gives up after a minute and measures nothing while Manager keeps it off", ()
   startFeedOpen("b", 70_000); open("b", "c");
   markFeedHistory("c", "history_ms"); failFeedHistory("c"); vi.advanceTimersByTime(120_000);
   expect(transport.reports).toHaveLength(1);
+});
+
+it("distinguishes initial navigation, reload, home and a click from Questions", () => {
+  let type = "navigate";
+  vi.stubGlobal("performance", { now: () => now, getEntriesByType: () => [{ type }] });
+  now = 120;
+  renderHook(() => useFeedOpenAttempt("a", true, undefined, true, true), { wrapper: StrictMode });
+  startInitialFeed("b", "home");
+  interruptFeedOpen();
+  type = "reload";
+  startInitialFeed("c", "direct");
+  interruptFeedOpen();
+  startFeedOpen("d", 100, "questions");
+  interruptFeedOpen();
+  expect(transport.reports).toMatchObject([
+    { entry: "direct", outcome: "empty", elapsed_ms: 120 },
+    { entry: "home", elapsed_ms: 120 },
+    { entry: "reload", elapsed_ms: 120 },
+    { entry: "questions", elapsed_ms: 20 },
+  ]);
 });

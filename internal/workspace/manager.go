@@ -988,6 +988,11 @@ func (m *Manager) publishLocked(ownerID string, owner *ownerProjection, next Sna
 	m.updateFreshnessLocked(owner, next)
 	nextHashes := snapshotHashes(next)
 	integrationChanged := owner.hashes["integrations:owner"] != nextHashes["integrations:owner"]
+	previousSessions := make(map[string]*Session, len(owner.snapshot.Sessions))
+	for i := range owner.snapshot.Sessions {
+		old := &owner.snapshot.Sessions[i]
+		previousSessions["session:"+old.ID] = old
+	}
 	resources := map[string]Message{}
 	for _, value := range next.Sessions {
 		key := "session:" + value.ID
@@ -1016,7 +1021,17 @@ func (m *Manager) publishLocked(ownerID string, owner *ownerProjection, next Sna
 		resources["preparation:installation"] = Message{Type: "resource.upsert", Kind: "preparation", ID: "installation", Data: next.Preparation}
 	}
 	for key, hash := range nextHashes {
-		if owner.hashes[key] != hash {
+		changed := owner.hashes[key] != hash
+		if old := previousSessions[key]; !changed && old != nil && old.ReadyForWork {
+			current := resources[key].Data.(Session)
+			// A change and its reversal can fall between reads. Send the
+			// latest revision to fence a late REST response from the gap.
+			changed = current.ViewRevision-old.ViewRevision > 1
+			if !changed && sessionClocksChanged(old, &current) {
+				diagnostics.CountTraffic(trafficEvent, "session_frames_suppressed", int64(len(owner.clients)-owner.mobileClients))
+			}
+		}
+		if changed {
 			m.broadcastLocked(owner, resources[key])
 			if value, ok := resources[key].Data.(Terminal); ok && value.Agent != nil {
 				var before *terminal.AgentMetadata
@@ -1091,9 +1106,24 @@ func removedResource(snapshot Snapshot, kind, id string) any {
 	return nil
 }
 
+func sessionClocksChanged(a, b *Session) bool {
+	return a.ViewRevision != b.ViewRevision || !a.UpdatedAt.Equal(b.UpdatedAt) ||
+		(a.Provisioning != nil && b.Provisioning != nil && a.Provisioning.Revision != b.Provisioning.Revision)
+}
+
 func snapshotHashes(snapshot Snapshot) map[string][32]byte {
 	result := map[string][32]byte{}
 	for _, value := range snapshot.Sessions {
+		// A healthy runtime poll advances these fields alone. Keep their
+		// current values in both snapshots and updates sent to the client.
+		if value.ReadyForWork {
+			value.ViewRevision, value.UpdatedAt = 0, time.Time{}
+			if value.Provisioning != nil {
+				provisioning := *value.Provisioning
+				provisioning.Revision = 0
+				value.Provisioning = &provisioning
+			}
+		}
 		payload, _ := json.Marshal(wireProjection(value))
 		result["session:"+value.ID] = sha256.Sum256(payload)
 	}

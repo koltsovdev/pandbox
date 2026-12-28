@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { admit, appendFeedOpens, assembleBatch, withinBudget } from "./diagnosticBatch";
+import { admit, appendFeedOpens, appendPerformance, assembleBatch, withinBudget } from "./diagnosticBatch";
 
 // The stats record closing a batch can be large. Records that fit the
 // 15,500-byte budget plus the stats must still fit the server's 16,384-byte
@@ -75,4 +75,21 @@ it("adds feed opening samples to the stats record only in the remaining room", (
   expect(appendFeedOpens(none, samples, 10, 2)).toEqual({ events: none, sent: 0, counted: false });
   for (const batch of [full, some, counts]) expect(size(batch.events)).toBeLessThanOrEqual(16384);
   expect(appendFeedOpens(room(2000), [], 0, 0)).toMatchObject({ sent: 0, counted: false });
+});
+
+it("fits performance into the remaining bytes after feed samples and reports every omission", () => {
+  const samples = Array.from({ length: 96 }, () => ({ group: "sessions", outcome: "2xx", total_ms: 42 }));
+  for (const available of [0, 20, 100, 650, 9000]) {
+    const bytes = (events: object[]) => new TextEncoder().encode(JSON.stringify({ events })).byteLength;
+    const stats = { event: "browser_traffic_stats", feed_opens: [{ entry: "reload", elapsed_ms: 31 }] };
+    const front = { text: "ø".repeat(200) };
+    front.text += "a".repeat(16384 - available - bytes([front, stats]));
+    const events: Record<string, unknown>[] = [front, { ...stats }];
+    const carry = appendPerformance(events, { samples, dropped: 2 });
+    expect(bytes(events)).toBeLessThanOrEqual(16384);
+    expect(events[1]).toMatchObject(stats);
+    const sent = (events[1].performance as unknown[] | undefined)?.length ?? 0;
+    expect(sent + Number(events[1].performance_dropped ?? 0) + carry).toBe(98);
+    if (available >= 9000) expect(sent).toBe(96);
+  }
 });

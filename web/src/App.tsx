@@ -1,3 +1,4 @@
+import { lazySection, SectionRecovery } from "./lazySection";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Disclosure, DisclosureIndicator } from "./ui/Disclosure";
@@ -40,7 +41,6 @@ import {
   type CSSProperties,
   FormEvent,
   type KeyboardEvent,
-  lazy,
   Suspense,
   useCallback,
   useEffect,
@@ -123,20 +123,15 @@ import { VoiceDock } from "./features/voice/VoicePanel";
 import { VoiceController, browserVoiceDependencies } from "./features/voice/voiceController";
 import { acceptCreation, advanceAcceptedCreation, observedCreation, refusedSandboxLimit, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
 import type { ConversationOutbox } from "./features/conversationHistory/outbox";
-import { interruptFeedOpen } from "./features/conversationHistory/feedOpenTiming";
+import { workspaceReady } from "./browserPerformance";
+import { interruptFeedOpen, opensFeed, startFeedOpen, startInitialFeed } from "./features/conversationHistory/feedOpenTiming";
 import { openFromResources, openFromSidebar } from "./sandboxOpening";
 import type { TerminalVoice } from "./Terminal";
 import { SandboxServices } from "./features/sandbox/SandboxServices";
 
-const Terminal = lazy(() =>
-  import("./Terminal").then((module) => ({ default: module.Terminal })),
-);
-const ResourcesTab = lazy(() =>
-  import("./features/statistics/ResourcesTab").then(({ ResourcesTab }) => ({ default: ResourcesTab })),
-);
-const ProcessChart = lazy(() =>
-  import("./ProcessChart").then((module) => ({ default: module.ProcessChart })),
-);
+const Terminal = lazySection("Terminal", async () => (await import("./Terminal")).Terminal);
+const ResourcesTab = lazySection("ResourcesTab", async () => (await import("./features/statistics/ResourcesTab")).ResourcesTab);
+const ProcessChart = lazySection("ProcessChart", async () => (await import("./ProcessChart")).ProcessChart);
 const settingsTabs = [
   { id: "account", label: "Account" },
   { id: "profiles", label: "Profiles" },
@@ -401,6 +396,9 @@ function WorkspaceContent({
   useEffect(() => () => voice.dispose(), [voice]);
   // Sign-in or identity verification hides the workspace: voice stops too.
   const accessSuspended = useAccess().phase !== "ready";
+  useLayoutEffect(() => {
+    if (workspaceAuthoritative && !accessSuspended) workspaceReady();
+  }, [workspaceAuthoritative, accessSuspended]);
   useEffect(() => {
     if (accessSuspended) voice.suspend();
     else void voice.restore();
@@ -1779,7 +1777,11 @@ function WorkspaceContent({
     if (!workspaceAuthoritative || accessSuspended || !isCurrentRoute(routeRevision) || activeCreation || codexLoginOpen) return;
     const closed = terminalClosedIDs.current;
     if (route.kind === "workspace" || (sandboxGone && !retainedHeadless && !archiveRoute)) {
-      navigate(firstWorkspaceRoute(sandboxes, tabs, closed), "replace");
+      const next = firstWorkspaceRoute(sandboxes, tabs, closed);
+      if (navigate(next, "replace") && routeRevision === 0 && route.kind === "workspace" && next.kind === "sandbox") {
+        const item = sandboxes.find(session => session.id === next.sandboxId);
+        if (item && opensFeed(item, route)) startInitialFeed(item.id, "home");
+      }
     } else if (route.kind === "terminal" && sandbox && (sandbox.launch_mode === "headless" || sandbox.incompatibility)) {
       navigate({ kind: "sandbox", sandboxId: sandbox.id }, "replace");
     } else if (closedTab && sandbox) {
@@ -2501,6 +2503,12 @@ function WorkspaceContent({
     },
   };
   return (
+    <SectionRecovery.Provider value={{
+      voice, outboxes: conversationOutboxes.current,
+      hasDraft: () => questions.drafts.hasDraft() || settingsDraftDirty.current || Boolean(rename.state || sessionRename.state),
+      blocked: modalOpen || accessSuspended,
+      reload: () => window.location.reload(),
+    }}>
     <QuestionsContext.Provider value={questions}>
     <AboutSandboxActions.Provider value={aboutActions}>
       <WorkspaceConnectionStatus state={connectionBadge} />
@@ -2602,7 +2610,10 @@ function WorkspaceContent({
           />
         ) : questionsSelected ? (
           <QuestionsPage key={route.question ?? "all"} wanted={route.question} sessions={sandboxes} sessionsReady={workspaceAuthoritative}
-            voice={{ controller: voice, openai: Boolean(integrations.openai) }} onOpen={openSandbox} />
+            voice={{ controller: voice, openai: Boolean(integrations.openai) }} onOpen={(item) => {
+              const start = performance.now();
+              if (openSandbox(item) && opensFeed(item, route)) startFeedOpen(item.id, start, "questions");
+            }} />
         ) : sandbox?.incompatibility ? (
           <RetainedSandboxView
             sandbox={sandbox}
@@ -2614,6 +2625,7 @@ function WorkspaceContent({
         ) : headless ? (
           <HeadlessSandboxView
             key={headless.id}
+            initial={routeRevision === 0 && route.kind === "sandbox"}
             sandbox={headless}
             workspace={workspaceCoordinator}
             retained={retainedHeadless}
@@ -2845,6 +2857,7 @@ function WorkspaceContent({
       </div>
     </AboutSandboxActions.Provider>
     </QuestionsContext.Provider>
+    </SectionRecovery.Provider>
   );
 }
 

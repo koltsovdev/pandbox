@@ -81,6 +81,8 @@ type browserConnectionObservation struct {
 	Traffic                        *browserTrafficStats `json:"traffic,omitempty"`
 	// Feed openings come only with browser_traffic_stats and only reach a
 	// configured sink; each sample is checked on its own (feedopen.Decode).
+	Performance        []json.RawMessage `json:"performance,omitempty"`
+	PerformanceDropped json.RawMessage   `json:"performance_dropped,omitempty"`
 	FeedOpens          []json.RawMessage `json:"feed_opens,omitempty"`
 	FeedOpensCompleted json.RawMessage   `json:"feed_opens_completed,omitempty"`
 	FeedOpensDropped   json.RawMessage   `json:"feed_opens_dropped,omitempty"`
@@ -206,8 +208,9 @@ func registerBrowserDiagnostics(mux routes, a authAPI) {
 				logger.LogAttrs(r.Context(), slog.LevelInfo, "Browser connection observation", attrs...)
 			}
 			if a.feedOpens != nil && event == "browser_traffic_stats" {
-				a.feedOpens.Record(feedopen.Batch{Completed: feedopen.Count(input.FeedOpensCompleted),
-					Dropped: feedopen.Count(input.FeedOpensDropped), Samples: feedopen.Decode(input.FeedOpens)})
+				a.feedOpens.Record(feedopen.Batch{Browser: feedopen.DecodeBrowser(input.Performance), BrowserDropped: feedopen.Count(input.PerformanceDropped),
+					Completed: feedopen.Count(input.FeedOpensCompleted),
+					Dropped:   feedopen.Count(input.FeedOpensDropped), Samples: feedopen.Decode(input.FeedOpens)})
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)

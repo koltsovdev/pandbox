@@ -2,14 +2,17 @@ package httpapi
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -519,5 +522,302 @@ func TestSessionAPIResolveCreation(t *testing.T) {
 		if strings.Contains(output.String(), secret) {
 			t.Fatal("operation details in log")
 		}
+	}
+}
+
+func decodedGzip(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if rec.Header().Get("Content-Encoding") != "gzip" || rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) {
+		t.Fatalf("invalid gzip headers %v for %d bytes", rec.Header(), rec.Body.Len())
+	}
+	reader, err := gzip.NewReader(rec.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestSPARepresentations(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "assets"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	const immutable = "public, max-age=31536000, immutable"
+	files := []struct{ name, body, cache string }{
+		{"assets/index-D3k_u-Yz.js", strings.Repeat("console.log('hello');\n", 200), immutable},
+		{"assets/index-bR31dk_0.css", strings.Repeat("body { color: green; }\n", 100), immutable},
+		{"index.html", "<!doctype html><div>home</div>", "no-cache"},
+		{"assets/icon.svg", "<svg></svg>", ""},
+		{"data.json", `{"enabled":true}`, ""},
+		{"assets/app.js", "alert(1)", ""},
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f.name), []byte(f.body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"assets/photo.png", "assets/audio.mp3"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(strings.Repeat("x", 2048)), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := spaHandler(dir)
+	request := func(method, name, encoding string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/"+name, nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		rec := httptest.NewRecorder()
+		counted := &trafficResponse{ResponseWriter: rec}
+		handler.ServeHTTP(counted, req)
+		if counted.bytes != int64(rec.Body.Len()) {
+			t.Fatalf("traffic bytes = %d, sent %d", counted.bytes, rec.Body.Len())
+		}
+		return rec
+	}
+	for _, name := range []string{"assets/photo.png", "assets/audio.mp3"} {
+		rec := request("GET", name, "gzip")
+		if rec.Code != http.StatusOK || rec.Header().Get("Content-Encoding") != "" || rec.Body.Len() != 2048 {
+			t.Fatalf("media %s = %d %v", name, rec.Code, rec.Header())
+		}
+	}
+	for _, f := range files {
+		t.Run(f.name, func(t *testing.T) {
+			plain := request("GET", f.name, "")
+			zipped := request("GET", f.name, "br, GZip;q=0.7")
+			for _, rec := range []*httptest.ResponseRecorder{plain, zipped} {
+				if rec.Code != 200 || rec.Header().Get("Cache-Control") != f.cache || rec.Header().Get("Vary") != "Accept-Encoding" {
+					t.Fatalf("got %d %v", rec.Code, rec.Header())
+				}
+			}
+			if plain.Header().Get("Content-Encoding") != "" || plain.Body.String() != f.body || plain.Header().Get("Content-Type") != zipped.Header().Get("Content-Type") {
+				t.Fatalf("incorrect identity response or media type: %v %v", plain.Header(), zipped.Header())
+			}
+			head := request("HEAD", f.name, "gzip")
+			if head.Code != 200 || head.Body.Len() != 0 || head.Header().Get("Content-Encoding") != "gzip" || head.Header().Get("Content-Length") != strconv.Itoa(zipped.Body.Len()) {
+				t.Fatalf("HEAD = %d %v, %d bytes", head.Code, head.Header(), head.Body.Len())
+			}
+			if f.name != "index.html" {
+				conditional := request("GET", f.name, "gzip", "If-Modified-Since", plain.Header().Get("Last-Modified"))
+				if conditional.Code != 304 || conditional.Body.Len() != 0 || conditional.Header().Get("Content-Length") != "" || conditional.Header().Get("Vary") != "Accept-Encoding" {
+					t.Fatalf("conditional = %d %v", conditional.Code, conditional.Header())
+				}
+			}
+			t.Logf("%d bytes -> %d bytes", plain.Body.Len(), zipped.Body.Len())
+			if decodedGzip(t, zipped) != f.body {
+				t.Fatal("gzip payload differs")
+			}
+		})
+	}
+	future := time.Now().UTC().Add(24 * time.Hour).Format(http.TimeFormat)
+	for _, name := range []string{"", "index.html", "settings/integrations"} {
+		for _, encoding := range []string{"", "gzip"} {
+			rec := request("GET", name, encoding, "If-Modified-Since", future)
+			if rec.Code != http.StatusOK || rec.Header().Get("Last-Modified") != "" || rec.Header().Get("Cache-Control") != "no-cache" {
+				t.Fatalf("conditional index at %q = %d %v", name, rec.Code, rec.Header())
+			}
+			body := rec.Body.String()
+			if encoding == "gzip" {
+				body = decodedGzip(t, rec)
+			}
+			if body != files[2].body {
+				t.Fatalf("wrong index at %q with encoding %q", name, encoding)
+			}
+		}
+	}
+	for _, name := range []string{"assets/", "assets/missing-12345678.js", "assets/missing.css"} {
+		rec := request("GET", name, "gzip")
+		if rec.Code != 404 || rec.Header().Get("Cache-Control") != "" || rec.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("missing asset %q = %d %v", name, rec.Code, rec.Header())
+		}
+	}
+	for _, encoding := range []string{"", "gzip"} {
+		full := request("GET", files[0].name, encoding)
+		modified := full.Header().Get("Last-Modified")
+		if modified == "" {
+			t.Fatal("missing Last-Modified for script")
+		}
+		for _, ranges := range []string{"bytes=3-", "bytes=0-2,5-7"} {
+			rec := request("GET", files[0].name, encoding, "Range", ranges, "If-Range", modified)
+			if rec.Code != http.StatusOK || rec.Header().Get("Content-Range") != "" ||
+				rec.Header().Get("Content-Encoding") != encoding || !bytes.Equal(rec.Body.Bytes(), full.Body.Bytes()) {
+				t.Fatalf("script range %q with encoding %q = %d %v, %d bytes", ranges, encoding, rec.Code, rec.Header(), rec.Body.Len())
+			}
+		}
+	}
+	part := request("GET", "assets/audio.mp3", "gzip", "Range", "bytes=0-2")
+	if part.Code != http.StatusPartialContent || part.Body.String() != "xxx" || part.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("audio range = %d %v", part.Code, part.Header())
+	}
+}
+
+func TestJSONTransfer(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, encoding        string
+		size, status                  int
+		requestHeader, responseHeader string
+		gzip                          bool
+	}{
+		{"threshold", "GET", "gzip", 1024, 200, "", "", true},
+		{"small", "GET", "gzip", 1023, 200, "", "", false},
+		{"identity", "GET", "", 2048, 200, "", "", false},
+		{"disabled", "GET", "*;q=1, gzip;q=0", 2048, 200, "", "", false},
+		{"unrelated", "GET", "xgzip, br", 2048, 200, "", "", false},
+		{"head", "HEAD", "gzip", 1024, 200, "", "", true},
+		{"head identity", "HEAD", "", 1024, 200, "", "", false},
+		{"not modified", "GET", "gzip", 2048, 304, "", "", false},
+		{"error", "GET", "gzip", 2048, 401, "", "", false},
+		{"partial", "GET", "gzip", 2048, 206, "", "", false},
+		{"range", "GET", "gzip", 2048, 200, "Range", "", false},
+		{"websocket", "GET", "gzip", 2048, 200, "Upgrade", "", false},
+		{"upgrade", "GET", "gzip", 2048, 200, "Connection", "", false},
+		{"cookie", "GET", "gzip", 2048, 200, "", "Set-Cookie", false},
+		{"encoded", "GET", "gzip", 2048, 200, "", "Content-Encoding", false},
+		{"download", "GET", "gzip", 2048, 200, "", "Content-Disposition", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Repeat("x", tc.size-3)
+			want := strconv.Quote(body) + "\n"
+			registry := &routeRegistry{mux: http.NewServeMux()}
+			registry.HandleFunc("GET /v1/questions", func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Vary", "Origin")
+				w.Header().Set("ETag", `"identity"`)
+				w.Header().Set("Content-Length", strconv.Itoa(len(want)))
+				if tc.responseHeader != "" {
+					w.Header().Set(tc.responseHeader, "br")
+				}
+				writeJSON(w, tc.status, body)
+			})
+			req := httptest.NewRequest(tc.method, "/v1/questions", nil)
+			req.Header.Set("Accept-Encoding", tc.encoding)
+			if tc.requestHeader != "" {
+				req.Header.Set(tc.requestHeader, map[string]string{"Range": "bytes=0-1", "Upgrade": "websocket", "Connection": "keep-alive, Upgrade"}[tc.requestHeader])
+			}
+			rec := httptest.NewRecorder()
+			counted := &trafficResponse{ResponseWriter: rec}
+			registry.mux.ServeHTTP(counted, req)
+			h := rec.Result().Header
+			if rec.Code != tc.status || counted.bytes != int64(rec.Body.Len()) {
+				t.Fatalf("got %d, counted %d of %d bytes", rec.Code, counted.bytes, rec.Body.Len())
+			}
+			if (tc.status == 200 || tc.status == 304) && strings.Join(h.Values("Vary"), ",") != "Origin,Accept-Encoding" {
+				t.Fatalf("Vary = %v", h.Values("Vary"))
+			}
+			if (h.Get("Content-Encoding") == "gzip") != tc.gzip || tc.responseHeader != "" && h.Get(tc.responseHeader) != "br" {
+				t.Fatalf("unexpected headers %v", h)
+			}
+			if tc.status == 304 {
+				if rec.Body.Len() != 0 || h.Get("Content-Length") != "" {
+					t.Fatalf("304 with body or length: %v", h)
+				}
+				return
+			}
+			if tc.gzip && h.Get("ETag") != "" {
+				t.Fatalf("strong identity validator on gzip: %v", h)
+			}
+			if tc.method == "HEAD" {
+				get := httptest.NewRecorder()
+				req.Method = "GET"
+				registry.mux.ServeHTTP(get, req)
+				if rec.Body.Len() != 0 || h.Get("Content-Length") != strconv.Itoa(get.Body.Len()) {
+					t.Fatalf("HEAD = %v, GET sent %d", h, get.Body.Len())
+				}
+				return
+			}
+			got := rec.Body.String()
+			if tc.gzip {
+				t.Logf("%d bytes -> %d bytes", len(want), rec.Body.Len())
+				got = decodedGzip(t, rec)
+			}
+			if got != want {
+				t.Fatal("JSON body changed")
+			}
+		})
+	}
+}
+
+func TestJSONTransferRoutes(t *testing.T) {
+	for _, tc := range []struct {
+		pattern  string
+		compress bool
+	}{
+		{"GET /v1/sessions", true},
+		{"GET /v1/sessions/{id}", true},
+		{"GET /v1/sessions/{id}/conversations", true},
+		{"GET /v1/conversations/{id}/history", true},
+		{"GET /api/v1/auth/me", false},
+		{"GET " + mobileDevicesPath, false},
+		{"POST /api/v1/auth/login", false},
+		{"POST /api/v1/auth/mfa/setup", false},
+		{"GET /api/v1/service-tokens", false},
+		{"POST /api/v1/service-tokens", false},
+		{"GET /api/v1/integrations/codex/login/current", false},
+		{"GET /v1/sessions/{id}/terminals", false},
+		{"POST /v1/terminals/{id}/attachments", false},
+		{"GET /v1/terminals/{id}/attach", false},
+		{"GET /v1/sessions/{id}/files/{name}", false},
+		{"GET /v1/conversations/{id}/history/{seq}/file", false},
+		{"GET /v1/conversations/{id}/questions/{number}/images/{index}", false},
+		{"POST " + voiceTranscriptPath, false},
+		{mobileFeedPage, false}, {mobileFeedChanges, false}, {mobileFeedTool, false},
+		{"GET /v1/unknown", false},
+	} {
+		t.Run(tc.pattern, func(t *testing.T) {
+			registry := &routeRegistry{mux: http.NewServeMux()}
+			registry.HandleFunc(tc.pattern, func(w http.ResponseWriter, r *http.Request) {
+				writeJSON(w, http.StatusOK, strings.Repeat("x", 2048))
+			})
+			method, path, _ := strings.Cut(tc.pattern, " ")
+			req := httptest.NewRequest(method, path, nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			rec := httptest.NewRecorder()
+			registry.mux.ServeHTTP(rec, req)
+			if rec.Code != 200 || (rec.Header().Get("Content-Encoding") != "") != tc.compress {
+				t.Fatalf("got %d %v", rec.Code, rec.Header())
+			}
+		})
+	}
+}
+
+func TestTransferFlushIsImmediate(t *testing.T) {
+	for _, path := range []string{"/v1/workspace/stream", "/v1/questions"} {
+		registry := &routeRegistry{mux: http.NewServeMux()}
+		rec := httptest.NewRecorder()
+		registry.HandleFunc("GET "+path, func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			const event = "data: ready\n\n"
+			_, _ = io.WriteString(w, event)
+			if err := http.NewResponseController(w).Flush(); err != nil {
+				t.Fatal(err)
+			}
+			if !rec.Flushed || rec.Body.String() != event || rec.Header().Get("Content-Encoding") != "" {
+				t.Fatalf("%s first event was delayed or encoded", path)
+			}
+		})
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		registry.mux.ServeHTTP(&trafficResponse{ResponseWriter: rec}, req)
+	}
+}
+
+func TestJSONTransferPreservesConnectionDiagnostics(t *testing.T) {
+	registry := &routeRegistry{mux: http.NewServeMux()}
+	registry.HandleFunc("GET /v1/questions", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": map[string]string{"code": "forbidden"}})
+	})
+	req := httptest.NewRequest("GET", "/v1/questions", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rec := httptest.NewRecorder()
+	observer := &connectionResponse{ResponseWriter: &trafficResponse{ResponseWriter: rec}}
+	registry.mux.ServeHTTP(observer, req)
+	if observer.status != http.StatusForbidden || len(observer.attrs) == 0 || observer.attrs[0].Key != "error_code" {
+		t.Fatalf("missing connection diagnostics: %d %v", observer.status, observer.attrs)
 	}
 }

@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,7 +12,10 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -313,7 +318,7 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 	// The mobile gate decides every request that carries a mobile credential
 	// before the public images and the ServeMux see it.
 	gate := mobileGate{service: cfg.Auth, mux: serveMux, available: mobileAccessAvailable(cfg.PublicOrigin), next: iconAPI.publicImages(serveMux)}
-	return requestLogging(logger, securityHeaders(withLifecycleContext(cfg.LifecycleContext, gate))), mux, nil
+	return requestLoggingWithMetrics(logger, cfg.FeedOpens, securityHeaders(withLifecycleContext(cfg.LifecycleContext, gate))), mux, nil
 }
 
 func withLifecycleContext(lifecycle context.Context, next http.Handler) http.Handler {
@@ -338,22 +343,134 @@ func apiNotFound(w http.ResponseWriter, _ *http.Request) {
 	})
 }
 
+func acceptsGzip(r *http.Request) bool {
+	if r.Header.Get("Range") != "" || r.Header.Get("Upgrade") != "" {
+		return false
+	}
+	for _, line := range r.Header.Values("Connection") {
+		for token := range strings.SplitSeq(line, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "upgrade") {
+				return false
+			}
+		}
+	}
+	wildcard := false
+	for _, line := range r.Header.Values("Accept-Encoding") {
+		for coding := range strings.SplitSeq(line, ",") {
+			name, param, hasParam := strings.Cut(coding, ";")
+			name = strings.TrimSpace(name)
+			allowed := true
+			if hasParam {
+				key, value, _ := strings.Cut(param, "=")
+				q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+				allowed = strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
+			}
+			if strings.EqualFold(name, "gzip") {
+				return allowed
+			}
+			if name == "*" {
+				wildcard = allowed
+			}
+		}
+	}
+	return wildcard
+}
+
+func negotiateGzip(h http.Header, r *http.Request) bool {
+	h.Add("Vary", "Accept-Encoding")
+	return h.Get("Content-Encoding") == "" && h.Get("Content-Disposition") == "" &&
+		h.Get("Content-Range") == "" && len(h.Values("Set-Cookie")) == 0 && acceptsGzip(r)
+}
+
+// Avoid allocating the compressor's work buffers on each JSON poll.
+var jsonCompressors = sync.Pool{New: func() any {
+	zw, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return zw
+}}
+
+func gzipBytes(data []byte, zw *gzip.Writer) []byte {
+	var buf bytes.Buffer
+	zw.Reset(&buf)
+	_, _ = zw.Write(data)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+func setGzipHeaders(h http.Header, size int) {
+	h.Set("Content-Encoding", "gzip")
+	h.Set("Content-Length", strconv.Itoa(size))
+	if !strings.HasPrefix(h.Get("ETag"), "W/") {
+		h.Del("ETag")
+	}
+}
+
+var hashedAsset = regexp.MustCompile(`^assets/(.*/)?[^/]+-[a-zA-Z0-9_-]{8}\.[^/]+$`)
+
 func spaHandler(webDir string) http.Handler {
 	root := os.DirFS(webDir)
-	files := http.FileServerFS(root)
+	// Bound the cache by the built files, never by requested URLs. SPA routes
+	// share the same index, and concurrent first reads compress it only once.
+	compressed := make(map[string]func() ([]byte, error))
+	_ = fs.WalkDir(root, ".", func(name string, entry fs.DirEntry, err error) error {
+		if err == nil && entry.Type().IsRegular() {
+			switch path.Ext(name) {
+			case ".js", ".css", ".html", ".svg", ".json":
+				compressed[name] = sync.OnceValues(func() ([]byte, error) {
+					data, err := fs.ReadFile(root, name)
+					if err != nil {
+						return nil, err
+					}
+					return gzipBytes(data, gzip.NewWriter(io.Discard)), nil
+				})
+			}
+		}
+		return nil
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
-		if info, err := fs.Stat(root, name); err == nil && !info.IsDir() {
-			files.ServeHTTP(w, r)
-			return
+		info, err := fs.Stat(root, name)
+		if err != nil || !info.Mode().IsRegular() {
+			if name == "assets" || strings.HasPrefix(name, "assets/") {
+				http.NotFound(w, r)
+				return
+			}
+			name = "index.html"
+			info, err = fs.Stat(root, name)
+			if err != nil || !info.Mode().IsRegular() {
+				http.NotFound(w, r)
+				return
+			}
 		}
-		index, err := fs.ReadFile(root, "index.html")
+		h := w.Header()
+		modTime := info.ModTime()
+		if name == "index.html" {
+			// After a rollback, a newer cached index can reference missing assets.
+			modTime = time.Time{}
+			h.Set("Cache-Control", "no-cache")
+		} else if hashedAsset.MatchString(name) {
+			h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
+		// Both representations share Last-Modified. Resuming a download
+		// could splice bytes from different encodings.
+		if compressed[name] != nil && r.Header.Get("Range") != "" {
+			r = r.Clone(r.Context())
+			r.Header.Del("Range")
+		}
+		if load := compressed[name]; load != nil && negotiateGzip(h, r) {
+			if data, err := load(); err == nil {
+				setGzipHeaders(h, len(data))
+				http.ServeContent(w, r, name, modTime, bytes.NewReader(data))
+				return
+			}
+		}
+		file, err := root.Open(name)
 		if err != nil {
+			h.Del("Cache-Control")
 			http.NotFound(w, r)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = w.Write(index)
+		defer file.Close()
+		http.ServeContent(w, r, name, modTime, file.(io.ReadSeeker))
 	})
 }
 
@@ -368,10 +485,54 @@ func securityHeaders(next http.Handler) http.Handler {
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
+	var request *http.Request
+	if response, ok := w.(*jsonResponse); ok {
+		w, request = response.ResponseWriter, response.request
+	}
 	if observer, ok := w.(interface{ observeJSON(any) }); ok {
 		observer.observeJSON(value)
 	}
+	if status == http.StatusNotModified || status == http.StatusNoContent {
+		if request != nil && status == http.StatusNotModified {
+			w.Header().Add("Vary", "Accept-Encoding")
+		}
+		w.Header().Del("Content-Length")
+		w.WriteHeader(status)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
+	if request != nil && status == http.StatusOK {
+		accepted := negotiateGzip(w.Header(), request)
+		if accepted || request.Method == http.MethodHead {
+			writeJSONBody(w, request, value, accepted)
+			return
+		}
+	}
 	w.WriteHeader(status)
+	if request != nil && request.Method == http.MethodHead {
+		return
+	}
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func writeJSONBody(w http.ResponseWriter, r *http.Request, value any, gzipAccepted bool) {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(value); err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	data := buf.Bytes()
+	if gzipAccepted && len(data) >= 1024 {
+		zw := jsonCompressors.Get().(*gzip.Writer)
+		data = gzipBytes(data, zw)
+		zw.Reset(io.Discard)
+		jsonCompressors.Put(zw)
+		setGzipHeaders(w.Header(), len(data))
+	} else {
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	}
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write(data)
+	}
 }

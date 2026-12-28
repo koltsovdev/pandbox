@@ -45,6 +45,7 @@ type HistoryCategoryUsage struct {
 
 // HistoryEstimate is one pass over the history documents.
 type HistoryEstimate struct {
+	steps       int
 	StartedAt   time.Time                `json:"started_at"`
 	FinishedAt  *time.Time               `json:"finished_at,omitempty"`
 	UsedBytes   int64                    `json:"used_bytes"`
@@ -99,8 +100,17 @@ func (k *HistoryKeeper) estimateUse(ctx context.Context) (*HistoryEstimate, erro
 		var position *stepPosition
 		for done := false; !done; {
 			var err error
+			started := k.now()
 			if position, done, err = k.store.estimateStep(ctx, name, position, k.stepDocs, &usage, byCategory); err != nil {
 				return nil, err
+			}
+			estimate.steps++
+			if name == ConversationEventsCollection && !done {
+				select {
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				case <-time.After(min(k.now().Sub(started), 5*time.Second)):
+				}
 			}
 		}
 		estimate.Collections = append(estimate.Collections, usage)
