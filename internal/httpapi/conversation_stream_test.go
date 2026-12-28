@@ -215,7 +215,7 @@ func TestConversationEventsStreamResumesWakesAndEnds(t *testing.T) {
 		done := make(chan struct{})
 		go func() { defer close(done); mux.ServeHTTP(w, r) }()
 		synctest.Wait()
-		fixture.publish(conversation.Event{Seq: 4, Type: conversation.EventMessage, Role: conversation.Primary, Data: map[string]any{"from": "primary", "to": "peer", "text": "Сообщение"}}, false)
+		fixture.publish(conversation.Event{Seq: 4, Type: conversation.EventMessage, Role: conversation.Primary, Data: map[string]any{"from": "primary", "to": "peer", "text": "Message ø"}}, false)
 		synctest.Wait()
 		time.Sleep(4 * time.Second)
 		fixture.publish(conversation.Event{Seq: 5, Type: conversation.EventConversationStatus, Data: map[string]any{"status": "stopped"}}, true)
@@ -236,7 +236,7 @@ func TestConversationEventsStreamResumesWakesAndEnds(t *testing.T) {
 			Data map[string]any `json:"data"`
 		}
 		line := body[strings.Index(body, "id: 4\nevent: conversation\ndata: ")+len("id: 4\nevent: conversation\ndata: "):]
-		if err := json.Unmarshal([]byte(line[:strings.Index(line, "\n")]), &frame); err != nil || frame.Seq != 4 || frame.Data["text"] != "Сообщение" {
+		if err := json.Unmarshal([]byte(line[:strings.Index(line, "\n")]), &frame); err != nil || frame.Seq != 4 || frame.Data["text"] != "Message ø" {
 			t.Fatalf("frame = %+v %v", frame, err)
 		}
 	})

@@ -189,7 +189,7 @@ func TestSandboxMessengerDataPersists(t *testing.T) {
 
 	// The content and the outcome of a message from another sandbox.
 	payload := conversation.MessagePayload{ConversationID: "room", MessageID: "received", Ref: "outside", To: conversation.Primary, Delivery: conversation.DeliverySteer,
-		Text: "Сообщение от Claude из песочницы europa:\nping", Outside: &origin, CreatedAt: now}
+		Text: "Message from Claude in sandbox europa:\nping", Outside: &origin, CreatedAt: now}
 	if inserted, err := store.InsertMessagePayload(ctx, payload); err != nil || !inserted {
 		t.Fatalf("insert = %v %v", inserted, err)
 	}

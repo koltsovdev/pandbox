@@ -312,7 +312,7 @@ func TestConversationMessagesHTTPContract(t *testing.T) {
 		t.Fatalf("send request %+v, answer %s", fixture.sends, w.Body.String())
 	}
 	// A text over the general JSON limit (64 KiB) is a message's to check.
-	long := strings.Repeat("я", 50000)
+	long := strings.Repeat("ø", 50000)
 	if w := pairCall(t, mux, "POST", "/v1/conversations/p1/messages", `{"to":"primary","text":"`+long+`"}`, key); w.Code != 202 || fixture.sends[1].Text != long {
 		t.Fatalf("100 KB text = %d", w.Code)
 	}

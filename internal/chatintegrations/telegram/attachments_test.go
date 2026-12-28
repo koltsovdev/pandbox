@@ -24,7 +24,7 @@ func (upload uploadFunc) UploadFile(ctx context.Context, owner, sessionID, name 
 func attachmentUpdate(id int64, group string) update {
 	return update{Message: &message{
 		ID: id, Chat: chat{ID: testGroup, Type: chatSupergroup}, From: &user{ID: testOwner},
-		MediaGroup: group, Document: &document{fileID: fileID{ID: "telegram-file"}, Name: "..\\отчёт.txt"},
+		MediaGroup: group, Document: &document{fileID: fileID{ID: "telegram-file"}, Name: "..\\résumé.txt"},
 	}}
 }
 
@@ -92,7 +92,7 @@ func TestTelegramAlbumCombinesDocumentPhotoAndCaption(t *testing.T) {
 		input := f.source.inputs[0]
 		if input.Text != "review these" || input.To != conversation.Primary || !strings.HasSuffix(input.IdempotencyKey, ":album:album1") ||
 			len(input.Attachments) != 2 || input.Attachments[0] != (*uploads)[0] || input.Attachments[1] != (*uploads)[1] ||
-			!strings.HasSuffix(input.Attachments[0], "-отчёт.txt") || !strings.HasSuffix(input.Attachments[1], "-photo.jpg") {
+			!strings.HasSuffix(input.Attachments[0], "-résumé.txt") || !strings.HasSuffix(input.Attachments[1], "-photo.jpg") {
 			t.Fatalf("wrong conversation message: %+v", input)
 		}
 	})

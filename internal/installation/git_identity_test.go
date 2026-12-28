@@ -50,12 +50,12 @@ func TestNormalizeGitIdentityTrimsAndClearsToTheDefault(t *testing.T) {
 		t.Fatalf("empty identity: %v", err)
 	}
 	for _, valid := range []GitIdentity{
-		{Name: strings.Repeat("Я", 100), Email: "ana@example.com"},
+		{Name: strings.Repeat("Ø", 100), Email: "ana@example.com"},
 		{Name: `Ana "Q" O'Neil \ #1; x`, Email: "ana+bot@sub.example.com"},
 		{Name: "7", Email: "12345+octo@users.noreply.github.com"},
 		{Name: "github-actions[bot]", Email: "41898282+github-actions[bot]@users.noreply.github.com"},
 		// 128 characters, more than 128 bytes: the limit counts characters.
-		{Name: "Ана", Email: strings.Repeat("я", 116) + "@example.com"},
+		{Name: "Ána", Email: strings.Repeat("ø", 116) + "@example.com"},
 	} {
 		if err := ValidateGitIdentity(valid); err != nil {
 			t.Fatalf("%s: %v", valid, err)

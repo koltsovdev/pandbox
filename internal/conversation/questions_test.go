@@ -280,7 +280,7 @@ func TestAnswerTheChatDidNotAcceptLeavesTheQuestionOpen(t *testing.T) {
 		"unknown question": {9, 1, "", ErrQuestionNotFound},
 		"unknown option":   {1, 4, "", ErrInvalidInput},
 		"nothing":          {1, 0, "  ", ErrInvalidInput},
-		"long":             {1, 0, strings.Repeat("я", questionAnswerBytes/2+1), ErrAnswerTooLong},
+		"long":             {1, 0, strings.Repeat("ø", questionAnswerBytes/2+1), ErrAnswerTooLong},
 	} {
 		if _, err := room.answer(name, tc.number, tc.choice, tc.text); !errors.Is(err, tc.want) {
 			t.Errorf("%s = %v", name, err)

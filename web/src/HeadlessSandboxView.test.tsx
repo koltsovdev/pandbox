@@ -221,8 +221,8 @@ it('has a neutral missing-data fallback without original bot metadata', () => {
 });
 
 it('renders the recap under the header and keeps an explicit task as the heading', () => {
-  const { rerender } = render(<HeadlessSandboxView sandbox={{ ...sandbox, recap: { summary: 'Исправляем вход.', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
-  expect(screen.getByText('Исправляем вход.').closest('header')).toBeInTheDocument();
+  const { rerender } = render(<HeadlessSandboxView sandbox={{ ...sandbox, recap: { summary: 'Fixing login.', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
+  expect(screen.getByText('Fixing login.').closest('header')).toBeInTheDocument();
   const task = 'Update the sign-in flow · example/chat · milestone 123';
   rerender(<HeadlessSandboxView sandbox={{ ...sandbox, task_description: task, recap: { summary: 'Old recap', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
   const heading = screen.getByRole('heading', { name: task });

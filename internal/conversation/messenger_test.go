@@ -198,7 +198,7 @@ func TestSandboxMessageIsListedAdmittedLabelledAndAnswered(t *testing.T) {
 	// The idle recipient is resumed by the message and gets it labelled.
 	b.deliveredCount(1)
 	process := b.executions.process(b.stored().View(Primary).ExecutionID)
-	label := "Сообщение от Claude из песочницы io:"
+	label := "Message from Claude in sandbox io:"
 	if texts := claudeInputs(t, process); len(texts) != 1 || texts[0] != label+"\nThe migration is merged; rebase your branch." {
 		t.Fatalf("recipient input = %q", texts)
 	}
@@ -240,7 +240,7 @@ func TestSandboxMessageIsListedAdmittedLabelledAndAnswered(t *testing.T) {
 		t.Fatalf("answer = %+v", answer)
 	}
 	a.deliveredCount(1)
-	if texts := claudeInputs(t, a.executions.process(a.stored().View(Primary).ExecutionID)); !slices.Contains(texts, "Сообщение от Claude из песочницы europa:\nRebased.") {
+	if texts := claudeInputs(t, a.executions.process(a.stored().View(Primary).ExecutionID)); !slices.Contains(texts, "Message from Claude in sandbox europa:\nRebased.") {
 		t.Fatalf("sender input = %q", texts)
 	}
 }
@@ -717,7 +717,7 @@ func TestCodexPrimaryUsesTheMessenger(t *testing.T) {
 
 	// The first message starts a turn with the labelled text, once.
 	soloID := solo.stored().View(Primary).ExecutionID
-	label := "Сообщение от Claude из песочницы " + claude.name() + ":\n"
+	label := "Message from Claude in sandbox " + claude.name() + ":\n"
 	if reply := claude.sendTo("q1", solo.name(), "first"); !reply.OK {
 		t.Fatalf("send to a Codex primary = %+v", reply)
 	}
@@ -764,7 +764,7 @@ func TestCodexPrimaryUsesTheMessenger(t *testing.T) {
 		t.Fatalf("answer of the Codex primary = %+v", reply)
 	}
 	claude.deliveredCount(1)
-	if got := claudeInputs(t, claude.executions.process(claude.stored().View(Primary).ExecutionID)); !slices.Equal(got, []string{"Сообщение от Codex из песочницы " + solo.name() + ":\nanswer"}) {
+	if got := claudeInputs(t, claude.executions.process(claude.stored().View(Primary).ExecutionID)); !slices.Equal(got, []string{"Message from Codex in sandbox " + solo.name() + ":\nanswer"}) {
 		t.Fatalf("Claude got %q", got)
 	}
 	// The Codex primary of a pair lists and sends too; its Claude peer does not.
@@ -1118,10 +1118,10 @@ func TestCrossingSandboxSendsDoNotWaitForEachOther(t *testing.T) {
 	}
 	b.deliveredCount(1)
 	a.deliveredCount(2) // the user's message and B's
-	if texts := claudeInputs(t, a.executions.process(aID)); !slices.Contains(texts, "Сообщение от Claude из песочницы europa:\nfrom europa") {
+	if texts := claudeInputs(t, a.executions.process(aID)); !slices.Contains(texts, "Message from Claude in sandbox europa:\nfrom europa") {
 		t.Fatalf("A inputs = %q", texts)
 	}
-	if texts := claudeInputs(t, b.executions.process(bID)); !slices.Contains(texts, "Сообщение от Claude из песочницы io:\nfrom io") {
+	if texts := claudeInputs(t, b.executions.process(bID)); !slices.Contains(texts, "Message from Claude in sandbox io:\nfrom io") {
 		t.Fatalf("B inputs = %q", texts)
 	}
 }
@@ -1186,7 +1186,7 @@ func TestFiveSendersToOneRecipient(t *testing.T) {
 		if admitted[id] == "" {
 			t.Fatalf("message %s was not admitted by a reply", id)
 		}
-		texts = append(texts, fmt.Sprintf("Сообщение от Claude из песочницы %s:\nfrom %s", admitted[id], admitted[id]))
+		texts = append(texts, fmt.Sprintf("Message from Claude in sandbox %s:\nfrom %s", admitted[id], admitted[id]))
 	}
 	if got := claudeInputs(t, recipient.executions.process(recipient.stored().View(Primary).ExecutionID)); !slices.Equal(got, texts) {
 		t.Fatalf("recipient inputs = %q, want %q", got, texts)
@@ -1338,7 +1338,7 @@ func TestOwnerEditsAndCancelsAnOutsideMessage(t *testing.T) {
 		t.Fatalf("sends = %+v %+v", first, second)
 	}
 	edited, err := b.service.EditMessage(context.Background(), EditRequest{OwnerID: "owner", ConversationID: b.pair.ID, MessageID: first.MessageID, ExpectedRevision: 1, Text: "first, edited"})
-	if err != nil || edited.Text != "Сообщение от Claude из песочницы io:\nfirst, edited" || edited.Outside == nil {
+	if err != nil || edited.Text != "Message from Claude in sandbox io:\nfirst, edited" || edited.Outside == nil {
 		t.Fatalf("edit = %+v %v", edited, err)
 	}
 	if _, err := b.service.CancelMessage(context.Background(), "owner", b.pair.ID, second.MessageID); err != nil {
@@ -1352,7 +1352,7 @@ func TestOwnerEditsAndCancelsAnOutsideMessage(t *testing.T) {
 	b.housekeep(1)
 	b.deliveredCount(1)
 	process := b.executions.process(b.stored().View(Primary).ExecutionID)
-	if texts := claudeInputs(t, process); len(texts) != 1 || texts[0] != "Сообщение от Claude из песочницы io:\nfirst, edited" {
+	if texts := claudeInputs(t, process); len(texts) != 1 || texts[0] != "Message from Claude in sandbox io:\nfirst, edited" {
 		t.Fatalf("recipient inputs = %q", texts)
 	}
 	var written claudeUserMessage

@@ -52,7 +52,7 @@ it("uses one inline rename flow with Unicode validation and retryable errors", a
   fireEvent.keyDown(input, { key: "Enter" });
   expect(await screen.findByRole("alert")).toHaveTextContent("80 characters");
   expect(attempts).toBe(0);
-  fireEvent.change(input, { target: { value: "レビュー 🚀" } });
+  fireEvent.change(input, { target: { value: "ア".repeat(4) + " 🚀" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Session name" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Rename unavailable");
   fireEvent.click(screen.getByRole("button", { name: "Save Session name" }));
@@ -141,10 +141,10 @@ it('keeps one headless row in either grouping without Terminal controls',()=>{
 it("shows the selected terminal's recap without changing its title or model", () => {
   function Harness() {
     const rename = useTerminalRename(() => undefined);
-    return <TerminalHeader tab={{ ...tab, recap: { summary: '\u0418\u0441\u043f\u0440\u0430\u0432\u043b\u0435\u043d \u0432\u0445\u043e\u0434; \u043f\u0440\u043e\u0432\u0435\u0440\u044f\u0435\u043c \u0442\u0435\u0441\u0442\u044b.', updated_at: new Date().toISOString() } }} sandbox={sandbox} repository="example/pandbox" now={Date.now()} rename={rename} closing={false} onClose={() => undefined} />;
+    return <TerminalHeader tab={{ ...tab, recap: { summary: 'Login fixed. Checking tests.', updated_at: new Date().toISOString() } }} sandbox={sandbox} repository="example/pandbox" now={Date.now()} rename={rename} closing={false} onClose={() => undefined} />;
   }
   render(<Harness />);
-  expect(screen.getByText('Исправлен вход; проверяем тесты.').closest('header')).toBeInTheDocument();
+  expect(screen.getByText('Login fixed. Checking tests.').closest('header')).toBeInTheDocument();
   expect(screen.getByRole('heading', { name: tab.title })).toBeInTheDocument();
   expect(screen.getByText('Model: gpt-5')).toBeInTheDocument();
 });

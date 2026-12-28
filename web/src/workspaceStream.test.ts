@@ -391,7 +391,7 @@ describe("WorkspaceCoordinator", () => {
         sequence: 2,
         cursor: "two",
         kind: "terminal",
-        data: { ...terminal, title: "Привет 🙂" },
+        data: { ...terminal, title: "Hello ø 🙂" },
       },
     ];
     for (const frame of frames) socket.message(frame);

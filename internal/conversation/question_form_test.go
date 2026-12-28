@@ -58,7 +58,7 @@ func TestQuestionFormNamesEveryWrongField(t *testing.T) {
 		{"null", func(a map[string]any) { a["reason"] = nil }, "reason is required."},
 		{"type", func(a map[string]any) { a["blocks_task"] = "yes" }, "blocks_task must be true or false."},
 		{"text type", func(a map[string]any) { a["problem"] = 5 }, "problem must be a string."},
-		{"long", func(a map[string]any) { a["question"] = strings.Repeat("я", 201) }, "question has 201 characters, the limit is 200."},
+		{"long", func(a map[string]any) { a["question"] = strings.Repeat("ø", 201) }, "question has 201 characters, the limit is 200."},
 		{"unknown", func(a map[string]any) { a["urgency"] = "high" }, "urgency is not a known field."},
 		{"one option", func(a map[string]any) { a["options"] = a["options"].([]any)[:1] }, "options must be a list of 2 to 5 options."},
 		{"six options", func(a map[string]any) { a["options"] = append(a["options"].([]any), a["options"].([]any)...) }, "options must be a list of 2 to 5 options."},
@@ -72,7 +72,7 @@ func TestQuestionFormNamesEveryWrongField(t *testing.T) {
 		{"recommended", func(a map[string]any) { a["recommended"] = 4 }, "recommended must be a whole number from 1 to 3."},
 		{"fraction", func(a map[string]any) { a["recommended"] = 1.5 }, "recommended must be a whole number from 1 to 3."},
 		{"details", func(a map[string]any) { a["details"] = strings.Repeat("a", 6001) }, "details has 6001 characters, the limit is 6000."},
-		{"bytes", func(a map[string]any) { a["details"] = strings.Repeat("я", 6000) }, "The question takes 12452 bytes, the limit is 12288. Shorten details first."},
+		{"bytes", func(a map[string]any) { a["details"] = strings.Repeat("ø", 6000) }, "The question takes 12452 bytes, the limit is 12288. Shorten details first."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, refusal := readQuestionForm(encodeArguments(t, questionArguments(tc.change))); refusal != tc.want {

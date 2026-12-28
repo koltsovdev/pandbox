@@ -740,13 +740,13 @@ class PullDiagnostics(unittest.TestCase):
     def test_unquoted_personal_and_provider_text_never_crosses_export_boundary(self):
         for raw in ('error account Jane Doe jane@example.invalid status 401',
                     'failed helper for Jane Doe at jane@example.invalid',
-                    'error unknown PRIVATE_CANARY with 日本語 account name',
+                    'error unknown PRIVATE_CANARY with 界界界 account name',
                     'unauthorized: user Jane Doe jane@example.invalid'):
             details = u.pull_error_details(raw, 1)
             exported = json.dumps(details)
             self.assertFalse(details['stderr_content_exported'])
             self.assertEqual(details['stderr_excerpt'], details['category'].replace('_', ' '))
-            for canary in ('Jane', 'Doe', 'jane@example.invalid', 'PRIVATE_CANARY', '日本語'):
+            for canary in ('Jane', 'Doe', 'jane@example.invalid', 'PRIVATE_CANARY', '界界界'):
                 self.assertNotIn(canary, exported)
 
     def test_completed_failure_timeout_launch_interruption_and_local_budget_are_distinct(self):

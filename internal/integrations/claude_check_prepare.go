@@ -24,7 +24,7 @@ func (s *Service) prepareClaudeCheck(ctx context.Context, owner string, check *c
 	}
 	// No agent selection/terminal intent: ordinary empty workspace admission
 	// deliberately bypasses the launch gate for a previously rejected token.
-	sandbox, err := s.claudeCheckSessions.Create(ctx, session.CreateRequest{OwnerID: owner, ProfileID: profile.ID, ProfileRevision: profile.Revision, ReleaseID: admission.ReleaseID, IdempotencyKey: check.ID, TaskDescription: "Проверка подключения Claude", LaunchMode: session.LaunchHeadless})
+	sandbox, err := s.claudeCheckSessions.Create(ctx, session.CreateRequest{OwnerID: owner, ProfileID: profile.ID, ProfileRevision: profile.Revision, ReleaseID: admission.ReleaseID, IdempotencyKey: check.ID, TaskDescription: "Claude connection check", LaunchMode: session.LaunchHeadless})
 	if sandbox.ID != "" {
 		s.claudeLog(ctx, owner, "prepare", "created", check.Revision, check.ID, err, slog.String("sandbox_id", sandbox.ID))
 		check.SessionID = sandbox.ID

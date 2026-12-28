@@ -135,7 +135,7 @@ func outsideMessageID(conversationID, executionID, requestID string) string {
 // makes it from the stored origin, never the sending agent; the wording
 // follows the partner's label (instructions.go).
 func outsideLabel(origin OutsideOrigin) string {
-	return fmt.Sprintf("Сообщение от %s из песочницы %s:", agentLabel(origin.Agent), origin.Sandbox)
+	return fmt.Sprintf("Message from %s in sandbox %s:", agentLabel(origin.Agent), origin.Sandbox)
 }
 
 // messengerTools reports whether role's process gets the messenger's
