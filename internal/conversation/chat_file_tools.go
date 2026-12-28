@@ -35,20 +35,14 @@ func (t processTools) channel(paired bool) bool {
 	return paired || t != (processTools{})
 }
 
-// nextTools selects the tools of the next start. The ready hint needs only
-// the question setting and whether there will be any instructions. Once the
-// channel is known, it can skip the remaining runtime checks.
-func (r *runner) nextTools(role Role, forHint bool) processTools {
+// nextTools selects all tool groups for the next process.
+func (r *runner) nextTools(role Role) processTools {
 	if r.conv.ServiceControlled {
 		return processTools{}
 	}
 	tools := processTools{Messenger: r.messengerTools(role), Questions: r.questionTools(role)}
-	if !forHint || !tools.channel(r.conv.Paired()) {
-		tools.ChatFiles = r.chatFileTools(role)
-	}
-	if !forHint && tools.Questions {
-		tools.Merges = r.mergeTools()
-	}
+	tools.ChatFiles = r.chatFileTools(role)
+	tools.Merges = tools.Questions && r.mergeTools()
 	return tools
 }
 

@@ -49,8 +49,10 @@ type Service struct {
 	now           func() time.Time
 	passwordSlots chan struct{}
 	audit         func(AuditEvent)
-	// verifyPasswordHash is VerifyPassword; the mobile sign-in path calls it
-	// through this field so tests can count hash verifications.
+	// Keep all password operations together so tests can substitute them
+	// on one service and count both browser and mobile verifications.
+	hashPassword       func(password string) (string, error)
+	dummyHash          func() (string, error)
 	verifyPasswordHash func(encoded, password string) bool
 }
 
@@ -107,7 +109,11 @@ func NewServiceWithCipher(repository Repository, cipher *cryptoutil.AEAD) (*Serv
 	}
 	durable, _ := repository.(DurableRepository)
 	mobile, _ := repository.(MobileDeviceRepository)
-	return &Service{repository: repository, durable: durable, mobile: mobile, cipher: cipher, now: time.Now, passwordSlots: make(chan struct{}, 2), verifyPasswordHash: VerifyPassword}, nil
+	return &Service{
+		repository: repository, durable: durable, mobile: mobile, cipher: cipher,
+		now: time.Now, passwordSlots: make(chan struct{}, 2),
+		hashPassword: HashPassword, verifyPasswordHash: VerifyPassword, dummyHash: cachedDummyHash,
+	}, nil
 }
 
 func (s *Service) SetAuditRecorder(recorder func(AuditEvent)) { s.audit = recorder }
@@ -260,7 +266,7 @@ func (s *Service) SetInitialPassword(ctx context.Context, grantToken, password, 
 	if err := s.acquirePasswordSlot(ctx); err != nil {
 		return LoginResult{}, err
 	}
-	passwordHash, err := HashPassword(password)
+	passwordHash, err := s.hashPassword(password)
 	s.releasePasswordSlot()
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("%w: password: %v", ErrInvalidInput, err)
@@ -613,7 +619,7 @@ func (s *Service) ChangePassword(ctx context.Context, principal Principal, passw
 	if err := s.acquirePasswordSlot(ctx); err != nil {
 		return LoginResult{}, err
 	}
-	passwordHash, err := HashPassword(password)
+	passwordHash, err := s.hashPassword(password)
 	s.releasePasswordSlot()
 	if err != nil {
 		return LoginResult{}, fmt.Errorf("%w: password: %v", ErrInvalidInput, err)
@@ -803,7 +809,7 @@ func (s *Service) ResetPassword(ctx context.Context, password string) error {
 	if err := s.acquirePasswordSlot(ctx); err != nil {
 		return err
 	}
-	passwordHash, err := HashPassword(password)
+	passwordHash, err := s.hashPassword(password)
 	s.releasePasswordSlot()
 	if err != nil {
 		return fmt.Errorf("%w: password: %v", ErrInvalidInput, err)
@@ -889,7 +895,7 @@ func (s *Service) verifyPassword(ctx context.Context, hash, password string) boo
 	if hash == "" || s.acquirePasswordSlot(ctx) != nil {
 		return false
 	}
-	valid := VerifyPassword(hash, password)
+	valid := s.verifyPasswordHash(hash, password)
 	s.releasePasswordSlot()
 	return valid
 }

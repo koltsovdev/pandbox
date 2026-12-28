@@ -3,6 +3,7 @@ import type { ClosedQuestion as Closed, Session } from "../../api";
 import { Button } from "../../ui/Button";
 import type { AnswerVoice } from "./AnswerField";
 import { QuestionDeck } from "./QuestionDeck";
+import { QuestionGallery } from "./QuestionGallery";
 import { QuestionOutcome } from "./QuestionOutcome";
 import { Age, Badge } from "./QuestionPlace";
 import { keyOf, useQuestions } from "./questionsContext";
@@ -19,9 +20,12 @@ const undelivered: Record<string, string> = {
   unknown: "Pandbox could not confirm that the agent read this answer.",
 };
 
-function ClosedQuestion({ question, now, session, onOpen }: { question: Closed; now: number; session?: Session; onOpen: (session: Session) => void }) {
+function ClosedQuestion({ question, now, session, sessionsReady, onOpen }: {
+  question: Closed; now: number; session?: Session; sessionsReady: boolean; onOpen: (session: Session) => void;
+}) {
   const state = question.message_state ?? "";
   const problem = undelivered[state];
+  const deleted = session ? session.status === "deleted" : sessionsReady;
   return <article className="question-card" aria-label={question.question}>
     <div className="question-card-header">
       <Badge question={question} />
@@ -29,6 +33,9 @@ function ClosedQuestion({ question, now, session, onOpen }: { question: Closed; 
       <Age since={question.closed_at ?? question.asked_at} now={now} />
     </div>
     <h2 dir="auto">{question.question}</h2>
+    {Boolean(question.images?.length) && (deleted
+      ? <span className="question-note">Image unavailable</span>
+      : <QuestionGallery question={question} answered />)}
     <QuestionOutcome outcome={question} />
     {problem && <p className="question-note" data-tone={state === "accepted" || state === "sending" ? undefined : "danger"}>
       {problem} {session && <Button variant="link" className="question-link" onClick={() => onOpen(session)}>Open chat</Button>}
@@ -75,7 +82,7 @@ export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, o
       : !available ? <p className="questions-empty">Turn on “Ask you questions” when you create a sandbox.</p>
       : closed.length ? <section className="questions-group" aria-label="Answered">
         {closed.map(question => <ClosedQuestion key={keyOf(question)} question={question} now={now} onOpen={onOpen}
-          session={sessions.find(session => session.id === question.session_id)} />)}
+          session={sessions.find(session => session.id === question.session_id)} sessionsReady={sessionsReady} />)}
       </section>
       : <p className="questions-empty">No answered questions yet.</p>}
   </div>;

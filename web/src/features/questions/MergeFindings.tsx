@@ -1,9 +1,11 @@
-import type { Finding, PipelineJob } from "../../api";
+import { useLayoutEffect, useState, type RefObject } from "react";
+import type { Finding, MergeQuestion, PipelineJob } from "../../api";
 import { formatCount } from "../../ui/formatNumber";
 import { ChevronDownIcon } from "../../WorkspaceIcons";
 import { isSmallWindow } from "./cardFit";
 import { readFinding } from "./mergeDecision";
-import { findingCount } from "./MergePipeline";
+import { findingCount, MergePipeline, PipelineNote } from "./MergePipeline";
+import type { PipelineRead } from "./usePipelineJobs";
 
 /** GitLab's severities, the worst first, and their marks. */
 const levels = new Map([["blocker", "P0"], ["critical", "P1"], ["major", "P2"], ["minor", "P3"], ["info", "Info"]]);
@@ -13,7 +15,7 @@ const markOf = (severity: string) => levels.get(severity) ?? "Info";
 const firstShown = 3, firstOnPhone = 2;
 
 /** What the user opened in the findings of a job: the whole list, or some rows. */
-export type OpenList = { all: boolean; rows: readonly number[] };
+type OpenList = { all: boolean; rows: readonly number[] };
 export type OpenFindings = Readonly<Record<string, OpenList>>;
 
 function Details({ finding, sections }: { finding: Finding; sections: ReturnType<typeof readFinding>["sections"] }) {
@@ -39,7 +41,7 @@ function Row({ finding, open, onToggle }: { finding: Finding; open: boolean; onT
 }
 
 /** What a failed job reports about the code. `open` is absent while nothing is opened. */
-export function MergeFindings({ job, open, onOpen }: { job: PipelineJob; open?: OpenList; onOpen: (open?: OpenList) => void }) {
+function MergeFindings({ job, open, onOpen }: { job: PipelineJob; open?: OpenList; onOpen: (open?: OpenList) => void }) {
   const report = job.code_quality;
   if (!report) return null;
   const link = <a href={job.url} target="_blank" rel="noreferrer">GitLab <span aria-hidden="true">↗</span></a>;
@@ -66,4 +68,39 @@ export function MergeFindings({ job, open, onOpen }: { job: PipelineJob; open?: 
       onClick={() => change(all ? { all: false, rows: rows.filter(index => index < first) } : { all: true, rows })}>{all ? "Collapse" : `${findingCount(job) - first} more`}</button>}
     {(all || findings.length <= first) && more > 0 && <p className="merge-note">{more} more in {link}</p>}
   </section>;
+}
+
+/** Pixels left above the findings the pipeline leads to. */
+const gapAbove = 8;
+
+/** Run after the card has applied its expanded width. */
+export function useFindingTarget(body: RefObject<HTMLDivElement | null>) {
+  // A failed job of the pipeline leads to its findings below.
+  const [wanted, setWanted] = useState<string>();
+  useLayoutEffect(() => {
+    const pane = body.current;
+    if (!wanted || !pane) return;
+    const section = Array.from(pane.querySelectorAll<HTMLElement>("[data-job]")).find(part => part.dataset.job === wanted);
+    if (section) pane.scrollTop = section.offsetTop - pane.offsetTop - gapAbove;
+    setWanted(undefined);
+  }, [wanted, body]);
+  return setWanted;
+}
+
+export function MergeReports({ pipeline, expanded, read, findings, onChange, onTarget }: {
+  pipeline: MergeQuestion["merge"]["pipeline"]; expanded: boolean; read: PipelineRead;
+  findings: OpenFindings; onChange: (next: OpenFindings) => void; onTarget: (job: string) => void;
+}) {
+  const reports = read.jobs?.jobs.filter(job => job.code_quality) ?? [];
+  const openFindings = (job: string, open?: OpenList) => {
+    const { [job]: _, ...others } = findings;
+    onChange(open ? { ...others, [job]: open } : others);
+  };
+  return <>
+    {expanded && pipeline && <MergePipeline pipeline={pipeline} read={read}
+      onFindings={job => { openFindings(job, { all: true, rows: findings[job]?.rows ?? [] }); onTarget(job); }} />}
+    {/* Only a failed job has findings. */}
+    {!expanded && !read.jobs && Boolean(pipeline?.optional_failed) && <PipelineNote read={read} />}
+    {reports.map(job => <MergeFindings key={job.name} job={job} open={findings[job.name]} onOpen={open => openFindings(job.name, open)} />)}
+  </>;
 }

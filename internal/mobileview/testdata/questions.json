@@ -29,6 +29,22 @@
       "reason": "The client edits the report.",
       "blocks_task": true,
       "details": "One row per **item**.",
+      "images": [
+        {
+          "caption": "CSV preview in a spreadsheet",
+          "type": "image/png",
+          "width": 1280,
+          "height": 720,
+          "size": 82416
+        },
+        {
+          "caption": "PDF preview on a phone",
+          "type": "image/webp",
+          "width": 720,
+          "height": 1280,
+          "size": 47962
+        }
+      ],
       "state": "open",
       "asked_at": "2026-12-02T12:04:00.456Z",
       "conversation_id": "conversation-1",
@@ -83,6 +99,15 @@
       "number": 6,
       "question": "Include dates?",
       "blocks_task": false,
+      "images": [
+        {
+          "caption": "Date column in UTC",
+          "type": "image/jpeg",
+          "width": 640,
+          "height": 360,
+          "size": 23158
+        }
+      ],
       "state": "answered",
       "asked_at": "2026-12-02T12:01:00Z",
       "closed_at": "2026-12-02T12:02:00Z",

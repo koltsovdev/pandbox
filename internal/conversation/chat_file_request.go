@@ -3,7 +3,6 @@ package conversation
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -61,14 +60,7 @@ type chatFileAdmission struct {
 	size     int
 }
 
-func decodeChatFileRequest(event execution.Event) *chatFileAdmission {
-	if event.Stream != "peer" {
-		return nil
-	}
-	data, err := base64.StdEncoding.DecodeString(event.Data)
-	if err != nil {
-		return nil
-	}
+func decodeChatFileRequest(data []byte) *chatFileAdmission {
 	var request chatFileRequest
 	if json.Unmarshal(data, &request) != nil || request.Type != execution.ChatFileRequestType || request.PeerRequestID == "" || len(request.PeerRequestID) > 64 {
 		return nil

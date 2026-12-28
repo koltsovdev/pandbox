@@ -477,6 +477,9 @@ func TestMobileWorkspaceEndsForARevokedDevice(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			w := newMobileWorkspaceFixture(t)
 			token := w.f.signIn()
+			// Both timers tick every 5s. Offset the device recheck so it
+			// cannot cancel a heartbeat write before the close frame is sent.
+			time.Sleep(time.Second)
 			device := follow(t, w.open(token))
 			device.until(t, "snapshot.end")
 			time.Sleep(2 * time.Second)
@@ -538,6 +541,9 @@ func TestMobileWorkspaceStorageFailureIsTemporary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := newMobileWorkspaceFixture(t)
 		token := w.f.signIn()
+		// Keep the failing recheck one second after the heartbeat write
+		// so the transport stays open for the close frame.
+		time.Sleep(time.Second)
 		device := follow(t, w.open(token))
 		device.until(t, "snapshot.end")
 		w.f.store.mu.Lock()

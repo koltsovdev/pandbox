@@ -4,13 +4,14 @@ import { useReducedMotion } from "@mantine/hooks";
 import type { ClosedQuestion, Session } from "../../api";
 import { Button } from "../../ui/Button";
 import { useVoiceSnapshot } from "../voice/useVoice";
-import { answerRoom, isYesNo, optionName } from "./answers";
+import { answerRoom, isYesNo } from "./answers";
 import type { AnswerVoice } from "./AnswerField";
 import { isFront } from "./CardFrame";
 import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
+import { DeckFooter } from "./DeckFooter";
 import { MergeCard } from "./MergeCard";
-import { decisionLabel, isMerge, type OpenCard } from "./mergeDecision";
-import { keyOf, undoMs, useQuestions, type HeldAnswer } from "./questionsContext";
+import { isMerge, type OpenCard } from "./mergeDecision";
+import { keyOf, useQuestions } from "./questionsContext";
 import { useDeckGestures, type Direction } from "./useDeckGestures";
 import "./deck.css";
 
@@ -25,27 +26,8 @@ const editable = "input, textarea, select, [contenteditable]";
 // These use the arrow keys themselves.
 const ownKeys = "[role=menu], [role=listbox], [role=dialog], [role=tablist], [role=radiogroup], [role=separator]";
 
-type Item = { key: string; question: OpenCard; missed?: boolean };
+export type DeckItem = { key: string; question: OpenCard; missed?: boolean };
 type Leaving = { key: string; to: "left" | "right" | "up"; unfolded: boolean };
-
-function UndoBar({ held, onUndo }: { held: HeldAnswer; onUndo: () => void }) {
-  const { question, answer } = held;
-  const label = isMerge(question) ? decisionLabel(question, answer) : answer.choice ? optionName(question.options[answer.choice - 1]?.label ?? "") : answer.text;
-  // The page can open while an answer already waits.
-  const [passed] = useState(() => Date.now() - held.at);
-  return <div className="deck-undo">
-    <span className="deck-undo-text">{!isMerge(question) && "Answer: "}<strong dir="auto">{label}</strong></span>
-    <Button onClick={onUndo} aria-keyshortcuts="Escape">Undo <kbd aria-hidden="true">Esc</kbd></Button>
-    <span className="deck-undo-time" aria-hidden="true" style={{ animationDuration: `${undoMs}ms`, animationDelay: `${-passed}ms` }} />
-  </div>;
-}
-
-/** GitLab may have got a decision and refused it, so it was not just unsent. */
-function unsentText({ question, missed }: Item, unconfirmed = false) {
-  const merge = isMerge(question);
-  if (missed) return merge ? "A merge request changed before your decision." : "A question closed before your answer.";
-  return `${merge ? "A decision" : "An answer"} ${unconfirmed ? "may not have been" : "was not"} ${merge ? "carried out" : "sent"}.`;
-}
 
 /** The open questions as a deck: one card at a time, answered or passed. */
 export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered }: {
@@ -66,7 +48,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
   const place = useRef(0);
   const decided = useRef({ at: -Infinity, merge: false });
 
-  const items = useMemo<Item[]>(() => [
+  const items = useMemo<DeckItem[]>(() => [
     ...missed.map(question => ({ key: `missed:${keyOf(question)}`, question, missed: true })),
     ...(list?.open ?? []).map(question => ({ key: keyOf(question), question })),
   ], [list, missed]);
@@ -172,6 +154,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || root.current?.closest("[inert]")) return;
+    if (event.target instanceof Element && event.target.closest("[data-question-gallery]")) return;
     const field = focusedField();
     if (event.key === "Escape") {
       if (field) field.blur();
@@ -198,13 +181,21 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
   const keyDown = useRef(onKeyDown);
   keyDown.current = onKeyDown;
   useEffect(() => {
-    const listen = (event: KeyboardEvent) => keyDown.current(event);
+    // Capture before the dialog consumes Escape and unmounts. On the last
+    // image the focused Next button disappears, so the target can be body.
+    let viewerOpen = false;
+    const capture = () => {
+      viewerOpen = Boolean(root.current?.querySelector("[data-gallery-open]"));
+    };
+    const listen = (event: KeyboardEvent) => { if (!viewerOpen) keyDown.current(event); };
+    window.addEventListener("keydown", capture, true);
     window.addEventListener("keydown", listen);
-    return () => window.removeEventListener("keydown", listen);
+    return () => {
+      window.removeEventListener("keydown", capture, true);
+      window.removeEventListener("keydown", listen);
+    };
   }, []);
 
-  // What the user must know about another card: its answer is not accepted.
-  const unsent = cards.find(item => item.key !== currentKey && (item.missed || errors.has(item.key)));
   const several = cards.length > 1;
   return <div className="deck" ref={root}>
     <VisuallyHidden><h1>Questions</h1></VisuallyHidden>
@@ -243,18 +234,12 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
         <button type="button" aria-label="Next question" disabled={!canPage(1)} onClick={() => page(1)}>↓</button>
       </div>}
     </div>
-    <div className="deck-bottom">
-      <VisuallyHidden role="status">{held ? `${isMerge(held.question) ? "Decision" : "Answer"} taken. You can undo it for a few seconds.` : ""}</VisuallyHidden>
-      {held && <UndoBar key={`${keyOf(held.question)}:${held.at}`} held={held} onUndo={takeBack} />}
-      {unsent && <p className="deck-unsent" role="alert">
-        <span>{unsentText(unsent, errors.get(unsent.key)?.unconfirmed)}</span>
-        <Button variant="link" disabled={dictating} onClick={() => select(unsent.key)}>Show</Button>
-      </p>}
-      {!held && !unsent && current && !current.missed && <p className="deck-keys" aria-hidden="true">
+    <DeckFooter cards={cards} currentKey={currentKey} dictating={dictating} onUndo={takeBack} onShow={select}>
+      {current && !current.missed && <p className="deck-keys" aria-hidden="true">
         {!asked ? null : swipe ? <><kbd>←</kbd> No <kbd>→</kbd> Yes</> : <><kbd>1</kbd>–<kbd>{asked.options.length}</kbd> choose</>}
         {several && <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>}
       </p>}
-    </div>
+    </DeckFooter>
   </div>;
 }
 

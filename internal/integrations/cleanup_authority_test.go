@@ -89,11 +89,11 @@ func TestClosingRetainsTransientVolumeAuthorityAcrossLostRepliesAndRestart(t *te
 			if err != nil || len(stored.Metadata.DisposableVolumes) != 1 || stored.Metadata.Step != stepDeleteOwner {
 				t.Fatalf("cleanup intent lost: %+v %v", stored.Metadata, err)
 			}
-			intent := receiveDiagnosticEvent(t, receiver, "codex_connection_persistence", "persistence", "cleanup intent")
+			intent := receiveDiagnosticEvent(t, receiver, expectedDiagnostic{event: "codex_connection_persistence", stage: "persistence", step: "cleanup intent"})
 			if intent["_cleanup_outcome"] != "intent_retained" || intent["_disposable_volume_count"] != float64(1) {
 				t.Fatal("cleanup intent lost in GELF", intent)
 			}
-			incomplete := receiveDiagnosticEvent(t, receiver, "codex_owner_cleanup", "", "container removal")
+			incomplete := receiveDiagnosticEvent(t, receiver, expectedDiagnostic{event: "codex_owner_cleanup", step: "container removal"})
 			causes := diagnosticCauses(t, incomplete)
 			if incomplete["_outcome"] != "incomplete" || incomplete["_container_id"] != actual.ContainerID || len(causes) == 0 || causes[0]["error_type"] == nil || incomplete["_failure_operation"] != "docker_container_remove" {
 				t.Fatal("incomplete cleanup lost in GELF", incomplete)
@@ -124,11 +124,11 @@ func TestClosingRetainsTransientVolumeAuthorityAcrossLostRepliesAndRestart(t *te
 			if _, err := restarted.connections.load(t.Context(), "owner"); !errors.Is(err, credentials.ErrNotFound) {
 				t.Fatal("cleanup did not complete", err)
 			}
-			incomplete = receiveDiagnosticEvent(t, receiver, "codex_owner_cleanup", "", "volume removal")
+			incomplete = receiveDiagnosticEvent(t, receiver, expectedDiagnostic{event: "codex_owner_cleanup", step: "volume removal"})
 			if incomplete["_outcome"] != "incomplete" || incomplete["_failure_operation"] != "docker_owner_transient_volume_remove" {
 				t.Fatal("volume failure not distinguished", incomplete)
 			}
-			confirmed := receiveDiagnosticEvent(t, receiver, "codex_owner_cleanup", "", "confirmed")
+			confirmed := receiveDiagnosticEvent(t, receiver, expectedDiagnostic{event: "codex_owner_cleanup", step: "confirmed"})
 			if confirmed["_outcome"] != "confirmed" || confirmed["_disposable_volume_count"] != float64(1) {
 				t.Fatal("confirmation lost in GELF", confirmed)
 			}

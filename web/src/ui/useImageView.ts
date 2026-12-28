@@ -3,7 +3,40 @@ import { useEffectEvent, useLayoutEffect, useState } from "react";
 type Point = { clientX: number; clientY: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 const middle = (a: Point, b: Point) => ({ clientX: (a.clientX + b.clientX) / 2, clientY: (a.clientY + b.clientY) / 2 });
+
 const maxScale = 8;
+const tallAspectRatio = 2.5;
+const wheelSensitivity = .003;
+const dragThresholdPx = 8;
+const scrollTolerancePx = 1;
+const swipeThresholdPx = 50;
+const horizontalSwipeRatio = 1.5;
+const doubleTapIntervalMs = 350;
+const doubleTapRadiusPx = 28;
+const doubleTapScale = 2;
+
+export const isTallImage = (width: number, height: number) => height >= tallAspectRatio * width;
+
+// Tall screenshots open at the top, as wide as the pane allows.
+function fitScale(width: number, height: number, paneWidth: number, paneHeight: number) {
+  return Math.min(1, paneWidth / width, isTallImage(width, height) ? 1 : paneHeight / height);
+}
+
+function zoomSize(width: number, value: number, fit: number) {
+  const scale = Math.max(fit, Math.min(value, maxScale));
+  return {
+    scale, width: width * scale, percent: Math.max(1, Math.round(scale * 100)),
+    canShrink: scale > fit, canGrow: scale < maxScale,
+  };
+}
+
+// Account for the image moving as its margins shrink and the pinch center moving with the fingers.
+function scrollDelta(before: DOMRect, after: DOMRect, ratio: number, from: Point, to = from) {
+  return {
+    left: after.left - before.left + (from.clientX - before.left) * (ratio - 1) + (from.clientX - to.clientX),
+    top: after.top - before.top + (from.clientY - before.top) * (ratio - 1) + (from.clientY - to.clientY),
+  };
+}
 
 type Zoom = {
   dimensions: string;
@@ -36,50 +69,79 @@ export function useImageView(onStep: (direction: -1 | 1) => void, onClose: () =>
 }
 
 function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom: Zoom) => void, step: (direction: -1 | 1) => void, close: () => void) {
-  let scale = 0, fit = 0;
+  const view = { scale: 0, fit: 0, zoomTo, reset, step, close };
   const resize = () => {
     const { naturalWidth: width, naturalHeight: height } = image;
     if (!width || !height || !pane.clientWidth || !pane.clientHeight) return;
-    // Tall screenshots open at the top, as wide as the pane allows.
-    const atFit = scale === fit;
-    fit = Math.min(1, pane.clientWidth / width, height >= 2.5 * width ? 1 : pane.clientHeight / height);
+    const { scale, fit } = view;
     const top = scale ? pane.scrollTop / scale : 0;
-    zoomTo(atFit ? fit : scale);
-    pane.scrollTop = top * scale;
+    view.fit = fitScale(width, height, pane.clientWidth, pane.clientHeight);
+    zoomTo(scale === fit ? view.fit : scale);
+    pane.scrollTop = top * view.scale;
   };
 
   function reset() {
-    zoomTo(fit);
+    zoomTo(view.fit);
     pane.scrollTop = 0;
   }
 
-  function zoomTo(value: number, from?: Point, to = from) {
-    if (!fit) return;
+  function zoomTo(value: number, from?: Point, to?: Point) {
+    if (!view.fit) return;
     const before = image.getBoundingClientRect();
     const frame = pane.getBoundingClientRect();
-    const x = (from?.clientX ?? frame.left + pane.clientWidth / 2) - before.left;
-    const y = (from?.clientY ?? frame.top + pane.clientHeight / 2) - before.top;
-    const previous = scale;
-    scale = Math.max(fit, Math.min(value, maxScale));
-    pane.style.touchAction = scale > fit ? "pan-x pan-y" : "pan-y";
-    image.style.width = `${image.naturalWidth * scale}px`;
+    const anchor = from ?? { clientX: frame.left + pane.clientWidth / 2, clientY: frame.top + pane.clientHeight / 2 };
+    const previous = view.scale;
+    const { scale, width, ...controls } = zoomSize(image.naturalWidth, value, view.fit);
+    view.scale = scale;
+    pane.style.touchAction = controls.canShrink ? "pan-x pan-y" : "pan-y";
+    image.style.width = `${width}px`;
     if (previous) {
-      const after = image.getBoundingClientRect();
-      const ratio = scale / previous;
-      pane.scrollLeft += after.left - before.left + x * (ratio - 1) + (from && to ? from.clientX - to.clientX : 0);
-      pane.scrollTop += after.top - before.top + y * (ratio - 1) + (from && to ? from.clientY - to.clientY : 0);
+      const delta = scrollDelta(before, image.getBoundingClientRect(), scale / previous, anchor, to);
+      pane.scrollLeft += delta.left;
+      pane.scrollTop += delta.top;
     }
     update({
-      dimensions: `${image.naturalWidth} × ${image.naturalHeight}`,
-      percent: Math.max(1, Math.round(scale * 100)), canShrink: scale > fit, canGrow: scale < maxScale,
-      change: factor => zoomTo(scale * factor), fit: reset,
+      ...controls, dimensions: `${image.naturalWidth} × ${image.naturalHeight}`,
+      change: factor => zoomTo(view.scale * factor), fit: reset,
     });
   }
 
+  const { wheel, down, move, end, touchStart, touchMove, touchEnd } = imageGestures(pane, view);
+  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
+  observer?.observe(pane);
+  image.addEventListener("load", resize);
+  if (image.complete) resize();
+  const events = new AbortController();
+  const { signal } = events;
+  pane.addEventListener("wheel", wheel, { signal, passive: false });
+  pane.addEventListener("pointerdown", down, { signal });
+  pane.addEventListener("pointermove", move, { signal });
+  pane.addEventListener("pointerup", end, { signal });
+  pane.addEventListener("pointercancel", end, { signal });
+  pane.addEventListener("touchstart", touchStart, { signal, passive: true });
+  pane.addEventListener("touchmove", touchMove, { signal, passive: false });
+  pane.addEventListener("touchend", touchEnd, { signal });
+  pane.addEventListener("touchcancel", touchEnd, { signal });
+  return () => {
+    observer?.disconnect();
+    image.removeEventListener("load", resize);
+    events.abort();
+  };
+}
+
+function imageGestures(pane: HTMLDivElement, view: {
+  scale: number;
+  fit: number;
+  zoomTo: (value: number, from?: Point, to?: Point) => void;
+  reset: () => void;
+  step: (direction: -1 | 1) => void;
+  close: () => void;
+}) {
+  const { zoomTo, reset, step, close } = view;
   const wheel = (event: WheelEvent) => {
     if (!event.ctrlKey) return;
     event.preventDefault();
-    zoomTo(scale * Math.exp(-event.deltaY * .003), event);
+    zoomTo(view.scale * Math.exp(-event.deltaY * wheelSensitivity), event);
   };
 
   let start: PointerEvent | Touch | undefined;
@@ -97,28 +159,29 @@ function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom
     if (!first) return;
     const dx = point.clientX - first.clientX;
     const dy = point.clientY - first.clientY;
-    if (moved || distance(first, point) >= 8) {
+    if (moved || distance(first, point) >= dragThresholdPx) {
       tap = undefined;
-      const stayedOnRow = Math.abs(pane.scrollTop - startTop) < 1;
-      if (scale === fit && stayedOnRow && Math.abs(dx) > Math.max(50, Math.abs(dy) * 1.5)) step(dx < 0 ? 1 : -1);
+      const stayedOnRow = Math.abs(pane.scrollTop - startTop) < scrollTolerancePx;
+      const horizontal = Math.abs(dx) > Math.max(swipeThresholdPx, Math.abs(dy) * horizontalSwipeRatio);
+      if (view.scale === view.fit && stayedOnRow && horizontal) step(dx < 0 ? 1 : -1);
     } else if (first.target === pane) close();
-    else if (tap && time - tap.at < 350 && distance(tap.point, point) < 28) {
+    else if (tap && time - tap.at < doubleTapIntervalMs && distance(tap.point, point) < doubleTapRadiusPx) {
       tap = undefined;
-      if (scale > fit) reset();
-      else zoomTo(fit === 1 ? 2 : 1, point);
+      if (view.scale > view.fit) reset();
+      else zoomTo(view.fit === 1 ? doubleTapScale : 1, point);
     } else tap = { point, at: time };
   };
 
   let mouse: PointerEvent | undefined;
   const down = (event: PointerEvent) => {
-    if (!scale || event.pointerType === "touch" || event.button !== 0) return;
+    if (!view.scale || event.pointerType === "touch" || event.button !== 0) return;
     pane.setPointerCapture(event.pointerId);
     begin(event);
     mouse = event;
   };
   const move = (event: PointerEvent) => {
     if (!mouse || mouse.pointerId !== event.pointerId) return;
-    if (start && distance(start, event) >= 8) moved = true;
+    if (start && distance(start, event) >= dragThresholdPx) moved = true;
     pane.scrollLeft += mouse.clientX - event.clientX;
     pane.scrollTop += mouse.clientY - event.clientY;
     mouse = event;
@@ -142,11 +205,11 @@ function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom
   };
   const touchMove = (event: TouchEvent) => {
     const points = event.touches;
-    if (start && distance(start, points[0]) >= 8) moved = true;
+    if (start && distance(start, points[0]) >= dragThresholdPx) moved = true;
     if (!pinch || points.length !== 2) return;
     if (event.cancelable) event.preventDefault();
     const old = distance(pinch[0], pinch[1]);
-    if (old) zoomTo(scale * distance(points[0], points[1]) / old, middle(pinch[0], pinch[1]), middle(points[0], points[1]));
+    if (old) zoomTo(view.scale * distance(points[0], points[1]) / old, middle(pinch[0], pinch[1]), middle(points[0], points[1]));
     pinch = points;
   };
   const touchEnd = (event: TouchEvent) => {
@@ -159,24 +222,5 @@ function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom
     }
   };
 
-  const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
-  observer?.observe(pane);
-  image.addEventListener("load", resize);
-  if (image.complete) resize();
-  const events = new AbortController();
-  const { signal } = events;
-  pane.addEventListener("wheel", wheel, { signal, passive: false });
-  pane.addEventListener("pointerdown", down, { signal });
-  pane.addEventListener("pointermove", move, { signal });
-  pane.addEventListener("pointerup", end, { signal });
-  pane.addEventListener("pointercancel", end, { signal });
-  pane.addEventListener("touchstart", touchStart, { signal, passive: true });
-  pane.addEventListener("touchmove", touchMove, { signal, passive: false });
-  pane.addEventListener("touchend", touchEnd, { signal });
-  pane.addEventListener("touchcancel", touchEnd, { signal });
-  return () => {
-    observer?.disconnect();
-    image.removeEventListener("load", resize);
-    events.abort();
-  };
+  return { wheel, down, move, end, touchStart, touchMove, touchEnd };
 }

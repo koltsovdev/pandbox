@@ -361,6 +361,10 @@ func (s *Service) dummyPasswordHash(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer s.releasePasswordSlot()
+	return s.dummyHash()
+}
+
+func cachedDummyHash() (string, error) {
 	dummyHashOnce.Do(func() {
 		raw := make([]byte, 24)
 		if _, err := rand.Read(raw); err != nil {

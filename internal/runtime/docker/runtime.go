@@ -1034,10 +1034,7 @@ func (r *Runtime) readFile(ctx context.Context, expected appRuntime.Sandbox, fil
 	var begin struct {
 		Size int64 `json:"size"`
 	}
-	request := map[string]any{"type": "file.read.begin", "runtime_incarnation": incarnation, "root": root, "name": relative, "limit": limit}
-	if strict {
-		request["read_error_codes"] = true
-	}
+	request := map[string]any{"type": "file.read.begin", "runtime_incarnation": incarnation, "root": root, "name": relative, "limit": limit, "read_error_codes": true}
 	if err := callAgentBridge(ctx, bridge, request, &begin); err != nil {
 		switch {
 		case appRuntime.IsAgentError(err, "file_not_found"):

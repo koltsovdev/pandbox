@@ -25,6 +25,7 @@ func (s *mobileQuestionService) Questions(ctx context.Context, owner string) (co
 	s.owner = owner
 	list, err := s.questionFixture.Questions(ctx, owner)
 	list.Open[0].MessageID = mobileSecret
+	list.Open[0].Images = []conversation.QuestionImage{{Caption: "Preview", Type: "image/png", Width: 640, Height: 480, Size: 11, SHA256: mobileSecret}}
 	return list, err
 }
 
@@ -39,6 +40,9 @@ func TestMobileQuestionsArePrivate(t *testing.T) {
 	if device.Code != 200 || service.owner != auth.OwnerID || device.Header().Get("Cache-Control") != "no-store" || strings.Contains(body, mobileSecret) || !strings.Contains(body, `"number":17`) || !strings.Contains(body, `"merges":[]`) {
 		t.Fatal(device.Code, body)
 	}
+	if !strings.Contains(body, `"images":[{"caption":"Preview","type":"image/png","width":640,"height":480,"size":11}]`) {
+		t.Fatal(body)
+	}
 	browser := f.serve(withBrowser(httptest.NewRequest(http.MethodGet, "/v1/questions", nil), f.browser, true))
 	if browser.Code != 200 || !strings.Contains(browser.Body.String(), mobileSecret) {
 		t.Fatal(browser.Code, browser.Body)
@@ -52,6 +56,38 @@ func TestMobileQuestionsArePrivate(t *testing.T) {
 	if service.owner != "" {
 		t.Fatal("service token reached questions")
 	}
+}
+
+func TestMobileQuestionImage(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.Conversations = &mobileQuestionService{} })
+	request := func(token, index string) *httptest.ResponseRecorder {
+		const path = "/v1/conversations/room/questions/17/images/"
+		return f.serve(withBearer(httptest.NewRequest(http.MethodGet, path+index, nil), token))
+	}
+	token := f.signIn()
+	image := request(token, "0")
+	if image.Code != http.StatusOK || image.Body.String() != "saved image" {
+		t.Fatal(image.Code, image.Body)
+	}
+	if h := image.Header(); h.Get("Content-Type") != "image/png" || h.Get("Cache-Control") != "no-store" || h.Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatal(image.Header())
+	}
+	wantError(t, request(token, "1"), http.StatusNotFound, "not_found")
+	_, automation, err := f.service.CreateServiceToken(t.Context(), "automation", []string{"sessions:read", "sessions:write"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, request(automation, "0"), http.StatusForbidden, "browser_owner_required")
+	if err := f.service.RevokeMobileDevice(t.Context(), auth.OwnerID, deviceID(token)); err != nil {
+		t.Fatal(err)
+	}
+	wantMobile401(t, request(token, "0"), "revoked")
+
+	// Sign in as another owner. The saved image still belongs to auth.OwnerID.
+	f.store.mu.Lock()
+	f.store.owner.ID = "other"
+	f.store.mu.Unlock()
+	wantError(t, request(f.signIn(), "0"), http.StatusNotFound, "not_found")
 }
 
 const (

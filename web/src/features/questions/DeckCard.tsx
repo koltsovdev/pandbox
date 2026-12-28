@@ -6,6 +6,7 @@ import { effort, isYesNo, no, optionName, yes } from "./answers";
 import { AnswerField, type AnswerVoice } from "./AnswerField";
 import { useCardWidth, useCut } from "./cardFit";
 import { CardFrame, isFront, type CardPosition } from "./CardFrame";
+import { QuestionGallery } from "./QuestionGallery";
 import { chosenOption, QuestionOutcome, UnsentAnswer } from "./QuestionOutcome";
 import { questionRef, useDraft } from "./questionsContext";
 
@@ -73,20 +74,17 @@ export function DeckCard({ question, outcome, position, missed, width, room, onW
   const [draft] = useDraft(questionRef(question));
   const card = useRef<HTMLElement>(null);
   const cut = useCut(card, body, unfolded);
-  useCardWidth(card, body, { width, wide: Boolean(question.details) && !missed, unfolded, content: error, room, onChoose: onWidth });
+  const illustrated = !missed && Boolean(question.images?.length);
+  useCardWidth(card, body, { width, wide: illustrated || Boolean(question.details) && !missed, unfolded, content: error, room, onChoose: onWidth });
   const yesNo = isYesNo(question);
   const recommended = question.options[question.recommended - 1];
   const foldable = cut || Boolean(question.details);
   const answered = draft.choice > 0 ? optionName(question.options[draft.choice - 1]?.label ?? "") : draft.text.trim();
   const options = <Options question={question} disabled={disabled} onChoose={onChoose} />;
-  return <CardFrame card={card} shown={question} position={position} many={question.options.length > 3} tone={question.blocks_task ? "warning" : undefined}
-    mark={missed ? "Closed before your answer" : question.blocks_task ? "Blocks the task" : "Can wait"}
-    over={yesNo && !missed && <>
-      <span className="deck-stamp" data-answer="yes" aria-hidden="true">YES</span>
-      <span className="deck-stamp" data-answer="no" aria-hidden="true">NO</span>
-    </>}>
+  const content = <>
     <div className="deck-body" ref={body} tabIndex={0}>
       <h2 dir="auto">{question.question}</h2>
+      {illustrated && isFront(position) && <QuestionGallery question={question} />}
       {missed ? <>
         {outcome && <QuestionOutcome outcome={outcome} />}
         <UnsentAnswer target={questionRef(question)} name={choice => chosenOption(question.options, choice)} />
@@ -112,6 +110,14 @@ export function DeckCard({ question, outcome, position, missed, width, room, onW
       </>}
     </div>
     {yesNo && !missed && options}
+  </>;
+  return <CardFrame card={card} shown={question} position={position} many={question.options.length > 3} tone={question.blocks_task ? "warning" : undefined}
+    mark={missed ? "Closed before your answer" : question.blocks_task ? "Blocks the task" : "Can wait"}
+    over={yesNo && !missed && <>
+      <span className="deck-stamp" data-answer="yes" aria-hidden="true">YES</span>
+      <span className="deck-stamp" data-answer="no" aria-hidden="true">NO</span>
+    </>}>
+    {illustrated ? <div className="deck-illustrated">{content}</div> : content}
     {!missed && <AnswerField question={question} label="Your own answer" active={isFront(position)} voice={voice} onSend={onSend} />}
   </CardFrame>;
 }

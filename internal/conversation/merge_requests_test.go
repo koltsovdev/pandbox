@@ -479,6 +479,18 @@ func TestCloseFromTheCard(t *testing.T) {
 	}
 }
 
+func TestMergeRefusedError(t *testing.T) {
+	for refusal, want := range map[MergeRefusedError]string{
+		{Action: MergeClose}:                                "GitLab refused to close",
+		{Action: MergeKeepBranch}:                           "GitLab refused to merge",
+		{Action: MergeDeleteBranch, Status: "not approved"}: "GitLab refused to merge: not approved",
+	} {
+		if got := refusal.Error(); got != want {
+			t.Errorf("refusal = %q, want %q", got, want)
+		}
+	}
+}
+
 func TestDecisionsThatChangeNothing(t *testing.T) {
 	for name, tc := range map[string]struct {
 		action, sha, text string
@@ -649,38 +661,117 @@ func TestMergeRequestIsGivenUpAfterManyFailedReads(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	rs.gitlab.fault(func() { rs.gitlab.during = cancel })
 	rs.service.readMergeRequests(ctx)
-	room.wantTexts(fromPandbox + "Pandbox could not read it in GitLab for 30 minutes and stopped watching it. Tell the user, or call request_merge again later.")
+	room.wantTexts(fromPandbox + "Pandbox stopped watching it after 30 failed attempts to read it in GitLab. Tell the user, or call request_merge again later.")
 	room.wantMerges()
 	if want := []string{MergeChecks, MergeOpen, mergeLost}; !slices.Equal(room.mergePhases(), want) {
 		t.Fatalf("phases = %v", room.mergePhases())
 	}
 }
 
-// Neither says that the merge requests cannot be read.
-func TestPassesThatDoNotCountAsFailedReads(t *testing.T) {
-	for name, fault := range map[string]func(*fakeGitLab){
-		"rate limit": func(g *fakeGitLab) { g.readErr = &gitlab.RateLimitError{} },
-		// The scopes are read only while a card cannot be decided.
-		"scopes": func(g *fakeGitLab) { g.readOnly, g.scopesErr = true, errors.New("status 502") },
+func TestRateLimitsDoNotCountAsFailedReads(t *testing.T) {
+	rs := newMergeRooms(t)
+	room := rs.running("room")
+	rs.gitlab.set(12, withPipeline("success"))
+	room.callMerge("m1", 12)
+	rs.gitlab.fault(func() { rs.gitlab.readErr = &gitlab.RateLimitError{} })
+	for range mergeReadLimit + 1 {
+		rs.read()
+	}
+	if len(rs.gitlab.reads) != mergeReadLimit+1 {
+		t.Fatalf("read %d times", len(rs.gitlab.reads))
+	}
+	room.wantMerges("1 checks")
+	room.wantTexts()
+	rs.gitlab.fault(func() { rs.gitlab.readErr = nil })
+	rs.read()
+	room.wantMerges("1 open")
+}
+
+func TestMergeOutcomesSurviveUnreadableScopes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*gitlab.MergeRequest)
+		phase  string
+		text   string
+	}{
+		"failed": {withPipeline("failed"), mergeFailed, "its pipeline #324 failed after 26 min. https://gitlab.example/p/324\nIt does not wait for the user any more. Fix it, push and call request_merge again."},
+		"merged": {func(m *gitlab.MergeRequest) { m.State = "merged" }, MergeMerged, "merged into main on GitLab.\nThe result of the pipeline of main arrives later. Do not poll."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rs := newMergeRooms(t)
 			room := rs.running("room")
-			rs.gitlab.set(12, withPipeline("success"))
+			rs.gitlab.set(12, tc.change)
 			room.callMerge("m1", 12)
-			rs.gitlab.fault(func() { fault(rs.gitlab) })
-			for range mergeReadLimit + 1 {
-				rs.read()
+			// GitLab returned the answer but the token lookup used up the pass.
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rs.gitlab.fault(func() { rs.gitlab.during, rs.gitlab.scopesErr = cancel, context.DeadlineExceeded })
+			rs.service.readMergeRequests(ctx)
+			room.wantTexts(fromPandbox + tc.text)
+			if phases := room.mergePhases(); !slices.Equal(phases, []string{MergeChecks, tc.phase}) {
+				t.Fatalf("phases = %v", phases)
 			}
-			if len(rs.gitlab.reads) != mergeReadLimit+1 {
-				t.Fatalf("read %d times", len(rs.gitlab.reads))
-			}
-			room.wantMerges("1 checks")
-			room.wantTexts()
-			rs.gitlab.fault(func() { rs.gitlab.readErr, rs.gitlab.scopesErr = nil, nil })
-			rs.read()
-			room.wantMerges("1 open")
 		})
+	}
+}
+
+func TestRejectedMergeScopesRemovePermissionWithoutWarning(t *testing.T) {
+	for _, status := range []int{401, 403} {
+		t.Run(fmt.Sprint(status), func(t *testing.T) {
+			rs := newMergeRooms(t)
+			var logs lockedBuffer
+			rs.useLogger(&logs)
+			first := rs.opened()
+			if !first.stored().MergeRequests[0].CanDecide {
+				t.Fatal("first card has no permission to revoke")
+			}
+			second := rs.running("second")
+			rs.gitlab.set(13, withPipeline("success"))
+			second.callMerge("m2", 13)
+			rs.gitlab.fault(func() { rs.gitlab.scopesErr = fmt.Errorf("%w: status %d", gitlab.ErrAuthorizationRejected, status) })
+			rs.read()
+			for _, room := range []*harness{first, second} {
+				request := room.stored().MergeRequests[0]
+				if request.Stage != MergeOpen || request.CanDecide {
+					t.Fatalf("request #%d: stage %s, can decide %t", request.Number, request.Stage, request.CanDecide)
+				}
+			}
+			if strings.Contains(logs.String(), "GitLab token scopes could not be read") {
+				t.Fatal("authorization rejection logged as a temporary failure")
+			}
+		})
+	}
+}
+
+func TestMergeCardsKeepTheirOwnPermissionsUntilScopesReturn(t *testing.T) {
+	rs := newMergeRooms(t)
+	first := rs.opened()
+	second := rs.running("second")
+	rs.gitlab.set(13, withPipeline("success"))
+	second.callMerge("m2", 13)
+	rs.gitlab.fault(func() { rs.gitlab.scopesErr = errors.New("status 502") })
+	for range mergeReadLimit + 1 {
+		rs.read()
+	}
+	check := func(allowed bool) {
+		t.Helper()
+		list, err := rs.service.Questions(context.Background(), "owner")
+		if err != nil || len(list.Merges) != 2 {
+			t.Fatalf("cards = %+v, error = %v", list, err)
+		}
+		for _, card := range list.Merges {
+			if card.Merge.CanDecide != (card.Number == 1 || allowed) {
+				t.Fatalf("permission for #%d = %t", card.Number, card.Merge.CanDecide)
+			}
+		}
+	}
+	check(false)
+	rs.gitlab.fault(func() { rs.gitlab.scopesErr = nil })
+	rs.read()
+	check(true)
+	first.wantTexts()
+	second.wantTexts()
+	if phases := second.mergePhases(); !slices.Equal(phases, []string{MergeChecks, MergeOpen}) {
+		t.Fatalf("phases = %v", phases)
 	}
 }
 

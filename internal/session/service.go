@@ -1109,6 +1109,9 @@ func (s *Service) ReadFile(ctx context.Context, ownerID, id, name string) ([]byt
 	if err != nil {
 		return nil, err
 	}
+	if record.Status == StateDeleted {
+		return nil, ErrNotFound
+	}
 	name, valid := AttachmentName(name)
 	if (record.Status != StateReady && record.Status != StateRunning) || !valid {
 		return nil, ErrInvalidInput

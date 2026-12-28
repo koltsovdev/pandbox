@@ -27,9 +27,10 @@ const logQueueItems = 128
 const logQueueBytes = 512 << 10
 const logEventBytes = 16 << 10
 const logWriteBudget = 250 * time.Millisecond
+const udpDrainBudget = 750 * time.Millisecond
 
 // The background UDP writer also serializes and compresses the message
-// within this deadline. Close has its own shorter drain period.
+// within this deadline. Close waits only for udpDrainBudget before interrupting the writer.
 const udpWriteBudget = 2 * time.Second
 
 type LoggingConfig struct {
@@ -312,7 +313,7 @@ func (e *Exporter) Close() {
 		close(e.queue)
 	}
 	e.mu.Unlock()
-	timer := time.NewTimer(750 * time.Millisecond)
+	timer := time.NewTimer(udpDrainBudget)
 	defer timer.Stop()
 	select {
 	case <-e.done:

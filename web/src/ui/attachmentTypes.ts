@@ -58,6 +58,7 @@ export type AttachmentFile = {
   key: string;
   name: string;
   size?: number;
+  caption?: string;
   // Not uploaded yet from this browser: shown, not opened. "uploading" is in
   // progress; "waiting" and "failed" are not.
   upload?: UploadState;

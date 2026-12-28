@@ -15,6 +15,7 @@ import (
 // QuestionService reads and answers the questions agents put to the user.
 type QuestionService interface {
 	Questions(ctx context.Context, ownerID string) (conversation.QuestionList, error)
+	ReadQuestionImage(ctx context.Context, ownerID, conversationID string, number int64, index int) (string, []byte, error)
 	AnswerQuestion(context.Context, conversation.AnswerRequest) (conversation.Message, error)
 	DecideMergeRequest(context.Context, conversation.MergeDecision) error
 	MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []gitlab.PipelineJob, more bool, err error)
@@ -28,6 +29,7 @@ type questionAPI struct {
 
 func (api questionAPI) register(mux routes) {
 	mux.HandleFunc("GET /v1/questions", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.list))
+	mux.HandleFunc("GET /v1/conversations/{id}/questions/{number}/images/{index}", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.image))
 	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/answer", api.auth.questionMutation(api.answer))
 	mux.HandleFunc("POST /v1/conversations/{id}/merge-requests/{number}/decision", api.auth.questionMutation(api.decide))
 	mux.HandleFunc("GET /v1/conversations/{id}/merge-requests/{number}/pipeline", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.pipeline))
@@ -45,6 +47,31 @@ func (api questionAPI) list(w http.ResponseWriter, r *http.Request, owner string
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (api questionAPI) image(w http.ResponseWriter, r *http.Request, owner string) {
+	w.Header().Set("Cache-Control", "no-store")
+	number, known := questionNumber(w, r)
+	if !known {
+		return
+	}
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || index < 0 {
+		writeAPIError(w, http.StatusNotFound, "not_found", "Image not found")
+		return
+	}
+	kind, data, err := api.service.ReadQuestionImage(r.Context(), owner, r.PathValue("id"), number, index)
+	switch {
+	case errors.Is(err, conversation.ErrNotFound):
+		writeAPIError(w, http.StatusNotFound, "not_found", "Image not found")
+	case err != nil:
+		logRequestError(r, "read question image", err)
+		writeAPIError(w, http.StatusServiceUnavailable, "image_unavailable", "Image could not be read")
+	default:
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(data)
+	}
 }
 
 // answer admits the user's decision as a message to the agent: 202 with

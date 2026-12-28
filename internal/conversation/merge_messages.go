@@ -8,12 +8,18 @@ import (
 	"github.com/koltsovdev/pandbox/internal/gitlab"
 )
 
+type mergeMessage struct {
+	choice  *MergeChoice
+	outcome string
+	settle  func()
+}
+
 // tellMergeRequest admits a message to the agent and, in the same save, what
 // settle changes. key names the outcome: repeating it after an unconfirmed
 // save never tells it twice.
-func (r *runner) tellMergeRequest(request MergeRequest, key string, choice *MergeChoice, outcome string, settle func()) error {
+func (r *runner) tellMergeRequest(request MergeRequest, key string, message mergeMessage) error {
 	key = mergeMessageKey(request.Number, key)
-	return r.admitMergeMessage(request, choice, outcome, key, mergeMessageFingerprint(key), settle)
+	return r.admitMergeMessage(request, key, mergeMessageFingerprint(key), message)
 }
 
 func mergeMessageKey(number int64, outcome string) string {
@@ -27,19 +33,19 @@ func mergeMessageFingerprint(key string) string {
 // admitMergeMessage writes to the agent. The text does not quote the title of
 // the merge request: anybody could have written it, and it would stand under
 // the user's name.
-func (r *runner) admitMergeMessage(request MergeRequest, choice *MergeChoice, outcome, key, fingerprint string, settle func()) error {
+func (r *runner) admitMergeMessage(request MergeRequest, key, fingerprint string, message mergeMessage) error {
 	label := "Update from Pandbox, not from the user:"
-	if choice != nil {
+	if message.choice != nil {
 		label = questionAnswerLabel
 	}
-	_, err := r.sendWithAdmission(SendRequest{To: Primary, Text: fmt.Sprintf("%s\n#%d MR !%d → %s", label, request.Number, request.IID, outcome),
-		Delivery: DeliverySteer, FromWeb: choice != nil, IdempotencyKey: key, question: request.Number}, fingerprint,
+	_, err := r.sendWithAdmission(SendRequest{To: Primary, Text: fmt.Sprintf("%s\n#%d MR !%d → %s", label, request.Number, request.IID, message.outcome),
+		Delivery: DeliverySteer, FromWeb: message.choice != nil, IdempotencyKey: key, question: request.Number}, fingerprint,
 		func(payload MessagePayload) (Message, error) {
 			// As for an answer: the message would fail at once.
 			if r.admissionRecoveryRequired(Primary) {
 				return Message{}, ErrUnavailable
 			}
-			return r.admitWith(payload, settle)
+			return r.admitWith(payload, message.settle)
 		})
 	return err
 }
