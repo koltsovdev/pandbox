@@ -67,9 +67,8 @@ func ownerOrMobile(browser http.HandlerFunc, next sessionHandler) http.HandlerFu
 
 // questionMutation keeps the original browser credential and Origin errors.
 // Only the mobile gate can supply a verified owner without a browser cookie.
-func (a authAPI) questionMutation(next sessionHandler) http.HandlerFunc {
-	browser := a.mutation(a.authorizeOwnerBrowser("Questions", next))
-	return ownerOrMobile(browser, next)
+func (a authAPI) questionMutation(next principalHandler) http.HandlerFunc {
+	return principalOrMobile(a.mutation(a.authorizeOwnerPrincipal("Questions", next)), next)
 }
 
 // ownerBrowserMutationOrMobile is the dictation wrapper. A verified mobile request
@@ -77,7 +76,10 @@ func (a authAPI) questionMutation(next sessionHandler) http.HandlerFunc {
 // cookie or Origin to check. Every other request is decided by
 // ownerBrowserMutation exactly as before.
 func (a authAPI) ownerBrowserMutationOrMobile(next principalHandler) http.HandlerFunc {
-	browser := a.ownerBrowserMutation(next)
+	return principalOrMobile(a.ownerBrowserMutation(next), next)
+}
+
+func principalOrMobile(browser http.HandlerFunc, next principalHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch principal, call := mobileCaller(r); call {
 		case mobileCallVerified:

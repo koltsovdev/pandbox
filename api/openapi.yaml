@@ -485,8 +485,10 @@ paths:
         resources exclude observation clocks; compact profile resolutions retain
         readiness and version summaries (full profiles use the existing GET).
         A conversation_list upsert identifies a sandbox ID whose saved
-        conversation list changed. Clients reread that sandbox's list after
-        the upsert and reconcile the selected list on replacement snapshots.
+        conversation list or question cards changed. Clients reread that sandbox's list
+        after the upsert and reconcile the selected list on replacement snapshots.
+        Refresh GET /v1/questions on every conversation_list upsert and replacement snapshot.
+        Delivery status or merge details can change without changing the open numbers.
         Session resources include the optional custom title and may include session_mode (pair or solo) and
         last_activity_at (the latest visible conversation's activity time).
         conversation_activity contains the open Conversation's working bit. A null bit means its metadata could not be read,
@@ -539,7 +541,7 @@ paths:
         retains the last measurement. A new frame replaces both providers.
         Each session card may carry open_questions (up to 16 int64 numbers of
         open questions and merge requests, absent when empty). Read GET
-        /v1/questions on subscription and when these numbers change, including
+        /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
         when a session with open questions disappears. A
         session card is id, title and title_truncated (512 bytes), status,
         launch_mode, session_mode, view_revision, created_at, updated_at,
@@ -4096,9 +4098,11 @@ paths:
         The questions agents of the owner's sandboxes put to the user, and the merge requests they ask the user to accept.
         open has the ones that block a task first, then the others, each group oldest first. merges has the merge requests
         that wait for a decision, oldest first; one is absent while the pipeline of a new commit is awaited. closed has the
-        50 newest answered or withdrawn questions, newest first. A question whose conversation ended first is not listed.
-        With mobileBearer the same list omits message_id. Open and closed questions include images only
-        when attached. All three top-level arrays are present even when empty.
+        50 newest answered or withdrawn questions and room_closed questions with a failed action, newest first.
+        pending contains open cards awaiting execution, excluded from open and session.open_questions.
+        All four arrays are present even when empty. With mobileBearer the same list omits message_id.
+        Read again after any conversation_list upsert or a replacement workspace snapshot.
+        Compare undo_until to server_time locally. The server sends no countdown ticks.
       responses:
         "200": { description: Open and closed questions and open merge requests., content: { application/json: { schema: { $ref: "#/components/schemas/QuestionList" } } } }
         "401": { $ref: "#/components/responses/Error" }
@@ -4140,22 +4144,35 @@ paths:
       operationId: answerQuestion
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
-        Closes an open question with the user's decision and admits it as a message to the agent that asked, in one save.
-        The first decision counts. Repeating the key with the same decision returns the same message in its current state,
-        also after the question or the conversation ended. Browser requests require the configured public Origin.
-        With mobileBearer the answer carries a MobileMessage.
+        Without undo or with undo false, closes the question and admits the answer immediately, returning
+        the current message (MobileMessage for mobileBearer). With undo true, stores a pending action for
+        five seconds before admitting the answer. Only one action can be pending, including across clients
+        using immediate answers. Browser requests require the configured public Origin.
+        Repeating the same key and answer returns the original action in its current state without extending
+        the deadline. An earlier undo by key can return cancelled even on the first answer request.
+        Use a new key to intentionally answer again. A delayed HTTP response cannot supersede a newer
+        action state. After HTTP 202, ordinary sign-out and session expiration do not cancel delivery.
+        Explicit device revocation by the owner (device_revoked), password changes or a session reset
+        (credentials_changed) prevent delivery and return the question to open with last_action.
+        If the expired device record has already been removed, delivery fails with device_missing.
+        After retention removes a settled conversation's message history, replay can fail
+        but cannot send the answer again.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - { name: number, in: path, required: true, description: "The question's number.", schema: { type: integer, format: int64, minimum: 1 } }
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/QuestionAnswer" } } } }
       responses:
+        "200":
+          description: The original action is cancelled, failed or executed.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionResponse" } } }
         "202":
-          description: The answer is stored and its message carries it to the agent.
+          description: Pending action with undo true, otherwise the admitted message.
           content:
             application/json:
               schema:
                 anyOf:
+                  - $ref: "#/components/schemas/QuestionActionResponse"
                   - $ref: "#/components/schemas/ConversationMessageEnvelope"
                   - $ref: "#/components/schemas/MobileMessageEnvelope"
         "400":
@@ -4171,10 +4188,11 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
           description: >-
-            question_closed: the question was answered, withdrawn or ended with its conversation. idempotency_conflict:
-            the key belongs to another request. conversation_not_active or conversation_stopped: the agent takes no
-            messages now, and the question stays as it was.
-          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+            decision_in_progress includes the other pending action at the top level alongside error and server_time.
+            Other errors use the ordinary error envelope. question_closed means the question already ended.
+            idempotency_conflict means the key names different input, a different question or another command.
+            conversation_not_active or conversation_stopped means the agent takes no messages now.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
         "413":
           description: >-
             answer_too_long: the text exceeds 4096 bytes in UTF-8.
@@ -4190,6 +4208,69 @@ paths:
             conversation_unconfirmed: the outcome is not known yet; repeat the request with the same key. Other codes,
             such as conversation_recovering, mean that the conversation is unavailable for now.
           headers: { Retry-After: { schema: { type: integer, minimum: 1 } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/conversations/{id}/questions/{number}/undo:
+    post:
+      operationId: undoQuestionAnswerByKey
+      description: >-
+        Cancel using the original answer key, including before the answer response arrives. No body.
+        An unknown key for this open question is reserved as cancelled, so a late answer will never be sent.
+        This cancellation has no undo_until and may omit action_id. Other pending actions stay unchanged.
+        Any current session of the owner may cancel. Browser requests require the configured public Origin.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: number, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      responses:
+        "200":
+          description: The action is cancelled. Repeating Undo returns the same cancellation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionResponse" } } }
+        "400":
+          description: invalid_request for an invalid key or nonempty body. The key route requires Idempotency-Key (idempotency_key_required).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: not_found for an unknown conversation, question or action id.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: >-
+            undo_expired includes the current action and server_time beside error. idempotency_conflict
+            means the key belongs to a different command. question_closed means no action can be created.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
+        "503":
+          description: conversation_unconfirmed or conversation_recovering. Retry with the same key or action id.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/conversations/{id}/question-actions/{action_id}/undo:
+    post:
+      operationId: undoQuestionAnswerById
+      description: >-
+        Cancel only this action before its server deadline. No body or idempotency key required.
+        Any current session of the owner may cancel. Browser requests require the configured public Origin.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: action_id, in: path, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        "200":
+          description: The action is cancelled. Repeating Undo returns the same cancellation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionResponse" } } }
+        "400":
+          description: invalid_request for a nonempty body.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: not_found for an unknown conversation, question or action id.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: >-
+            undo_expired includes the current action and server_time beside error. idempotency_conflict
+            means the key belongs to a different command. question_closed means no action can be created.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
+        "503":
+          description: conversation_unconfirmed or conversation_recovering. Retry with the same key or action id.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/conversations/{id}/merge-requests/{number}/decision:
     post:
@@ -5051,11 +5132,76 @@ components:
       required: [operation]
       properties:
         operation: { $ref: '#/components/schemas/ConversationOperation' }
+    QuestionTime:
+      type: string
+      format: date-time
+      description: UTC RFC 3339 with millisecond precision.
+      example: "2026-12-27T10:15:30.125Z"
+    QuestionAction:
+      type: object
+      additionalProperties: false
+      required: [kind, conversation_id, number, state, can_undo]
+      properties:
+        kind: { type: string, const: answer }
+        conversation_id: { type: string }
+        number: { type: integer, format: int64, minimum: 1 }
+        action_id: { type: string, description: Stable opaque identifier. May be absent for a cancellation before acceptance. }
+        state: { type: string, enum: [pending, cancelled, executed, failed] }
+        undo_until: { $ref: "#/components/schemas/QuestionTime", description: Exclusive deadline. Absent for a cancellation before acceptance. }
+        can_undo: { type: boolean, description: True for every current owner session while pending and strictly before undo_until. }
+        choice: { type: integer, minimum: 1, maximum: 5 }
+        choice_label: { type: string }
+        text: { type: string, description: Original answer or comment. Restore as a draft without restoring the selection or replacing a local draft. }
+        reason_code:
+          type: string
+          enum: [inbox_full, conversation_not_active, conversation_stopped, question_withdrawn, room_closed, credentials_changed, device_revoked, device_missing, message_too_large, unsupported_command, answer_failed]
+        reason: { type: string, description: User-facing explanation when the action failed. }
+    QuestionActionResponse:
+      type: object
+      additionalProperties: false
+      required: [action, server_time]
+      properties:
+        action: { $ref: "#/components/schemas/QuestionAction" }
+        server_time: { $ref: "#/components/schemas/QuestionTime" }
+    QuestionActionConflict:
+      oneOf:
+        - $ref: "#/components/schemas/Error"
+        - type: object
+          additionalProperties: false
+          required: [error, action, server_time]
+          properties:
+            error:
+              type: object
+              required: [code, message]
+              properties:
+                code: { type: string, enum: [decision_in_progress, undo_expired] }
+                message: { type: string }
+            action: { $ref: "#/components/schemas/QuestionAction" }
+            server_time: { $ref: "#/components/schemas/QuestionTime" }
     QuestionList:
       type: object
       additionalProperties: false
-      required: [open, closed, merges]
+      required: [open, closed, merges, pending, server_time]
       properties:
+        server_time: { $ref: "#/components/schemas/QuestionTime" }
+        pending:
+          type: array
+          description: Flat question cards with action, ordered by undo_until then action_id.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/Question"
+              - type: object
+                required: [action]
+                properties:
+                  action:
+                    allOf:
+                      - $ref: "#/components/schemas/QuestionAction"
+                      - type: object
+                        required: [action_id, undo_until]
+                        properties:
+                          state: { const: pending }
+                          action_id: { type: string }
+                          undo_until: { $ref: "#/components/schemas/QuestionTime" }
         open: { type: array, items: { $ref: "#/components/schemas/Question" } }
         closed: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Question" } }
         merges: { type: array, description: Entries with merge and without options., items: { $ref: "#/components/schemas/Question" } }
@@ -5104,7 +5250,7 @@ components:
               width: { type: integer, minimum: 1, description: Width in pixels. }
               height: { type: integer, minimum: 1, description: Height in pixels. }
               size: { type: integer, minimum: 1, maximum: 10485760, description: Size in bytes. }
-        state: { type: string, enum: [open, answered, withdrawn], description: Only answered is the user's decision; the agent withdraws a question it no longer needs. }
+        state: { type: string, enum: [open, answered, withdrawn, room_closed], description: Only answered is the user's decision; the agent withdraws a question it no longer needs. }
         asked_at: { type: string, format: date-time, description: "For a merge request, when it began to wait for the user." }
         closed_at: { type: string, format: date-time }
         choice: { type: integer, minimum: 1, maximum: 5, description: The number of the chosen option. Absent when the user wrote an answer instead. }
@@ -5121,6 +5267,8 @@ components:
         sandbox: { $ref: "#/components/schemas/SandboxDisplayIdentity" }
         repository: { type: string }
         merge: { $ref: "#/components/schemas/MergeRequestCard" }
+        action: { $ref: "#/components/schemas/QuestionAction", description: Present only in pending. The card itself still has state open. }
+        last_action: { $ref: "#/components/schemas/QuestionAction", description: Last completed action on this card until the next action. A failed answer returns to open unless the question ended. }
     QuestionAnswer:
       type: object
       additionalProperties: false
@@ -5129,6 +5277,7 @@ components:
         - { required: [choice], properties: { choice: { minimum: 1 } } }
         - { required: [text], properties: { text: { minLength: 1 } } }
       properties:
+        undo: { type: boolean, default: false, description: Send immediately to the server and defer delivery to the agent for five seconds. }
         choice: { type: integer, minimum: 0, maximum: 5, description: "The number of an option, starting at 1. Zero is the same as absent." }
         text: { type: string, description: "The user's own answer, or a comment on the choice; at most 4096 bytes in UTF-8. White space around it is removed." }
     MergeRequestCard:
@@ -6095,7 +6244,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login]
+          required: [available, two_step_login, question_undo]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6106,6 +6255,9 @@ components:
             400 ambiguous_credentials.
           properties:
             available: { type: boolean }
+            question_undo:
+              type: boolean
+              description: Supports undo on question answers. Older servers omit this flag. Merge decisions still use client-side Undo.
             two_step_login:
               type: boolean
               description: Supports startMobileLogin and completeMobileLogin. Older servers omit this flag and support only signInMobileDevice.

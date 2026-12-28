@@ -233,7 +233,7 @@ it.each([
   click();
   expect(front()).toHaveAccessibleName(next.question);
   expect(decide).not.toHaveBeenCalled();
-  expect(answer).not.toHaveBeenCalled();
+  expect(answer).toHaveBeenCalledTimes(first === limit ? 1 : 0);
   expect(screen.getByRole("button", { name: /^Undo/ })).toBeVisible();
   await wait(100);
   click();
@@ -286,4 +286,24 @@ it.each([
   expect(front()).toHaveAttribute("data-unfolded");
   fireEvent.click(line());
   expect(front()).not.toHaveAttribute("data-unfolded");
+});
+
+it.each(["executing", "checking", "unknown"])("keeps a pending merge decision read-only in state %s", async state => {
+  const { ready, serve, decide } = renderQuestions({ open: [merge] });
+  await ready();
+  // An older tab can receive new kinds of actions after a server upgrade.
+  const item = { ...merge, action: { kind: "merge_decision", state, action_id: "m1", can_undo: false } };
+  const pending = { ...listOf([]), pending: [item] } as unknown as ReturnType<typeof listOf>;
+  await serve(pending);
+  expect(screen.getByText("All decided")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  await serve(listOf([merge]));
+  fireEvent.change(field(), { target: { value: "Please check this" } });
+  await serve(pending);
+  expect(front()).toHaveAccessibleName(merge.question);
+  expect(field()).toHaveValue("Please check this");
+  expect(card().getByRole("button", { name: "Send" })).toBeDisabled();
+  for (const button of card().getAllByRole("button")) expect(button).toBeDisabled();
+  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  expect(decide).not.toHaveBeenCalled();
 });

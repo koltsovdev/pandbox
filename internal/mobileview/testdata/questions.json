@@ -1,6 +1,66 @@
 {
+  "server_time": "2026-12-02T12:30:00.125Z",
+  "pending": [
+    {
+      "action": {
+        "action_id": "answer-12",
+        "kind": "answer",
+        "conversation_id": "conversation-1",
+        "number": 12,
+        "state": "pending",
+        "choice": 1,
+        "choice_label": "yes",
+        "text": "After review",
+        "undo_until": "2026-12-02T12:30:05.125Z",
+        "can_undo": true
+      },
+      "number": 12,
+      "question": "Should we publish the report?",
+      "context": "The report has five columns.",
+      "problem": "Totals need a separate row.",
+      "options": [
+        {
+          "label": "yes",
+          "pros": "Shows totals",
+          "cons": "Extra row",
+          "effort_hours": 1
+        },
+        {
+          "label": "no",
+          "pros": "Simple",
+          "cons": "No totals",
+          "effort_hours": 0
+        }
+      ],
+      "recommended": 1,
+      "reason": "Totals are useful.",
+      "blocks_task": false,
+      "state": "open",
+      "asked_at": "2026-12-02T12:05:00Z",
+      "conversation_id": "conversation-1",
+      "session_id": "session-7f3c",
+      "sandbox": {
+        "name": "Amber",
+        "color_key": "amber",
+        "palette_version": 1,
+        "background": "#F5A524",
+        "foreground": "#1A1A1A"
+      },
+      "repository": "group/project"
+    }
+  ],
   "open": [
     {
+      "last_action": {
+        "action_id": "answer-7",
+        "kind": "answer",
+        "conversation_id": "conversation-1",
+        "number": 7,
+        "state": "cancelled",
+        "text": "Add a header",
+        "undo_until": "2026-12-02T12:29:00.000Z",
+        "can_undo": false
+      },
       "number": 7,
       "question": "Which export format should we use?",
       "context": "The report is ready.",

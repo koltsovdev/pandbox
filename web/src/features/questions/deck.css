@@ -183,7 +183,7 @@ button.deck-origin:hover { color: var(--color-text); text-decoration: underline;
 
 .deck-field { position: relative; flex: none; padding: .6rem 1.6rem 1.25rem; --conversation-font-size: 1rem; --conversation-line-height: 1.45rem; }
 .deck-field .conversation-composer-field { border-radius: 1rem; }
-.deck-field textarea { user-select: text; -webkit-user-select: text; }
+.deck-field textarea, .deck-card .question-unsent { user-select: text; -webkit-user-select: text; }
 .deck-field .conversation-composer-text > textarea.form-field-control { max-height: 7rem; }
 .deck-room[data-tone="danger"] { color: var(--color-danger); }
 
@@ -199,6 +199,7 @@ button.deck-origin:hover { color: var(--color-text); text-decoration: underline;
 .deck-keys > span { margin-inline-start: .85rem; }
 .deck-undo { position: relative; display: flex; box-sizing: border-box; max-width: 100%; align-items: center; gap: .9rem; padding: .4rem .45rem .4rem 1rem; border: 2px solid var(--deck-line); border-radius: 1rem; background: var(--deck-card); color: var(--color-text); overflow: hidden; }
 .deck-undo-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deck-undo-more { flex: none; color: var(--color-muted); }
 .deck-undo > .ui-button { flex: none; padding: .5rem 1rem; border-radius: .7rem; }
 .deck-undo kbd { margin-inline-start: .35rem; padding: .05rem .4rem; border: 1px solid; border-radius: .375rem; font: inherit; font-size: .75rem; opacity: .8; }
 .deck-undo-time { position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; background: var(--color-accent); transform-origin: 0 0; animation: deck-undo-time linear forwards; }

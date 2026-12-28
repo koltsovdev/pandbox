@@ -1184,3 +1184,50 @@ func TestMobileDeviceTimesHaveStoredPrecision(t *testing.T) {
 		t.Fatalf("created %v expires %v at %v", result.Device.CreatedAt, result.Device.ExpiresAt, f.now)
 	}
 }
+
+func TestDeferredAccessAfterAcceptance(t *testing.T) {
+	for _, tc := range []struct{ name, want string }{
+		{"self", ""}, {"expiry", ""}, {"owner", "device_revoked"}, {"epoch", "device_revoked"},
+		{"password", "credentials_changed"}, {"factor", "credentials_changed"}, {"ttl", "device_missing"}, {"offline", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMobileFixture(t, true)
+			login := f.signIn()
+			p, err := f.service.AuthenticateMobile(f.ctx, login.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			access := p.DeferredAccess()
+			browser := Principal{Owner: p.Owner}
+			switch tc.name {
+			case "self":
+				err = f.service.RevokeCurrentMobileDevice(f.ctx, p)
+			case "expiry":
+				f.now = f.now.Add(365 * 24 * time.Hour)
+			case "owner":
+				err = f.service.RevokeMobileDevice(f.ctx, OwnerID, p.Device.ID)
+			case "epoch":
+				err = f.service.RevokeAllMobileDevices(f.ctx, OwnerID)
+			case "password":
+				f.repo.owner.SessionVersion++
+			case "factor":
+				f.repo.owner.MFA.Generation++
+			case "ttl":
+				delete(f.repo.devices, p.Device.ID)
+			case "offline":
+				f.repo.deviceReadErr = errors.New("unavailable")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := f.service.CheckDeferredAccess(f.ctx, OwnerID, access)
+			if got != tc.want || (err != nil) != (tc.name == "offline") {
+				t.Fatalf("device = %q, %v", got, err)
+			}
+			got, err = f.service.CheckDeferredAccess(f.ctx, OwnerID, browser.DeferredAccess())
+			if err != nil || (got == "credentials_changed") != (tc.want == "credentials_changed") {
+				t.Fatalf("browser = %q, %v", got, err)
+			}
+		})
+	}
+}

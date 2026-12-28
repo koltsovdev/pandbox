@@ -8,14 +8,18 @@ import (
 
 // QuestionList preserves the service's order. Each group is always an array.
 type QuestionList struct {
-	Open   []Question `json:"open"`
-	Closed []Question `json:"closed"`
-	Merges []Question `json:"merges"`
+	ServerTime string     `json:"server_time"`
+	Pending    []Question `json:"pending"`
+	Open       []Question `json:"open"`
+	Closed     []Question `json:"closed"`
+	Merges     []Question `json:"merges"`
 }
 
 // Question is the device allowlist for a form, an outcome or a merge card.
 // In particular, the answer's internal message id is not a navigation target.
 type Question struct {
+	Action         *QuestionAction  `json:"action,omitempty"`
+	LastAction     *QuestionAction  `json:"last_action,omitempty"`
 	Number         int64            `json:"number"`
 	Question       string           `json:"question"`
 	Context        string           `json:"context,omitempty"`
@@ -39,6 +43,29 @@ type Question struct {
 	Sandbox        *QuestionSandbox `json:"sandbox,omitempty"`
 	Repository     string           `json:"repository,omitempty"`
 	Merge          *MergeRequest    `json:"merge,omitempty"`
+}
+
+type QuestionAction struct {
+	ID             string `json:"action_id,omitempty"`
+	Kind           string `json:"kind"`
+	ConversationID string `json:"conversation_id"`
+	Number         int64  `json:"number"`
+	State          string `json:"state"`
+	Choice         int    `json:"choice,omitempty"`
+	ChoiceLabel    string `json:"choice_label,omitempty"`
+	Text           string `json:"text,omitempty"`
+	ReasonCode     string `json:"reason_code,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	UndoUntil      string `json:"undo_until,omitempty"`
+	CanUndo        bool   `json:"can_undo"`
+}
+
+func FromQuestionAction(a *conversation.QuestionAction) *QuestionAction {
+	if a == nil {
+		return nil
+	}
+	return &QuestionAction{ID: a.ID, Kind: a.Kind, ConversationID: a.ConversationID, Number: a.Number, State: a.State,
+		Choice: a.Choice, ChoiceLabel: a.ChoiceLabel, Text: a.Text, ReasonCode: a.ReasonCode, Reason: a.Reason, UndoUntil: a.UndoUntil, CanUndo: a.CanUndo}
 }
 
 type QuestionOption struct {
@@ -90,14 +117,14 @@ type MergePipeline struct {
 }
 
 func FromQuestions(list conversation.QuestionList) QuestionList {
-	return QuestionList{Open: questions(list.Open), Closed: questions(list.Closed), Merges: questions(list.Merges)}
+	return QuestionList{ServerTime: list.ServerTime, Pending: questions(list.Pending), Open: questions(list.Open), Closed: questions(list.Closed), Merges: questions(list.Merges)}
 }
 
 func questions(values []conversation.QuestionView) []Question {
 	out := make([]Question, len(values))
 	for i, v := range values {
 		q := v.Question
-		card := Question{Number: q.Number, Question: q.Question, Context: q.Context, Problem: q.Problem, Recommended: q.Recommended,
+		card := Question{Action: FromQuestionAction(v.Action), LastAction: FromQuestionAction(v.LastAction), Number: q.Number, Question: q.Question, Context: q.Context, Problem: q.Problem, Recommended: q.Recommended,
 			Reason: q.Reason, BlocksTask: q.BlocksTask, Details: q.Details, State: q.State, AskedAt: q.AskedAt, ClosedAt: q.ClosedAt,
 			Choice: q.Choice, ChoiceLabel: q.ChoiceLabel, Answer: q.Answer, CloseReason: q.CloseReason, MessageState: v.MessageState,
 			ConversationID: v.ConversationID, SessionID: v.SessionID, Repository: v.Repository}

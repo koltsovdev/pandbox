@@ -161,3 +161,34 @@ it("tells the room that is left only near the limit, by the size V1 stores", () 
   expect(answerRoom("ø".repeat(2000))).toBe(48);
   expect(answerRoom("ø".repeat(2049))).toBeLessThan(0);
 });
+
+it("shows the failed answer and its reason when the room closed", async () => {
+  const question = closedOf(limit, { state: "room_closed", last_action: {
+    kind: "answer", number: limit.number, conversation_id: limit.conversation_id, action_id: "a1",
+    state: "failed", can_undo: false, reason_code: "room_closed", reason: "The sandbox was deleted.", text: "My alternative",
+  } });
+  const { ready } = renderQuestions({ open: [], closed: [question] });
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "Answered" }));
+  const row = closed(limit.question);
+  expect(row.getByText(/Your answer was not sent/)).toHaveTextContent("The sandbox was deleted.");
+  expect(row.getByText("My alternative")).toHaveClass("question-comment");
+});
+
+it.each([
+  { state: "withdrawn", choice: 2, text: undefined },
+  { state: "withdrawn", choice: undefined, text: "A note" },
+  { state: "room_closed", choice: 2, text: "A note" },
+])("shows a failed $state answer with choice $choice and text $text", async ({ state, choice, text }) => {
+  const question = closedOf(limit, { state, last_action: {
+    kind: "answer", number: limit.number, conversation_id: limit.conversation_id, action_id: "a1",
+    state: "failed", can_undo: false, reason: "No longer needed.", choice, choice_label: choice ? "Slow down" : undefined, text,
+  } });
+  const { ready } = renderQuestions({ open: [], closed: [question] });
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "Answered" }));
+  const row = closed(limit.question);
+  expect(row.getByText(/Your answer was not sent/)).toHaveTextContent("No longer needed.");
+  if (choice) expect(row.getByText("2. Slow down")).toBeVisible();
+  if (text) expect(row.getByText(text)).toBeVisible();
+});

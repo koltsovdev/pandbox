@@ -719,15 +719,33 @@ interface CardPlace {
   sandbox?: Session["display_identity"];
   repository?: string;
 }
+export interface QuestionAction {
+  action_id?: string;
+  conversation_id: string;
+  number: number;
+  kind: "answer";
+  state: "pending" | "cancelled" | "executed" | "failed";
+  undo_until?: string;
+  can_undo: boolean;
+  choice?: number;
+  choice_label?: string;
+  text?: string;
+  reason_code?: string;
+  reason?: string;
+}
+export type QuestionActionResponse = { action: QuestionAction; server_time: string };
+export type PendingQuestion = Question & { action: QuestionAction & { state: "pending"; action_id: string; undo_until: string } };
 /** An open question. */
 export interface Question extends CardPlace, QuestionForm {
   images?: QuestionImage[];
+  last_action?: QuestionAction;
   state: "open" | (string & {});
 }
 /** A closed question keeps its wording, images and outcome. */
 export interface ClosedQuestion extends CardPlace, Partial<QuestionForm> {
   images?: QuestionImage[];
-  state: "answered" | "withdrawn" | (string & {});
+  last_action?: QuestionAction;
+  state: "answered" | "withdrawn" | "room_closed" | (string & {});
   closed_at?: string;
   choice?: number;
   choice_label?: string;
@@ -781,6 +799,8 @@ export interface PipelineJobs {
   more: boolean;
 }
 export interface QuestionList {
+  pending?: PendingQuestion[];
+  server_time?: string;
   open: Question[];
   /** Absent in the answer of an older V1. */
   merges?: MergeQuestion[];
@@ -1675,10 +1695,18 @@ export const api = {
   questionImage: (conversation: string, number: number, index: number, signal: AbortSignal) =>
     request<Blob>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/images/${index}`, { signal, cache: "no-store" }, undefined, "blob"),
   answerQuestion: (conversation: string, number: number, answer: { choice: number; text: string }, key: string) =>
-    request<{ message: { id: string; state: string } }>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, {
-      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(answer),
+    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ ...answer, undo: true }),
       // The user may close the tab right after answering.
       keepalive: true,
+    }),
+  undoQuestion: (conversation: string, number: number, key: string) =>
+    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/undo`, {
+      method: "POST", headers: { "Idempotency-Key": key }, keepalive: true,
+    }),
+  undoQuestionAction: (conversation: string, action: string) =>
+    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/question-actions/${encodeURIComponent(action)}/undo`, {
+      method: "POST", keepalive: true,
     }),
   decideMergeRequest: (conversation: string, number: number, decision: { action: MergeAction; sha: string; text: string }, key: string) =>
     request<void>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/decision`, {

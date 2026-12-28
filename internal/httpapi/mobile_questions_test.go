@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -255,5 +256,75 @@ func TestMobileDecisionRechecksDevice(t *testing.T) {
 				t.Fatal("refused decision reached service")
 			}
 		})
+	}
+}
+
+func TestMobileQuestionUndo(t *testing.T) {
+	s := &mobileQuestionService{}
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.Conversations = s })
+	token := f.signIn()
+	const undo = "/v1/conversations/room/questions/17/undo"
+	const byID = "/v1/conversations/room/question-actions/action/undo"
+	const body = `{"choice":1,"text":"Send","undo":true}`
+	s.action = conversation.QuestionAction{Kind: "answer", Number: 17, ID: "action", ConversationID: "room", State: conversation.AnswerPending, Text: "Send", Choice: 1, Deadline: time.Now().Add(time.Minute), Access: auth.DeferredAccess{DeviceID: mobileSecret}}
+	check := func(r *http.Request, status int, code string, canUndo bool) {
+		t.Helper()
+		response := f.serve(r)
+		if code != "" {
+			wantError(t, response, status, code)
+		}
+		var got struct {
+			ServerTime string                      `json:"server_time"`
+			Action     conversation.QuestionAction `json:"action"`
+		}
+		if response.Code != status || response.Header().Get("Cache-Control") != "no-store" || strings.Contains(response.Body.String(), mobileSecret) || json.Unmarshal(response.Body.Bytes(), &got) != nil || got.Action.ID != "action" || got.Action.CanUndo != canUndo || got.Action.Text != "Send" || got.Action.UndoUntil != conversation.QuestionTime(s.action.Deadline) {
+			t.Fatal(response.Code, response.Body)
+		}
+		if _, err := time.Parse("2006-01-02T15:04:05.000Z", got.ServerTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(mobileQuestionRequest(token, mobileAnswerPath, body), 202, "", true)
+	if s.request.OwnerID != auth.OwnerID || s.request.Access.DeviceID != deviceID(token) || s.request.Access.Epoch == "" || s.request.Text != "Send" || s.request.Cancel {
+		t.Fatal(s.request)
+	}
+	s.err = &conversation.AnswerConflict{Action: s.action}
+	check(mobileQuestionRequest(token, mobileAnswerPath, `{"choice":2}`), 409, "decision_in_progress", true)
+	s.action.State = conversation.AnswerExecuted
+	s.err = &conversation.AnswerConflict{Action: s.action, Expired: true}
+	check(mobileQuestionRequest(token, byID, ""), 409, "undo_expired", false)
+	s.err = nil
+	s.action.State = conversation.AnswerCancelled
+	check(mobileQuestionRequest(token, mobileAnswerPath, body), 200, "", false)
+	req := mobileQuestionRequest(token, byID, "")
+	req.Header.Del("Idempotency-Key")
+	check(req, 200, "", false)
+	if !s.request.Cancel || s.request.ActionID != "action" || s.request.IdempotencyKey != "" {
+		t.Fatal(s.request)
+	}
+	check(mobileQuestionRequest(token, undo, ""), 200, "", false)
+	if !s.request.Cancel || s.request.IdempotencyKey != "choice-1" || s.request.Number != 17 {
+		t.Fatal(s.request)
+	}
+	req = mobileQuestionRequest(token, undo, "")
+	req.Header.Del("Idempotency-Key")
+	wantError(t, f.serve(req), 400, "idempotency_key_required")
+	s.err = conversation.ErrIdempotencyConflict
+	wantError(t, f.serve(mobileQuestionRequest(token, undo, "")), 409, "idempotency_conflict")
+	s.err = nil
+	s.request = conversation.QuestionActionRequest{}
+	req = mobileQuestionRequest(token, mobileAnswerPath, body)
+	req.Body = &changedDeviceBody{req.Body, func() {
+		f.store.mu.Lock()
+		defer f.store.mu.Unlock()
+		d := f.store.devices[deviceID(token)]
+		now := time.Now()
+		d.RevokedAt = &now
+		f.store.devices[d.ID] = d
+	}}
+	wantMobile401(t, f.serve(req), "revoked")
+	wantMobile401(t, f.serve(mobileQuestionRequest(token, undo, "")), "revoked")
+	if s.request.OwnerID != "" {
+		t.Fatal("revoked device reached the runner")
 	}
 }

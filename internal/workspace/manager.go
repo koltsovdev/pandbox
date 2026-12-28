@@ -127,8 +127,10 @@ type snapshotPublication struct {
 }
 
 type projectionLoad struct {
-	done chan struct{}
-	err  error
+	// Scoped changes covered by this load still need a read if it fails.
+	summaryFallback map[string]struct{}
+	done            chan struct{}
+	err             error
 }
 
 type metricsLoad struct{}
@@ -326,10 +328,14 @@ func (m *Manager) startLoadLocked(ownerID string, owner *ownerProjection, trigge
 	if owner.sessionModeRead != nil {
 		owner.sessionModeRead.superseded = true
 	}
-	if owner.summaryRead != nil {
-		owner.summaryRead.superseded = true
-	}
 	operation := &projectionLoad{done: make(chan struct{})}
+	if owner.summaryRead != nil && !owner.summaryRead.superseded {
+		owner.summaryRead.superseded = true
+		operation.summaryFallback = make(map[string]struct{}, len(owner.summaryRead.ids))
+		for _, id := range owner.summaryRead.ids {
+			operation.summaryFallback[id] = struct{}{}
+		}
+	}
 	owner.load = operation
 	previous := cloneSnapshot(owner.snapshot)
 	m.loads.Add(1)
@@ -365,6 +371,11 @@ func (m *Manager) startLoadLocked(ownerID string, owner *ownerProjection, trigge
 				m.publishHealthLocked(owner, "degraded", "projection_refresh_failed")
 			}
 			if !owner.dirty || (len(owner.clients) == 0 && owner.bootstrapping == 0) {
+				if (err != nil || snapshot.sessionModesPending) && len(owner.clients) > 0 {
+					for sessionID := range operation.summaryFallback {
+						m.requeueSessionSummaryLocked(owner, sessionID)
+					}
+				}
 				operation.err = err
 				owner.load = nil
 				close(operation.done)

@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "../../api";
 import { harness } from "../voice/voice.test.fixtures";
 import { selectThumbnailAction, thumbnailActionProperty } from "./QuestionGallery";
-import { card, closedOf, drafts, front, later, limit, listOf, refusal, renderQuestions, wait } from "./questions.test.fixtures";
+import { card, closedOf, drafts, front, later, limit, listOf, pendingOf, refusal, renderQuestions, wait } from "./questions.test.fixtures";
 
 const field = () => card().getByLabelText("Your own answer");
 const key = (key: string, target: Element | Window = window) => fireEvent.keyDown(target, { key });
@@ -123,7 +123,7 @@ it("leaves keys and swipes on the image strip to the gallery, including Escape w
   await pause();
   expect(front()).toHaveAccessibleName(drafts.question);
   expect(undoButton()).toBeVisible();
-  expect(answer).not.toHaveBeenCalled();
+  expect(answer).toHaveBeenCalledOnce();
   fireEvent.click(thumb);
   expect(screen.getByRole("dialog", { name: "Draft list" })).toBeVisible();
 });
@@ -195,10 +195,15 @@ it("has no counter and arrows for one card, and says when none is left", async (
 it("answers at once with an option, its number key and Undo", async () => {
   const { ready, answer } = renderQuestions();
   await ready();
+  const departing = front();
   fireEvent.click(card().getByRole("button", { name: /Slow down/ }));
+  await wait();
+  expect(departing).toBeInTheDocument();
+  expect(departing).toHaveAttribute("data-leaving", "up");
   expect(front()).toHaveAccessibleName(drafts.question);
   expect(screen.getByText("Slow down", { selector: ".deck-undo strong" })).toBeVisible();
   fireEvent.click(undoButton()!);
+  await wait();
   expect(front()).toHaveAccessibleName(limit.question);
   expect(undoButton()).toBeNull();
   key("4");
@@ -206,7 +211,7 @@ it("answers at once with an option, its number key and Undo", async () => {
   expect(undoButton()).toBeNull();
   key("3");
   await wait(5000);
-  expect(answer.mock.calls.map(call => call[2])).toEqual([{ choice: 3, text: "" }]);
+  expect(answer.mock.calls.map(call => call[2])).toEqual([{ choice: 2, text: "" }, { choice: 3, text: "" }]);
 });
 
 it("takes the last answer back with Escape, but leaves the field first", async () => {
@@ -218,9 +223,10 @@ it("takes the last answer back with Escape, but leaves the field first", async (
   expect(undoButton()).toBeVisible();
   expect(field()).not.toHaveFocus();
   key("Escape");
+  await wait();
   expect(front()).toHaveAccessibleName(limit.question);
   await wait(10_000);
-  expect(answer).not.toHaveBeenCalled();
+  expect(answer).toHaveBeenCalledOnce();
 });
 
 it.each([
@@ -233,9 +239,10 @@ it.each([
   drag(dx, 10);
   expect(front()).toHaveAccessibleName(limit.question);
   fireEvent.click(undoButton()!);
+  await wait();
   key(arrow);
   await wait(5000);
-  expect(answer.mock.calls.map(call => call[2])).toEqual([{ choice, text: "" }]);
+  expect(answer.mock.calls.map(call => call[2])).toEqual([{ choice, text: "" }, { choice, text: "" }]);
 });
 
 it("drops a gesture when another card comes to the front during it", async () => {
@@ -421,13 +428,15 @@ it("returns a card whose answer was not sent, without moving the user", async ()
 it("shows an answer whose question closed elsewhere until it is dismissed", async () => {
   const { ready, serve, answer } = renderQuestions();
   await ready();
-  key("2");
+  fireEvent.change(field(), { target: { value: "My draft" } });
+  key("ArrowDown");
+  expect(front()).toHaveAccessibleName(drafts.question);
   await serve(listOf([drafts, later], [closedOf(limit, { state: "withdrawn", close_reason: "Moot" })]));
   expect(undoButton()).toBeNull();
   expect(screen.getByText("A question closed before your answer.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Show" }));
   expect(card().getByText("Closed by the agent: Moot")).toBeVisible();
-  expect(card().getByText("2. Slow down")).toBeVisible();
+  expect(card().getByText("My draft")).toBeVisible();
   fireEvent.click(card().getByRole("button", { name: "Dismiss" }));
   expect(screen.getByText("1 of 2")).toBeVisible();
   await wait(10_000);
@@ -444,7 +453,7 @@ it("keeps the time to undo while the user looks at a chat", async () => {
   expect(undoButton()).toBeVisible();
   act(() => app.showPage(false));
   await wait(2999);
-  expect(answer).not.toHaveBeenCalled();
+  expect(answer).toHaveBeenCalledOnce();
   await wait(1);
   expect(answer).toHaveBeenCalledTimes(1);
 });
@@ -537,4 +546,235 @@ it("leaves the answer keys to a button outside that has the focus", async () => 
   } finally {
     outside.remove();
   }
+});
+
+it("takes back one local answer per Escape and ignores repeat and clicks during Undo", async () => {
+  const { ready, undo, questions, answer } = renderQuestions();
+  await ready();
+  key("1");
+  key("ArrowRight");
+  await wait();
+  const [first, second] = answer.mock.calls.map(call => call[3]);
+  const pending = pendingOf(limit, first);
+  questions.mockResolvedValue({ ...listOf([drafts, later]), pending: [pending] });
+  let release!: () => void;
+  undo.mockImplementationOnce((conversation_id, number) => new Promise(resolve => {
+    release = () => resolve({ server_time: "2026-12-25T11:00:01.000Z",
+      action: { kind: "answer", conversation_id, number, state: "cancelled", action_id: second, can_undo: false } });
+  }));
+  key("Escape");
+  key("Escape");
+  expect(undoButton()).toBeDisabled();
+  fireEvent.click(undoButton()!);
+  expect(undo.mock.calls).toEqual([["c1", drafts.number, second]]);
+  expect(front()).toHaveAccessibleName(later.question);
+  await act(async () => release());
+  expect(front()).toHaveAccessibleName(drafts.question);
+  fireEvent.keyDown(window, { key: "Escape", repeat: true });
+  expect(undo).toHaveBeenCalledOnce();
+  questions.mockResolvedValue(listOf([limit, drafts, later]));
+  key("Escape");
+  await wait();
+  expect(undo.mock.calls[1]).toEqual(["c1", limit.number, first]);
+  expect(front()).toHaveAccessibleName(limit.question);
+});
+
+it("explains an expired Undo without returning the answered card", async () => {
+  const { ready, undo, questions, answer } = renderQuestions();
+  await ready();
+  key("2");
+  await wait();
+  const error = refusal(409, "undo_expired");
+  Object.assign(error.body, { server_time: "2026-12-25T11:00:05.000Z", action: {
+    conversation_id: "c1", number: limit.number, kind: "answer", action_id: answer.mock.calls[0][3], state: "executed", can_undo: false,
+  } });
+  undo.mockRejectedValueOnce(error);
+  questions.mockResolvedValue(listOf([drafts, later], [closedOf(limit, { state: "answered", choice: 2 })]));
+  key("Escape");
+  await wait();
+  expect(undoButton()).toBeNull();
+  expect(front()).toHaveAccessibleName(drafts.question);
+  expect(screen.getByRole("alert")).toHaveTextContent("Your answer was already sent");
+});
+
+it.each(["focus", "draft"])("keeps the current field with %s editable while another device answers", async mode => {
+  const { ready, serve, answer } = renderQuestions();
+  await ready();
+  const input = field();
+  if (mode === "focus") act(() => input.focus());
+  else fireEvent.change(input, { target: { value: "Local" } });
+  const pending = pendingOf(limit);
+  pending.action.can_undo = false;
+  await serve({ ...listOf([drafts, later]), pending: [pending] });
+  expect(field()).toBe(input);
+  expect(screen.getByText("Answer pending on another device")).toBeVisible();
+  if (mode === "focus") expect(input).toHaveFocus();
+  fireEvent.change(input, { target: { value: "Still typing" } });
+  expect(card().getByRole("button", { name: /Slow down/ })).toBeDisabled();
+  expect(card().getByRole("button", { name: "Send" })).toBeDisabled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  act(() => input.blur());
+  key("2");
+  expect(answer).not.toHaveBeenCalled();
+  await serve(listOf([{ ...limit, last_action: { ...pendingOf(limit).action, state: "cancelled", can_undo: false } }, drafts, later]));
+  expect(field()).toBe(input);
+  expect(input).toHaveValue("Still typing");
+  expect(card().getByRole("button", { name: /Slow down/ })).toBeEnabled();
+  expect(card().getByRole("button", { name: "Send" })).toBeEnabled();
+});
+
+it("shows the draft as missed only when the remote answer executes", async () => {
+  const { ready, serve } = renderQuestions();
+  await ready();
+  fireEvent.change(field(), { target: { value: "Local" } });
+  await serve({ ...listOf([drafts]), pending: [pendingOf(limit)] });
+  expect(front()).toHaveAccessibleName(limit.question);
+  await serve(listOf([drafts], [closedOf(limit, { state: "answered", choice: 1, choice_label: "Refuse at once" })]));
+  expect(screen.getByText("Answered on another device")).toBeVisible();
+  expect(card().getByText("Local")).toBeVisible();
+  expect(card().getByText("Your answer was not sent:")).toBeVisible();
+});
+
+it.each(["key", "swipe", "click"])("guards a remote card change against an accidental %s without blocking navigation", async input => {
+  const { ready, serve, answer } = renderQuestions();
+  await ready();
+  await serve({ ...listOf([drafts, later]), pending: [pendingOf(limit)] });
+  expect(front()).toHaveAccessibleName(drafts.question);
+  if (input === "key") key("ArrowRight");
+  if (input === "swipe") drag(160, 0);
+  if (input === "click") fireEvent.click(card().getByRole("button", { name: /^Yes/ }));
+  expect(answer).not.toHaveBeenCalled();
+  key("ArrowDown");
+  expect(front()).toHaveAccessibleName(later.question);
+  await wait(600);
+  key("1");
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it("leaves a different pending answer to the other device without retrying the POST", async () => {
+  const { ready, answer, serve, undo } = renderQuestions({ phone: true });
+  await ready();
+  const pending = pendingOf(limit);
+  Object.assign(pending.action, { choice: 1, text: "Same" });
+  answer.mockRejectedValueOnce(refusal(503, "conversation_unconfirmed"));
+  fireEvent.change(field(), { target: { value: "Same" } });
+  key("2");
+  await wait(700);
+  await serve({ ...listOf([drafts, later]), pending: [pending] });
+  expect(answer).toHaveBeenCalledOnce();
+  expect(undoButton()).toBeVisible();
+  key("ArrowUp");
+  expect(screen.getByText(/On another device:/)).toHaveTextContent("Refuse at once");
+  expect(field()).toHaveValue("Same");
+  expect(card().getByRole("button", { name: "Send" })).toBeDisabled();
+  key("Escape");
+  expect(undo).not.toHaveBeenCalled();
+});
+
+it("settles a matching answer on another device once it is closed", async () => {
+  const { ready, serve } = renderQuestions();
+  await ready();
+  fireEvent.change(field(), { target: { value: "Same" } });
+  const pending = pendingOf(limit);
+  pending.action.text = "Same";
+  await serve({ ...listOf([drafts, later]), pending: [pending] });
+  expect(screen.getByText(/On another device:/)).toHaveTextContent("Same");
+  await serve(listOf([drafts, later], [closedOf(limit, { state: "answered", answer: "Same" })]));
+  expect(screen.queryByText("Answered on another device")).toBeNull();
+  expect(screen.queryByText("Your answer was not sent:")).toBeNull();
+  expect(front()).toHaveAccessibleName(drafts.question);
+});
+
+it("does not refocus a linked question when it returns while another answer is being typed", async () => {
+  const { ready, serve } = renderQuestions({ wanted: limit.number });
+  await ready();
+  expect(front()).toHaveAccessibleName(limit.question);
+  await serve({ ...listOf([drafts]), pending: [pendingOf(limit)] });
+  const input = field();
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "New draft" } });
+  await serve(listOf([limit, drafts]));
+  expect(front()).toHaveAccessibleName(drafts.question);
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue("New draft");
+});
+
+it("shows the latest deadline, ignores Escape for a remote answer, then reveals the local Undo", async () => {
+  const { ready, serve, answer, undo, questions } = renderQuestions();
+  const byAction = vi.spyOn(api, "undoQuestionAction");
+  await ready();
+  key("2");
+  await wait();
+  const local = pendingOf(limit, answer.mock.calls[0][3]);
+  const remote = pendingOf(drafts, "phone");
+  Object.assign(remote.action, { choice: 1, text: "Remote comment", undo_until: "2026-12-25T11:00:06.000Z" });
+  await serve({ ...listOf([later]), pending: [local, remote], server_time: "2026-12-25T11:00:01.000Z" });
+  expect(screen.getByText(/On another device:/)).toHaveTextContent("On another device: Yes");
+  expect(screen.getByText("1 more")).toBeVisible();
+  expect(undoButton()).not.toHaveAttribute("aria-keyshortcuts");
+  expect(undoButton()).not.toHaveTextContent("Esc");
+  expect(screen.getByRole("status")).toHaveTextContent(/another device/);
+  key("Escape");
+  expect(undo).not.toHaveBeenCalled();
+  expect(byAction).not.toHaveBeenCalled();
+  let confirm!: () => void;
+  byAction.mockReturnValueOnce(new Promise(resolve => {
+    confirm = () => resolve({ action: { ...remote.action, state: "cancelled", can_undo: false }, server_time: "2026-12-25T11:00:02.000Z" });
+  }));
+  fireEvent.click(undoButton()!);
+  expect(undoButton()).toBeDisabled();
+  expect(front()).toHaveAccessibleName(later.question);
+  expect(byAction.mock.calls).toEqual([["c1", "phone"]]);
+  expect(undo).not.toHaveBeenCalled();
+  questions.mockResolvedValue({ ...listOf([drafts, later]), pending: [local] });
+  await act(async () => confirm());
+  expect(front()).toHaveAccessibleName(drafts.question);
+  expect(field()).toHaveValue("Remote comment");
+  expect(screen.getByText(/Answer:/)).toHaveTextContent("Answer: Slow down");
+  expect(undoButton()).toHaveAttribute("aria-keyshortcuts", "Escape");
+  expect(screen.queryByText("1 more")).toBeNull();
+});
+
+it("does not move focus for a remote Undo, retries by action ID and preserves the local text", async () => {
+  const { ready, serve, questions, undo } = renderQuestions();
+  const remote = pendingOf(limit);
+  Object.assign(remote.action, { choice: 1, text: "Remote comment" });
+  const byAction = vi.spyOn(api, "undoQuestionAction").mockRejectedValueOnce(refusal(503, "conversation_unconfirmed"))
+    .mockResolvedValueOnce({ action: { ...remote.action, state: "cancelled", can_undo: false }, server_time: "2026-12-25T11:00:01.000Z" });
+  await ready();
+  const input = field();
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "My draft" } });
+  await serve({ ...listOf([drafts, later]), pending: [remote] });
+  expect(field()).toBe(input);
+  expect(input).toHaveFocus();
+  expect(screen.queryByText("Answer pending on another device")).toBeNull();
+  fireEvent.click(undoButton()!);
+  await wait();
+  expect(screen.getByRole("alert")).toHaveTextContent(/Try again/);
+  questions.mockResolvedValue(listOf([limit, drafts, later]));
+  fireEvent.click(undoButton()!);
+  await wait();
+  expect(byAction.mock.calls).toEqual([["c1", "other"], ["c1", "other"]]);
+  expect(undo).not.toHaveBeenCalled();
+  expect(field()).toHaveValue("My draft");
+  expect(undoButton()).toBeNull();
+});
+
+it("drops an expired remote answer without offering Escape for another device", async () => {
+  const { ready, serve, questions } = renderQuestions();
+  await ready();
+  const remote = pendingOf(drafts);
+  remote.action.choice = 2;
+  const error = refusal(409, "undo_expired");
+  Object.assign(error.body, { server_time: remote.action.undo_until, action: { ...remote.action, state: "executed", can_undo: false } });
+  vi.spyOn(api, "undoQuestionAction").mockRejectedValueOnce(error);
+  await serve({ ...listOf([limit]), pending: [remote] });
+  questions.mockResolvedValue(listOf([limit], [closedOf(drafts, { state: "answered", choice: 2 })]));
+  fireEvent.click(undoButton()!);
+  await wait();
+  expect(undoButton()).toBeNull();
+  expect(front()).toHaveAccessibleName(limit.question);
+  expect(screen.getByRole("alert")).toHaveTextContent(/already sent/);
 });

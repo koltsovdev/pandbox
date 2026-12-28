@@ -69,6 +69,8 @@ var mobileOpenRoutes = []string{
 	"GET /v1/questions",
 	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",
+	"POST /v1/conversations/{id}/questions/{number}/undo",
+	"POST /v1/conversations/{id}/question-actions/{action_id}/undo",
 	"POST /v1/conversations/{id}/merge-requests/{number}/decision",
 	"GET /v1/conversations/{id}/merge-requests/{number}/pipeline",
 	"GET /v1/sessions",

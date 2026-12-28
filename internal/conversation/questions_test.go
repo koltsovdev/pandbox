@@ -584,22 +584,40 @@ func TestQuestionListOfAllRooms(t *testing.T) {
 	}
 }
 
-// The sidebar learns of every opened and closed question at once.
+// The list signal also refreshes the sidebar. Neither opening nor
+// withdrawing a question should schedule another activity-only read.
 func TestQuestionChangesNotifyTheSidebar(t *testing.T) {
 	rs, _ := newQuestionRooms(t)
 	room := rs.running("room")
 	var mu sync.Mutex
-	notified := map[string]int{}
+	var changes, activity int
+	count := func(counter *int) func(string, string) {
+		return func(owner, sessionID string) {
+			if owner == room.pair.OwnerID && sessionID == room.pair.SessionID {
+				mu.Lock()
+				*counter++
+				mu.Unlock()
+			}
+		}
+	}
 	room.onRunner(func(r *runner) {
-		r.service.conversationActivity = func(_, sessionID string) { mu.Lock(); notified[sessionID]++; mu.Unlock() }
+		r.service.conversationChanged = count(&changes)
+		r.service.conversationActivity = count(&activity)
 	})
-	count := func() int { mu.Lock(); defer mu.Unlock(); return notified[room.pair.SessionID] }
+	check := func(want int) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if changes != want || activity != 0 {
+			t.Fatalf("list signals = %d, activity signals = %d, want %d and 0", changes, activity, want)
+		}
+	}
+	room.clock.Add(time.Second)
 	room.ask("q1")
-	if count() == 0 {
-		t.Fatal("an opened question did not notify the sidebar")
+	check(1)
+	room.clock.Add(time.Second)
+	if got := room.callQuestions("c1", questionCloseRequest, map[string]any{"id": 1, "reason": "Moot."}); !got.OK {
+		t.Fatalf("withdrawal = %+v", got)
 	}
-	before := count()
-	if got := room.callQuestions("c1", questionCloseRequest, map[string]any{"id": 1, "reason": "Moot."}); !got.OK || count() == before {
-		t.Fatalf("withdrawal = %+v, notifications %d", got, count()-before)
-	}
+	check(2)
 }

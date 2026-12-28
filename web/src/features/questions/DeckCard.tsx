@@ -45,6 +45,7 @@ export type DeckCardProps = {
   position: CardPosition;
   /** Set when the card left the list before the user's answer was sent. */
   missed?: boolean;
+  pending?: boolean;
   /** The width the deck gives the card, one of those it chose with `onWidth`. */
   width?: string;
   room: number;
@@ -67,7 +68,7 @@ export function CardError({ answered, error, disabled, onRetry }: { answered?: s
   </div>;
 }
 
-export function DeckCard({ question, outcome, position, missed, width, room, onWidth, body, onUnfold, disabled, error, voice, onChoose, onSend, onRetry }: DeckCardProps & {
+export function DeckCard({ question, outcome, position, missed, pending, width, room, onWidth, body, onUnfold, disabled, error, voice, onChoose, onSend, onRetry }: DeckCardProps & {
   question: Question; outcome?: ClosedQuestion;
 }) {
   const { unfolded } = position;
@@ -118,7 +119,7 @@ export function DeckCard({ question, outcome, position, missed, width, room, onW
       <span className="deck-stamp" data-answer="no" aria-hidden="true">NO</span>
     </>}>
     {illustrated ? <div className="deck-illustrated">{content}</div> : content}
-    {!missed && <AnswerField question={question} label="Your own answer" active={isFront(position)} voice={voice} onSend={onSend} />}
+    {!missed && <AnswerField question={question} label="Your own answer" pending={pending} active={isFront(position)} voice={voice} onSend={onSend} />}
   </CardFrame>;
 }
 

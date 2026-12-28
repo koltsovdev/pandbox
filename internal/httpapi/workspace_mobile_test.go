@@ -9,12 +9,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
 	"github.com/koltsovdev/pandbox/internal/auth"
+	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
 	"github.com/koltsovdev/pandbox/internal/workspace"
@@ -115,6 +117,11 @@ func newMobileWorkspaceFixture(t *testing.T) *mobileWorkspaceFixture {
 	}
 	mux := http.NewServeMux()
 	workspaceAPI{manager: manager, sessions: sessionAPI{auth: f.authAPI()}}.register(mux)
+	return serveMobileWorkspace(t, f, source, manager, mux)
+}
+
+func serveMobileWorkspace(t *testing.T, f *mobileHTTPFixture, source *mobileWorkspaceSource, manager *workspace.Manager, mux *http.ServeMux) *mobileWorkspaceFixture {
+	t.Helper()
 	handler := mobileGate{service: f.service, mux: mux, available: true, next: mux}
 	listener := newPipeListener()
 	server := &http.Server{Handler: handler}
@@ -165,6 +172,7 @@ func (w *mobileWorkspaceFixture) open(token string) *websocket.Conn {
 }
 
 type deviceFrame struct {
+	ID   string          `json:"id"`
 	Type string          `json:"type"`
 	Kind string          `json:"kind"`
 	Data json.RawMessage `json:"data"`
@@ -611,4 +619,155 @@ func TestMobileWorkspaceReplacedStreamHearsWhy(t *testing.T) {
 			t.Fatal("new stream protocol")
 		}
 	})
+}
+
+// The runner's notification on a confirmed save is tested in conversation.
+// Model that boundary here with the real HTTP handlers and both sockets.
+type questionStreamSource struct {
+	*mobileWorkspaceSource
+	questionFixture
+	manager       *workspace.Manager
+	answered      atomic.Bool
+	hold, release chan struct{}
+}
+
+func (s *questionStreamSource) SessionConversations(ctx context.Context, _ string, _ []string) (map[string]workspace.SessionConversation, error) {
+	card := workspace.SessionConversation{Mode: "solo", AsksQuestions: true}
+	if !s.answered.Load() {
+		card.OpenQuestions = []int64{17}
+	}
+	if s.hold != nil && s.loadCount() == 2 && len(card.OpenQuestions) > 0 {
+		close(s.hold)
+		select {
+		case <-s.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return map[string]workspace.SessionConversation{"sandbox": card}, nil
+}
+
+func (s *questionStreamSource) AnswerQuestion(ctx context.Context, in conversation.AnswerRequest) (conversation.Message, error) {
+	s.answered.Store(true)
+	s.manager.InvalidateConversations(in.OwnerID, "sandbox")
+	return s.questionFixture.AnswerQuestion(ctx, in)
+}
+
+func (s *questionStreamSource) Questions(ctx context.Context, owner string) (conversation.QuestionList, error) {
+	list, err := s.questionFixture.Questions(ctx, owner)
+	if s.answered.Load() {
+		list.Closed, list.Open = list.Open, nil
+		list.Closed[0].State = conversation.QuestionAnswered
+	}
+	return list, err
+}
+
+func TestQuestionAnswerSignalsBothWorkspaceStreams(t *testing.T) {
+	for _, name := range []string{"idle", "during refresh"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { testAnswerSignal(t, name == "during refresh") })
+		})
+	}
+}
+
+func testAnswerSignal(t *testing.T, duringRefresh bool) {
+	f := newMobileHTTPFixture(t, true, nil)
+	token := f.signIn()
+	source := &questionStreamSource{mobileWorkspaceSource: &mobileWorkspaceSource{records: []session.Record{{
+		ID: "sandbox", Title: "Test", Status: session.StateReady, LaunchMode: session.LaunchHeadless, RuntimeReachable: true, CreatedAt: time.Now(), UpdatedAt: time.Now(),
+	}}}}
+	if duringRefresh {
+		source.hold, source.release = make(chan struct{}), make(chan struct{})
+	}
+	manager, err := workspace.NewManager(t.Context(), source, workspace.DefaultConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source.manager = manager
+	mux := http.NewServeMux()
+	workspaceAPI{manager: manager, sessions: sessionAPI{auth: f.authAPI()}}.register(mux)
+	questionAPI{service: source, auth: f.authAPI()}.register(mux)
+	w := serveMobileWorkspace(t, f, source.mobileWorkspaceSource, manager, mux)
+	phone := w.open(token)
+	browser := w.openBrowser()
+	next := func(c *websocket.Conn, kind string) deviceFrame {
+		t.Helper()
+		for {
+			frame, _, err := readFrame(t, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if frame.Type == "heartbeat" {
+				t.Fatalf("no %s before the 5s tick", kind)
+			}
+			if frame.Type == kind || frame.Kind == kind && frame.ID == "sandbox" {
+				return frame
+			}
+		}
+	}
+	for _, c := range []*websocket.Conn{phone, browser} {
+		frame := next(c, "session")
+		if !strings.Contains(string(frame.Data), `"open_questions":[17]`) {
+			t.Fatalf("initial card: %s", frame.Data)
+		}
+		next(c, "snapshot.end")
+	}
+	if source.hold != nil {
+		manager.Invalidate(auth.OwnerID)
+		select {
+		case <-source.hold:
+		case <-time.After(time.Second):
+			t.Fatal("refresh did not start")
+		}
+	}
+	time.Sleep(150 * time.Millisecond)
+	req := withBrowser(jsonRequest(http.MethodPost, mobileAnswerPath, map[string]int{"choice": 1}), f.browser, true)
+	req.Header.Set("Idempotency-Key", "reply")
+	result := httptest.NewRecorder()
+	w.handler.ServeHTTP(result, req)
+	accepted := time.Now()
+	if result.Code != 202 {
+		t.Fatalf("answer = %d %s", result.Code, result.Body)
+	}
+	for label, c := range map[string]*websocket.Conn{"mobile": phone, "web": browser} {
+		frame := next(c, "conversation_list")
+		elapsed := time.Since(accepted)
+		t.Logf("202 to %s signal: %s", label, elapsed)
+		if frame.Type != "resource.upsert" || elapsed > 400*time.Millisecond {
+			t.Fatalf("%s signal at %s: %+v", label, elapsed, frame)
+		}
+	}
+	get := httptest.NewRecorder()
+	w.handler.ServeHTTP(get, withBearer(httptest.NewRequest(http.MethodGet, "/v1/questions", nil), token))
+	var list conversation.QuestionList
+	if get.Code != 200 || json.Unmarshal(get.Body.Bytes(), &list) != nil || len(list.Open) != 0 || len(list.Closed) != 1 || list.Closed[0].Number != 17 {
+		t.Fatalf("GET after signal: %d %s", get.Code, get.Body)
+	}
+	if source.release != nil {
+		close(source.release)
+	}
+	for _, c := range []*websocket.Conn{phone, browser} {
+		frame := next(c, "session")
+		if strings.Contains(string(frame.Data), `"open_questions"`) || time.Since(accepted) > time.Second {
+			t.Fatalf("stale session after %s: %s", time.Since(accepted), frame.Data)
+		}
+	}
+	t.Logf("202 to both updated sessions: %s", time.Since(accepted))
+}
+
+func (w *mobileWorkspaceFixture) openBrowser() *websocket.Conn {
+	t := w.t
+	t.Helper()
+	browser, _, err := websocket.Dial(t.Context(), "http://pandbox.example/v1/workspace/stream", &websocket.DialOptions{
+		HTTPClient: w.client, Subprotocols: []string{workspace.Subprotocol},
+		HTTPHeader: http.Header{"Origin": {mobileHTTPOrigin}, "Cookie": {auth.SessionCookieName + "=" + w.f.browser}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { browser.CloseNow() })
+	if err := browser.Write(t.Context(), websocket.MessageText, []byte(`{"type":"subscribe"}`)); err != nil {
+		t.Fatal(err)
+	}
+	return browser
 }

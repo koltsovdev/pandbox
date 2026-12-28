@@ -23,7 +23,10 @@ type sessionConversationRead struct {
 	err    error
 }
 
-type sessionModeRead struct{ superseded bool }
+type sessionModeRead struct {
+	superseded bool
+	ids        []string // scoped read only, for recovery if a superseding load fails
+}
 
 func (m *Manager) readConversationBatch(ctx context.Context, source SessionConversationSource, ownerID string, ids []string) sessionConversationRead {
 	readCtx, cancel := context.WithTimeout(ctx, sessionConversationTimeout)
@@ -170,12 +173,26 @@ func (m *Manager) requeueSessionSummaryLocked(owner *ownerProjection, sessionID 
 // A full load started after this read reads at least as recent metadata and
 // supersedes it, including when the batch finishes later.
 func (m *Manager) startSessionSummaryLocked(ownerID string, owner *ownerProjection, source SessionConversationSource, ids []string) {
-	operation := &sessionModeRead{}
+	operation := &sessionModeRead{ids: ids}
 	owner.summaryRead = operation
 	m.loads.Add(1)
 	go func() {
 		defer m.loads.Done()
 		read := m.readConversationBatch(m.ctx, source, ownerID, ids)
+		// Retry this batch once. A list signal has already gone out and
+		// there may be no further activity before the next full refresh.
+		if read.err != nil {
+			select {
+			case <-m.ctx.Done():
+			case <-time.After(m.cfg.CoalesceEvery):
+				m.mu.Lock()
+				retry := !operation.superseded && m.owners[ownerID] == owner && len(owner.clients) > 0
+				m.mu.Unlock()
+				if retry {
+					read = m.readConversationBatch(m.ctx, source, ownerID, ids)
+				}
+			}
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if owner.summaryRead == operation {

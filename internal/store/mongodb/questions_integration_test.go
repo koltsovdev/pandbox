@@ -71,12 +71,15 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 		bson.M{"$set": bson.M{"repository_path": "team/api"}}); err != nil {
 		t.Fatal(err)
 	}
+	pending := conversation.QuestionAction{ConversationID: "merging", Number: 7, ID: "answer-id", Kind: "answer", State: conversation.AnswerPending, Deadline: now.Add(time.Minute), Text: "One"}
+	pending.Access.DeviceID = "phone"
 	for id, owner := range map[string]string{"room": "owner", "foreign": "other", "silent": "owner", "merging": "owner"} {
 		room := conversation.Conversation{ID: id, SessionID: "asked", OwnerID: owner, IdempotencyKey: id, Fingerprint: strings.Repeat("f", 64),
 			Status: conversation.StatusStopped, Revision: 1, CreatedAt: now, UpdatedAt: now, ActivityAt: now,
 			Participants: []conversation.Participant{{Role: conversation.Primary, Spec: conversation.AgentSpec{Kind: "codex"}}}}
 		if id == "merging" {
 			room.SessionID, room.Status = "merging", conversation.StatusActive
+			room.Questions = []conversation.Question{{Number: pending.Number, State: conversation.QuestionOpen, AskedAt: now, Action: &pending}}
 			room.MergeRequests = []conversation.MergeRequest{
 				{Number: 4, Stage: conversation.MergeChecks, Since: now}, {Number: 5, Stage: conversation.MergeMerged, MergeSHA: "merge", Since: now},
 				{Number: 6, Project: "team/api", IID: 12, Stage: conversation.MergeOpen, Since: now, Title: "Retry once", SHA: "head", CanDecide: true,
@@ -123,4 +126,38 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 	if list.Closed[0].MessageState != conversation.MessageAccepted || list.Closed[1].MessageState != conversation.MessageFailed {
 		t.Fatalf("message states = %q, %q", list.Closed[0].MessageState, list.Closed[1].MessageState)
 	}
+	t.Run("deferred answer", func(t *testing.T) {
+		if len(list.Pending) != 1 || list.Pending[0].Action == nil || list.Pending[0].Action.ID != pending.ID || list.Pending[0].Action.Access.DeviceID != "" {
+			t.Fatalf("pending cards = %+v", list.Pending)
+		}
+		room, err := store.ConversationByID(ctx, pending.ConversationID)
+		if err != nil || len(room.Questions) != 1 || room.Questions[0].Action == nil || *room.Questions[0].Action != pending {
+			t.Fatalf("read action: %+v %v", room.Questions, err)
+		}
+		a := pending
+		cmd := conversation.OperationCommand{ConversationID: room.ID, QuestionNumber: a.Number, OperationID: a.ID, IdempotencyKey: "key", Kind: "question_answer", Role: conversation.Primary, Fingerprint: strings.Repeat("f", 64), CreatedAt: now}
+		if ok, err := store.InsertOperationCommand(ctx, cmd); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		other := cmd
+		other.Kind, other.OperationID = "question_undo", "other"
+		if ok, err := store.InsertOperationCommand(ctx, other); err != nil || ok {
+			t.Fatal("competing key", ok, err)
+		}
+		read, err := store.CommandByKey(ctx, room.ID, "key")
+		if err != nil || read.Operation == nil || *read.Operation != cmd {
+			t.Fatal(read, err)
+		}
+		a.State, a.Access.DeviceID = conversation.AnswerCancelled, ""
+		outcome := conversation.Operation{ConversationID: room.ID, ID: a.ID, Kind: cmd.Kind, Role: cmd.Role, State: conversation.OperationCompleted, RequestedAt: now, CompletedAt: &now, QuestionAction: &a}
+		for range 2 {
+			if err := store.InsertOperationOutcome(ctx, outcome); err != nil {
+				t.Fatal(err)
+			}
+		}
+		archived, err := store.OperationOutcome(ctx, room.ID, a.ID)
+		if err != nil || !conversation.SameOperationOutcome(outcome, archived) {
+			t.Fatal(archived, err)
+		}
+	})
 }

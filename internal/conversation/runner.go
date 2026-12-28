@@ -2,7 +2,6 @@ package conversation
 
 import (
 	"context"
-	"slices"
 	"sync/atomic"
 	"time"
 
@@ -228,15 +227,13 @@ func (r *runner) confirm() {
 	r.confirmStored(stored.Clone())
 }
 
-// A stored status change invalidates the conversation list. Changes to the
-// working summary, its ordering timestamp or the open questions only refresh
-// the sidebar.
+// The list signal reaches both streams after the save. Ordinary turn
+// activity stays on the slower sidebar path, without a list reload.
 func (r *runner) confirmStored(stored Conversation) {
 	if r.confirmed.ID != "" {
-		if stored.Status != r.confirmed.Status {
+		if stored.Status != r.confirmed.Status || questionCardsChanged(r.confirmed, stored) {
 			r.service.notifyConversationChanged(stored)
-		} else if !stored.ActivityAt.Equal(r.confirmed.ActivityAt) || stored.WorkSummary() != r.confirmed.WorkSummary() ||
-			!slices.Equal(stored.OpenQuestions(), r.confirmed.OpenQuestions()) {
+		} else if !stored.ActivityAt.Equal(r.confirmed.ActivityAt) || stored.WorkSummary() != r.confirmed.WorkSummary() {
 			r.service.notifyConversationActivity(stored)
 		}
 	}
@@ -339,11 +336,15 @@ func (r *runner) run(recovered bool) {
 	if r.conv.Status == StatusProvisioning {
 		r.provision()
 	}
+	var answers answerSchedule
+	defer answers.stop()
 	// A terminal status that is not saved yet, or events of it not stored,
 	// keep the runner alive: housekeeping retries, or recovery finishes it
 	// after a restart.
 	for !r.settled() {
 		select {
+		case <-answers.next(r):
+			answers.execute(r)
 		case fn := <-r.commands:
 			fn()
 			r.afterTerminalInspection()

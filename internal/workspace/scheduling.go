@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"maps"
 	"sync"
 	"time"
 
@@ -119,6 +120,13 @@ func (m *Manager) dispatchPendingLocked(id string, owner *ownerProjection) {
 	if _, full := scopes[""]; full {
 		// The full load rereads every sandbox's conversation metadata.
 		m.dispatchFullLocked(id, owner, scopes)
+		if owner.load == nil {
+			owner.summaryChanges = summaries // full load itself was requeued
+		} else if owner.load.summaryFallback == nil {
+			owner.load.summaryFallback = summaries
+		} else {
+			maps.Copy(owner.load.summaryFallback, summaries)
+		}
 		return
 	}
 	m.refreshSessionSummariesLocked(id, owner, summaries)
