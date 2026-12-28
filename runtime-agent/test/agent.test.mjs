@@ -3913,6 +3913,7 @@ process.exit(0);`;
 	assert.ok(liveOutput(client, id, 'stdout').includes('exported:' + JSON.stringify({ ok: true, message_id: 'export-1' })));
 	assert.deepEqual(peerEvents().map(event => event.type), ['peer.request', 'sandbox.list', 'sandbox.send', 'chat.file.request']);
 	assert.ok(harness.agent.identity.capabilities.includes('user_questions_v1'));
+	assert.ok(harness.agent.identity.capabilities.includes('user_merge_requests_v1'));
 	await input('ask\n');
 	await waitForMessage(client, () => peerEvents().length === 5);
 	const { peer_request_id: questionID, deadline_at: questionDeadline, ...question } = peerEvents()[4];

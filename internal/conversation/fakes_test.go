@@ -1937,6 +1937,9 @@ type harness struct {
 	logger *slog.Logger
 	// questions, when set, is the question store of every service.
 	questions QuestionStore
+	// mergeRequests, when set, is the GitLab of every service. No watch runs:
+	// tests read it themselves.
+	mergeRequests MergeRequests
 }
 
 // useLogger makes the service log as JSON into logs, through a Manager
@@ -2053,6 +2056,7 @@ func (h *harness) createRequest(primary, peer string) CreateRequest {
 func (h *harness) newService() *Service {
 	s := NewService(h.repo, h.sandboxes, h.executions, h.logger)
 	s.now = h.clock.Now
+	s.mergeRequests = h.mergeRequests
 	if h.questions != nil {
 		s.SetQuestionStore(h.questions)
 	}

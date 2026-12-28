@@ -27,8 +27,8 @@ var cloneReasons = []struct {
 }{
 	{accessDenied, regexp.MustCompile(`returned error: 40[134]\b|Authentication failed|Access denied|could not read (Username|Password)|repository '.*' not found`)},
 	{branchMissing, regexp.MustCompile(`Remote branch .* not found`)},
-	{downloadInterrupted, regexp.MustCompile(`RPC failed|early EOF|unexpected disconnect|hung up unexpectedly|returned error: 5\d\d\b`)},
-	{serverUnreachable, regexp.MustCompile(`Could not resolve|Failed to connect|timed out|Connection (refused|reset)|Empty reply from server|gnutls_handshake\(\) failed`)},
+	{downloadInterrupted, regexp.MustCompile(`RPC failed|early EOF|unexpected disconnect|hung up unexpectedly`)},
+	{serverUnreachable, regexp.MustCompile(`Could not resolve|Failed to connect|timed out|Connection (refused|reset)|Empty reply from server|gnutls_handshake\(\) failed|returned error: 5\d\d\b`)},
 }
 
 func cloneExitCode(stderr []byte) int {
@@ -69,12 +69,12 @@ const (
 // exitFailures maps each initializer exit code to its failure category and
 // the message shown to the owner. Other codes are a generic failure.
 var exitFailures = map[int]Failure{
-	cloneFailed:    {"repository_clone_failed", "Git could not clone the repository. Create the sandbox again."},
+	cloneFailed:    {"repository_clone_failed", "Git could not clone the repository. Create the sandbox again. If it fails again, check access to the repository and its default branch."},
 	checkoutFailed: {"repository_checkout_failed", "Could not verify the checked-out commit or repository origin."},
 	receiptFailed:  {"repository_receipt_failed", "Could not save the repository initialization record."},
 	publishFailed:  {"repository_publish_failed", "Could not move the prepared repository into the workspace."},
 
-	serverUnreachable:   {"repository_server_unreachable", "Could not connect to the Git server. Create the sandbox again."},
+	serverUnreachable:   {"repository_server_unreachable", "The Git server could not be reached or returned an error. Create the sandbox again."},
 	downloadInterrupted: {"repository_download_interrupted", "The repository download was interrupted. Create the sandbox again."},
 	accessDenied:        {"repository_access_denied", "The repository was not found or access to it was denied. Check that the connected account can open it."},
 	branchMissing:       {"repository_branch_missing", "The repository is empty or its default branch does not exist. Push a commit to the default branch."},

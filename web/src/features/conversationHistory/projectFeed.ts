@@ -167,8 +167,9 @@ function hideQuestionCalls(posts: Iterable<FeedPost>, roots: Map<number | string
   if (!questions.size) return;
   const shown = (post: FeedPost) => {
     const { data } = toolDetails(post);
-    if (!/(?:^|\W|_)(?:ask_user|close_question)$/.test(textField(data, "name") ?? "")) return false;
-    const number = /^Question #(\d+) is (?:open|closed)\./.exec(textField(data, "output") ?? "")?.[1];
+    if (!/(?:^|\W|_)(?:ask_user|close_question|request_merge)$/.test(textField(data, "name") ?? "")) return false;
+    // TestTheFeedKnowsTheCallsOfItsCards keeps V1 to these phrases.
+    const number = /^(?:Question #(\d+) is (?:open|closed)\.|Merge request (?:!\d+ is )?#(\d+)(?:\.| is not watched))/.exec(textField(data, "output") ?? "")?.slice(1).find(Boolean);
     return number !== undefined && questions.has(Number(number));
   };
   for (const [id, post] of roots) {

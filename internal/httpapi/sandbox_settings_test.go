@@ -106,6 +106,9 @@ func TestSandboxCountAndNameSettings(t *testing.T) {
 	}
 	fixture.failReads = true
 	check("PUT", count, `{"expected_revision":1,"maximum":45}`, 200, `{"used":32,"maximum":45,"ceiling":100,"revision":2}`)
+	for _, maximum := range []string{"0", "101"} {
+		check("PUT", count, `{"expected_revision":2,"maximum":`+maximum+`}`, 400, "a whole number from 1 to 100")
+	}
 	check("PUT", count, `{"expected_revision":2,"maximum":50}`, 503, `"code":"sandbox_count_unavailable"`)
 	if fixture.count.Maximum != 45 {
 		t.Fatalf("an unavailable setting was saved: %+v", fixture.count)

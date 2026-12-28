@@ -1,15 +1,18 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { Question, QuestionList } from "../../api";
+import type { ClosedQuestion } from "../../api";
+import type { OpenCard } from "./mergeDecision";
 
 export type QuestionRef = { conversation: string; number: number };
 export type QuestionAnswer = { choice: number; text: string };
+/** `unconfirmed`: the answer may have arrived. Otherwise it was refused. */
+export type AnswerError = { message: string; unconfirmed: boolean };
 /** An answer that can still be taken back: it is sent when `at` is `undoMs` ago. */
-export type HeldAnswer = { question: Question; answer: QuestionAnswer; at: number };
+export type HeldAnswer = { question: OpenCard; answer: QuestionAnswer; at: number };
 
 export const undoMs = 5000;
 export const questionKey = ({ conversation, number }: QuestionRef) => `${conversation}:${number}`;
-export const questionRef = (question: Question): QuestionRef => ({ conversation: question.conversation_id, number: question.number });
-export const keyOf = (question: Question) => questionKey(questionRef(question));
+export const questionRef = (question: Pick<OpenCard, "conversation_id" | "number">): QuestionRef => ({ conversation: question.conversation_id, number: question.number });
+export const keyOf = (question: Pick<OpenCard, "conversation_id" | "number">) => questionKey(questionRef(question));
 
 const noDraft: QuestionAnswer = { choice: 0, text: "" };
 export const isAnswer = ({ choice, text }: QuestionAnswer) => choice > 0 || Boolean(text.trim());
@@ -37,26 +40,30 @@ export function createDrafts() {
   };
 }
 
+/** The cards of the page: `open` holds the questions and the merge requests in the order they are shown. */
+export type CardList = { open: OpenCard[]; closed: ClosedQuestion[] };
+
 export type QuestionState = {
-  list?: QuestionList;
+  list?: CardList;
   /** An agent can ask, or something it asked still needs the user. */
   available: boolean;
   failed: boolean;
-  /** Questions that closed elsewhere before the user's answer to them was sent. */
-  missed: Question[];
+  /** Questions that closed elsewhere, and merge requests that changed, before
+   * the user's answer to them was sent. */
+  missed: OpenCard[];
   dismiss: (question: QuestionRef) => void;
   reload: () => void;
   /** Takes the user's answer. It is sent after `undoMs`, or earlier with the
    * next answer and when the browser page is hidden or closed. An answer that
    * was sent before without success is repeated at once, without Undo. */
-  answer: (question: Question, answer: QuestionAnswer) => void;
+  answer: (question: OpenCard, answer: QuestionAnswer) => void;
   held?: HeldAnswer;
   /** Takes the held answer back and returns its question. */
-  undo: () => Question | undefined;
+  undo: () => OpenCard | undefined;
   /** The questions whose answer is held or on its way. */
   away: ReadonlySet<string>;
   /** What went wrong with the last answer to a question. */
-  errors: ReadonlyMap<string, string>;
+  errors: ReadonlyMap<string, AnswerError>;
   drafts: ReturnType<typeof createDrafts>;
 };
 export type Questions = QuestionState & {

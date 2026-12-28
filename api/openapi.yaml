@@ -289,6 +289,9 @@ paths:
         last_activity_at (the latest visible conversation's activity time).
         conversation_activity contains the open Conversation's working bit. A null bit means its metadata could not be read,
         while a null conversation_activity means standalone execution activity. execution_observation carries diagnostics for the current activity source.
+        asks_questions is true when the sandbox's latest conversation was created with questions to the user. open_questions
+        lists the numbers of the open cards of its open conversation: questions, and merge requests that wait for a decision.
+        Both are omitted when false or empty. Read GET /v1/questions again when open_questions changes.
         Headless session resources may include session_integration (api,
         mattermost, telegram, none, or unknown). API requires a recorded API
         creation origin. None means there is no verified messenger link and
@@ -3208,6 +3211,7 @@ paths:
                           additionalProperties: true
                           properties:
                             items: { $ref: "#/components/schemas/ConversationPlanItems" }
+                            question_id: { type: integer, format: int64, minimum: 1, description: "On user.question, and on user.input about a question or a merge request: its number in GET /v1/questions." }
                   anchors:
                     type: array
                     maxItems: 40
@@ -3308,11 +3312,17 @@ paths:
                 An exited status may set stderr_tail_truncated when earlier stderr bytes were omitted.
                 An agent.reasoning event gives item_id and the visible reasoning text of a completed CLI item.
                 truncated_for_storage is true only when its UTF-8 text exceeded 256 KiB and was cut.
+                A user.question event reports a question of the agent or a merge request it asks the user to accept: question_id,
+                phase and question (its wording or the merge request's name). Phase asked carries the whole form; answered,
+                withdrawn and room_closed end a question. An event with merge_url is about a merge request.
+                A user.input event with question_id carries the user's decision when from_web is true; otherwise Pandbox itself
+                writes to the agent about that merge request.
                 An agent.todo event is the complete ordered native Codex plan for the named turn.
                 Its items array replaces the previous snapshot, including an empty array that clears it.
                 See the [conversation events](../docs/conversation-contract.md#events).
               properties:
                 items: { $ref: "#/components/schemas/ConversationPlanItems" }
+                question_id: { type: integer, format: int64, minimum: 1, description: "On user.question, and on user.input about a question or a merge request: its number in GET /v1/questions." }
                 author_selection:
                   type: object
                   description: >-
@@ -3663,6 +3673,152 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/questions:
+    get:
+      operationId: listQuestions
+      security: [{ cookieAuth: [] }]
+      description: >-
+        The questions agents of the owner's sandboxes put to the user, and the merge requests they ask the user to accept.
+        open has the ones that block a task first, then the others, each group oldest first. merges has the merge requests
+        that wait for a decision, oldest first; one is absent while the pipeline of a new commit is awaited. closed has the
+        50 newest answered or withdrawn questions, newest first. A question whose conversation ended first is not listed.
+      responses:
+        "200": { description: Open and closed questions and open merge requests., content: { application/json: { schema: { $ref: "#/components/schemas/QuestionList" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503":
+          description: >-
+            Error code questions_unavailable.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/conversations/{id}/questions/{number}/answer:
+    post:
+      operationId: answerQuestion
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Closes an open question with the user's decision and admits it as a message to the agent that asked, in one save.
+        The first decision counts. Repeating the key with the same decision returns the same message in its current state,
+        also after the question or the conversation ended. Requires the configured public Origin.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: number, in: path, required: true, description: "The question's number.", schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/QuestionAnswer" } } } }
+      responses:
+        "202": { description: The answer is stored; the message carries it to the agent., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationMessageEnvelope" } } } }
+        "400":
+          description: >-
+            idempotency_key_required without the header. invalid_request without a choice and a text, for a choice the
+            question does not have, or for a longer key. invalid_json for another field or an unreadable body.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: >-
+            not_found: no such conversation, or it has no question with this number.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: >-
+            question_closed: the question was answered, withdrawn or ended with its conversation. idempotency_conflict:
+            the key belongs to another request. conversation_not_active or conversation_stopped: the agent takes no
+            messages now, and the question stays as it was.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "413":
+          description: >-
+            answer_too_long: the text exceeds 4096 bytes in UTF-8.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415": { $ref: "#/components/responses/Error" }
+        "429":
+          description: >-
+            inbox_full: too many messages wait for the agent. The question stays open.
+          headers: { Retry-After: { schema: { type: integer, minimum: 1 } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: >-
+            conversation_unconfirmed: the outcome is not known yet; repeat the request with the same key. Other codes,
+            such as conversation_recovering, mean that the conversation is unavailable for now.
+          headers: { Retry-After: { schema: { type: integer, minimum: 1 } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/conversations/{id}/merge-requests/{number}/decision:
+    post:
+      operationId: decideMergeRequest
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Applies the user's decision on a merge request from merges: merges or closes it in GitLab, or returns it to the
+        agent, which leaves it open there. 204 follows once GitLab has accepted the change or shows its result, which can
+        take up to 40 seconds. The agent gets the outcome as a message. Repeating a decision that has taken effect is 204
+        again. Requires the configured public Origin; merging and closing need a GitLab token with the api scope.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: number, in: path, required: true, description: "The number of the merge request's card in merges, not its number in GitLab.", schema: { type: integer, format: int64, minimum: 1 } }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Identifies a return. A merge or a close is identified by its outcome.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MergeRequestDecision" } } } }
+      responses:
+        "204": { description: The decision has taken effect. }
+        "400":
+          description: >-
+            idempotency_key_required without the header. invalid_request for an unknown action, a merge or close without
+            sha, or a return without text. invalid_json for another field or an unreadable body.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: >-
+            gitlab_forbidden: the connected GitLab token may not change this merge request. The codes of the owner's
+            browser session and its origin apply too.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "404":
+          description: >-
+            not_found: no such conversation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: >-
+            merge_request_changed: it has another commit than sha, or its pipeline runs again. decision_in_progress:
+            GitLab still works on another decision about it. merge_refused: GitLab did not take the change; for a
+            merge the message gives its merge status when known.
+            question_closed: it is not watched any more, was decided otherwise, or never had this number. For a return
+            also idempotency_conflict, conversation_not_active and conversation_stopped.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "413":
+          description: >-
+            answer_too_long: the text exceeds 4096 bytes in UTF-8.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "415": { $ref: "#/components/responses/Error" }
+        "429":
+          description: >-
+            gitlab_limited: GitLab is limiting requests right now, and nothing was changed; try again in a minute. inbox_full
+            for a return: too many messages wait for the agent.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: >-
+            conversation_unconfirmed: the outcome is not known yet; repeat the same decision with the same key. Other
+            codes, such as conversation_recovering, mean that the conversation is unavailable for now.
+          headers: { Retry-After: { schema: { type: integer, minimum: 1 } } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/conversations/{id}/merge-requests/{number}/pipeline:
+    get:
+      operationId: getMergeRequestPipeline
+      security: [{ cookieAuth: [] }]
+      description: >-
+        Reads the jobs behind the pipeline of a merge request from merges as GitLab shows them now, with the Code Quality
+        findings of the failed ones. Nothing of it is stored.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: number, in: path, required: true, description: "The number of the merge request's card in merges, not its number in GitLab.", schema: { type: integer, format: int64, minimum: 1 } }
+      responses:
+        "200": { description: The jobs of the pipeline., content: { application/json: { schema: { $ref: "#/components/schemas/MergeRequestPipelineJobs" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: >-
+            not_found: no such conversation or card, the card shows no pipeline, or GitLab does not show it any more.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "503":
+          description: >-
+            gitlab_unavailable: the pipeline could not be read, also while GitLab limits the requests.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 components:
   securitySchemes:
     cookieAuth: { type: apiKey, in: cookie, name: pandbox_session }
@@ -4406,6 +4562,159 @@ components:
       required: [operation]
       properties:
         operation: { $ref: '#/components/schemas/ConversationOperation' }
+    QuestionList:
+      type: object
+      additionalProperties: false
+      required: [open, closed, merges]
+      properties:
+        open: { type: array, items: { $ref: "#/components/schemas/Question" } }
+        closed: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Question" } }
+        merges: { type: array, description: Entries with merge and without options., items: { $ref: "#/components/schemas/Question" } }
+    Question:
+      type: object
+      additionalProperties: false
+      required: [number, question, blocks_task, state, asked_at, conversation_id, session_id]
+      description: >-
+        A question to the user, or a merge request that waits for a decision. An open question has the whole form: context,
+        problem, options, recommended and reason. A closed one keeps its wording and its outcome.
+      properties:
+        number: { type: integer, format: int64, minimum: 1, description: Unique among the owner's questions and merge requests. }
+        question: { type: string, description: "The decision to make in one sentence; for a merge request, its title." }
+        context: { type: string }
+        problem: { type: string }
+        options:
+          type: array
+          minItems: 2
+          maxItems: 5
+          description: Exactly two, labeled yes and no in this order, make a yes/no question.
+          items:
+            type: object
+            additionalProperties: false
+            required: [label, pros, cons, effort_hours]
+            properties:
+              label: { type: string }
+              pros: { type: string }
+              cons: { type: string }
+              effort_hours: { type: number, minimum: 0, maximum: 1000, description: The agent's rough estimate. Zero means no work. }
+        recommended: { type: integer, minimum: 1, maximum: 5, description: "The number of the option the agent recommends, starting at 1." }
+        reason: { type: string, description: Why the agent recommends it. }
+        blocks_task: { type: boolean, description: The task cannot be finished without the decision. }
+        details: { type: string, description: Optional Markdown. }
+        state: { type: string, enum: [open, answered, withdrawn], description: Only answered is the user's decision; the agent withdraws a question it no longer needs. }
+        asked_at: { type: string, format: date-time, description: "For a merge request, when it began to wait for the user." }
+        closed_at: { type: string, format: date-time }
+        choice: { type: integer, minimum: 1, maximum: 5, description: The number of the chosen option. Absent when the user wrote an answer instead. }
+        choice_label: { type: string }
+        answer: { type: string, description: "The user's own answer, or the comment on the choice." }
+        message_id: { type: string, description: The message that carried the answer to the agent. }
+        message_state:
+          type: string
+          enum: [accepted, sending, delivered, unknown, failed, canceled]
+          description: The state of that message. Absent when it is no longer kept.
+        close_reason: { type: string, description: Why the agent withdrew the question. }
+        conversation_id: { type: string }
+        session_id: { type: string }
+        sandbox: { $ref: "#/components/schemas/SandboxDisplayIdentity" }
+        repository: { type: string }
+        merge: { $ref: "#/components/schemas/MergeRequestCard" }
+    QuestionAnswer:
+      type: object
+      additionalProperties: false
+      description: A choice, a text, or a choice with a comment.
+      anyOf:
+        - { required: [choice], properties: { choice: { minimum: 1 } } }
+        - { required: [text], properties: { text: { minLength: 1 } } }
+      properties:
+        choice: { type: integer, minimum: 0, maximum: 5, description: "The number of an option, starting at 1. Zero is the same as absent." }
+        text: { type: string, description: "The user's own answer, or a comment on the choice; at most 4096 bytes in UTF-8. White space around it is removed." }
+    MergeRequestCard:
+      type: object
+      additionalProperties: false
+      required: [iid, url, done, checked, attention, source_branch, target_branch, sha, files, additions, deletions, can_decide]
+      description: The merge request as GitLab showed it last, with what the agent says about it.
+      properties:
+        iid: { type: integer, minimum: 1, description: Its number in the GitLab project. }
+        url: { type: string, format: uri }
+        done: { type: string, description: What changes for the user. }
+        checked: { type: string, description: "How it was tested, and what was not." }
+        attention: { type: string, description: What to look at or what can go wrong. }
+        source_branch: { type: string }
+        target_branch: { type: string }
+        sha: { type: string, description: The commit a decision is bound to. }
+        files: { type: integer, minimum: 0 }
+        additions: { type: integer, minimum: 0 }
+        deletions: { type: integer, minimum: 0 }
+        can_decide: { type: boolean, description: The connected GitLab token may merge and close it. It can be returned to the agent in any case. }
+        pipeline:
+          type: object
+          additionalProperties: false
+          required: [id, url, status, seconds]
+          description: The finished pipeline of sha. Absent when there is none or it was skipped.
+          properties:
+            id: { type: integer, format: int64 }
+            url: { type: string, format: uri }
+            status: { type: string, enum: [success, manual], description: manual means that only manual jobs are left. }
+            seconds: { type: integer, minimum: 0 }
+            finished_at: { type: string, format: date-time }
+            optional_failed: { type: integer, minimum: 1, description: How many failed jobs were allowed to fail. Absent for none. }
+    MergeRequestDecision:
+      type: object
+      additionalProperties: false
+      required: [action]
+      oneOf:
+        - { required: [sha], properties: { action: { enum: [merge, merge_delete_branch, close] }, sha: { minLength: 1 } } }
+        - { required: [text], properties: { action: { enum: [return] }, text: { minLength: 1 } } }
+      properties:
+        action:
+          type: string
+          enum: [merge, merge_delete_branch, close, return]
+          description: merge keeps the source branch; merge_delete_branch also asks GitLab to delete it.
+        sha: { type: string, description: The commit the user saw. A return does not use it. }
+        text: { type: string, description: "A comment for the agent, required for a return; at most 4096 bytes in UTF-8." }
+    MergeRequestPipelineJobs:
+      type: object
+      additionalProperties: false
+      required: [jobs, more]
+      properties:
+        more: { type: boolean, description: The pipeline has jobs beyond the ones GitLab returned first. }
+        jobs:
+          type: array
+          maxItems: 100
+          description: The last run of each job, in the order of the stages, each stage by name.
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, stage, status, url, optional, seconds, runs]
+            properties:
+              name: { type: string }
+              stage: { type: string }
+              status: { type: string, description: "GitLab's job status in lower case, such as success, failed or manual." }
+              url: { type: string, format: uri }
+              optional: { type: boolean, description: Its failure does not fail the pipeline. }
+              seconds: { type: integer, minimum: 0 }
+              runs: { type: integer, minimum: 1, description: How often the job ran. More than one means it was retried. }
+              code_quality:
+                type: object
+                additionalProperties: false
+                required: [unreadable, findings, more]
+                description: Present on a failed job with a Code Quality report.
+                properties:
+                  unreadable: { type: boolean, description: "GitLab has a report, and it could not be read. The empty findings say nothing about the code then." }
+                  more: { type: integer, minimum: 0, description: How many findings the list leaves out. }
+                  findings:
+                    type: array
+                    maxItems: 50
+                    description: The most severe ones first.
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [severity, description, path]
+                      properties:
+                        severity: { type: string, description: "blocker, critical, major, minor or info; another value or an empty one comes from the report as it is." }
+                        description: { type: string }
+                        path: { type: string }
+                        line: { type: integer, description: Absent when the report names none. }
+                        url: { type: string, format: uri, description: The file in GitLab at the commit of the pipeline. Absent without a path. }
     ThemeSettings:
       type: object
       additionalProperties: false

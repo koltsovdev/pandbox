@@ -44,6 +44,9 @@ func peerServerEnvironment(role Role, key string, paired bool, tools processTool
 	if tools.Questions {
 		environment[questionToolsVariable] = questionToolDefinitions
 	}
+	if tools.Merges {
+		environment[questionToolsVariable] = mergeToolDefinitions
+	}
 	return environment
 }
 

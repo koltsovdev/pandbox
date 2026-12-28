@@ -10,11 +10,27 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/gitlab"
 )
 
 type questionFixture struct {
 	answered conversation.AnswerRequest
+	decided  conversation.MergeDecision
 	err      error
+}
+
+func (f *questionFixture) DecideMergeRequest(_ context.Context, decision conversation.MergeDecision) error {
+	f.decided = decision
+	return f.err
+}
+
+func (f *questionFixture) MergeRequestPipeline(context.Context, string, string, int64) ([]gitlab.PipelineJob, bool, error) {
+	return []gitlab.PipelineJob{
+		{Name: "unit", Stage: "test", Status: "success", URL: "https://gitlab.example/jobs/3", Duration: 62 * time.Second, Runs: 2},
+		{Name: "lint", Stage: "test", Status: "failed", URL: "https://gitlab.example/jobs/4", Optional: true, Runs: 1, CodeQuality: &gitlab.CodeQuality{
+			Findings: []gitlab.Finding{{Severity: "major", Description: "Slow", Path: "a.go", Line: 7, URL: "https://gitlab.example/a.go#L7"}}, More: 3}},
+		{Name: "scan", Stage: "test", Status: "failed", URL: "https://gitlab.example/jobs/5", Runs: 1, CodeQuality: &gitlab.CodeQuality{Unreadable: true}},
+	}, true, f.err
 }
 
 func (f *questionFixture) Questions(context.Context, string) (conversation.QuestionList, error) {
@@ -94,4 +110,47 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 		want(call("POST", answer, `{"choice":1}`, nil), tc.status, `"`+tc.code+`"`)
 	}
 	want(call("GET", "/v1/questions", "", nil), http.StatusServiceUnavailable, "questions_unavailable")
+
+	const decision, pipeline = "/v1/conversations/room/merge-requests/18/decision", "/v1/conversations/room/merge-requests/18/pipeline"
+	const merge = `{"action":"merge","sha":"head","text":"Thanks."}`
+	fixture.err = nil
+	want(call("POST", decision, merge, token), http.StatusBadRequest, "ambiguous_credentials")
+	want(call("POST", decision, merge, func(r *http.Request) { r.Header.Set("Origin", "https://other.example") }), http.StatusForbidden, "origin_forbidden")
+	want(call("POST", decision, merge, func(r *http.Request) { r.Header.Del("Idempotency-Key") }), http.StatusBadRequest, "idempotency_key_required")
+	want(call("GET", pipeline, "", token), http.StatusForbidden, "browser_owner_required")
+	if fixture.decided.Number != 0 {
+		t.Fatalf("a refused decision reached the conversation: %+v", fixture.decided)
+	}
+	want(call("POST", decision, merge, nil), http.StatusNoContent, "")
+	if fixture.decided != (conversation.MergeDecision{OwnerID: auth.OwnerID, ConversationID: "room", Number: 18,
+		MergeChoice: conversation.MergeChoice{Action: "merge", SHA: "head", Text: "Thanks."}, IdempotencyKey: "key"}) {
+		t.Fatalf("decision = %+v", fixture.decided)
+	}
+	want(call("GET", pipeline, "", nil), http.StatusOK, `{"jobs":[{"name":"unit","stage":"test","status":"success","url":"https://gitlab.example/jobs/3","optional":false,"seconds":62,"runs":2},`+
+		`{"name":"lint","stage":"test","status":"failed","url":"https://gitlab.example/jobs/4","optional":true,"seconds":0,"runs":1,`+
+		`"code_quality":{"unreadable":false,"findings":[{"severity":"major","description":"Slow","path":"a.go","line":7,"url":"https://gitlab.example/a.go#L7"}],"more":3}},`+
+		`{"name":"scan","stage":"test","status":"failed","url":"https://gitlab.example/jobs/5","optional":false,"seconds":0,"runs":1,"code_quality":{"unreadable":true,"findings":[],"more":0}}],"more":true}`)
+	for _, tc := range []struct {
+		err    error
+		status int
+		text   string
+	}{
+		{conversation.ErrMergeRequestChanged, http.StatusConflict, `"merge_request_changed"`},
+		{conversation.ErrMergeDeciding, http.StatusConflict, `"decision_in_progress"`},
+		{conversation.ErrInvalidInput, http.StatusBadRequest, `Choose merge, merge_delete_branch, close or return.`},
+		{&conversation.MergeRefusedError{Action: conversation.MergeClose}, http.StatusConflict, `GitLab did not close it"`},
+		{&conversation.MergeRefusedError{Status: "not approved"}, http.StatusConflict, `GitLab did not merge it: not approved"`},
+		{&conversation.MergeRefusedError{}, http.StatusConflict, `GitLab did not merge it"`},
+		{conversation.ErrMergeForbidden, http.StatusForbidden, `"gitlab_forbidden"`},
+		{conversation.ErrMergeLimited, http.StatusTooManyRequests, `"gitlab_limited"`},
+		{conversation.ErrQuestionClosed, http.StatusConflict, `"question_closed"`},
+		{conversation.ErrUnconfirmed, http.StatusServiceUnavailable, `"conversation_unconfirmed"`},
+	} {
+		fixture.err = tc.err
+		want(call("POST", decision, merge, nil), tc.status, tc.text)
+	}
+	fixture.err = gitlab.ErrResourceNotFound
+	want(call("GET", pipeline, "", nil), http.StatusNotFound, "not_found")
+	fixture.err = gitlab.ErrRateLimited
+	want(call("GET", pipeline, "", nil), http.StatusServiceUnavailable, "gitlab_unavailable")
 }

@@ -1,18 +1,18 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
-import type { Question } from "../../api";
 import { formatCount } from "../../ui/formatNumber";
 import { ComposerField } from "../conversationHistory/ComposerField";
 import type { VoiceController } from "../voice/voiceController";
 import { voiceAvailability } from "../voice/voiceSupport";
 import type { VoiceResult } from "../voice/voiceTypes";
 import { answerRoom } from "./answers";
+import type { OpenCard } from "./mergeDecision";
 import { keyOf, questionRef, useDraft, useQuestions } from "./questionsContext";
 
 export type AnswerVoice = { controller: VoiceController; openai: boolean };
 
 /** The user's own answer, or a comment on the option pressed next. */
-export function AnswerField({ question, active, voice, onSend }: {
-  question: Question; active: boolean; voice?: AnswerVoice; onSend: (text: string) => void;
+export function AnswerField({ question, label, placeholder = label, active, voice, onSend }: {
+  question: OpenCard; label: string; placeholder?: string; active: boolean; voice?: AnswerVoice; onSend: (text: string) => void;
 }) {
   const { drafts } = useQuestions();
   const [draft, setDraft] = useDraft(questionRef(question));
@@ -34,7 +34,7 @@ export function AnswerField({ question, active, voice, onSend }: {
   const terminalId = `question:${key}`;
   const canInsert = (result: VoiceResult) => active && result.conversation === true && result.terminalId === terminalId;
   return <div className="deck-field" data-own-gestures>
-    <ComposerField label="Your own answer" placeholder="Your own answer" value={draft.text}
+    <ComposerField label={label} placeholder={placeholder} value={draft.text}
       onChange={text => setDraft({ ...draft, text })}
       onSend={() => onSend(draft.text)} canSend={Boolean(draft.text.trim()) && !tooLong}
       status={room !== undefined && <small className="deck-room" data-tone={tooLong ? "danger" : undefined} role="status">

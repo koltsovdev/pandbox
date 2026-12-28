@@ -39,6 +39,9 @@ const (
 	QuestionRoomClosed = "room_closed" // its conversation ended first
 )
 
+// questionAnswerLabel is the first line of a message with the user's decision.
+const questionAnswerLabel = "Answer from the Questions page:"
+
 var (
 	ErrQuestionNotFound = errors.New("question not found")
 	// ErrQuestionClosed: the question has an answer already, was withdrawn
@@ -69,8 +72,8 @@ type Question struct {
 type QuestionStore interface {
 	// NextQuestionNumber returns a number the owner has not used yet.
 	NextQuestionNumber(ctx context.Context, ownerID string) (int64, error)
-	// QuestionRooms reads the owner's conversations that have questions,
-	// with what a QuestionView shows of each.
+	// QuestionRooms reads the owner's conversations that have questions or
+	// watched merge requests, with what a QuestionView shows of each.
 	QuestionRooms(ctx context.Context, ownerID string) ([]QuestionRoom, error)
 }
 
@@ -102,7 +105,7 @@ type questionRequestEvent struct {
 func (r *runner) questionRequest(from Role, sequence uint64, data []byte) {
 	var request questionRequestEvent
 	if json.Unmarshal(data, &request) != nil || request.PeerRequestID == "" ||
-		(request.Type != questionAskRequest && request.Type != questionCloseRequest) ||
+		(request.Type != questionAskRequest && request.Type != questionCloseRequest && request.Type != mergeRequestRequest) ||
 		!request.DeadlineAt.After(r.service.now()) {
 		return
 	}
@@ -123,6 +126,8 @@ func (r *runner) questionRequest(from Role, sequence uint64, data []byte) {
 		decision = execution.PeerDecision{Code: code, Message: reason}
 	case request.Type == questionAskRequest:
 		decision = r.askQuestion(from, request.Arguments)
+	case request.Type == mergeRequestRequest:
+		decision = r.requestMerge(from, request.Arguments)
 	default:
 		decision = r.withdrawQuestion(from, request.Arguments)
 	}
@@ -157,11 +162,8 @@ func (r *runner) askQuestion(from Role, arguments json.RawMessage) execution.Pee
 			"No question was created: %s are still open, the limit is %d. Wait for an answer, or call %s for one that is no longer needed.",
 			strings.Join(open, ", "), openQuestionLimit, closeQuestionTool)}
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, lookupTimeout)
-	defer cancel()
-	number, err := r.service.questions.NextQuestionNumber(ctx, r.conv.OwnerID)
+	number, err := r.nextQuestionNumber()
 	if err != nil {
-		r.service.logger.Warn("conversation could not number a question", "conversation_id", r.conv.ID, "error", err)
 		return execution.PeerDecision{Code: "store_unavailable", Message: "No question was created: Pandbox could not number it. Try again later."}
 	}
 	question := Question{Number: number, QuestionForm: form, State: QuestionOpen, AskedAt: r.now()}
@@ -171,10 +173,25 @@ func (r *runner) askQuestion(from Role, arguments json.RawMessage) execution.Pee
 		"Question #%d is open. The answer arrives later as a user message. Do not wait or poll: do work that does not depend on it, or end your turn.", number)}
 }
 
+func (r *runner) nextQuestionNumber() (int64, error) {
+	ctx, cancel := context.WithTimeout(r.ctx, lookupTimeout)
+	defer cancel()
+	number, err := r.service.questions.NextQuestionNumber(ctx, r.conv.OwnerID)
+	if err != nil {
+		r.service.logger.Warn("conversation could not number a question", "conversation_id", r.conv.ID, "error", err)
+	}
+	return number, err
+}
+
 func (r *runner) withdrawQuestion(from Role, arguments json.RawMessage) execution.PeerDecision {
 	number, reason, refusal := readQuestionClose(arguments)
 	if refusal != "" {
 		return execution.PeerDecision{Code: "invalid_request", Message: refusal}
+	}
+	if request := r.conv.mergeRequest(number); request != nil {
+		r.recordMergeRequest(from, *request, QuestionWithdrawn, map[string]any{"close_reason": reason})
+		r.dropMergeRequest(number)
+		return execution.PeerDecision{OK: true, Message: fmt.Sprintf("Merge request #%d is not watched any more. Nothing changed in GitLab.", number)}
 	}
 	question := r.question(number)
 	switch {
@@ -233,8 +250,10 @@ func (r *runner) closeQuestion(role Role, number int64, state string, finish fun
 	r.dirty = true
 }
 
-// closeRoomQuestions ends the open questions of a conversation that ends.
+// closeRoomQuestions ends the open questions and the watched merge requests of
+// a conversation that ends.
 func (r *runner) closeRoomQuestions() {
+	r.closeRoomMergeRequests()
 	for _, question := range r.conv.Questions {
 		if question.State == QuestionOpen {
 			r.closeQuestion(Primary, question.Number, QuestionRoomClosed, nil)
@@ -350,7 +369,7 @@ func answerText(question Question, choice int, label, text string) string {
 			decision = strings.TrimRight(decision, ".") + ". " + text
 		}
 	}
-	return fmt.Sprintf("Answer from the Questions page:\n#%d %s → %s", question.Number, question.Question, decision)
+	return fmt.Sprintf("%s\n#%d %s → %s", questionAnswerLabel, question.Number, question.Question, decision)
 }
 
 // askedData is the whole form as the event of the feed carries it.

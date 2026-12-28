@@ -27,6 +27,22 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   `409 question_closed`. Both endpoints need the owner's browser session.
   A question has 3 to 5 options. A yes/no question has exactly two, labeled
   `yes` and `no` in this order, so its `choice` is 1 for yes and 2 for no.
+- The same agent can ask the user to accept a merge request of the connected
+  GitLab. Pandbox watches it: the merge request joins `merges` in the answer of
+  `GET /v1/questions`, with `merge` instead of options, once its pipeline has
+  passed, and leaves the list while a new commit is checked. `POST /v1/conversations/{id}/merge-requests/{number}/decision`
+  takes `action` (`merge`, `merge_delete_branch`, `close` or `return`), the
+  `sha` the user saw, and `text`, which a return needs. It answers 204 once
+  GitLab shows the result, `409 merge_request_changed` when the merge request
+  has another commit or its pipeline runs again, `409 decision_in_progress`
+  while GitLab works on another decision, and `409 merge_refused` when GitLab
+  does not merge or close it.
+  `GET /v1/conversations/{id}/merge-requests/{number}/pipeline` reads the jobs
+  of the shown pipeline from GitLab, with the Code Quality findings of the
+  failed ones. Both need the owner's browser session.
+  Every outcome reaches the agent as a message, also a decision made in GitLab.
+  After a merge the results of the target branch's pipeline follow. Merging and
+  closing need a GitLab token with the `api` scope.
 - To send files with input, upload them to the conversation's sandbox first.
   Pass the uploaded names with `attachments`. The participant receives their
   sandbox paths. Editing a message keeps its existing attachments.
@@ -130,14 +146,14 @@ Fields may be absent when they do not apply or are unknown.
 | `agent.notice`, `agent.notice.delivered` | `message_id`, `to`, and, on the initial notice, `reason` and `text`. |
 | `agent.process` | `reason` for a confirmed participant process start. |
 | `agent.subagent` | Identifiers and status of subagent work, including `kind`, `phase`, `tool_id`, `name`, `status`, `tool`, `parent_tool_use_id`, `agent_id`, `task_id`, `thread_id`, and `reason`. |
-| `user.input` | `message_id`, `to`, `text`, `delivery`, optional `attachments` with `file` and `path`, `from_web: true` for an input admitted from a browser principal, `client_ref` when the send had one, and `question_id` when the input answers a question of the agent. |
+| `user.input` | `message_id`, `to`, `text`, `delivery`, optional `attachments` with `file` and `path`, `from_web: true` for an input admitted from a browser principal, `client_ref` when the send had one, and `question_id` when the input answers a question of the agent. With `question_id` and `from_web: false`, Pandbox itself writes about a merge request. |
 | `message`, `message.refused` | Participant-to-participant messages. Accepted messages include `message_id`, `from`, `to`, `from_agent`, `to_agent`, and `text`. A refusal includes `from`, `to`, `code`, and `reason`. |
 | `message.sending`, `message.delivered` | `message_id`, `to`, and the `generation` being written or the confirmed `turn_id`, respectively. |
 | `message.dropped`, `message.unknown`, `message.requeued` | `message_id`, `to`, and `reason`. Requeued input was not delivered and returns to accepted. |
 | `message.edited` | `message_id`, `revision`, `text`, and any retained `attachments`. |
 | `sandbox.message` | `message_id`, `direction`, `from`, `to`, `text`, and `admission` for sent messages. Endpoints identify the sandbox, session and conversation. |
 | `sandbox.message.refused` | `sandbox`, `code`, `reason`, and, when the destination is known, `message_id` and `to`. |
-| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. |
+| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. An event with `merge_url` is about a merge request: phases `checks` (its pipeline is awaited) and `open` (the user is asked; adds `done`, `checked` and `attention`), then `merged`, `closed` or `returned` with an optional `answer`, or `failed` (its pipeline), `draft`, `lost` (Pandbox cannot read it, or could not for half an hour), `withdrawn` or `room_closed`. |
 | `operation.state` | `operation_id`, `kind`, `state`, `state_reason`, `target_turn_id`, and when known `message_id`, `answer`, and `target_end`. |
 
 Codex output events can include `data.author_selection` with the model

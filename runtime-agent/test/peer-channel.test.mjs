@@ -401,6 +401,7 @@ test('the independent chat_files MCP group sends only a path through the authent
 const QUESTION_TOOLS = [
   { name: 'ask_user', description: 'Ask.', inputSchema: { type: 'object', properties: { any: { type: 'string' } }, required: ['any'] } },
   { name: 'close_question', description: 'Close.', inputSchema: { type: 'object' } },
+  { name: 'request_merge', description: 'Merge.', inputSchema: { type: 'object' } },
 ];
 
 test('the question tools are shown exactly as V1 defines them', () => {
@@ -429,13 +430,15 @@ test('the question tools pass their arguments to V1 without reading them', async
   assert.deepEqual(await call('ask_user', undefined), { content: [{ type: 'text', text: 'ask_user refused (invalid_question): question is required.' }], isError: true });
   answer = { ok: true, message: 'Question #17 is closed.' };
   assert.equal((await call('close_question', { id: 17 })).isError, false);
-  assert.deepEqual(seen, [{ kind: 'user.question.ask', arguments: args }, { kind: 'user.question.ask', arguments: {} }, { kind: 'user.question.close', arguments: { id: 17 } }]);
+  assert.equal((await call('request_merge', { url: 'link' })).isError, false);
+  assert.deepEqual(seen, [{ kind: 'user.question.ask', arguments: args }, { kind: 'user.question.ask', arguments: {} }, { kind: 'user.question.close', arguments: { id: 17 } },
+    { kind: 'user.merge.request', arguments: { url: 'link' } }]);
   assert.equal((await call('ask_user', ['x'])).isError, true);
   assert.equal((await sendUserQuestion(path, 'b'.repeat(32), 'user.question.ask', {})).code, 'stale_process');
   for (const request of [{ type: 'user.question.ask' }, { type: 'user.question.ask', arguments: [] }, { type: 'user.question.ask', arguments: {}, text: 'x' }]) {
     assert.equal((await raw(path, { key, ...request })).code, 'invalid_request');
   }
-  assert.equal(seen.length, 3);
+  assert.equal(seen.length, 4);
 });
 
 test('an unanswered question call does not invite a duplicate', async () => {

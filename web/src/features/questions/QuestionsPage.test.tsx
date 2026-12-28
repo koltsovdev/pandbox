@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import type { QuestionList } from "../../api";
 import { answerRoom } from "./answers";
-import { card, drafts, front, limit, listOf, refusal, renderQuestions, session } from "./questions.test.fixtures";
+import { card, closedOf, drafts, front, limit, listOf, refusal, renderQuestions, session } from "./questions.test.fixtures";
 
 afterEach(() => {
   cleanup();
@@ -17,9 +17,9 @@ const closed = (name: string) => within(screen.getByRole("article", { name }));
 
 it("tells a decision from a withdrawn question and an answer that did not arrive", async () => {
   const { ready, onOpen } = renderQuestions({ open: [], closed: [
-    { ...limit, state: "answered", choice: 2, choice_label: "Slow down", answer: "Carefully", message_state: "failed" },
-    { ...drafts, state: "answered", choice: 2, choice_label: "no" },
-    { ...limit, number: 20, question: "Is the key valid?", state: "withdrawn", close_reason: "Found it in the code" },
+    closedOf(limit, { state: "answered", choice: 2, choice_label: "Slow down", answer: "Carefully", message_state: "failed" }),
+    closedOf(drafts, { state: "answered", choice: 2, choice_label: "no" }),
+    closedOf(limit, { number: 20, question: "Is the key valid?", state: "withdrawn", close_reason: "Found it in the code" }),
   ] });
   await ready();
   expect(screen.getByText("All decided")).toBeVisible();
@@ -44,7 +44,7 @@ it("says where to turn questions on once no sandbox has them", async () => {
   expect(front()).toHaveAccessibleName(limit.question);
   await serve(listOf([]));
   expect(app.state.available).toBe(false);
-  expect(screen.getByText("Turn on questions when you create a sandbox")).toBeVisible();
+  expect(screen.getByText("Turn on “Ask you questions” when you create a sandbox.")).toBeVisible();
   expect(screen.queryByRole("button")).toBeNull();
   act(() => app.showSessions([{ ...session, asks_questions: false }, { ...session, id: "s2" }]));
   expect(screen.getByText("All decided")).toBeVisible();

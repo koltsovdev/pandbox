@@ -1,4 +1,4 @@
-import type { Question } from "../../api";
+import type { MergeQuestion } from "../../api";
 import { SandboxBadge } from "../../SandboxBadge";
 import { useDateTime } from "../../ui/DateTime";
 import { Tooltip } from "../../ui/Tooltip";
@@ -10,6 +10,6 @@ export function Age({ since, now }: { since: string; now: number }) {
   return <Tooltip label={formatDateTime(since)}><span className="question-age">{label}</span></Tooltip>;
 }
 
-export function Badge({ question }: { question: Question }) {
+export function Badge({ question }: { question: Pick<MergeQuestion, "sandbox"> }) {
   return <SandboxBadge sandbox={{ display_identity: question.sandbox }} />;
 }

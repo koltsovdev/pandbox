@@ -37,12 +37,13 @@ func (s *Store) NextQuestionNumber(ctx context.Context, owner string) (int64, er
 	return number, nil
 }
 
-// QuestionRooms reads the owner's conversations with questions, the badge
+// QuestionRooms reads the owner's conversations with cards, the badge
 // and repository of their sandboxes and the outcomes of the answers.
 func (s *Store) QuestionRooms(ctx context.Context, owner string) ([]conversation.QuestionRoom, error) {
 	var rooms []conversation.Conversation
-	err := s.findAll(ctx, ConversationsCollection, bson.M{"owner_id": owner, "questions.0": bson.M{"$exists": true}}, bson.M{
-		"session_id": 1, "status": 1, "questions": 1, "inbox.id": 1, "inbox.state": 1, "finished.message_id": 1, "finished.state": 1,
+	err := s.findAll(ctx, ConversationsCollection, bson.M{"owner_id": owner, "$or": bson.A{
+		bson.M{"questions.0": bson.M{"$exists": true}}, bson.M{"merge_requests.0": bson.M{"$exists": true}}}}, bson.M{
+		"session_id": 1, "status": 1, "questions": 1, "merge_requests": 1, "inbox.id": 1, "inbox.state": 1, "finished.message_id": 1, "finished.state": 1,
 	}, &rooms)
 	if err != nil || len(rooms) == 0 {
 		return nil, err

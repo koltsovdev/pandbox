@@ -7,7 +7,7 @@
 // delivers. Which tools it shows is V1's choice (PANDBOX_PEER_TOOLS), and
 // not the check: V1 checks the sending process and its role itself.
 import { createInterface } from 'node:readline';
-import { listSandboxes, peerSocketPath, sendFileToChat, sendPeerMessage, sendToSandbox, sendUserQuestion, USER_QUESTION_ASK, USER_QUESTION_CLOSE, validChatFilePath } from './peer-channel.mjs';
+import { listSandboxes, peerSocketPath, sendFileToChat, sendPeerMessage, sendToSandbox, sendUserQuestion, USER_MERGE_REQUEST, USER_QUESTION_ASK, USER_QUESTION_CLOSE, validChatFilePath } from './peer-channel.mjs';
 
 export const PEER_TOOL = Object.freeze({
   name: 'send_to_peer',
@@ -58,7 +58,7 @@ export const CHAT_FILE_TOOL = Object.freeze({
   },
 });
 
-const QUESTION_REQUESTS = new Map([['ask_user', USER_QUESTION_ASK], ['close_question', USER_QUESTION_CLOSE]]);
+const QUESTION_REQUESTS = new Map([['ask_user', USER_QUESTION_ASK], ['close_question', USER_QUESTION_CLOSE], ['request_merge', USER_MERGE_REQUEST]]);
 
 // PANDBOX_QUESTION_TOOLS holds the question tools as V1 defines them, so
 // their fields can change without a new sandbox image. Anything unreadable

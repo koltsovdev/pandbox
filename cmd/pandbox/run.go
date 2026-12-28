@@ -569,6 +569,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		conversationService.SetChatFileExports(sessionService, nil)
 		if questions, ok := store.(conversation.QuestionStore); ok {
 			conversationService.SetQuestionStore(questions)
+			conversationService.SetMergeRequests(gitLabClient)
 		}
 		recoveryCtx, recoveryCancel := context.WithTimeout(mutationCtx, 30*time.Second)
 		if err := conversationService.Recover(recoveryCtx); err != nil {

@@ -3,7 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, createEvent, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { harness } from "../voice/voice.test.fixtures";
-import { card, drafts, front, later, limit, listOf, refusal, renderQuestions, wait } from "./questions.test.fixtures";
+import { card, closedOf, drafts, front, later, limit, listOf, refusal, renderQuestions, wait } from "./questions.test.fixtures";
 
 const field = () => card().getByLabelText("Your own answer");
 const key = (key: string, target: Element | Window = window) => fireEvent.keyDown(target, { key });
@@ -309,7 +309,7 @@ it("shows an answer whose question closed elsewhere until it is dismissed", asyn
   const { ready, serve, answer } = renderQuestions();
   await ready();
   key("2");
-  await serve(listOf([drafts, later], [{ ...limit, state: "withdrawn", close_reason: "Moot" }]));
+  await serve(listOf([drafts, later], [closedOf(limit, { state: "withdrawn", close_reason: "Moot" })]));
   expect(undoButton()).toBeNull();
   expect(screen.getByText("A question closed before your answer.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Show" }));
@@ -402,4 +402,26 @@ it("has no microphone without an OpenAI key", async () => {
   const { ready } = renderQuestions({ voice: { controller: voice.controller, openai: false } });
   await ready();
   expect(card().queryByRole("button", { name: /record|voice|microphone/i })).toBeNull();
+});
+
+it("leaves the answer keys to a button outside that has the focus", async () => {
+  const { ready, app } = renderQuestions();
+  const outside = document.body.appendChild(document.createElement("button"));
+  try {
+    outside.focus();
+    await ready();
+    // The page that opens takes the focus of the button that opened it.
+    expect(front()).toContainElement(document.activeElement as HTMLElement);
+    outside.focus();
+    key("1", outside);
+    expect(app.state.held).toBeUndefined();
+    key("ArrowDown", outside);
+    expect(front()).toHaveAccessibleName(drafts.question);
+    key("ArrowRight", outside);
+    expect(app.state.held).toBeUndefined();
+    key("ArrowRight");
+    expect(app.state.held?.question).toBe(drafts);
+  } finally {
+    outside.remove();
+  }
 });

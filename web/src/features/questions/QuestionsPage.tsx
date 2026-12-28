@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Question, Session } from "../../api";
+import type { ClosedQuestion as Closed, Session } from "../../api";
 import { Button } from "../../ui/Button";
 import type { AnswerVoice } from "./AnswerField";
 import { QuestionDeck } from "./QuestionDeck";
@@ -19,7 +19,7 @@ const undelivered: Record<string, string> = {
   unknown: "Pandbox could not confirm that the agent read this answer.",
 };
 
-function ClosedQuestion({ question, now, session, onOpen }: { question: Question; now: number; session?: Session; onOpen: (session: Session) => void }) {
+function ClosedQuestion({ question, now, session, onOpen }: { question: Closed; now: number; session?: Session; onOpen: (session: Session) => void }) {
   const state = question.message_state ?? "";
   const problem = undelivered[state];
   return <article className="question-card" aria-label={question.question}>
@@ -72,7 +72,7 @@ export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, o
     </header>
     {failure}
     {!list || !available && !sessionsReady ? !failed && <p className="questions-empty" role="status">Loading questions…</p>
-      : !available ? <p className="questions-empty">Turn on questions when you create a sandbox</p>
+      : !available ? <p className="questions-empty">Turn on “Ask you questions” when you create a sandbox.</p>
       : closed.length ? <section className="questions-group" aria-label="Answered">
         {closed.map(question => <ClosedQuestion key={keyOf(question)} question={question} now={now} onOpen={onOpen}
           session={sessions.find(session => session.id === question.session_id)} />)}

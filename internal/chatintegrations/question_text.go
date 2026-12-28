@@ -10,18 +10,24 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
 
-// QuestionText turns a question of the agent into its text for a connected
-// chat. The event of a closed question has no text: the answer reaches the
+// QuestionText turns a question of the agent, or a merge request that waits
+// for the user, into its text for a connected chat. The event of a closed question has no text: the answer reaches the
 // chat as the message it is.
 func QuestionText(event conversation.Event) conversation.Event {
 	event.Data = maps.Clone(event.Data)
 	delete(event.Data, "text")
-	if event.Data["phase"] != "asked" {
-		return event
-	}
 	field := func(data map[string]any, name string) string {
 		value, _ := data[name].(string)
 		return value
+	}
+	if event.Data["phase"] == conversation.MergeOpen {
+		event.Data["text"] = fmt.Sprintf("**Merge request #%d waits for you: %s**\n%s\n\nWhat changes: %s\n\nHow it was tested: %s\n\nWhat to look at: %s\n\nDecide on the Questions page or in GitLab.",
+			questionNumber(event.Data["question_id"]), field(event.Data, "question"), field(event.Data, "merge_url"),
+			field(event.Data, "done"), field(event.Data, "checked"), field(event.Data, "attention"))
+		return event
+	}
+	if event.Data["phase"] != "asked" {
+		return event
 	}
 	var text strings.Builder
 	fmt.Fprintf(&text, "**Question #%d: %s**", questionNumber(event.Data["question_id"]), field(event.Data, "question"))

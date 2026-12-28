@@ -31,10 +31,12 @@ export function peerSocketPath(key, directory = PEER_CHANNEL_DIRECTORY) {
 export const SANDBOX_LIST = 'sandbox.list';
 export const SANDBOX_SEND = 'sandbox.send';
 export const CHAT_FILE_REQUEST = 'chat.file.request';
-// The two question tools. V1 defines their fields and checks the arguments,
+// The question tools. V1 defines their fields and checks the arguments,
 // so the channel carries them as they are.
 export const USER_QUESTION_ASK = 'user.question.ask';
 export const USER_QUESTION_CLOSE = 'user.question.close';
+export const USER_MERGE_REQUEST = 'user.merge.request';
+export const USER_REQUESTS = Object.freeze([USER_QUESTION_ASK, USER_QUESTION_CLOSE, USER_MERGE_REQUEST]);
 const MAX_CHAT_FILE_PATH_BYTES = 4096;
 
 export function validChatFilePath(value) {
@@ -66,7 +68,7 @@ function parseRequest(request) {
     return validChatFilePath(request.path) && only(['type', 'key', 'path'])
       ? { kind: CHAT_FILE_REQUEST, path: request.path } : null;
   }
-  if (request.type === USER_QUESTION_ASK || request.type === USER_QUESTION_CLOSE) {
+  if (USER_REQUESTS.includes(request.type)) {
     const args = request.arguments;
     return args && typeof args === 'object' && !Array.isArray(args) && only(['type', 'key', 'arguments'])
       ? { kind: request.type, arguments: args } : null;

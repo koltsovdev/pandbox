@@ -278,6 +278,16 @@ describe("questions in the feed", () => {
     expect(posts.flatMap(post => post.tools)).toEqual([]);
   });
 
+  it("hides the call that asked to accept a merge request", () => {
+    const posts = projectFeed([
+      event(3, "user.question", { question_id: 18, phase: "checks", question: "!12 in team/api", merge_url: "https://gitlab.example/mr/12" }),
+      ...call(4, "mcp__pandbox-peer__request_merge", "Merge request !12 is #18. Pandbox watches it.", false),
+      ...call(6, "mcp__pandbox-peer__request_merge", "The merge request is not watched. It is already #18: its messages arrive on their own.", false),
+      ...call(8, "mcp__pandbox-peer__close_question", "Merge request #18 is not watched any more. Nothing changed in GitLab.", false),
+    ]);
+    expect(posts.map(post => post.seq)).toEqual([3, 6]);
+  });
+
   it("keeps refused calls, calls without a card and other tools", () => {
     const posts = projectFeed([
       asked,

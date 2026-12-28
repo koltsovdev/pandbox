@@ -39,7 +39,7 @@ func (b *questionBook) QuestionRooms(_ context.Context, owner string) ([]Questio
 	defer b.repo.mu.Unlock()
 	var rooms []QuestionRoom
 	for _, c := range b.repo.pairs {
-		if c.OwnerID != owner || len(c.Questions) == 0 {
+		if c.OwnerID != owner || len(c.Questions)+len(c.MergeRequests) == 0 {
 			continue
 		}
 		room := QuestionRoom{Conversation: c.Clone(), Repository: "team/" + c.SessionID, Outcomes: map[string]string{}}
