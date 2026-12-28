@@ -156,6 +156,11 @@ type mobileFixture struct {
 
 func newMobileFixture(t *testing.T, withMFA bool) *mobileFixture {
 	t.Helper()
+	return mobileFixtureWithPasswords(t, withMFA, useTestPasswords)
+}
+
+func mobileFixtureWithPasswords(t *testing.T, withMFA bool, configure func(*Service)) *mobileFixture {
+	t.Helper()
 	repo := &mobileRepository{memoryRepository: newMemoryRepository(), devices: map[string]MobileDevice{}}
 	cipher, err := cryptoutil.NewAEAD(make([]byte, 32))
 	if err != nil {
@@ -164,6 +169,9 @@ func newMobileFixture(t *testing.T, withMFA bool) *mobileFixture {
 	service, err := NewServiceWithCipher(repo, cipher)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if configure != nil {
+		configure(service)
 	}
 	f := &mobileFixture{t: t, ctx: context.Background(), repo: repo, service: service, now: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)}
 	service.now = func() time.Time { return f.now }
@@ -254,6 +262,30 @@ func wantMobileReason(t *testing.T, err error, reason MobileInvalidReason) {
 	var rejected *MobileAuthError
 	if !errors.As(err, &rejected) || rejected.Reason != reason || !errors.Is(err, ErrInvalidSession) {
 		t.Fatalf("error = %v, want mobile rejection %q", err, reason)
+	}
+}
+
+func TestBrowserAndMobileLoginWithArgon2id(t *testing.T) {
+	f := mobileFixtureWithPasswords(t, true, nil)
+	if !strings.HasPrefix(f.owner().PasswordHash, "$argon2id$v=19$m=65536,t=3,p=2$") {
+		t.Fatal("owner password was not hashed with the production parameters")
+	}
+	challenge, err := f.service.Login(f.ctx, "owner", mobileTestPassword)
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := f.service.CompleteLoginMFA(f.ctx, challenge.GrantToken, f.freshCode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.setBrowser(login.Token)
+	f.principal()
+	result := f.signIn()
+	if f.verifications != 2 {
+		t.Fatalf("password verifications = %d, want one per login", f.verifications)
+	}
+	if _, err := f.service.AuthenticateMobile(f.ctx, result.Token); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -376,7 +408,7 @@ func TestMobileLoginShapeIsCheckedBeforeAnyCredential(t *testing.T) {
 }
 
 func TestMobileLoginRejectionsBeforeThePasswordAreAlike(t *testing.T) {
-	f := newMobileFixture(t, true)
+	f := mobileFixtureWithPasswords(t, true, nil)
 	unknown := f.input(f.freshCode())
 	unknown.Username = "somebody-else"
 	if _, err := f.service.MobileLogin(f.ctx, unknown); !errors.Is(err, ErrInvalidCredentials) {
@@ -575,7 +607,7 @@ func TestMobileLoginRetriesOnlyADefiniteConflict(t *testing.T) {
 	})
 	t.Run("password changed meanwhile", func(t *testing.T) {
 		f := newMobileFixture(t, true)
-		replacement, _ := HashPassword("an entirely different passphrase")
+		replacement, _ := f.service.hashPassword("an entirely different passphrase")
 		f.repo.beforeCAS = func() error {
 			f.repo.beforeCAS = nil
 			f.repo.owner.PasswordHash = replacement
@@ -706,6 +738,7 @@ func TestMobileTokenInvalidation(t *testing.T) {
 			if err != nil {
 				f.t.Fatal(err)
 			}
+			useTestPasswords(offline)
 			if err := offline.ResetPassword(f.ctx, "another correct horse battery"); err != nil {
 				f.t.Fatal(err)
 			}
@@ -1028,6 +1061,7 @@ func TestOfflinePasswordResetDefeatsAStaleOwnerCAS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	useTestPasswords(offline)
 	stale := f.owner()
 	if err := offline.ResetPassword(f.ctx, "another correct horse battery"); err != nil {
 		t.Fatal(err)
@@ -1042,6 +1076,7 @@ func TestOfflinePasswordResetDefeatsAStaleOwnerCAS(t *testing.T) {
 	// The same reset landing between the password check and the factor CAS.
 	f = newMobileFixture(t, true)
 	offline, _ = NewService(plainRepository{f.repo.memoryRepository})
+	useTestPasswords(offline)
 	f.repo.beforeCAS = func() error {
 		f.repo.beforeCAS = nil
 		return offline.ResetPassword(f.ctx, "another correct horse battery")
@@ -1049,7 +1084,9 @@ func TestOfflinePasswordResetDefeatsAStaleOwnerCAS(t *testing.T) {
 	if _, err := f.service.MobileLogin(f.ctx, f.input(f.freshCode())); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("sign-in racing an offline reset = %v", err)
 	}
-	if len(f.repo.devices) != 0 || f.owner().PasswordHash == "" || VerifyPassword(f.owner().PasswordHash, mobileTestPassword) {
+	hash := f.owner().PasswordHash
+	if len(f.repo.devices) != 0 || hash == "" || f.service.verifyPasswordHash(hash, mobileTestPassword) ||
+		!f.service.verifyPasswordHash(hash, "another correct horse battery") {
 		t.Fatal("the stale factor CAS restored the old password or issued a device")
 	}
 }

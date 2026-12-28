@@ -3,6 +3,9 @@ package httpapi
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -232,8 +235,12 @@ type mobileHTTPFixture struct {
 	used     int    // recovery codes spent
 }
 
-// newMobileHTTPFixture builds an owner through the real flows (with an
-// active second factor unless withoutMFA) and a handler for cfg.
+// Only the immutable password hash is shared. Each fixture owns its store,
+// browser session and MFA credentials, even when a test changes the password.
+var mobileHTTPPasswordHash = sync.OnceValues(func() (string, error) {
+	return auth.HashPassword(mobileHTTPPassword)
+})
+
 func newMobileHTTPFixture(t *testing.T, withMFA bool, configure func(*HandlerConfig)) *mobileHTTPFixture {
 	t.Helper()
 	store := newMobileAuthStore()
@@ -246,19 +253,21 @@ func newMobileHTTPFixture(t *testing.T, withMFA bool, configure func(*HandlerCon
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	bootstrap, err := service.Bootstrap(ctx, "owner")
+	hash, err := mobileHTTPPasswordHash()
 	if err != nil {
 		t.Fatal(err)
 	}
-	limited, err := service.Login(ctx, "owner", bootstrap.TemporaryPassword)
-	if err != nil {
-		t.Fatal(err)
+	now := time.Now().UTC()
+	store.owner = &auth.Owner{
+		ID: auth.OwnerID, Username: "owner", SetupState: auth.SetupActive, PasswordHash: hash,
+		SessionVersion: 2, Revision: 3, BootstrapGeneration: 1, CreatedAt: now, UpdatedAt: now,
 	}
-	login, err := service.SetInitialPassword(ctx, limited.GrantToken, mobileHTTPPassword, mobileHTTPPassword)
-	if err != nil {
-		t.Fatal(err)
+	f := &mobileHTTPFixture{t: t, store: store, service: service, browser: rand.Text()}
+	sessionHash := tokenTestHash("web-session", f.browser)
+	store.sessions[sessionHash] = auth.WebSession{
+		ID: "browser", OwnerID: auth.OwnerID, TokenHash: sessionHash, SessionVersion: store.owner.SessionVersion,
+		CreatedAt: now, FullLoginAt: now, PasswordVerifiedAt: now, ExpiresAt: now.Add(auth.PasswordSessionTTL),
 	}
-	f := &mobileHTTPFixture{t: t, store: store, service: service, browser: login.Token}
 	if withMFA {
 		principal := f.browserPrincipal()
 		setup, err := service.BeginMFASetup(ctx, principal)
@@ -321,20 +330,68 @@ func (f *mobileHTTPFixture) loginBody(recovery string) map[string]string {
 	return map[string]string{"username": "owner", "password": mobileHTTPPassword, "recovery_code": recovery, "device_name": "Owner's iPhone", "device_platform": "ios"}
 }
 
-// signIn signs a device in over HTTP and returns its token.
+// signIn seeds a device for tests of authenticated routes. The service
+// still parses and verifies its bearer on every request.
 func (f *mobileHTTPFixture) signIn() string {
 	f.t.Helper()
+	var idBytes [16]byte
+	var secretBytes [32]byte
+	rand.Read(idBytes[:])
+	rand.Read(secretBytes[:])
+	id := hex.EncodeToString(idBytes[:])
+	secret := base64.RawURLEncoding.EncodeToString(secretBytes[:])
+	now := time.Now().UTC().Truncate(time.Millisecond)
+
+	f.store.mu.Lock()
+	defer f.store.mu.Unlock()
+	owner := f.store.owner
+	if owner.MobileDeviceEpoch == "" {
+		var epoch [16]byte
+		rand.Read(epoch[:])
+		owner.MobileDeviceEpoch = hex.EncodeToString(epoch[:])
+	}
+	f.store.devices[id] = auth.MobileDevice{
+		ID: id, OwnerID: owner.ID, Name: "Owner's iPhone", Platform: auth.MobilePlatformIOS,
+		TokenHash: tokenTestHash("mobile-device", id+":"+secret), SessionVersion: owner.SessionVersion,
+		FactorGeneration: owner.MFA.Generation, DeviceEpoch: owner.MobileDeviceEpoch, FactorKind: auth.MobileFactorRecovery,
+		CreatedAt: now, ExpiresAt: now.Add(auth.MobileDeviceTTL),
+	}
+	return auth.MobileTokenPrefix + id + "." + secret
+}
+
+func TestMobileFixtureMatchesHTTPLogin(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, nil)
+	seeded := f.signIn()
 	result := f.serve(jsonRequest(http.MethodPost, mobileLoginPath, f.loginBody(f.nextRecovery())))
 	if result.Code != http.StatusOK {
-		f.t.Fatalf("sign-in = %d %s", result.Code, result.Body.String())
+		t.Fatalf("sign-in = %d %s", result.Code, result.Body.String())
 	}
 	var body struct {
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(result.Body.Bytes(), &body); err != nil || body.Token == "" {
-		f.t.Fatalf("sign-in body %s: %v", result.Body.String(), err)
+		t.Fatalf("sign-in body %s: %v", result.Body.String(), err)
 	}
-	return body.Token
+	device := func(token string) auth.MobileDevice {
+		t.Helper()
+		principal, err := f.service.AuthenticateMobile(t.Context(), token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *principal.Device
+	}
+	got, want := device(seeded), device(body.Token)
+	// Each issuance has its own credentials and start time. Compare the
+	// entire record with those differences removed, including its lifetime.
+	if got.ID == want.ID || got.TokenHash == want.TokenHash || got.CreatedAt != got.CreatedAt.Truncate(time.Millisecond) {
+		t.Fatal("expected distinct credentials and millisecond precision")
+	}
+	got.ID, got.TokenHash = want.ID, want.TokenHash
+	got.ExpiresAt = want.CreatedAt.Add(got.ExpiresAt.Sub(got.CreatedAt))
+	got.CreatedAt = want.CreatedAt
+	if got != want {
+		t.Fatalf("seeded device = %+v, HTTP login device = %+v", got, want)
+	}
 }
 
 func withBearer(request *http.Request, token string) *http.Request {

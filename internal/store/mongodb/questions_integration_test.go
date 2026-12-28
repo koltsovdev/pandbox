@@ -38,7 +38,8 @@ func TestQuestionsLeaveWithTheMessageSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	ended.Revision++
-	ended.Questions = []conversation.Question{{Number: 17, State: conversation.QuestionAnswered, AskedAt: now, ClosedAt: &now, Choice: 1, ChoiceLabel: "First",
+	images := []conversation.QuestionImage{{Caption: "Overview", Type: "image/png", Width: 600, Height: 400, Size: 900, SHA256: strings.Repeat("a", 64)}}
+	ended.Questions = []conversation.Question{{Number: 17, State: conversation.QuestionAnswered, AskedAt: now, ClosedAt: &now, Choice: 1, ChoiceLabel: "First", Images: images,
 		QuestionForm: conversation.QuestionForm{Question: "Which one?", Options: []conversation.QuestionOption{{Label: "First", EffortHours: 1.5}}, BlocksTask: true}}}
 	if replaced, err := store.ReplaceConversation(ctx, ended); err != nil || !replaced {
 		t.Fatalf("replace = %v, %v", replaced, err)
@@ -47,7 +48,7 @@ func TestQuestionsLeaveWithTheMessageSet(t *testing.T) {
 	if err != nil || len(read.Questions) != 1 {
 		t.Fatalf("read = %+v, %v", read.Questions, err)
 	}
-	if got := read.Questions[0]; got.Number != 17 || got.Question != "Which one?" || got.Options[0].EffortHours != 1.5 || !got.BlocksTask || !got.AskedAt.Equal(now) {
+	if got := read.Questions[0]; !slices.Equal(got.Images, images) || got.Number != 17 || got.Question != "Which one?" || got.Options[0].EffortHours != 1.5 || !got.BlocksTask || !got.AskedAt.Equal(now) {
 		t.Fatalf("question = %+v", got)
 	}
 	if err := store.removeMessageSet(ctx, "ended", ended.Revision, now); err != nil {

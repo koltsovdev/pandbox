@@ -39,6 +39,13 @@ func (f *questionFixture) Questions(context.Context, string) (conversation.Quest
 			QuestionForm: conversation.QuestionForm{Question: "Which one?", BlocksTask: true}}}}}, f.err
 }
 
+func (f *questionFixture) ReadQuestionImage(_ context.Context, owner, id string, number int64, index int) (string, []byte, error) {
+	if owner != auth.OwnerID || id != "room" || number != 17 || index != 0 {
+		return "", nil, conversation.ErrNotFound
+	}
+	return "image/png", []byte("saved image"), f.err
+}
+
 func (f *questionFixture) AnswerQuestion(_ context.Context, request conversation.AnswerRequest) (conversation.Message, error) {
 	f.answered = request
 	return conversation.Message{ID: "message", State: conversation.MessageAccepted}, f.err
@@ -80,6 +87,20 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 	}
 	const answer = "/v1/conversations/room/questions/17/answer"
 	token := func(r *http.Request) { r.Header.Del("Cookie"); r.Header.Set("Authorization", "Bearer execution-token") }
+	const image = "/v1/conversations/room/questions/17/images/"
+	want(call("GET", image+"0", "", token), http.StatusForbidden, "browser_owner_required")
+	want(call("GET", image+"0", "", func(r *http.Request) { r.Header.Del("Cookie") }), http.StatusUnauthorized, "error")
+	for _, index := range []string{"-1", "none", "1"} {
+		want(call("GET", image+index, "", nil), http.StatusNotFound, "not_found")
+	}
+	result := call("GET", image+"0", "", nil)
+	want(result, http.StatusOK, "saved image")
+	if result.Header().Get("Cache-Control") != "no-store" || result.Header().Get("Content-Type") != "image/png" || result.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("image headers = %v", result.Header())
+	}
+	fixture.err = conversation.ErrUnavailable
+	want(call("GET", image+"0", "", nil), http.StatusServiceUnavailable, "image_unavailable")
+	fixture.err = nil
 	want(call("GET", "/v1/questions", "", nil), http.StatusOK, `"number":17,"question":"Which one?"`)
 	want(call("GET", "/v1/questions", "", token), http.StatusForbidden, "browser_owner_required")
 	want(call("POST", answer, `{"choice":1}`, token), http.StatusBadRequest, "ambiguous_credentials")

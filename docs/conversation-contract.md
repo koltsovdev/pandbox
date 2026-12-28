@@ -24,9 +24,23 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   `choice` (the number of an option), `text` (an own answer, or a comment on
   the choice), or both. The answer is admitted as a message to the agent: the
   202 carries that message. A question that has an outcome already is
-  `409 question_closed`. Both endpoints need the owner's browser session.
+  `409 question_closed`. Both endpoints accept the owner's browser session or mobile device token.
   A question has 3 to 5 options. A yes/no question has exactly two, labeled
   `yes` and `no` in this order, so its `choice` is 1 for yes and 2 for no.
+- An agent can attach 1 to 10 images with the optional `images` field of
+  `ask_user`. Each item needs a `path` relative to `/workspace` and a `caption`
+  of up to 120 characters. Captions count toward the 12 KiB question limit.
+  PNG, JPEG, GIF and WebP files can be up to 10 MiB each and 30 MiB together.
+  If any image fails, the tool identifies it by number and creates no question.
+  Copies already saved may remain as other questions can use the same files.
+- Open and closed questions in `GET /v1/questions` keep the ordered `images`
+  with a caption, media type (`type`), pixel width and height, and size in bytes.
+  The owner's browser or mobile device can read each saved copy with
+  `GET /v1/conversations/{id}/questions/{number}/images/{index}`, starting at
+  index 0. Replacing the original file leaves the copy unchanged. A missing
+  question, missing or changed copy, or deleted sandbox returns 404. A temporary
+  failure returns 503. Image responses have `Cache-Control: no-store` and
+  `X-Content-Type-Options: nosniff`.
 - The same agent can ask the user to accept a merge request of the connected
   GitLab. Pandbox watches it: the merge request joins `merges` in the answer of
   `GET /v1/questions`, with `merge` instead of options, once its pipeline has
@@ -39,7 +53,7 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   does not merge or close it.
   `GET /v1/conversations/{id}/merge-requests/{number}/pipeline` reads the jobs
   of the shown pipeline from GitLab, with the Code Quality findings of the
-  failed ones. Both need the owner's browser session.
+  failed ones. Both accept the owner's browser session or mobile device token.
   Every outcome reaches the agent as a message, also a decision made in GitLab.
   After a merge the results of the target branch's pipeline follow. Merging and
   closing need a GitLab token with the `api` scope.
@@ -154,7 +168,7 @@ Fields may be absent when they do not apply or are unknown.
 | `message.edited` | `message_id`, `revision`, `text`, and any retained `attachments`. |
 | `sandbox.message` | `message_id`, `direction`, `from`, `to`, `text`, and `admission` for sent messages. Endpoints identify the sandbox, session and conversation. |
 | `sandbox.message.refused` | `sandbox`, `code`, `reason`, and, when the destination is known, `message_id` and `to`. |
-| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. An event with `merge_url` is about a merge request: phases `checks` (its pipeline is awaited) and `open` (the user is asked; adds `done`, `checked` and `attention`), then `merged`, `closed` or `returned` with an optional `answer`, or `failed` (its pipeline), `draft`, `lost` (Pandbox cannot read it, or could not for half an hour), `withdrawn` or `room_closed`. |
+| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. An event with `merge_url` is about a merge request: phases `checks` (its pipeline is awaited) and `open` (the user is asked; adds `done`, `checked` and `attention`), then `merged`, `closed` or `returned` with an optional `answer`, or `failed` (its pipeline), `draft`, `lost` (Pandbox lost access or reached the limit of consecutive failed reads), `withdrawn` or `room_closed`. |
 | `operation.state` | `operation_id`, `kind`, `state`, `state_reason`, `target_turn_id`, and when known `message_id`, `answer`, and `target_end`. |
 
 Codex output events can include `data.author_selection` with the model

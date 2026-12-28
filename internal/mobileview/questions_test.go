@@ -19,6 +19,8 @@ func TestQuestionListContract(t *testing.T) {
 	if err = json.Unmarshal(raw, &list); err != nil {
 		t.Fatal(err)
 	}
+	list.Open[0].Images[0].SHA256 = "private-open-digest"
+	list.Closed[0].Images[0].SHA256 = "private-closed-digest"
 	list.Closed[0].MessageID = "private-message"
 	list.Merges[0].Merge.Project = "private-project"
 	list.Merges[0].Merge.Choice = &conversation.MergeChoice{Text: "private-decision"}

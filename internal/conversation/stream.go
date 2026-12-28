@@ -2,6 +2,8 @@ package conversation
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"
@@ -15,6 +17,49 @@ const (
 	streamRetryMin = 250 * time.Millisecond
 	streamRetryMax = 5 * time.Second
 )
+
+// Only file exports and questions need preparation before the runner
+// applies the event. All file I/O stays on the stream reader.
+type peerAdmission struct {
+	file     *chatFileAdmission
+	question *questionRequestEvent
+}
+
+func (r *runner) preparePeer(ctx context.Context, role Role, generation int, executionID string, event execution.Event) (*peerAdmission, bool) {
+	if event.Stream != "peer" {
+		return nil, true
+	}
+	data, err := base64.StdEncoding.DecodeString(event.Data)
+	if err != nil {
+		return nil, true
+	}
+	if file := decodeChatFileRequest(data); file != nil {
+		return &peerAdmission{file: file}, r.prepareChatFile(ctx, role, generation, executionID, event, file)
+	}
+	var q questionRequestEvent
+	if json.Unmarshal(data, &q) != nil || q.PeerRequestID == "" {
+		return nil, true
+	}
+	switch q.Type {
+	case questionAskRequest:
+		var reason string
+		q.form, reason = readQuestionForm(q.Arguments)
+		if reason != "" {
+			q.refusal = invalidQuestion(reason)
+		} else if len(q.form.sources) > 0 {
+			prep := questionImagePreparation{
+				role: role, generation: generation, executionID: executionID, sequence: event.Sequence, request: &q,
+			}
+			if !r.prepareQuestionImages(ctx, prep) {
+				return nil, false
+			}
+		}
+	case questionCloseRequest, mergeRequestRequest:
+	default:
+		return nil, true
+	}
+	return &peerAdmission{question: &q}, true
+}
 
 // read follows one process generation's durable output and posts it in
 // order. Transient stream failures resume from the last posted cursor.
@@ -50,15 +95,15 @@ func (r *runner) read(ctx context.Context, role Role, generation int, executionI
 				}
 				event := *frame.Output
 				after = event.Sequence
-				file := decodeChatFileRequest(event)
-				if file != nil && !r.prepareChatFile(ctx, role, generation, executionID, event, file) {
+				admission, ok := r.preparePeer(ctx, role, generation, executionID, event)
+				if !ok {
 					return context.Canceled
 				}
 				// Applied before the next frame is read, so the outbox bound
 				// holds to one chunk.
 				var stalled bool
 				var resume uint64
-				if !r.postWait(ctx, func() { stalled, resume = r.output(role, generation, executionID, event, file) }) {
+				if !r.postWait(ctx, func() { stalled, resume = r.output(role, generation, executionID, event, admission) }) {
 					return context.Canceled
 				}
 				if stalled {

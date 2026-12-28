@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/koltsovdev/pandbox/internal/session"
 )
 
 // The question an agent puts to the user: its fields, their limits, what
@@ -28,6 +30,8 @@ const (
 	optionTextLimit      = 300
 	questionReasonLimit  = 400
 	questionDetailsLimit = 6000
+	maxQuestionImages    = 10
+	imageCaptionLimit    = 120
 	closeReasonLimit     = 400
 	mergeLinkLimit       = 500
 	mergeTextLimit       = 600
@@ -55,6 +59,7 @@ const (
 const questionInstructions = `Questions to the user:
 - Use ask_user only for what the user decides: product behavior, money, access, anything irreversible. Decide reversible things yourself and mention them in your report.
 - One call, one decision. Write for a CEO who remembers nothing about this task and will not open anything: no jargon, abbreviations or internal numbers. Use the user's language.
+- When asking for design approval, attach the images to the question instead of sending them in the chat.
 - The call returns at once and the answer arrives later as a user message. Do not wait, poll or repeat the question in the chat. Do work that does not depend on the answer, or end your turn.
 - If another agent gave you the task, ask that agent instead.
 - If the question is no longer needed or the user answered it in the chat, call close_question.
@@ -113,7 +118,7 @@ func toolDefinitions(merges bool) string {
 		{
 			"name": askUserTool,
 			"description": "Put one decision to the user as a card with options. Returns the question's number at once; the answer arrives later as a user message. " +
-				"All fields except details are required.",
+				"All fields except details and images are required.",
 			"inputSchema": object(map[string]any{
 				"question": text(questionLineLimit, "The decision to make, in one sentence."),
 				"context":  text(questionContextLimit, "1-2 sentences: what is going on and why, for someone who remembers nothing."),
@@ -124,6 +129,13 @@ func toolDefinitions(merges bool) string {
 				"reason":      text(questionReasonLimit, "Why you recommend it."),
 				"blocks_task": map[string]any{"type": "boolean", "description": "true if the task cannot be finished without the decision."},
 				"details":     text(questionDetailsLimit, "Optional Markdown, for example a table. Shown collapsed."),
+				"images": map[string]any{"type": "array", "minItems": 1, "maxItems": maxQuestionImages,
+					"description": fmt.Sprintf("PNG, JPEG, GIF or WebP. Up to %d MiB each and %d MiB total. Captions count toward the %d KiB question limit.",
+						session.MaxUploadBytes>>20, questionImagesBytes>>20, questionFormBytes>>10),
+					"items": object(map[string]any{
+						"path":    text(session.MaxWorkspaceFilePathBytes, "A file path relative to /workspace, for example repo/mockup.png."),
+						"caption": text(imageCaptionLimit, "What this image shows."),
+					}, "path", "caption")},
 			}, "question", "context", "problem", "options", "recommended", "reason", "blocks_task"),
 		},
 		{
@@ -277,11 +289,19 @@ func (o formObject) boolean(field string) bool {
 	return value
 }
 
+// Source paths are used only while preparing the question.
+type questionInput struct {
+	QuestionForm
+	sources []questionImageSource
+}
+
+type questionImageSource struct{ path, caption string }
+
 // readQuestionForm checks the arguments of ask_user. refusal names every
 // wrong field; it is empty for a valid form.
-func readQuestionForm(arguments json.RawMessage) (form QuestionForm, refusal string) {
+func readQuestionForm(arguments json.RawMessage) (form questionInput, refusal string) {
 	var reader formReader
-	object := reader.object(arguments, "", "question", "context", "problem", "options", "recommended", "reason", "blocks_task", "details")
+	object := reader.object(arguments, "", "question", "context", "problem", "options", "recommended", "reason", "blocks_task", "details", "images")
 	form.Question = object.line("question", questionLineLimit)
 	form.Context = object.text("context", questionContextLimit, true)
 	form.Problem = object.text("problem", questionProblemLimit, true)
@@ -310,6 +330,21 @@ func readQuestionForm(arguments json.RawMessage) (form QuestionForm, refusal str
 	form.Reason = object.text("reason", questionReasonLimit, true)
 	form.BlocksTask = object.boolean("blocks_task")
 	form.Details = object.text("details", questionDetailsLimit, false)
+	if raw, present := object.fields["images"]; present {
+		var images []json.RawMessage
+		if json.Unmarshal(raw, &images) != nil || len(images) < 1 || len(images) > maxQuestionImages {
+			reader.problem("images", "must be a list of 1 to %d images", maxQuestionImages)
+		} else {
+			for i, raw := range images {
+				item := reader.object(raw, fmt.Sprintf("image %d", i+1), "path", "caption")
+				var path string
+				if value, ok := item.value("path", true); ok && (json.Unmarshal(value, &path) != nil || !session.ValidWorkspaceFilePath(path)) {
+					reader.problem(item.name("path"), "must be a file path relative to /workspace")
+				}
+				form.sources = append(form.sources, questionImageSource{path, item.line("caption", imageCaptionLimit)})
+			}
+		}
+	}
 	if size := form.bytes(); len(reader.problems) == 0 && size > questionFormBytes {
 		return form, fmt.Sprintf("The question takes %d bytes, the limit is %d. Shorten details first.", size, questionFormBytes)
 	}
@@ -317,10 +352,13 @@ func readQuestionForm(arguments json.RawMessage) (form QuestionForm, refusal str
 }
 
 // bytes is the size of the form's texts, which make up nearly all of it.
-func (f QuestionForm) bytes() int {
+func (f questionInput) bytes() int {
 	size := len(f.Question) + len(f.Context) + len(f.Problem) + len(f.Reason) + len(f.Details)
 	for _, option := range f.Options {
 		size += len(option.Label) + len(option.Pros) + len(option.Cons)
+	}
+	for _, source := range f.sources {
+		size += len(source.caption)
 	}
 	return size
 }

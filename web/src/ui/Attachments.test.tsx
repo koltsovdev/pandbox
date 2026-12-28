@@ -187,6 +187,17 @@ it("opens an image whose thumbnail waits for a slot without waiting for the othe
   expect(viewer.queryByText(/^Loading/)).toBeNull();
 });
 
+it("shares a thumbnail download with the viewer when opened before it finishes", async () => {
+  const { files, fetched, settle } = heldFiles(["chat.png"]);
+  show(files);
+  await bringIntoView(["chat.png"]);
+  expect(fetched).toEqual(["chat.png"]);
+  fireEvent.click(card("chat.png"));
+  await settle("chat.png");
+  await within(screen.getByRole("dialog")).findByRole("img", { name: "chat.png" });
+  expect(fetched).toEqual(["chat.png"]);
+});
+
 it("shows an unsized image over 10 MiB opened while its thumbnail downloads", async () => {
   const large = [png, new Uint8Array(10 * 1024 * 1024 + 1 - png.length)];
   const { files, fetched, settle } = heldFiles(["large.png"], {}, { "large.png": large });
@@ -198,6 +209,7 @@ it("shows an unsized image over 10 MiB opened while its thumbnail downloads", as
   const viewer = within(screen.getByRole("dialog"));
   await waitFor(() => expect(viewer.getByRole("img", { name: "large.png" }).getAttribute("src")).toMatch(/^data:image\/png;base64,/));
   expect(viewer.queryByText(/^Loading/)).toBeNull();
+  expect(fetched).toEqual(["large.png"]);
 });
 
 it("downloads a file once when its card is clicked again during the download", async () => {

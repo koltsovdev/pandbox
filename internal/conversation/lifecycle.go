@@ -324,7 +324,7 @@ func (r *runner) nextGeneration(role Role, key string, resume bool) bool {
 	case a.Spec.Kind == agents.Codex:
 		a.ConversationID, a.ConversationStarted = "", false
 	}
-	tools := r.nextTools(role, false)
+	tools := r.nextTools(role)
 	r.rememberCodexTold(a, resume, tools)
 	a.StartTools = &tools
 	a.StartArgv = codexArgv

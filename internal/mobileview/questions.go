@@ -25,6 +25,7 @@ type Question struct {
 	Reason         string           `json:"reason,omitempty"`
 	BlocksTask     bool             `json:"blocks_task"`
 	Details        string           `json:"details,omitempty"`
+	Images         []QuestionImage  `json:"images,omitempty"`
 	State          string           `json:"state"`
 	AskedAt        time.Time        `json:"asked_at"`
 	ClosedAt       *time.Time       `json:"closed_at,omitempty"`
@@ -45,6 +46,14 @@ type QuestionOption struct {
 	Pros        string  `json:"pros"`
 	Cons        string  `json:"cons"`
 	EffortHours float64 `json:"effort_hours"`
+}
+
+type QuestionImage struct {
+	Caption string `json:"caption"`
+	Type    string `json:"type"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Size    int64  `json:"size"`
 }
 
 type QuestionSandbox struct {
@@ -94,6 +103,9 @@ func questions(values []conversation.QuestionView) []Question {
 			ConversationID: v.ConversationID, SessionID: v.SessionID, Repository: v.Repository}
 		for _, o := range q.Options {
 			card.Options = append(card.Options, QuestionOption{Label: o.Label, Pros: o.Pros, Cons: o.Cons, EffortHours: o.EffortHours})
+		}
+		for _, image := range q.Images {
+			card.Images = append(card.Images, QuestionImage{Caption: image.Caption, Type: image.Type, Width: image.Width, Height: image.Height, Size: image.Size})
 		}
 		if s := v.Sandbox; s != nil {
 			card.Sandbox = &QuestionSandbox{Name: s.Name, ColorKey: s.ColorKey, PaletteVersion: s.PaletteVersion, Background: s.Background, Foreground: s.Foreground}

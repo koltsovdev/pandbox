@@ -67,24 +67,37 @@ func usesStartInstructions(kind string, resume bool) bool {
 	return kind != agents.Codex || !resume
 }
 
-// announceInstructions promises instructions only if every participant will
-// use them. A service-controlled conversation has its own private instructions.
-func (r *runner) announceInstructions(data map[string]any) {
+type instructionHint struct {
+	follow, questions bool
+}
+
+// Promise instructions only if every participant will use them. A
+// service-controlled conversation has its own private instructions.
+func (r *runner) readyInstructionHint() instructionHint {
 	if r.conv.ServiceControlled {
-		return
+		return instructionHint{}
 	}
 	for _, role := range r.conv.Roles() {
 		a := r.conv.Participant(role)
 		if !usesStartInstructions(a.Spec.Kind, a.canResume()) {
-			return
+			return instructionHint{}
 		}
 	}
-	tools := r.nextTools(Primary, true)
-	if !tools.channel(r.conv.Paired()) {
+	// Merges require questions. Check file support only if it can change the hint.
+	tools := processTools{Messenger: r.messengerTools(Primary), Questions: r.questionTools(Primary)}
+	return instructionHint{
+		follow:    tools.channel(r.conv.Paired()) || r.chatFileTools(Primary),
+		questions: tools.Questions,
+	}
+}
+
+func (r *runner) announceInstructions(data map[string]any) {
+	hint := r.readyInstructionHint()
+	if !hint.follow {
 		return
 	}
 	data["instructions_follow"] = true
-	if tools.Questions {
+	if hint.questions {
 		data["asks_questions"] = true
 	}
 }

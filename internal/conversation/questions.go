@@ -51,14 +51,15 @@ var (
 	ErrAnswerTooLong = errors.New("answer is too long")
 )
 
-// Question is one stored question. A closed one keeps its wording and what
-// became of it; the event of the feed keeps the whole form.
+// Question is one stored question. A closed one keeps its wording, images
+// and outcome. The feed event keeps the whole form.
 type Question struct {
 	Number       int64 `bson:"number" json:"number"`
 	QuestionForm `bson:",inline"`
-	State        string     `bson:"state" json:"state"`
-	AskedAt      time.Time  `bson:"asked_at" json:"asked_at"`
-	ClosedAt     *time.Time `bson:"closed_at,omitempty" json:"closed_at,omitempty"`
+	Images       []QuestionImage `bson:"images,omitempty" json:"images,omitempty"`
+	State        string          `bson:"state" json:"state"`
+	AskedAt      time.Time       `bson:"asked_at" json:"asked_at"`
+	ClosedAt     *time.Time      `bson:"closed_at,omitempty" json:"closed_at,omitempty"`
 	// Choice is the chosen option's number, 0 when the user wrote an answer
 	// of their own. Answer is that answer, or the comment on the choice.
 	Choice      int    `bson:"choice,omitempty" json:"choice,omitempty"`
@@ -97,19 +98,20 @@ type questionRequestEvent struct {
 	PeerRequestID string          `json:"peer_request_id"`
 	DeadlineAt    time.Time       `json:"deadline_at"`
 	Arguments     json.RawMessage `json:"arguments"`
+
+	form    questionInput
+	images  []QuestionImage
+	refusal execution.PeerDecision
 }
 
 // questionRequest applies one call of the question tools by role's current
 // process. The question, its event and the answer to the call are saved
 // together; a call read again after a restart gets the saved answer.
-func (r *runner) questionRequest(from Role, sequence uint64, data []byte) {
-	var request questionRequestEvent
-	if json.Unmarshal(data, &request) != nil || request.PeerRequestID == "" ||
-		(request.Type != questionAskRequest && request.Type != questionCloseRequest && request.Type != mergeRequestRequest) ||
-		!request.DeadlineAt.After(r.service.now()) {
+func (r *runner) questionRequest(from Role, sequence uint64, request *questionRequestEvent) {
+	a := r.conv.Participant(from)
+	if sequence <= a.Cursor || !request.DeadlineAt.After(r.service.now()) {
 		return
 	}
-	a := r.conv.Participant(from)
 	executionID := a.ExecutionID
 	if decision, seen := a.peerOutcome(request.PeerRequestID); seen {
 		r.replyPeer(from, executionID, request.PeerRequestID, decision)
@@ -125,7 +127,7 @@ func (r *runner) questionRequest(from Role, sequence uint64, data []byte) {
 	case code != "":
 		decision = execution.PeerDecision{Code: code, Message: reason}
 	case request.Type == questionAskRequest:
-		decision = r.askQuestion(from, request.Arguments)
+		decision = r.askQuestion(from, request)
 	case request.Type == mergeRequestRequest:
 		decision = r.requestMerge(from, request.Arguments)
 	default:
@@ -140,17 +142,14 @@ func (r *runner) questionRequest(from Role, sequence uint64, data []byte) {
 // questionRefusal checks what does not depend on the arguments.
 func (r *runner) questionRefusal(from Role) (code, reason string) {
 	a := r.conv.Participant(from)
-	if from != Primary || a.StartTools == nil || !a.StartTools.Questions || r.conv.Status != StatusActive || r.closing() {
+	if from != Primary || r.fenced || r.ctx.Err() != nil || r.conv.Status != StatusActive || r.closing() ||
+		a.Ending != nil || a.StartTools == nil || !a.StartTools.Questions {
 		return "questions_unavailable", "This agent cannot put questions to the user."
 	}
 	return "", ""
 }
 
-func (r *runner) askQuestion(from Role, arguments json.RawMessage) execution.PeerDecision {
-	form, refusal := readQuestionForm(arguments)
-	if refusal != "" {
-		return execution.PeerDecision{Code: "invalid_question", Message: "No question was created. " + refusal}
-	}
+func (r *runner) questionLimitRefusal() string {
 	var open []string
 	for _, question := range r.conv.Questions {
 		if question.State == QuestionOpen {
@@ -158,15 +157,36 @@ func (r *runner) askQuestion(from Role, arguments json.RawMessage) execution.Pee
 		}
 	}
 	if len(open) >= openQuestionLimit {
-		return execution.PeerDecision{Code: "too_many_questions", Message: fmt.Sprintf(
+		return fmt.Sprintf(
 			"No question was created: %s are still open, the limit is %d. Wait for an answer, or call %s for one that is no longer needed.",
-			strings.Join(open, ", "), openQuestionLimit, closeQuestionTool)}
+			strings.Join(open, ", "), openQuestionLimit, closeQuestionTool)
+	}
+	return ""
+}
+
+func invalidQuestion(reason string) execution.PeerDecision {
+	return execution.PeerDecision{Code: "invalid_question", Message: "No question was created. " + reason}
+}
+
+func (r *runner) askQuestion(from Role, request *questionRequestEvent) execution.PeerDecision {
+	if request.refusal.Code != "" {
+		return request.refusal
+	}
+	if reason := r.questionLimitRefusal(); reason != "" {
+		return execution.PeerDecision{Code: "too_many_questions", Message: reason}
+	}
+	if len(request.images) != len(request.form.sources) {
+		// Preparation may have skipped a full queue before an answer freed a slot.
+		return execution.PeerDecision{Code: "export_unavailable", Message: "No question was created. The images were not prepared. Try again later."}
 	}
 	number, err := r.nextQuestionNumber()
 	if err != nil {
 		return execution.PeerDecision{Code: "store_unavailable", Message: "No question was created: Pandbox could not number it. Try again later."}
 	}
-	question := Question{Number: number, QuestionForm: form, State: QuestionOpen, AskedAt: r.now()}
+	if !request.DeadlineAt.After(r.service.now()) {
+		return execution.PeerDecision{Code: "expired", Message: "No question was created. The request expired."}
+	}
+	question := Question{Number: number, QuestionForm: request.form.QuestionForm, Images: request.images, State: QuestionOpen, AskedAt: r.now()}
 	r.conv.Questions = append(slices.Clone(r.conv.Questions), question)
 	r.record(EventUserQuestion, from, question.askedData())
 	return execution.PeerDecision{OK: true, Message: fmt.Sprintf(

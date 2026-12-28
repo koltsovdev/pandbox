@@ -286,7 +286,7 @@ func testLoggingBoundsAndStopsActualSender(t *testing.T) {
 	}
 	start = time.Now()
 	e.Close()
-	if elapsed := time.Since(start); elapsed > 750*time.Millisecond {
+	if elapsed := time.Since(start); elapsed > udpDrainBudget {
 		t.Fatalf("Close waited %v for a blocked sender", elapsed)
 	}
 	select {

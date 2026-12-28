@@ -63,6 +63,7 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // its answer holds the text alone.
 var mobileOpenRoutes = []string{
 	"GET /v1/questions",
+	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",
 	"POST /v1/conversations/{id}/merge-requests/{number}/decision",
 	"GET /v1/conversations/{id}/merge-requests/{number}/pipeline",

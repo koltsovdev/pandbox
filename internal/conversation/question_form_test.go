@@ -100,7 +100,9 @@ func TestQuestionSchemaMatchesTheCheck(t *testing.T) {
 			Type       string   `json:"type"`
 			Required   []string `json:"required"`
 			Properties map[string]struct {
-				Items struct {
+				MinItems int `json:"minItems"`
+				MaxItems int `json:"maxItems"`
+				Items    struct {
 					Required []string `json:"required"`
 				} `json:"items"`
 			} `json:"properties"`
@@ -111,6 +113,9 @@ func TestQuestionSchemaMatchesTheCheck(t *testing.T) {
 		t.Fatalf("definitions = %+v, %v", tools, err)
 	}
 	schema := tools[0].InputSchema
+	if images := schema.Properties["images"]; images.MinItems != 1 || images.MaxItems != 10 || !slices.Equal(images.Items.Required, []string{"path", "caption"}) {
+		t.Fatalf("image schema = %+v", images)
+	}
 	for field := range schema.Properties {
 		_, refusal := readQuestionForm(encodeArguments(t, questionArguments(func(a map[string]any) { delete(a, field) })))
 		if required := slices.Contains(schema.Required, field); (refusal == field+" is required.") != required {
@@ -133,6 +138,44 @@ func TestQuestionSchemaMatchesTheCheck(t *testing.T) {
 		delete(arguments, field)
 		if _, _, refusal := readQuestionClose(encodeArguments(t, arguments)); refusal != field+" is required." {
 			t.Errorf("close field %s: %q", field, refusal)
+		}
+	}
+}
+
+func TestQuestionImageArguments(t *testing.T) {
+	entry := func(path, caption string) map[string]any { return map[string]any{"path": path, "caption": caption} }
+	read := func(images any, details string) (questionInput, string) {
+		args := questionArguments(nil)
+		args["images"], args["details"] = images, details
+		return readQuestionForm(encodeArguments(t, args))
+	}
+	var ten []any
+	for range 10 {
+		ten = append(ten, entry("repo/mock up.png", strings.Repeat("ø", 120)))
+	}
+	input, reason := read(ten, "")
+	if reason != "" || len(input.sources) != 10 {
+		t.Fatalf("ten images: %q", reason)
+	}
+	details := strings.Repeat("ø", (questionFormBytes-input.bytes())/2)
+	if input, reason = read(ten, details); reason != "" || input.bytes() != questionFormBytes {
+		t.Fatalf("at limit: %d, %q", input.bytes(), reason)
+	}
+	if _, reason = read(ten, details+"a"); !strings.Contains(reason, "12289 bytes") {
+		t.Fatalf("over limit: %q", reason)
+	}
+	for _, tc := range []struct {
+		images any
+		want   string
+	}{
+		{nil, "images must be a list"}, {[]any{}, "images must be a list"}, {append(ten, ten[0]), "images must be a list"},
+		{[]any{nil}, "image 1 must be an object"}, {[]any{map[string]any{}}, "image 1.path is required. image 1.caption is required."},
+		{[]any{entry("/workspace/file", "Title")}, "image 1.path"}, {[]any{ten[0], entry("../file", "Title")}, "image 2.path"},
+		{[]any{entry("file", "  ")}, "image 1.caption must not be empty"}, {[]any{entry("file", strings.Repeat("ø", 121))}, "image 1.caption has 121"},
+		{[]any{map[string]any{"url": "input"}}, "image 1.url is not a known field"},
+	} {
+		if _, reason := read(tc.images, ""); !strings.Contains(reason, tc.want) {
+			t.Errorf("refusal %q, want %q", reason, tc.want)
 		}
 	}
 }

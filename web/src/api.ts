@@ -686,6 +686,13 @@ export interface Session {
   created_at: string;
 }
 
+export interface QuestionImage {
+  caption: string;
+  type: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+  width: number;
+  height: number;
+  size: number;
+}
 export interface QuestionOption {
   label: string;
   pros: string;
@@ -714,10 +721,12 @@ interface CardPlace {
 }
 /** An open question. */
 export interface Question extends CardPlace, QuestionForm {
+  images?: QuestionImage[];
   state: "open" | (string & {});
 }
-/** V1 keeps the wording of a closed question and what became of it, not its form. */
+/** A closed question keeps its wording, images and outcome. */
 export interface ClosedQuestion extends CardPlace, Partial<QuestionForm> {
+  images?: QuestionImage[];
   state: "answered" | "withdrawn" | (string & {});
   closed_at?: string;
   choice?: number;
@@ -1663,6 +1672,8 @@ export const api = {
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),
   questions: (signal?: AbortSignal) => request<QuestionList>("/v1/questions", { signal, cache: "no-store" }),
+  questionImage: (conversation: string, number: number, index: number, signal: AbortSignal) =>
+    request<Blob>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/images/${index}`, { signal, cache: "no-store" }, undefined, "blob"),
   answerQuestion: (conversation: string, number: number, answer: { choice: number; text: string }, key: string) =>
     request<{ message: { id: string; state: string } }>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, {
       method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(answer),

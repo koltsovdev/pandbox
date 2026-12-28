@@ -2,7 +2,9 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, createEvent, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { api } from "../../api";
 import { harness } from "../voice/voice.test.fixtures";
+import { selectThumbnailAction, thumbnailActionProperty } from "./QuestionGallery";
 import { card, closedOf, drafts, front, later, limit, listOf, refusal, renderQuestions, wait } from "./questions.test.fixtures";
 
 const field = () => card().getByLabelText("Your own answer");
@@ -40,6 +42,117 @@ function wheel(deltaY: number, on: Element = front().querySelector(".deck-body")
   return fireEvent(on, event);
 }
 const pause = () => wait(400);
+
+const images = ["Draft list", "Published list"].map((caption, index) => ({
+  caption, type: "image/gif" as const, width: 480, height: index ? 1200 : 320, size: 6,
+}));
+
+it("loads only the front question, selects a thumbnail and opens its caption in the viewer", async () => {
+  const read = vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
+  const { ready } = renderQuestions({ open: [limit, { ...drafts, images }, { ...later, images }] });
+  await ready();
+  expect(read).not.toHaveBeenCalled();
+  key("ArrowDown");
+  await pause();
+  expect(front().style.getPropertyValue("--deck-width")).toBe("70rem");
+  expect(read.mock.calls.map(([id, number, index]) => [id, number, index])).toEqual([["c1", 18, 0], ["c1", 18, 1]]);
+  const tall = card().getByRole("button", { name: "Published list" });
+  expect(tall.querySelector("img")).toHaveAttribute("data-tall");
+  // jsdom does not apply the wide card's container query.
+  front().querySelector<HTMLElement>(".question-gallery")!.style.setProperty(thumbnailActionProperty, selectThumbnailAction);
+  fireEvent.click(tall);
+  expect(card().getByRole("button", { name: "Open Published list" }).querySelector("img")).not.toHaveAttribute("data-tall");
+  expect(card().getByText("2 / 2")).toBeVisible();
+  fireEvent.click(card().getByRole("button", { name: "Open Published list" }));
+  expect(screen.getByRole("dialog", { name: "Published list" })).toBeVisible();
+  expect(screen.getByRole("img", { name: "Published list" })).toBeVisible();
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("keeps an image available for download when the browser cannot decode it", async () => {
+  const read = vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
+  const { ready } = renderQuestions({ open: [{ ...drafts, images: images.slice(0, 1) }] });
+  await ready();
+  await pause();
+  const opener = card().getByRole("button", { name: "Open Draft list" });
+  fireEvent.error(opener.querySelector("img")!);
+  expect(opener).toBeEnabled();
+  expect(opener).toHaveTextContent("No preview");
+  fireEvent.click(opener);
+  expect(screen.getByRole("dialog", { name: "Draft list" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Download Draft list" })).toBeEnabled();
+  expect(read).toHaveBeenCalledOnce();
+});
+
+it("retries a failed picture and keeps focus in the gallery when the opener disappears", async () => {
+  vi.spyOn(api, "questionImage").mockRejectedValueOnce(refusal(503, "unavailable")).mockResolvedValue(new Blob(["GIF89a"]));
+  const { ready } = renderQuestions({ open: [{ ...drafts, images: images.slice(0, 1) }] });
+  await ready();
+  const gallery = front().querySelector("[data-question-gallery]")!;
+  expect(card().getByRole("alert")).toHaveTextContent("Couldn’t load this image");
+  expect(gallery.querySelector("svg")).toBeNull();
+  fireEvent.click(card().getByRole("button", { name: "Retry" }));
+  await pause();
+  expect(gallery).toHaveFocus();
+  const opener = card().getByRole("button", { name: "Open Draft list" });
+  fireEvent.click(opener);
+  // Like a button hidden by the narrow layout, the opener has no client rects.
+  opener.blur();
+  key("Escape", document.body);
+  await wait();
+  expect(gallery).toHaveFocus();
+  key("ArrowLeft", gallery);
+  expect(front()).toHaveAccessibleName(drafts.question);
+  expect(undoButton()).toBeNull();
+});
+
+it("leaves keys and swipes on the image strip to the gallery, including Escape with an answer pending", async () => {
+  vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
+  const { ready, answer } = renderQuestions({ phone: true, open: [limit, { ...drafts, images }, later] });
+  await ready();
+  key("1");
+  await pause();
+  const thumb = card().getByRole("button", { name: "Draft list" });
+  thumb.focus();
+  key("ArrowRight", thumb);
+  key("ArrowLeft", thumb);
+  key("ArrowDown", thumb);
+  key("Escape", thumb);
+  expect(drag(-180, 0, thumb).native).toBe(true);
+  expect(wheel(200, thumb)).toBe(true);
+  await pause();
+  expect(front()).toHaveAccessibleName(drafts.question);
+  expect(undoButton()).toBeVisible();
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.click(thumb);
+  expect(screen.getByRole("dialog", { name: "Draft list" })).toBeVisible();
+});
+
+it("keeps the deck idle when Next disappears with focus and restores the opener on Escape", async () => {
+  vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
+  const { ready } = renderQuestions({ open: [limit, { ...drafts, images }, later] });
+  await ready();
+  key("1");
+  await pause();
+  const opener = card().getByRole("button", { name: "Open Draft list" });
+  vi.spyOn(opener, "getClientRects").mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+  fireEvent.click(opener);
+  const next = screen.getByRole("button", { name: "Next file" });
+  next.focus();
+  fireEvent.click(next);
+  expect(next).not.toBeInTheDocument();
+  expect(document.body).toHaveFocus();
+  key("ArrowLeft", document.body);
+  expect(screen.getByRole("dialog", { name: "Draft list" })).toBeVisible();
+  key("Escape", document.body);
+  await wait();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(opener).toHaveFocus();
+  key("ArrowRight", opener);
+  key("Escape", opener);
+  expect(front()).toHaveAccessibleName(drafts.question);
+  expect(undoButton()).toBeVisible();
+});
 
 it("shows one whole card, the blocking ones first, and passes them without an answer", async () => {
   const { ready, answer, onOpen } = renderQuestions();

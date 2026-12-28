@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
@@ -411,6 +412,62 @@ func (r collectorPollingRuntime) ListManaged(ctx context.Context) ([]appRuntime.
 		return nil, ctx.Err()
 	}
 	return nil, nil
+}
+
+type firstWriteTimeout struct {
+	slog.Handler
+	ids []string
+}
+
+func (h *firstWriteTimeout) Handle(_ context.Context, record slog.Record) error {
+	record.Attrs(func(a slog.Attr) bool {
+		if a.Key == "event_id" {
+			h.ids = append(h.ids, a.Value.String())
+		}
+		return true
+	})
+	if len(h.ids) == 1 {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestCollectorRetriesUnconfirmedDiagnostic(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		sandbox := appRuntime.Sandbox{ContainerID: "container", SessionID: "session", Role: appRuntime.RoleWorkspace,
+			Running: true, RuntimeProtocol: appRuntime.AgentProtocolV1, RuntimeContract: appRuntime.CurrentContractDigest(), RuntimeIncarnation: "runtime"}
+		handler := &firstWriteTimeout{Handler: slog.DiscardHandler}
+		recorder := NewRecorder(slog.New(handler), "installation")
+		recorder.AdvanceSequence(sandbox.RuntimeIncarnation, 7)
+		event := Event{Action: "diagnostic_incident", Sequence: 8, OccurredAt: time.Now()}
+		var cursors []float64
+		runtime := collectorDynamicRuntime{sandboxes: []appRuntime.Sandbox{sandbox}}
+		runtime.open = func(context.Context, appRuntime.Sandbox) (appRuntime.AgentBridge, error) {
+			return &collectorDynamicBridge{identity: collectorIdentity(sandbox), reply: func(request map[string]any) map[string]any {
+				cursors = append(cursors, request["after_sequence"].(float64))
+				return map[string]any{"audit": map[string]any{"latest_sequence": 8, "events": []Event{event}}}
+			}}, nil
+		}
+		collector, err := NewCollector(runtime, recorder, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go collector.Run(ctx, DiagnosticCollectionInterval)
+		synctest.Wait()
+		if recorder.LastSequence("runtime") != 7 || recorder.Snapshot().AuditEventsTotal != 0 {
+			t.Fatal("the unconfirmed write advanced the cursor")
+		}
+		time.Sleep(DiagnosticCollectionInterval)
+		synctest.Wait()
+		if len(cursors) != 2 || cursors[0] != 7 || cursors[1] != 7 || len(handler.ids) != 2 || handler.ids[0] == "" || handler.ids[0] != handler.ids[1] {
+			t.Fatalf("retry cursors = %v, event IDs = %v", cursors, handler.ids)
+		}
+		if recorder.LastSequence("runtime") != 8 || recorder.Snapshot().AuditEventsTotal != 1 {
+			t.Fatal("retry did not confirm exactly one event")
+		}
+	})
 }
 
 func TestCollectorRunRepeatsAndStopsOnCancellation(t *testing.T) {
