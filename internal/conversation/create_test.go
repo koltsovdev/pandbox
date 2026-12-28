@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"testing/synctest"
 
 	"github.com/koltsovdev/pandbox/internal/session"
 )
@@ -11,41 +12,43 @@ import (
 func TestConversationListNotifiesOnCreateAndConfirmedStatus(t *testing.T) {
 	for _, scenario := range []string{"accepted", "lost create acknowledgement"} {
 		t.Run(scenario, func(t *testing.T) {
-			h := newBareHarness(t)
-			h.sandboxes.ready = false
-			request := h.createRequest("claude", "codex")
-			if scenario == "lost create acknowledgement" {
-				h.fault(func(m *memoryRepository, _ *fakeExecutions) { m.lostInsertAcks = 1 })
-			}
-			type notification struct {
-				owner, sandbox string
-				stored         Status
-			}
-			updates := make(chan notification, 8)
-			h.service.SetConversationChangeNotifier(func(owner, sandbox string) {
-				p, _ := h.repo.ConversationByIdempotencyKey(t.Context(), owner, request.IdempotencyKey)
-				updates <- notification{owner, sandbox, p.Status}
-			})
-			p := h.create(request)
-			h.pair = p
-			want := func(status Status) {
-				t.Helper()
-				h.eventually("conversation list invalidation", func() bool { return len(updates) > 0 })
-				if update := <-updates; update != (notification{p.OwnerID, p.SessionID, status}) {
-					t.Fatalf("notification = %+v, expected durable %s for %s/%s", update, status, p.OwnerID, p.SessionID)
+			synctest.Test(t, func(t *testing.T) {
+				h := newBareHarness(t)
+				h.sandboxes.ready = false
+				request := h.createRequest("claude", "codex")
+				if scenario == "lost create acknowledgement" {
+					h.fault(func(m *memoryRepository, _ *fakeExecutions) { m.lostInsertAcks = 1 })
 				}
-			}
-			want(StatusProvisioning)
-			if _, err := h.send("pending-input", Primary, "Wait while provisioning"); err != nil {
-				t.Fatal(err)
-			}
-			if len(updates) != 0 {
-				t.Fatal("adoption or an unchanged status produced an extra notification")
-			}
-			h.sandboxes.mu.Lock()
-			h.sandboxes.ready = true
-			h.sandboxes.mu.Unlock()
-			want(StatusActive)
+				type notification struct {
+					owner, sandbox string
+					stored         Status
+				}
+				updates := make(chan notification, 8)
+				h.service.SetConversationChangeNotifier(func(owner, sandbox string) {
+					p, _ := h.repo.ConversationByIdempotencyKey(t.Context(), owner, request.IdempotencyKey)
+					updates <- notification{owner, sandbox, p.Status}
+				})
+				p := h.create(request)
+				h.pair = p
+				want := func(status Status) {
+					t.Helper()
+					h.eventually("conversation list invalidation", func() bool { return len(updates) > 0 })
+					if update := <-updates; update != (notification{p.OwnerID, p.SessionID, status}) {
+						t.Fatalf("notification = %+v, expected durable %s for %s/%s", update, status, p.OwnerID, p.SessionID)
+					}
+				}
+				want(StatusProvisioning)
+				if _, err := h.send("pending-input", Primary, "Wait while provisioning"); err != nil {
+					t.Fatal(err)
+				}
+				if len(updates) != 0 {
+					t.Fatal("adoption or an unchanged status produced an extra notification")
+				}
+				h.sandboxes.mu.Lock()
+				h.sandboxes.ready = true
+				h.sandboxes.mu.Unlock()
+				want(StatusActive)
+			})
 		})
 	}
 }

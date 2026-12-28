@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/agents"
@@ -971,93 +972,95 @@ func TestRecoverSessionLeavesUnconfirmedRestartFenceStarting(t *testing.T) {
 func TestTerminalMonitorRecoversPreviousStartingOwnerAndConcurrentClose(t *testing.T) {
 	for _, scenario := range []string{"owner disappears", "close during inspect", "close wins projection CAS"} {
 		t.Run(scenario, func(t *testing.T) {
-			service, repository, runtime := newTerminalService(t)
-			defer service.Shutdown()
-			record := seedPendingTerminal(t, repository, pendingTerminalRequest("previous-starting-owner", "terminal"))
-			runtime.terminals = map[string]runtimeTerminal{
-				record.ID: {ID: record.ID, OperationID: record.OperationID, SpecFingerprint: record.RequestFingerprint,
-					Generation: record.Generation, RuntimeIncarnation: record.RuntimeIncarnation,
-					Status: StateStarting, DisplayState: DisplayRestoring, ProcessProfileID: record.ProcessProfileID,
-					ProcessProfileDigest: record.ProcessProfileDigest, ProcessSpecDigest: strings.Repeat("b", 64)},
-			}
-			var inspections atomic.Int32
-			var closeErr error
-			closeAttempted := make(chan struct{})
-			const closeOperation = "user-close"
-			runtime.beforeInspect = func() {
-				if inspections.Add(1) != 2 {
-					return
+			synctest.Test(t, func(t *testing.T) {
+				service, repository, runtime := newTerminalService(t)
+				defer service.Shutdown()
+				record := seedPendingTerminal(t, repository, pendingTerminalRequest("previous-starting-owner", "terminal"))
+				runtime.terminals = map[string]runtimeTerminal{
+					record.ID: {ID: record.ID, OperationID: record.OperationID, SpecFingerprint: record.RequestFingerprint,
+						Generation: record.Generation, RuntimeIncarnation: record.RuntimeIncarnation,
+						Status: StateStarting, DisplayState: DisplayRestoring, ProcessProfileID: record.ProcessProfileID,
+						ProcessProfileDigest: record.ProcessProfileDigest, ProcessSpecDigest: strings.Repeat("b", 64)},
 				}
-				runtime.mu.Lock()
-				delete(runtime.terminals, record.ID)
-				runtime.mu.Unlock()
-				if scenario == "close during inspect" {
-					runtime.failTerminate.Store(true)
-					_, closeErr = service.Close(t.Context(), "owner", record.ID, closeOperation, false)
-					runtime.failTerminate.Store(false)
-					close(closeAttempted)
-				}
-			}
-			if scenario == "close wins projection CAS" {
-				var closeOnce sync.Once
-				runtime.terminationReply = func(reply runtimeTerminal) runtimeTerminal {
-					closeOnce.Do(func() {
-						var updated bool
-						updated, closeErr = repository.TransitionTerminal(t.Context(), record.ID, StateStarting, StateStopping,
-							map[string]any{"close_operation_id": closeOperation, "stop_requested_at": time.Now().UTC()})
-						if closeErr == nil && !updated {
-							closeErr = ErrConflict
-						}
+				var inspections atomic.Int32
+				var closeErr error
+				closeAttempted := make(chan struct{})
+				const closeOperation = "user-close"
+				runtime.beforeInspect = func() {
+					if inspections.Add(1) != 2 {
+						return
+					}
+					runtime.mu.Lock()
+					delete(runtime.terminals, record.ID)
+					runtime.mu.Unlock()
+					if scenario == "close during inspect" {
+						runtime.failTerminate.Store(true)
+						_, closeErr = service.Close(t.Context(), "owner", record.ID, closeOperation, false)
+						runtime.failTerminate.Store(false)
 						close(closeAttempted)
-					})
-					return reply
+					}
 				}
-			}
+				if scenario == "close wins projection CAS" {
+					var closeOnce sync.Once
+					runtime.terminationReply = func(reply runtimeTerminal) runtimeTerminal {
+						closeOnce.Do(func() {
+							var updated bool
+							updated, closeErr = repository.TransitionTerminal(t.Context(), record.ID, StateStarting, StateStopping,
+								map[string]any{"close_operation_id": closeOperation, "stop_requested_at": time.Now().UTC()})
+							if closeErr == nil && !updated {
+								closeErr = ErrConflict
+							}
+							close(closeAttempted)
+						})
+						return reply
+					}
+				}
 
-			if err := service.Reconcile(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			deadline := time.Now().Add(5 * time.Second)
-			for time.Now().Before(deadline) {
-				current, err := service.Get(t.Context(), "owner", record.ID)
-				if err != nil {
+				if err := service.Reconcile(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-				service.mu.Lock()
-				_, monitoring := service.monitors[record.ID]
-				service.mu.Unlock()
-				if monitoring || current.State != StateEnded {
-					time.Sleep(10 * time.Millisecond)
-					continue
+				deadline := time.Now().Add(5 * time.Second)
+				for time.Now().Before(deadline) {
+					current, err := service.Get(t.Context(), "owner", record.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					service.mu.Lock()
+					_, monitoring := service.monitors[record.ID]
+					service.mu.Unlock()
+					if monitoring || current.State != StateEnded {
+						time.Sleep(10 * time.Millisecond)
+						continue
+					}
+					if runtime.opens.Load() != 0 {
+						t.Fatalf("monitor redispatched %d opens", runtime.opens.Load())
+					}
+					if scenario == "owner disappears" {
+						assertInterruptedOpen(t, current)
+						if runtime.terminations.Load() != 1 || service.audit.Snapshot().AuditEventsTotal != 1 {
+							t.Fatalf("terminations=%d audit=%d", runtime.terminations.Load(), service.audit.Snapshot().AuditEventsTotal)
+						}
+					} else {
+						select {
+						case <-closeAttempted:
+						default:
+							t.Fatal("expected a concurrent close")
+						}
+						if (scenario == "close during inspect" && !errors.Is(closeErr, io.ErrClosedPipe)) ||
+							(scenario == "close wins projection CAS" && closeErr != nil) {
+							t.Fatalf("concurrent close error=%v", closeErr)
+						}
+						if current.ClosedAt == nil || current.CloseOperationID != closeOperation ||
+							current.EndReason != EndUserTerminated || current.StartFailureStage != "" ||
+							service.audit.Snapshot().AuditEventsTotal != 0 {
+							t.Fatalf("user close did not converge: %+v", current)
+						}
+					}
+					return
 				}
-				if runtime.opens.Load() != 0 {
-					t.Fatalf("monitor redispatched %d opens", runtime.opens.Load())
-				}
-				if scenario == "owner disappears" {
-					assertInterruptedOpen(t, current)
-					if runtime.terminations.Load() != 1 || service.audit.Snapshot().AuditEventsTotal != 1 {
-						t.Fatalf("terminations=%d audit=%d", runtime.terminations.Load(), service.audit.Snapshot().AuditEventsTotal)
-					}
-				} else {
-					select {
-					case <-closeAttempted:
-					default:
-						t.Fatal("expected a concurrent close")
-					}
-					if (scenario == "close during inspect" && !errors.Is(closeErr, io.ErrClosedPipe)) ||
-						(scenario == "close wins projection CAS" && closeErr != nil) {
-						t.Fatalf("concurrent close error=%v", closeErr)
-					}
-					if current.ClosedAt == nil || current.CloseOperationID != closeOperation ||
-						current.EndReason != EndUserTerminated || current.StartFailureStage != "" ||
-						service.audit.Snapshot().AuditEventsTotal != 0 {
-						t.Fatalf("user close did not converge: %+v", current)
-					}
-				}
-				return
-			}
-			current, _ := service.Get(t.Context(), "owner", record.ID)
-			t.Fatalf("monitor did not settle terminal: %+v", current)
+				current, _ := service.Get(t.Context(), "owner", record.ID)
+				t.Fatalf("monitor did not settle terminal: %+v", current)
+			})
 		})
 	}
 }

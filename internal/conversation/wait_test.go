@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/execution"
@@ -614,29 +615,31 @@ func TestLateIdleStopBesideBackgroundWorkIsNoIdleConversation(t *testing.T) {
 // have been accepted. A Stop the runner still runs then keeps owning that
 // start: the conversation is not stopped until it is resolved.
 func TestStopDuringShutdownKeepsAStartThatMayExist(t *testing.T) {
-	h := newSoloHarness(t, "claude")
-	h.tick(idleTimeout)
-	h.eventually("idle", func() bool { return h.storedParticipant(Primary).State == AgentIdle })
-	h.fault(func(_ *memoryRepository, f *fakeExecutions) { f.lostCreateAcks = 1 })
-	h.onRunner(func(r *runner) {
-		running := r.ctx
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		r.ctx = ctx // the Manager shuts down while the Create runs
-		r.startAgent(Primary, true, AgentStarting, "resumed_for_input")
-		if err := r.requestStop(StatusStopped, "user"); err != nil {
-			t.Error(err)
-		}
-		r.ctx = running
-		if r.conv.Status == StatusStopped {
-			t.Error("stopped beside a start that may exist")
+	synctest.Test(t, func(t *testing.T) {
+		h := newSoloHarness(t, "claude")
+		h.tick(idleTimeout)
+		h.eventually("idle", func() bool { return h.storedParticipant(Primary).State == AgentIdle })
+		h.fault(func(_ *memoryRepository, f *fakeExecutions) { f.lostCreateAcks = 1 })
+		h.onRunner(func(r *runner) {
+			running := r.ctx
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			r.ctx = ctx // the Manager shuts down while the Create runs
+			r.startAgent(Primary, true, AgentStarting, "resumed_for_input")
+			if err := r.requestStop(StatusStopped, "user"); err != nil {
+				t.Error(err)
+			}
+			r.ctx = running
+			if r.conv.Status == StatusStopped {
+				t.Error("stopped beside a start that may exist")
+			}
+		})
+		// The next commands resolve it (the replay finds the execution), stop
+		// it, and only then the conversation. The housekeeping timer does it
+		// (the runner ends with the stop, so the test cannot drive it).
+		h.within(3*housekeepingPeriod, "stopped once resolved", func() bool { return h.stored().Status == StatusStopped })
+		if accepted := h.executions.order[len(h.executions.order)-1]; !h.ended(accepted) {
+			t.Fatalf("the accepted execution %s was left running", accepted)
 		}
 	})
-	// The next commands resolve it (the replay finds the execution), stop
-	// it, and only then the conversation. The housekeeping timer does it
-	// (the runner ends with the stop, so the test cannot drive it).
-	h.within(3*housekeepingPeriod, "stopped once resolved", func() bool { return h.stored().Status == StatusStopped })
-	if accepted := h.executions.order[len(h.executions.order)-1]; !h.ended(accepted) {
-		t.Fatalf("the accepted execution %s was left running", accepted)
-	}
 }

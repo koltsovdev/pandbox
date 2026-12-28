@@ -842,32 +842,34 @@ func (unconfirmedRoomLink) InsertTelegramConnectedLink(context.Context, Link, ui
 }
 
 func TestTelegramUnconfirmedCreateAndLinkNoticesUseTheSandboxName(t *testing.T) {
-	f := setupChatFixture(t)
-	w := f.worker
-	w.service.deps.Sandboxes = roomNameTestSandbox{}
-	w.service.deps.Links = unconfirmedRoomLink{f.links}
-	r := w.room(testOwner)
-	w.presentWizard(t.Context(), r, wizardView{text: "Creating…"})
-	messageID := r.wizardCard.id
-	created := conversation.Conversation{ID: "internal-room-id", SessionID: "sandbox"}
-	w.wizardCreateFailedFromStep(r, conversation.Configuration{}, "", created, conversation.ErrUnconfirmed, nil, nil)
-	w.linkCreatedRoom(t.Context(), r, created)
-	w.wizardCreateFailedFromStep(r, conversation.Configuration{}, "", conversation.Conversation{}, conversation.ErrUnconfirmed, nil, nil)
+	synctest.Test(t, func(t *testing.T) {
+		f := setupChatFixture(t)
+		w := f.worker
+		w.service.deps.Sandboxes = roomNameTestSandbox{}
+		w.service.deps.Links = unconfirmedRoomLink{f.links}
+		r := w.room(testOwner)
+		w.presentWizard(t.Context(), r, wizardView{text: "Creating…"})
+		messageID := r.wizardCard.id
+		created := conversation.Conversation{ID: "internal-room-id", SessionID: "sandbox"}
+		w.wizardCreateFailedFromStep(r, conversation.Configuration{}, "", created, conversation.ErrUnconfirmed, nil, nil)
+		w.linkCreatedRoom(t.Context(), r, created)
+		w.wizardCreateFailedFromStep(r, conversation.Configuration{}, "", conversation.Conversation{}, conversation.ErrUnconfirmed, nil, nil)
 
-	want := []string{
-		"Pandbox could not confirm creation of himalia. " + wizardWebCheck("himalia"),
-		"Pandbox created himalia but could not confirm the chat link. " + wizardWebCheck("himalia"),
-		"Pandbox could not confirm creation of this room. " + wizardWebCheck("this room"),
-	}
-	if messageID == 0 || len(f.posted) != 1 || len(f.edits) != len(want) || r.wizardBlocked != want[2] {
-		t.Fatalf("unexpected create/link presentation: posts=%+v, edits=%+v, block=%q", f.posted, f.edits, r.wizardBlocked)
-	}
-	for i, text := range want {
-		if got := f.edits[i]; got.MessageID != messageID || got.ChatID != testOwner || got.Text != text ||
-			got.Keyboard == nil || len(got.Keyboard.Buttons) != 0 {
-			t.Errorf("edit %d = %+v, want %q on wizard message %d with no buttons", i+1, got, text, messageID)
+		want := []string{
+			"Pandbox could not confirm creation of himalia. " + wizardWebCheck("himalia"),
+			"Pandbox created himalia but could not confirm the chat link. " + wizardWebCheck("himalia"),
+			"Pandbox could not confirm creation of this room. " + wizardWebCheck("this room"),
 		}
-	}
+		if messageID == 0 || len(f.posted) != 1 || len(f.edits) != len(want) || r.wizardBlocked != want[2] {
+			t.Fatalf("unexpected create/link presentation: posts=%+v, edits=%+v, block=%q", f.posted, f.edits, r.wizardBlocked)
+		}
+		for i, text := range want {
+			if got := f.edits[i]; got.MessageID != messageID || got.ChatID != testOwner || got.Text != text ||
+				got.Keyboard == nil || len(got.Keyboard.Buttons) != 0 {
+				t.Errorf("edit %d = %+v, want %q on wizard message %d with no buttons", i+1, got, text, messageID)
+			}
+		}
+	})
 }
 
 func TestTelegramNewTextStatusCancelAndClose(t *testing.T) {
