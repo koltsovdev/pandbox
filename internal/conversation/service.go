@@ -148,6 +148,7 @@ type Service struct {
 	// conversationActivity reports a stored save that changed only the
 	// conversation's activity.
 	conversationActivity func(ownerID, sessionID string)
+	subscriptionReport   func(SubscriptionReport)
 }
 
 func NewService(repository Repository, sandboxes Sandboxes, executions Executions, logger *slog.Logger) *Service {
@@ -312,6 +313,12 @@ func (s *Service) SetConversationChangeNotifier(changed func(ownerID, sessionID 
 // recovery. It does not invalidate the conversation list.
 func (s *Service) SetConversationActivityNotifier(changed func(ownerID, sessionID string)) {
 	s.conversationActivity = changed
+}
+
+// SetSubscriptionReporter configures where the subscription usage reported by
+// live processes goes, before recovery. The reporter must not block.
+func (s *Service) SetSubscriptionReporter(report func(SubscriptionReport)) {
+	s.subscriptionReport = report
 }
 
 func (s *Service) notifyConversationActivity(p Conversation) {

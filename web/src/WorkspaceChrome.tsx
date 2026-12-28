@@ -25,9 +25,10 @@ import {
   useRef,
 } from "react";
 import { ActivityIndicator, SessionActivityIndicator, tabPresentation } from "./AgentStatus";
-import { api, type Owner, type OwnerView, type Repository, type Session, type TerminalResource } from "./api";
+import { api, type IntegrationStatus, type Owner, type OwnerView, type Repository, type Session, type TerminalResource } from "./api";
 import type { PendingCreation } from "./features/new-sandbox/preferences";
 import { ThemeToggle } from "./features/account/ThemeControls";
+import { SubscriptionLimits } from "./features/subscription-limits/SubscriptionLimits";
 import { useOwnerView } from "./features/account/OwnerViewProvider";
 import { SidebarViewOptions } from "./features/account/SidebarViewOptions";
 import { CloseIcon, ContainerIcon, GearIcon, MenuIcon, PlusIcon } from "./WorkspaceIcons";
@@ -149,7 +150,7 @@ export function clampSidebarWidth(width: number) {
   return Math.max(minSidebarWidth, Math.min(maxSidebarWidth, window.innerWidth - 320, width));
 }
 
-export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selectedSandbox, selectedTab, settingsSelected, creation, grouped: groupPreference, inventoryReady, connectionBadge, runtimeSource, now, cursors, pageLoads, pageErrors, width, mobileOpen, blocked, onWidth, onWidthCommit, onGrouped, onNew, onSettings, onSelectCreation, onSelectSandbox, onSelectTab, onOpenTab, onLoadMore, onLoadMoreSessions, canOpenTab, onHideMobile, onNavigate }: {
+export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selectedSandbox, selectedTab, settingsSelected, creation, grouped: groupPreference, inventoryReady, connectionBadge, integrations, runtimeSource, now, cursors, pageLoads, pageErrors, width, mobileOpen, blocked, onWidth, onWidthCommit, onGrouped, onNew, onSettings, onSelectCreation, onSelectSandbox, onSelectTab, onOpenTab, onLoadMore, onLoadMoreSessions, canOpenTab, onHideMobile, onNavigate }: {
   owner: Owner;
   sandboxes: Session[];
   tabs: Record<string, TerminalResource[]>;
@@ -161,6 +162,7 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
   grouped: boolean;
   inventoryReady: boolean;
   connectionBadge?: ConnectionBadgeState;
+  integrations?: IntegrationStatus;
   runtimeSource?: RuntimeSource;
   now: number;
   cursors: Record<string, string>;
@@ -304,6 +306,7 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
     </nav>
     <div className="sidebar-footer">
       <ThemeToggle />
+      {integrations && <SubscriptionLimits integrations={integrations} />}
       <button className={`session-link settings-link${settingsSelected ? " active" : ""}`} aria-label={`Settings${owner.mfa_enabled ? "" : " — Two-factor authentication is not enabled"}`} onClick={() => navigate(onSettings)}><GearIcon />{owner.mfa_enabled ? null : <span className="security-warning" role="img" aria-label="Two-factor authentication is not enabled">!</span>}</button>
     </div>
     <div className="sidebar-resize-handle" role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuemin={minSidebarWidth} aria-valuemax={maxSidebarWidth} aria-valuenow={width} tabIndex={0} onPointerDown={startResize} onPointerMove={resize} onPointerUp={commitResize} onPointerCancel={stopResize} onLostPointerCapture={stopResize} onKeyDown={resizeWithKey} />
