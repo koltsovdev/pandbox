@@ -5,9 +5,9 @@ import { AnswerField } from "./AnswerField";
 import { useCardWidth, useCut, wideWidth } from "./cardFit";
 import { CardFrame, isFront } from "./CardFrame";
 import { CardError, type DeckCardProps } from "./DeckCard";
-import { decisionName } from "./mergeDecision";
+import { decisionName, mergeLabels } from "./mergeDecision";
 import { MergeDecisions } from "./MergeDecisions";
-import { GitLabLink, MergeFacts, MergeSummary } from "./MergeFacts";
+import { RequestLink, MergeFacts, MergeSummary } from "./MergeFacts";
 import { MergeReports, useFindingTarget, type OpenFindings } from "./MergeFindings";
 import { UnsentAnswer } from "./QuestionOutcome";
 import { keyOf, questionRef, useQuestions } from "./questionsContext";
@@ -46,18 +46,19 @@ export function MergeCard({ question, position, missed, pending, width, room, on
   if (missed) return <CardFrame card={card} shown={question} position={position} mark="Changed before your answer">
     <div className="deck-body" ref={body} tabIndex={0}>
       <h2 dir="auto">{question.question}</h2>
-      <div className="merge-facts"><GitLabLink merge={merge} /></div>
+      <div className="merge-facts"><RequestLink merge={merge} /></div>
       <UnsentAnswer target={questionRef(question)} name={choice => choice ? decisionName(choice) : undefined} />
     </div>
   </CardFrame>;
-  const status = pending?.state === "checking" ? "Checking with GitLab"
+  const labels = mergeLabels(merge.host);
+  const status = pending?.state === "checking" ? `Checking with ${labels.site}`
     : pending?.state === "executing" ? "Applying the decision" : pending ? "Decision pending" : "Ready to merge";
   return <CardFrame card={card} shown={question} position={position} mark={status} tone={pending ? "warning" : "success"}>
     <div className="deck-body" ref={body} tabIndex={0}>
       <h2 dir="auto">{question.question}</h2>
       {error && <CardError answered={onRetry ? answered : undefined} error={error} disabled={disabled} onRetry={onRetry} />}
       <MergeFacts merge={merge} open={view.pipeline} onToggle={() => change({ pipeline: !view.pipeline })} />
-      <MergeReports pipeline={merge.pipeline} expanded={view.pipeline} read={read}
+      <MergeReports labels={labels} pipeline={merge.pipeline} expanded={view.pipeline} read={read}
         findings={view.findings} onChange={findings => change({ findings })} onTarget={setWanted} />
       <MergeSummary merge={merge} />
       {!wide && (cut || view.text) && <Button variant="secondary" className="deck-unfold" aria-expanded={view.text}

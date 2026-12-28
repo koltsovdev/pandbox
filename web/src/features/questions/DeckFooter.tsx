@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { VisuallyHidden } from "@mantine/core";
 import { Button } from "../../ui/Button";
 import { optionName } from "./answers";
-import { decisionLabel, isMerge } from "./mergeDecision";
+import { decisionLabel, isMerge, mergeLabels } from "./mergeDecision";
 import type { DeckItem } from "./QuestionDeck";
 import { keyOf, undoMs, useQuestions, type HeldAnswer } from "./questionsContext";
 
@@ -21,10 +21,10 @@ function UndoBar({ held, onUndo }: { held: HeldAnswer; onUndo: () => void }) {
   </div>;
 }
 
-/** GitLab may have got a decision and refused it, so it was not just unsent. */
+/** The host may have got a decision and refused it, so it was not just unsent. */
 function unsentText({ question, missed }: DeckItem, unconfirmed = false) {
   const merge = isMerge(question);
-  if (missed) return merge ? "A merge request changed before your decision." : "A question closed before your answer.";
+  if (missed) return merge ? `A ${mergeLabels(question.merge.host).request.toLowerCase()} changed before your decision.` : "A question closed before your answer.";
   return `${merge ? "A decision" : "An answer"} ${unconfirmed ? "may not have been" : "was not"} ${merge ? "carried out" : "sent"}.`;
 }
 

@@ -154,14 +154,17 @@ func newMergeRooms(t *testing.T) mergeRooms {
 		t.Fatal(err)
 	}
 	fake := &fakeGitLab{Client: client, requests: map[gitlab.MergeRequestRef]gitlab.MergeRequest{}, pipelines: map[string]gitlab.Pipeline{}}
-	rs.mergeRequests, rs.service.mergeRequests = fake, fake
+	rs.mergeRequests = fake
+	rs.service.mergeWatches = mergeWatches(fake, nil)
 	return mergeRooms{rs, fake}
 }
 
 // read is one pass of the watch.
 func (rs mergeRooms) read() {
 	rs.t.Helper()
-	rs.service.readMergeRequests(context.Background())
+	for host := range rs.service.mergeWatches {
+		rs.service.readMergeRequests(context.Background(), host)
+	}
 }
 
 func (h *harness) callMerge(requestID string, iid int) execution.PeerDecision {
@@ -660,7 +663,7 @@ func TestMergeRequestIsGivenUpAfterManyFailedReads(t *testing.T) {
 	// The last one uses up the time of the pass.
 	ctx, cancel := context.WithCancel(context.Background())
 	rs.gitlab.fault(func() { rs.gitlab.during = cancel })
-	rs.service.readMergeRequests(ctx)
+	rs.service.readMergeRequests(ctx, "")
 	room.wantTexts(fromPandbox + "Pandbox stopped watching it after 30 failed attempts to read it in GitLab. Tell the user, or call request_merge again later.")
 	room.wantMerges()
 	if want := []string{MergeChecks, MergeOpen, mergeLost}; !slices.Equal(room.mergePhases(), want) {
@@ -705,7 +708,7 @@ func TestMergeOutcomesSurviveUnreadableScopes(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			rs.gitlab.fault(func() { rs.gitlab.during, rs.gitlab.scopesErr = cancel, context.DeadlineExceeded })
-			rs.service.readMergeRequests(ctx)
+			rs.service.readMergeRequests(ctx, "")
 			room.wantTexts(fromPandbox + tc.text)
 			if phases := room.mergePhases(); !slices.Equal(phases, []string{MergeChecks, tc.phase}) {
 				t.Fatalf("phases = %v", phases)
@@ -927,7 +930,7 @@ func TestMergeRequestsAreReadTogether(t *testing.T) {
 // The call of the tool wakes the watch: the first read does not wait a minute.
 func TestRequestMergeWakesTheWatch(t *testing.T) {
 	rs := newMergeRooms(t)
-	rs.service.SetMergeRequests(rs.gitlab)
+	rs.service.SetMergeRequests(rs.gitlab, nil)
 	room := rs.running("room")
 	rs.gitlab.set(12, withPipeline("success"))
 	room.callMerge("m1", 12)
@@ -944,7 +947,7 @@ func TestWhoGetsRequestMerge(t *testing.T) {
 	defer s.cancel()
 	s.SetQuestionStore(&questionBook{last: map[string]int64{}})
 	start := func(api MergeRequests, failures int) processTools {
-		s.mergeRequests = api
+		s.mergeWatches = mergeWatches(api, nil)
 		conv := Conversation{ID: "room", OwnerID: "owner", SessionID: "workspace", Status: StatusActive, Configuration: &Configuration{AskQuestions: true},
 			Participants: []Participant{{Role: Primary, Spec: AgentSpec{Kind: agents.Claude}}}}
 		r := newRunner(s, conv)
@@ -972,8 +975,8 @@ func TestPipelineReport(t *testing.T) {
 	pipeline := gitlab.Pipeline{ID: 7, URL: "https://gitlab.example/p/7", Status: "manual", Duration: 20 * time.Second,
 		Stages:             []gitlab.PipelineStage{{Name: "build", Status: "success"}, {Name: "test", Status: "success"}, {Name: "deploy", Status: "manual"}, {Name: "clean", Status: "skipped"}},
 		OptionalFailedJobs: []string{"lint"}}
-	const want = "#7 finished with manual jobs left after 1 min. Stages passed: build, test. Manual stages: deploy. Stages not run: clean. Failed optional jobs: lint. https://gitlab.example/p/7"
-	if got := pipelineReport(pipeline); got != want {
+	const want = "pipeline #7 finished with manual jobs left after 1 min. Stages passed: build, test. Manual stages: deploy. Stages not run: clean. Failed optional jobs: lint. https://gitlab.example/p/7"
+	if got := (MergeRequest{}).pipelineReport(pipeline); got != want {
 		t.Fatalf("report = %q", got)
 	}
 }

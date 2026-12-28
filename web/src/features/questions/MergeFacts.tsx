@@ -1,19 +1,22 @@
 import type { MergeQuestion } from "../../api";
 import { formatCount } from "../../ui/formatNumber";
+import { mergeLabels } from "./mergeDecision";
 import { PipelineLine } from "./MergePipeline";
 
-export function GitLabLink({ merge }: Pick<MergeQuestion, "merge">) {
-  return <a href={merge.url} target="_blank" rel="noreferrer">!{merge.iid} in GitLab <span aria-hidden="true">↗</span></a>;
+export function RequestLink({ merge }: Pick<MergeQuestion, "merge">) {
+  const { prefix, site } = mergeLabels(merge.host);
+  return <a href={merge.url} target="_blank" rel="noreferrer">{prefix}{merge.iid} in {site} <span aria-hidden="true">↗</span></a>;
 }
 
 export function MergeFacts({ merge, open, onToggle }: {
   merge: MergeQuestion["merge"]; open: boolean; onToggle: () => void;
 }) {
   return <div className="merge-facts">
-    <GitLabLink merge={merge} />
+    <RequestLink merge={merge} />
     <span>{formatCount(merge.files, "file")} · +{merge.additions} −{merge.deletions}</span>
     <span className="merge-branches">{merge.source_branch} → {merge.target_branch}</span>
-    <PipelineLine pipeline={merge.pipeline} open={open} onToggle={onToggle} />
+    {merge.merge_method && <span>{merge.merge_method === "squash" ? "Squash" : "Rebase"}</span>}
+    <PipelineLine labels={mergeLabels(merge.host)} pipeline={merge.pipeline} open={open} onToggle={onToggle} />
   </div>;
 }
 

@@ -211,7 +211,7 @@ func isOpenMerge(request MergeRequest) bool {
 
 func sameMergeCard(a, b MergeRequest) bool {
 	return reflect.DeepEqual(a.Action, b.Action) && a.Number == b.Number && a.Since.Equal(b.Since) && a.Title == b.Title &&
-		a.MergeForm == b.MergeForm && a.IID == b.IID && a.SHA == b.SHA &&
+		a.Host == b.Host && a.MergeMethod == b.MergeMethod && a.MergeForm == b.MergeForm && a.IID == b.IID && a.SHA == b.SHA &&
 		a.SourceBranch == b.SourceBranch && a.TargetBranch == b.TargetBranch &&
 		a.Files == b.Files && a.Additions == b.Additions && a.Deletions == b.Deletions &&
 		a.CanDecide == b.CanDecide && reflect.DeepEqual(a.Pipeline, b.Pipeline)

@@ -3846,9 +3846,9 @@ paths:
                     An exited status may set stderr_tail_truncated when earlier stderr bytes were omitted.
                     An agent.reasoning event gives item_id and the visible reasoning text of a completed CLI item.
                     truncated_for_storage is true only when its UTF-8 text exceeded 256 KiB and was cut.
-                    A user.question event reports a question of the agent or a merge request it asks the user to accept: question_id,
+                    A user.question event reports a question of the agent or a merge request or pull request awaiting acceptance: question_id,
                     phase and question (its wording or the merge request's name). Phase asked carries the whole form; answered,
-                    withdrawn and room_closed end a question. An event with merge_url is about a merge request.
+                    withdrawn and room_closed end a question. An event with merge_url is about a merge request or pull request.
                     A user.input event with question_id carries the user's decision when from_web is true; otherwise Pandbox itself
                     writes to the agent about that merge request.
                     An agent.todo event is the complete ordered native Codex plan for the named turn.
@@ -4246,9 +4246,9 @@ paths:
       operationId: listQuestions
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
-        The questions agents of the owner's sandboxes put to the user, and the merge requests they ask the user to accept.
-        open has the ones that block a task first, then the others, each group oldest first. merges has the merge requests
-        that wait for a decision, oldest first; one is absent while the pipeline of a new commit is awaited. closed has the
+        The questions agents of the owner's sandboxes put to the user, and requests for acceptance on the connected GitLab or github.com.
+        open has the ones that block a task first, then the others, each group oldest first. merges has merge requests and pull requests
+        awaiting a decision, oldest first. A card leaves this list while a new commit is checked. closed has the
         50 newest answered or withdrawn questions and room_closed questions with a failed action, newest first.
         pending contains active answers and merge decisions, excluded from open, merges and session.open_questions.
         A merge decision stays there while executing or checking, with can_undo false. Disable all decision buttons
@@ -4469,10 +4469,10 @@ paths:
         before undo_until by action_id or by original key. Browser requests require the configured public Origin.
         Devices are revalidated after upload. Sign-out and expiry after acceptance do not cancel the decision.
         Explicit revocation, a missing device record or changed credentials prevent execution.
-        At execution recheck access and read GitLab. A return needs text and read access. It can still be
+        At execution recheck access and read the request on its host. A return needs text and read access. It can still be
         delivered after a change to the commit or target. If the commit changed, tell the agent which
         commit the comment concerned and that there is a newer one. A merged or closed request cannot be returned.
-        Merge and close require write access. GitLab accepts a SHA guard for merge. Close can only check the
+        Merge and close require write access. Both hosts accept a SHA guard for merge. Close can only check the
         head before and after the request. For merge, merge_delete_branch and close a changed head or target
         gives state failed and reason_code merge_request_changed. If the write has not started more than two
         minutes after undo_until, these three decisions fail with decision_expired. Returns and ordinary
@@ -4486,7 +4486,7 @@ paths:
         current state, even after cancellation or execution, while the conversation history is retained.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
-        - { name: number, in: path, required: true, description: "The number of the merge request's card in merges, not its number in GitLab.", schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: number, in: path, required: true, description: "The card number in merges.", schema: { type: integer, format: int64, minimum: 1 } }
         - name: Idempotency-Key
           in: header
           required: true
@@ -4510,7 +4510,7 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "403":
           description: >-
-            gitlab_forbidden: the connected GitLab token may not change this merge request. The codes of the owner's
+            gitlab_forbidden: the connected token may not change this request. The codes of the owner's
             browser session and its origin apply too.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "404":
@@ -4519,8 +4519,8 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "409":
           description: >-
-            merge_request_changed: it has another commit than sha, or its pipeline runs again. decision_in_progress:
-            GitLab still works on another decision about it. merge_refused: GitLab did not take the change; for a
+            merge_request_changed: it has another commit than sha, or checks are running again. decision_in_progress:
+            the host is processing another decision. merge_refused: the host refused the change. For a
             merge the message gives its merge status when known.
             question_closed: it is not watched any more, was decided otherwise, or never had this number. For a return
             also idempotency_conflict, conversation_not_active and conversation_stopped.
@@ -4535,7 +4535,7 @@ paths:
         "415": { $ref: "#/components/responses/Error" }
         "429":
           description: >-
-            gitlab_limited: GitLab is limiting requests right now, and nothing was changed; try again in a minute. inbox_full
+            gitlab_limited: the host is limiting requests. Try again in a minute. inbox_full
             for a return: too many messages wait for the agent.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
@@ -4549,22 +4549,22 @@ paths:
       operationId: getMergeRequestPipeline
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
-        Reads the jobs behind the pipeline of a merge request from merges as GitLab shows them now, with the Code Quality
-        findings of the failed ones. Nothing of it is stored.
+        Reads jobs from a GitLab pipeline or checks and statuses for a GitHub pull request at the displayed SHA.
+        Failed GitLab jobs can include Code Quality findings. Jobs are read on demand.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
-        - { name: number, in: path, required: true, description: "The number of the merge request's card in merges, not its number in GitLab.", schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: number, in: path, required: true, description: "The card number in merges.", schema: { type: integer, format: int64, minimum: 1 } }
       responses:
         "200": { description: The jobs of the pipeline., content: { application/json: { schema: { $ref: "#/components/schemas/MergeRequestPipelineJobs" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404":
           description: >-
-            not_found: no such conversation or card, the card shows no pipeline, or GitLab does not show it any more.
+            not_found: no such conversation or card, the card shows no pipeline, or the host no longer shows it.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503":
           description: >-
-            gitlab_unavailable: the pipeline could not be read, also while GitLab limits the requests.
+            gitlab_unavailable: the checks could not be read, including when the host limits requests.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
 components:
   securitySchemes:
@@ -5531,9 +5531,11 @@ components:
       type: object
       additionalProperties: false
       required: [iid, url, done, checked, attention, source_branch, target_branch, sha, files, additions, deletions, can_decide]
-      description: The merge request as GitLab showed it last, with what the agent says about it.
+      description: The latest observation of a merge request or pull request and the agent’s description.
       properties:
-        iid: { type: integer, minimum: 1, description: Its number in the GitLab project. }
+        host: { type: string, enum: [github], description: Present for github.com pull requests. Absent for GitLab. }
+        merge_method: { type: string, enum: [squash, rebase], description: GitHub merge method when the repository does not allow a merge commit. }
+        iid: { type: integer, minimum: 1, description: The request number in the project or repository. }
         url: { type: string, format: uri }
         done: { type: string, description: What changes for the user. }
         checked: { type: string, description: "How it was tested, and what was not." }
@@ -5544,12 +5546,12 @@ components:
         files: { type: integer, minimum: 0 }
         additions: { type: integer, minimum: 0 }
         deletions: { type: integer, minimum: 0 }
-        can_decide: { type: boolean, description: The connected GitLab token may merge and close it. It can be returned to the agent in any case. }
+        can_decide: { type: boolean, description: The connected token may merge and close it. It can be returned to the agent in any case. }
         pipeline:
           type: object
           additionalProperties: false
           required: [id, url, status, seconds]
-          description: The finished pipeline of sha. Absent when there is none or it was skipped.
+          description: The finished GitLab pipeline or GitHub checks on sha. Absent when there are no checks or the pipeline was skipped.
           properties:
             id: { type: integer, format: int64 }
             url: { type: string, format: uri }
@@ -5577,7 +5579,7 @@ components:
         action:
           type: string
           enum: [merge, merge_delete_branch, close, return]
-          description: merge keeps the source branch; merge_delete_branch also asks GitLab to delete it.
+          description: merge_delete_branch requests source branch deletion after merging. On GitHub this requires the same repository and an unchanged branch.
         sha: { type: string, description: The commit the user saw. Optional only for an immediate return. }
         target_branch: { type: string, description: Required for deferred merge and merge_delete_branch. Checked when supplied for deferred close. Informational for a return. }
         undo: { type: boolean, default: false, description: Give all owner sessions five seconds to cancel before execution. }
@@ -5587,7 +5589,7 @@ components:
       additionalProperties: false
       required: [jobs, more]
       properties:
-        more: { type: boolean, description: The pipeline has jobs beyond the ones GitLab returned first. }
+        more: { type: boolean, description: The host has jobs beyond those returned. }
         jobs:
           type: array
           maxItems: 100
@@ -5599,7 +5601,7 @@ components:
             properties:
               name: { type: string }
               stage: { type: string }
-              status: { type: string, description: "GitLab's job status in lower case, such as success, failed or manual." }
+              status: { type: string, description: "The job status in lower case, such as success, failed or manual." }
               url: { type: string, format: uri }
               optional: { type: boolean, description: Its failure does not fail the pipeline. }
               seconds: { type: integer, minimum: 0 }

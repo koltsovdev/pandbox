@@ -11,7 +11,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/conversation"
-	"github.com/koltsovdev/pandbox/internal/gitlab"
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
 )
 
@@ -22,7 +22,7 @@ type QuestionService interface {
 	ApplyQuestionAction(context.Context, conversation.QuestionActionRequest) (conversation.QuestionAction, error)
 	AnswerQuestion(context.Context, conversation.AnswerRequest) (conversation.Message, error)
 	DecideMergeRequest(context.Context, conversation.MergeDecision) error
-	MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []gitlab.PipelineJob, more bool, err error)
+	MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []mergerequest.PipelineJob, more bool, err error)
 }
 
 // questionAPI serves the owner. Service credentials cannot read or answer questions.
@@ -223,7 +223,7 @@ func writeQuestionError(w http.ResponseWriter, r *http.Request, operation string
 }
 
 // decide merges, closes or returns the merge request of an open card. The
-// answer comes once GitLab has shown the result.
+// answer comes once the host has shown the result.
 func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var input struct {
 		Undo         bool   `json:"undo"`
@@ -265,33 +265,39 @@ func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal 
 }
 
 func writeMergeError(w http.ResponseWriter, r *http.Request, err error) {
+	write := func(status int, code, message string) {
+		writeAPIError(w, status, code, conversation.MergeErrorText(err, message))
+	}
 	var refused *conversation.MergeRefusedError
 	switch {
 	case errors.Is(err, conversation.ErrMergeRequestChanged):
-		writeAPIError(w, http.StatusConflict, "merge_request_changed", "The merge request changed or its pipeline runs again")
+		write(http.StatusConflict, "merge_request_changed", "The merge request changed or its pipeline runs again")
 	case errors.Is(err, conversation.ErrMergeDeciding):
-		writeAPIError(w, http.StatusConflict, "decision_in_progress", "Another decision about this merge request is being carried out")
+		write(http.StatusConflict, "decision_in_progress", "Another decision about this merge request is being carried out")
 	case errors.As(err, &refused):
-		writeAPIError(w, http.StatusConflict, "merge_refused", refusalText(refused))
+		write(http.StatusConflict, "merge_refused", refusalText(refused))
 	case errors.Is(err, conversation.ErrInvalidInput):
-		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Choose merge, merge_delete_branch, close or return. A return needs text, the others need sha")
+		write(http.StatusBadRequest, "invalid_request", "Choose merge, merge_delete_branch, close or return. A return needs text, the others need sha")
 	case errors.Is(err, conversation.ErrMergeForbidden):
-		writeAPIError(w, http.StatusForbidden, "gitlab_forbidden", "The connected GitLab token may not change this merge request")
+		write(http.StatusForbidden, "gitlab_forbidden", "The connected GitLab token may not change this merge request")
 	case errors.Is(err, conversation.ErrMergeLimited):
-		writeAPIError(w, http.StatusTooManyRequests, "gitlab_limited", "GitLab is limiting requests right now; try again in a minute")
+		write(http.StatusTooManyRequests, "gitlab_limited", "GitLab is limiting requests right now; try again in a minute")
 	default:
 		writeQuestionError(w, r, "decide merge request", conversation.Message{}, err)
 	}
 }
 
 func refusalText(refused *conversation.MergeRefusedError) string {
+	if refused.Reason != "" {
+		return refused.Reason
+	}
 	if refused.Action == conversation.MergeClose {
 		return "GitLab did not close it"
 	}
 	return strings.TrimSuffix("GitLab did not merge it: "+refused.Status, ": ")
 }
 
-// pipeline lists the jobs behind an open card's pipeline as GitLab shows
+// pipeline lists the jobs behind an open card's pipeline as the host shows
 // them now, with the findings of the failed ones. unreadable: GitLab has a
 // report of the job, and it could not be read.
 func (api questionAPI) pipeline(w http.ResponseWriter, r *http.Request, owner string) {
@@ -301,12 +307,12 @@ func (api questionAPI) pipeline(w http.ResponseWriter, r *http.Request, owner st
 	}
 	jobs, more, err := api.service.MergeRequestPipeline(r.Context(), owner, r.PathValue("id"), number)
 	switch {
-	case errors.Is(err, conversation.ErrNotFound), errors.Is(err, conversation.ErrQuestionNotFound), errors.Is(err, gitlab.ErrResourceNotFound):
-		writeAPIError(w, http.StatusNotFound, "not_found", "Pipeline not found")
+	case errors.Is(err, conversation.ErrNotFound), errors.Is(err, conversation.ErrQuestionNotFound), errors.Is(err, mergerequest.ErrResourceNotFound):
+		writeAPIError(w, http.StatusNotFound, "not_found", conversation.MergeErrorText(err, "Pipeline not found"))
 		return
 	case err != nil:
 		logRequestError(r, "read merge request pipeline", err)
-		writeAPIError(w, http.StatusServiceUnavailable, "gitlab_unavailable", "The pipeline could not be read from GitLab")
+		writeAPIError(w, http.StatusServiceUnavailable, "gitlab_unavailable", conversation.MergeErrorText(err, "The pipeline could not be read from GitLab"))
 		return
 	}
 	writeJSON(w, http.StatusOK, mobileview.FromPipeline(jobs, more))

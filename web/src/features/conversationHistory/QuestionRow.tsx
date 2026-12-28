@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
-import { decisionName } from "../questions/mergeDecision";
+import { decisionName, mergeLabels } from "../questions/mergeDecision";
 import { chosenOption, QuestionOutcome, UnsentAnswer } from "../questions/QuestionOutcome";
 import { keyOf, questionKey, useQuestions, type AnswerError } from "../questions/questionsContext";
 import { Card } from "./HistoryCard";
@@ -54,7 +54,6 @@ const mergePhases: Record<string, string> = {
   merged: "Merged",
   closed: "Closed",
   returned: "Returned to the agent",
-  failed: "Pipeline failed",
   draft: "Back to draft",
   lost: "Pandbox cannot read it",
   withdrawn: "Closed by the agent",
@@ -66,14 +65,16 @@ function MergeRow({ row, active }: { row: HistoryRow; active: boolean }) {
   const phase = textField(last.data, "phase") ?? "";
   const open = phase === "open";
   const waits = open || phase === "checks";
-  const name = mergePhases[phase] ?? phase;
+  // History events carry the link, including before the first read of the request.
+  const url = textField(last.data, "merge_url") ?? textField(row.event.data, "merge_url");
+  const labels = mergeLabels(/^https:\/\/github\.com\//i.test(url ?? "") ? "github" : undefined);
+  const name = phase === "failed" ? `${labels.checks} failed` : mergePhases[phase] ?? phase;
   const status: ReactNode = !waits ? <>{name} {time}</>
     : open && away ? "Sending your decision…" : open && error ? `Your decision ${notSent(error)}` : name;
   const comment = textField(last.data, "answer") ?? textField(last.data, "close_reason");
-  return <Card title="Merge request" status={status}>
+  return <Card title={labels.request} status={status}>
     <div className="question-row">
-      {/* The title is known once GitLab was read. */}
-      <a className="question-text" dir="auto" href={textField(last.data, "merge_url")} target="_blank" rel="noreferrer">{textField(last.data, "question")}</a>
+      <a className="question-text" dir="auto" href={url} target="_blank" rel="noreferrer">{textField(last.data, "question")}</a>
       {open && active && !away && <Button appearance="compact" onClick={() => show(target.number)}>Decide</Button>}
     </div>
     {waits && !active && inactive}

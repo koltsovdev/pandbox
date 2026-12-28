@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/koltsovdev/pandbox/internal/gitlab"
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
 // mergeDecisionTimeout bounds one decision: the change and the read.
@@ -26,7 +26,7 @@ func (s *Service) DecideMergeRequest(ctx context.Context, decision MergeDecision
 	if err != nil {
 		return err
 	}
-	if p.Status.Terminal() || s.mergeRequests == nil {
+	if p.Status.Terminal() || len(s.mergeWatches) == 0 {
 		return ErrQuestionClosed
 	}
 	r, err := s.liveRunner(p.ID)
@@ -35,6 +35,9 @@ func (s *Service) DecideMergeRequest(ctx context.Context, decision MergeDecision
 	}
 	end, err := s.mergeDecisions.begin(decision)
 	if err != nil {
+		if m := p.mergeRequest(decision.Number); m != nil {
+			return m.hostError(err)
+		}
 		return err
 	}
 	defer end()
@@ -57,11 +60,11 @@ func (s *Service) applyMergeDecision(ctx context.Context, r *runner, decision Me
 	if request == nil {
 		return nil // decided already, or returned
 	}
-	return s.changeMergeRequest(ctx, r, *request, decision)
+	return request.hostError(s.changeMergeRequest(ctx, r, *request, decision))
 }
 
 // openMergeRequest returns the merge request the decision is about, nil when
-// nothing is left to do in GitLab.
+// nothing is left to do on the host.
 func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error) {
 	if err := r.confirmMemory(); err != nil {
 		return nil, err
@@ -90,8 +93,11 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 			},
 		})
 	}
+	if r.service.mergeWatches[request.Host] == nil {
+		return nil, ErrQuestionClosed
+	}
 	if request.Stage != MergeOpen || request.SHA != decision.SHA {
-		return nil, ErrMergeRequestChanged
+		return nil, request.hostError(ErrMergeRequestChanged)
 	}
 	// Whoever reads the result, also after a restart, knows whose it is.
 	request.Action, request.UnseenFailure = nil, false
@@ -100,7 +106,7 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 	return request, r.confirmMemory()
 }
 
-// forgetMergeChoice: GitLab refused it, so a later result is not its own.
+// forgetMergeChoice: The host refused it, so a later result is not its own.
 func (r *runner) forgetMergeChoice(number int64) {
 	if request := r.conv.mergeRequest(number); request != nil && request.Choice != nil {
 		request.Choice = nil
@@ -109,24 +115,25 @@ func (r *runner) forgetMergeChoice(number int64) {
 	}
 }
 
-// changeMergeRequest asks GitLab for the change and reads the result: what
-// GitLab shows then decides, whatever it answered.
+// changeMergeRequest asks the host for the change and reads the result: what
+// the host shows then decides, whatever it answered.
 func (s *Service) changeMergeRequest(ctx context.Context, r *runner, request MergeRequest, decision MergeDecision) error {
-	wanted := gitlab.MergeRequestMerged
+	api := s.mergeWatches[request.Host]
+	wanted := mergerequest.MergeRequestMerged
 	var err error
 	if decision.Action == MergeClose {
-		wanted = gitlab.MergeRequestClosed
-		err = s.mergeRequests.Close(ctx, decision.OwnerID, request.ref())
+		wanted = mergerequest.MergeRequestClosed
+		err = api.Close(ctx, decision.OwnerID, request.ref())
 	} else {
-		err = s.mergeRequests.Merge(ctx, decision.OwnerID, request.ref(), decision.SHA, decision.Action == MergeDeleteBranch)
+		err = api.Merge(ctx, decision.OwnerID, request.ref(), decision.SHA, decision.Action == MergeDeleteBranch)
 	}
 	var status string
-	if !errors.Is(err, gitlab.ErrRateLimited) {
-		answers, readErr := s.mergeRequests.ReadMergeRequests(ctx, decision.OwnerID, []gitlab.MergeRequestQuery{request.query()})
-		if readErr != nil {
-			s.wakeMergeWatch()
+	if !errors.Is(err, mergerequest.ErrRateLimited) {
+		answers, readErr := api.ReadMergeRequests(ctx, decision.OwnerID, []mergerequest.MergeRequestQuery{request.query()})
+		if readErr != nil || retryMergeRead(answers[0].Err) {
+			api.wakeUp()
 		} else {
-			allowed := !errors.Is(err, gitlab.ErrAuthorizationRejected)
+			allowed := !errors.Is(err, mergerequest.ErrAuthorizationRejected)
 			r.postWait(ctx, func() { r.observeMergeRequest(request, &answers[0], &allowed, time.Time{}) })
 			if seen := answers[0].MergeRequest; seen != nil {
 				if seen.State == wanted {
@@ -136,29 +143,25 @@ func (s *Service) changeMergeRequest(ctx context.Context, r *runner, request Mer
 			}
 		}
 	}
-	refusal := decision.refusal(err, status)
+	refusal := decision.refusal(request, err, status)
 	if refusal != nil && refusal != ErrUnconfirmed {
 		r.postWait(ctx, func() { r.forgetMergeChoice(request.Number) })
 	}
 	return refusal
 }
 
-func (d MergeDecision) refusal(err error, status string) error {
+func (d MergeDecision) refusal(request MergeRequest, err error, status string) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, gitlab.ErrRateLimited):
+	case errors.Is(err, mergerequest.ErrRateLimited):
 		return ErrMergeLimited
-	case errors.Is(err, gitlab.ErrChanged):
+	case errors.Is(err, mergerequest.ErrChanged):
 		return ErrMergeRequestChanged
-	case errors.Is(err, gitlab.ErrAuthorizationRejected), errors.Is(err, gitlab.ErrResourceNotFound):
+	case errors.Is(err, mergerequest.ErrAuthorizationRejected), errors.Is(err, mergerequest.ErrResourceNotFound):
 		return ErrMergeForbidden
-	case errors.Is(err, gitlab.ErrInvalidRequest):
-		refused := &MergeRefusedError{Action: d.Action}
-		if d.Action != MergeClose {
-			refused.Status = strings.ReplaceAll(status, "_", " ")
-		}
-		return refused
+	case errors.Is(err, mergerequest.ErrInvalidRequest):
+		return request.Refusal(d.Action, status)
 	default:
 		return ErrUnconfirmed
 	}

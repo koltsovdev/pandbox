@@ -11,7 +11,7 @@ import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
 import { cardSelection } from "./cardSelection";
 import { DeckFooter } from "./DeckFooter";
 import { MergeCard } from "./MergeCard";
-import { actionAnswer, isMerge, mergeAndDeleteChoice, type OpenCard } from "./mergeDecision";
+import { actionAnswer, isMerge, mergeAndDeleteChoice, mergeLabels, type OpenCard } from "./mergeDecision";
 import { isAnswer, keyOf, matchesAnswer, useQuestions } from "./questionsContext";
 import { useDeckGestures, type Direction } from "./useDeckGestures";
 import "./deck.css";
@@ -307,7 +307,8 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
         const session = sessions.find(session => session.id === item.question.session_id);
         const error = item.pending ? undefined : errors.get(item.key);
         const check = error?.check;
-        const changed = check && isMerge(item.question) && (check.sha !== item.question.merge.sha || check.target_branch !== item.question.merge.target_branch);
+        const merge = isMerge(item.question) ? item.question.merge : undefined;
+        const changed = check && merge && (check.sha !== merge.sha || check.target_branch !== merge.target_branch);
         const retry = () => {
           const value = check?.answer ?? drafts.get(item.key);
           return respond(value.choice, value.text, check?.retry);
@@ -319,9 +320,9 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
           width={widths.get(!gone && position > 0 && currentKey ? currentKey : item.key)} room={room}
           onWidth={width => setWidths(previous => previous.get(item.key) === width ? previous : new Map(previous).set(item.key, width))}
           onUnfold={open => setUnfoldedKey(open ? item.key : undefined)} disabled={dictating || Boolean(item.pending)}
-          error={changed ? "The merge request changed. Review it and decide again." : error?.message} voice={voice}
+          error={changed ? `The ${mergeLabels(merge.host).request.toLowerCase()} changed. Review it and decide again.` : error?.message} voice={voice}
           onChoose={choice => press(() => choose(choice))} onSend={text => press(() => respond(0, text))}
-          onRetry={!isMerge(item.question) || (check && !changed) ? () => press(retry) : undefined} />;
+          onRetry={!merge || (check && !changed) ? () => press(retry) : undefined} />;
       })}
       {several && <div className="deck-steps">
         <button type="button" aria-label="Previous question" disabled={!canPage(-1)} onClick={() => page(-1)}>↑</button>

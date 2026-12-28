@@ -7,15 +7,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/koltsovdev/pandbox/internal/gitlab"
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
-// Merge requests an agent asks the user to accept. V1 watches each one in
-// GitLab: the user gets a card once its pipeline has passed, and the agent a
-// message about every outcome. Only what GitLab shows decides an outcome: a
-// button of the card asks GitLab for the change and then reads it like the
-// watch does, so a click, a decision on the GitLab site and a restart between
-// the two end the same way.
+// The host confirms each outcome, including changes made on its website
+// and those observed after a restart. Existing documents omit Host for GitLab.
+const githubHost = "github"
 
 // The stages of a watched merge request. One without a stage is not kept.
 const (
@@ -33,14 +30,14 @@ const (
 	mergeLost     = "lost"
 )
 
-// MergeRequests is GitLab as the watch needs it.
+// MergeRequests is the part of a repository host used by the watch.
 type MergeRequests interface {
-	ParseMergeRequestURL(link string) (gitlab.MergeRequestRef, error)
-	ReadMergeRequests(ctx context.Context, ownerID string, queries []gitlab.MergeRequestQuery) ([]gitlab.MergeRequestAnswer, error)
-	ReadPipelineJobs(ctx context.Context, ownerID, project string, id int64) (jobs []gitlab.PipelineJob, more bool, err error)
+	ParseMergeRequestURL(link string) (mergerequest.MergeRequestRef, error)
+	ReadMergeRequests(ctx context.Context, ownerID string, queries []mergerequest.MergeRequestQuery) ([]mergerequest.MergeRequestAnswer, error)
+	ReadPipelineJobs(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef, sha string, id int64) (jobs []mergerequest.PipelineJob, more bool, err error)
 	CanDecide(ctx context.Context, ownerID string) (bool, error)
-	Merge(ctx context.Context, ownerID string, ref gitlab.MergeRequestRef, sha string, deleteBranch bool) error
-	Close(ctx context.Context, ownerID string, ref gitlab.MergeRequestRef) error
+	Merge(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef, sha string, deleteBranch bool) error
+	Close(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef) error
 }
 
 // MergeForm is what the agent tells the user about the merge request.
@@ -59,13 +56,15 @@ type MergeRequest struct {
 	UnseenFailure bool            `bson:"unseen_failure,omitempty" json:"-"`
 	Action        *QuestionAction `bson:"action,omitempty" json:"-"`
 	Number        int64           `bson:"number" json:"-"` // from the numbers of the questions
+	Host          string          `bson:"host,omitempty" json:"host,omitempty"`
+	MergeMethod   string          `bson:"merge_method,omitempty" json:"merge_method,omitempty"`
 	Project       string          `bson:"project" json:"-"`
 	IID           int             `bson:"iid" json:"iid"`
 	MergeForm     `bson:",inline"`
 	Stage         string `bson:"stage" json:"-"`
 	// Since is when the stage began, or its commit was first seen.
 	Since time.Time `bson:"since" json:"-"`
-	// What GitLab showed last; empty before the first read.
+	// The last observation, empty before the first read.
 	Title        string `bson:"title,omitempty" json:"-"`
 	SourceBranch string `bson:"source_branch,omitempty" json:"source_branch"`
 	TargetBranch string `bson:"target_branch,omitempty" json:"target_branch"`
@@ -95,15 +94,35 @@ type MergePipeline struct {
 	OptionalFailed int        `bson:"optional_failed,omitempty" json:"optional_failed,omitempty"`
 }
 
-func (m MergeRequest) ref() gitlab.MergeRequestRef {
-	return gitlab.MergeRequestRef{Project: m.Project, IID: m.IID}
+func (m MergeRequest) ref() mergerequest.MergeRequestRef {
+	return mergerequest.MergeRequestRef{Project: m.Project, IID: m.IID}
 }
 
-func (m MergeRequest) query() gitlab.MergeRequestQuery {
-	return gitlab.MergeRequestQuery{MergeRequestRef: m.ref(), Branch: m.TargetBranch, MergeSHA: m.MergeSHA}
+func (m MergeRequest) query() mergerequest.MergeRequestQuery {
+	return mergerequest.MergeRequestQuery{MergeRequestRef: m.ref(), Branch: m.TargetBranch, MergeSHA: m.MergeSHA}
+}
+
+func (m MergeRequest) site() string {
+	if m.Host == githubHost {
+		return "GitHub"
+	}
+	return "GitLab"
+}
+
+func (m MergeRequest) reference() string {
+	if m.Host == githubHost {
+		return fmt.Sprintf("PR %s#%d", m.Project, m.IID)
+	}
+	return fmt.Sprintf("MR !%d", m.IID)
 }
 
 func (m MergeRequest) name() string {
+	if m.Host == githubHost {
+		if m.Title == "" {
+			return m.reference()
+		}
+		return fmt.Sprintf("PR #%d %s", m.IID, m.Title)
+	}
 	if m.Title == "" {
 		return fmt.Sprintf("!%d in %s", m.IID, m.Project)
 	}
@@ -157,14 +176,15 @@ func (r *runner) closeRoomMergeRequests() {
 
 // MergeRequestPipeline reads the jobs behind an open card's pipeline. They
 // are not stored. more: the pipeline has jobs beyond these.
-func (s *Service) MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []gitlab.PipelineJob, more bool, err error) {
+func (s *Service) MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []mergerequest.PipelineJob, more bool, err error) {
 	p, err := s.loadConversation(ctx, ownerID, conversationID, false, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	request := p.mergeRequest(number)
-	if s.mergeRequests == nil || request == nil || request.Pipeline == nil {
+	if request == nil || request.Pipeline == nil || s.mergeWatches[request.Host] == nil {
 		return nil, false, ErrQuestionNotFound
 	}
-	return s.mergeRequests.ReadPipelineJobs(ctx, ownerID, request.Project, request.Pipeline.ID)
+	jobs, more, err = s.mergeWatches[request.Host].ReadPipelineJobs(ctx, ownerID, request.ref(), request.SHA, request.Pipeline.ID)
+	return jobs, more, request.hostError(err)
 }

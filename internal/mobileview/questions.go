@@ -95,6 +95,8 @@ type QuestionSandbox struct {
 }
 
 type MergeRequest struct {
+	Host         string         `json:"host,omitempty"`
+	MergeMethod  string         `json:"merge_method,omitempty"`
 	IID          int            `json:"iid"`
 	URL          string         `json:"url"`
 	Done         string         `json:"done"`
@@ -141,7 +143,7 @@ func questions(values []conversation.QuestionView) []Question {
 			card.Sandbox = &QuestionSandbox{Name: s.Name, ColorKey: s.ColorKey, PaletteVersion: s.PaletteVersion, Background: s.Background, Foreground: s.Foreground}
 		}
 		if m := v.Merge; m != nil {
-			card.Merge = &MergeRequest{IID: m.IID, URL: m.URL, Done: m.Done, Checked: m.Checked, Attention: m.Attention,
+			card.Merge = &MergeRequest{Host: m.Host, MergeMethod: m.MergeMethod, IID: m.IID, URL: m.URL, Done: m.Done, Checked: m.Checked, Attention: m.Attention,
 				SourceBranch: m.SourceBranch, TargetBranch: m.TargetBranch, SHA: m.SHA, Files: m.Files, Additions: m.Additions, Deletions: m.Deletions, CanDecide: m.CanDecide}
 			if p := m.Pipeline; p != nil {
 				card.Merge.Pipeline = &MergePipeline{ID: p.ID, URL: p.URL, Status: p.Status, Seconds: p.Seconds, FinishedAt: p.FinishedAt, OptionalFailed: p.OptionalFailed}

@@ -323,11 +323,7 @@ func (r *runner) finishAnswer(q *Question, state, reason string) {
 }
 
 func (r *runner) finishAction(a QuestionAction, state, reason string) *QuestionAction {
-	reasons := answerFailureReasons
-	if a.Kind == mergeCommand {
-		reasons = mergeFailureReasons
-	}
-	return r.finishActionWithReason(a, state, reason, reasons[reason])
+	return r.finishActionWithReason(a, state, reason, answerFailureReasons[reason])
 }
 
 func (r *runner) finishActionWithReason(a QuestionAction, state, code, reason string) *QuestionAction {
@@ -461,7 +457,7 @@ func (s *answerSchedule) execute(r *runner) {
 	a := s.armed
 	s.armed = nil
 	if a.Kind == mergeCommand {
-		// Wake the existing GitLab watch once per deadline. Only a
+		// Wake the host watch once per deadline. Only a
 		// fresh observation can dispatch the decision or reconcile it.
 		if s.retry == nil {
 			s.retry = make(map[*QuestionAction]time.Time)
@@ -483,7 +479,9 @@ func (s *answerSchedule) execute(r *runner) {
 			// next observation, on the first tick strictly past the limit.
 			s.retry[a] = a.Deadline.Add(decisionMaxDelay + time.Millisecond)
 		}
-		r.service.wakeMergeWatch()
+		if m := r.conv.mergeRequest(a.Number); m != nil && m.Action == a {
+			r.service.mergeWatches[m.Host].wakeUp()
+		}
 		return
 	}
 	r.executeAnswer(*a)

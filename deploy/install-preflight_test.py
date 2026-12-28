@@ -28,12 +28,20 @@ from release import public_bootstrap
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCKER = r'''#!/usr/bin/env python3
-import json,os,sys,re
-from pathlib import Path
+import os,sys
+# Use the same string encoder as json.dumps for the thousands of argv records.
+try:
+ from _json import encode_basestring_ascii as quote
+except ImportError:
+ from json.encoder import encode_basestring_ascii as quote
 a=sys.argv[1:]
+log=os.environ['TEST_DOCKER_LOG']
 if 'compose' in a:
- with open(os.environ['TEST_DOCKER_LOG']+'.logging','a') as f:f.write(json.dumps({'addr':os.environ.get('GRAYLOG_ADDR'),'environment':os.environ.get('GRAYLOG_ENV'),'level':os.environ.get('PANDBOX_LOG_LEVEL')})+'\n')
-with open(os.environ['TEST_DOCKER_LOG'],'a') as f:f.write(json.dumps(a)+'\n')
+ def setting(name):
+  return quote(os.environ[name]) if name in os.environ else 'null'
+ with open(log+'.logging','a') as f:
+  f.write('{"addr": %s, "environment": %s, "level": %s}\n' % (setting('GRAYLOG_ADDR'),setting('GRAYLOG_ENV'),setting('PANDBOX_LOG_LEVEL')))
+with open(log,'a') as f:f.write('['+', '.join(map(quote,a))+']\n')
 if a[:1]==['--context']:a=a[2:]
 if any(value.startswith('moby/buildkit') for value in a):
  print('fixture BuildKit image is unavailable',file=sys.stderr)
@@ -41,12 +49,20 @@ if any(value.startswith('moby/buildkit') for value in a):
 engine='fixture-engine'
 image='sha256:'+'4'*64
 revision=os.environ.get('TEST_SOURCE_SHA','1'*40)
-runtime=Path(os.environ['TEST_DOCKER_LOG']+'.runtime')
-owner=Path(os.environ['TEST_DOCKER_LOG']+'.owner')
-# Services of an earlier installation as {service: [container, "running restarting paused"]}.
-owners=json.loads(os.environ.get('TEST_OWNERS','{}'))
+def sidecar(suffix):
+ from pathlib import Path
+ return Path(log+suffix)
+def json_text(value,**options):
+ import json
+ return json.dumps(value,**options)
+def previous_owners():
+ # Services of an earlier installation as {service: [container, "running restarting paused"]}.
+ import json
+ return json.loads(os.environ.get('TEST_OWNERS','{}'))
 def container(service):
- e=json.loads(runtime.read_text());state=e['PANDBOX_STATE_DIR'];meta=json.loads((Path(state)/'installation.json').read_text())
+ import json,re
+ from pathlib import Path
+ e=json.loads(sidecar('.runtime').read_text());state=e['PANDBOX_STATE_DIR'];meta=json.loads((Path(state)/'installation.json').read_text())
  labels={'io.pandbox.install.managed':'true','io.pandbox.install.project':meta['project_name'],'io.pandbox.install.state':state,'io.pandbox.install.attempt':meta['install_attempt_id'],'com.docker.compose.service':service}
  values={}
  recipe=(Path(__file__).parents[1]/'module/deploy/compose.yaml').read_text()
@@ -69,16 +85,20 @@ elif a[:2]==['context','inspect']:print('unix:///var/run/docker.sock')
 elif a[:1]==['version']:print('28.5.0')
 elif a[:1]==['info']:
  if '--format' in a:
-  t=a[-1]; print({'{{.OperatingSystem}}':'Docker Desktop','{{.ID}}':engine,'{{.CgroupVersion}}':'2','{{.OSType}}':'linux','{{.Architecture}}':'amd64','{{json .}}':json.dumps(dict(ID=engine,OSType='linux',Architecture='amd64',CgroupDriver='systemd' if os.environ.get('TEST_SYSTEMD') else 'cgroupfs',CgroupVersion='2',NCPU=int(os.environ.get('TEST_NCPU','8')),MemTotal=16<<30))}.get(t,''))
+  driver='systemd' if os.environ.get('TEST_SYSTEMD') else 'cgroupfs'
+  cpus=int(os.environ.get('TEST_NCPU','8'))
+  if a[-1]=='{{json .}}':
+   print('{"ID": "%s", "OSType": "linux", "Architecture": "amd64", "CgroupDriver": "%s", "CgroupVersion": "2", "NCPU": %d, "MemTotal": %d}' % (engine,driver,cpus,16<<30))
+  else:print({'{{.OperatingSystem}}':'Docker Desktop','{{.ID}}':engine,'{{.CgroupVersion}}':'2','{{.OSType}}':'linux','{{.Architecture}}':'amd64'}.get(a[-1],''))
 elif a[:2] in [['network','ls'],['volume','ls']] or a[:1]==['ps']:
  if a[:1]==['ps'] and os.environ.get('TEST_FOREIGN_PROJECT'):print('foreign-container')
  elif 'label=com.docker.compose.service=public-gateway' in a:
   if os.environ.get('TEST_EXISTING_GATEWAY'):print('public-gateway')
- elif a[:1]==['ps'] and runtime.exists():print('pandbox tool-worker mongo docker-proxy')
+ elif a[:1]==['ps'] and os.path.exists(log+'.runtime'):print('pandbox tool-worker mongo docker-proxy')
 elif a[:2]==['container','inspect']:
  item=container(a[2])
  if '--format' in a:print('true '+item['Config']['Labels']['io.pandbox.install.project']+' '+item['Config']['Labels']['io.pandbox.install.state']+' '+item['Config']['Labels']['io.pandbox.install.attempt'])
- else:print(json.dumps([item]))
+ else:print(json_text([item]))
 elif a[:2]==['image','inspect']:
  if '--format' in a:
   t=a[-1]
@@ -88,26 +108,27 @@ elif a[:2]==['image','inspect']:
    image_revision=revision
   print({'{{.Id}}':image,'{{.Os}}/{{.Architecture}}':os.environ.get('TEST_IMAGE_PLATFORM','linux/amd64'),'{{index .Config.Labels "org.opencontainers.image.revision"}}':image_revision,'{{index .Config.Labels "io.pandbox.dependencies.base"}}':os.environ.get('TEST_PREREQUISITE_IDENTITY','example.invalid/sandbox_prerequisites@sha256:'+'2'*64)}.get(t,''))
  else:
-  print(json.dumps([dict(Id=image,Config=dict(Labels={'io.pandbox.install.defaults':'v1'},Env=['PANDBOX_LISTEN_ADDR=0.0.0.0:8080','PANDBOX_WEB_DIR=/app/web']))]))
+  print('[{"Id": "%s", "Config": {"Labels": {"io.pandbox.install.defaults": "v1"}, "Env": ["PANDBOX_LISTEN_ADDR=0.0.0.0:8080", "PANDBOX_WEB_DIR=/app/web"]}}]' % image)
 elif a[:2]==['image','rm'] or a[:1] in [['tag'],['pull'],['start']]:pass
 elif a[0]=='build' and 'TEST_SOURCE_SHA' in os.environ:
- assert (Path(a[-1])/'deploy/install.sh').is_file(), 'build context is missing the archived installer'
+ assert os.path.isfile(os.path.join(a[-1],'deploy/install.sh')), 'build context is missing the archived installer'
 elif a[:1]==['inspect'] and a[a.index('--format')+1]=='{{.State.Running}} {{.State.Restarting}} {{.State.Paused}}':
- print({value[0]:value[1] for value in owners.values()}[a[-1]])
+ print({value[0]:value[1] for value in previous_owners().values()}[a[-1]])
 elif a[:1]==['inspect']:
  t=a[a.index('--format')+1]
  print({'{{.State.Running}}':'false','{{.State.Health.Status}}':'healthy','{{.Image}}':image}.get(t,''))
 elif a==['exec','--user','65532:65532','fixture-container','/usr/local/bin/pandbox-tool-worker','environment-probe','check']:
  assert not os.isatty(0) and os.read(0,1)==b'', 'worker confirmation check inherited stdin'
- clock=Path(os.environ['TEST_DOCKER_LOG']+'.clock')
- if os.environ.get('TEST_CLOCK_BEFORE_RECONCILE') and not clock.exists():clock.write_text(os.environ['TEST_CLOCK_BEFORE_RECONCILE'])
+ if os.environ.get('TEST_CLOCK_BEFORE_RECONCILE') and not sidecar('.clock').exists():
+  sidecar('.clock').write_text(os.environ['TEST_CLOCK_BEFORE_RECONCILE'])
 elif a[:1]==['compose']:
  c=a[1:]
  if 'up' in c:
-  runtime.write_text(json.dumps(dict(os.environ)))
+  sidecar('.runtime').write_text(json_text(dict(os.environ)))
   if 'tool-worker' in c and os.environ.get('TEST_DESKTOP'):
+   from pathlib import Path
    overlay, = [Path(value) for flag,value in zip(c,c[1:]) if flag=='--file' and not value.endswith('/compose.yaml')]
-   Path(os.environ['TEST_DOCKER_LOG']+'.overlay').write_text(overlay.read_text())
+   sidecar('.overlay').write_text(overlay.read_text())
  if 'run' in c or 'exec' in c:
   assert '-T' in c and '--interactive=false' in c, 'machine helper has interactive arguments'
   assert not os.isatty(0), 'machine helper inherited PTY stdin'
@@ -121,29 +142,32 @@ elif a[:1]==['compose']:
     assert 'inspect' in c
     print(image+' '+os.environ.get('TEST_WORKER_PLATFORM','linux/amd64'))
   elif 'bootstrap-status' in c:
+   owner=sidecar('.owner')
    generation=int(owner.read_text()) if owner.exists() else 0
    state=('password_setup_required' if generation else '') if os.environ.get('TEST_PUBLIC_INSTALL') else 'active'
-   print(json.dumps({'setup_state':state,'installation_id':'a'*32,'bootstrap_generation':generation},separators=(',',':')))
+   print(json_text({'setup_state':state,'installation_id':'a'*32,'bootstrap_generation':generation},separators=(',',':')))
   elif 'bootstrap' in c:
-   owner.write_text('1')
+   sidecar('.owner').write_text('1')
    print('{"bootstrap_generation":1,"temporary_password":"fixture-intermediate-handoff"}')
-  elif 'runtime' in c and 'verify' in c: print(json.dumps({'status':'ready','local_image':{'engine_id':os.environ.get('TEST_MANAGER_ENGINE',engine),'image_id':image,'platform':'linux/amd64'}}))
+  elif 'runtime' in c and 'verify' in c:
+   print(json_text({'status':'ready','local_image':{'engine_id':os.environ.get('TEST_MANAGER_ENGINE',engine),'image_id':image,'platform':'linux/amd64'}}))
  elif 'ps' in c:
   if '-a' not in c:print('fixture-container')
-  elif c[-1] in owners:print(owners[c[-1]][0])
+  elif c[-1] in (owners:=previous_owners()):print(owners[c[-1]][0])
  elif 'stop' in c:
-  if os.environ.get('TEST_CLOCK_AT_STOP'):Path(os.environ['TEST_DOCKER_LOG']+'.at').write_text(os.environ['TEST_CLOCK_AT_STOP'])
+  if os.environ.get('TEST_CLOCK_AT_STOP'):sidecar('.at').write_text(os.environ['TEST_CLOCK_AT_STOP'])
   if os.environ.get('TEST_INTERRUPT_ON_STOP'):
    import signal
    os.kill(os.getsid(0),signal.SIGTERM)
   if os.environ.get('TEST_OCCUPY_ON_STOP'):
+   from pathlib import Path
    for events in Path(os.environ['TEST_SYSTEMD'],'cgroups').glob('*/cgroup.events'):events.write_text('populated 1\n')
  elif 'exec' in c:
-  if 'bootstrap-status' in c and os.environ.get('TEST_CLOCK_AT_CONFIRM'):Path(os.environ['TEST_DOCKER_LOG']+'.at').write_text(os.environ['TEST_CLOCK_AT_CONFIRM'])
-  if 'bootstrap-status' in c:print(json.dumps({'setup_state':'active','installation_id':os.environ.get('TEST_RUNNING_INSTALLATION','a'*32)}))
-  elif 'version' in c:print(json.dumps({'revision':revision},separators=(',',':')))
+  if 'bootstrap-status' in c and os.environ.get('TEST_CLOCK_AT_CONFIRM'):sidecar('.at').write_text(os.environ['TEST_CLOCK_AT_CONFIRM'])
+  if 'bootstrap-status' in c:print(json_text({'setup_state':'active','installation_id':os.environ.get('TEST_RUNNING_INSTALLATION','a'*32)}))
+  elif 'version' in c:print(json_text({'revision':revision},separators=(',',':')))
   elif 'reconcile' in c or '--require-admitted' in c:
-   if os.environ.get('TEST_CLOCK_AFTER_RECONCILE'):Path(os.environ['TEST_DOCKER_LOG']+'.clock').write_text(os.environ['TEST_CLOCK_AFTER_RECONCILE'])
+   if os.environ.get('TEST_CLOCK_AFTER_RECONCILE'):sidecar('.clock').write_text(os.environ['TEST_CLOCK_AFTER_RECONCILE'])
    if os.environ.get('TEST_RECONCILE_SILENT'):sys.exit(0)
    if os.environ.get('TEST_RECONCILE_FAILURE'):
     print('Default preparation failed: '+os.environ['TEST_RECONCILE_FAILURE'],file=sys.stderr)
@@ -156,6 +180,7 @@ elif a[:1]==['compose']:
     sys.exit(1)
    print('Default admits sandboxes on release '+'d'*64+'.' if '--require-admitted' in c else 'Default profile ready at revision 1')
   elif 'bootstrap-reissue' in c:
+   owner=sidecar('.owner')
    assert owner.read_text() == '1' and c[c.index('--expected-generation')+1] == '1'
    owner.write_text('2')
    print('{"bootstrap_generation":2,"temporary_password":"fixture-final-handoff","expires_at":"2099-01-02T03:04:05Z"}')

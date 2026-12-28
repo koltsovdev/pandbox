@@ -1,6 +1,6 @@
 package mobileview
 
-import "github.com/koltsovdev/pandbox/internal/gitlab"
+import "github.com/koltsovdev/pandbox/internal/mergerequest"
 
 type Pipeline struct {
 	Jobs []PipelineJob `json:"jobs"`
@@ -32,8 +32,8 @@ type PipelineJob struct {
 }
 
 // FromPipeline is the common allowlist of jobs and findings for both
-// owner clients. No raw GitLab result is returned.
-func FromPipeline(jobs []gitlab.PipelineJob, more bool) Pipeline {
+// owner clients. No raw host result is returned.
+func FromPipeline(jobs []mergerequest.PipelineJob, more bool) Pipeline {
 	list := make([]PipelineJob, 0, len(jobs))
 	for _, one := range jobs {
 		item := PipelineJob{Name: one.Name, Stage: one.Stage, Status: one.Status, URL: one.URL, Optional: one.Optional, Seconds: int(one.Duration.Seconds()), Runs: one.Runs}

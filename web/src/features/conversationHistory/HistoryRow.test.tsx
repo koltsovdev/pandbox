@@ -304,6 +304,15 @@ it("names the answer of the Questions page in the byline only", () => {
   expect(row.queryByText(/Answer from the Questions page/)).toBeNull();
 });
 
+it.each([
+  ["https://gitlab.example/mr/12", "Merge request", "Pipeline failed"],
+  ["https://github.com/team/api/pull/68", "Pull request", "Checks failed"],
+])("names failed checks in the history of %s", (merge_url, title, failure) => {
+  renderRow(projectFeed([{ ...room, seq: 1, type: "user.question", data: { question_id: 18, phase: "failed", question: "Retry once", merge_url } }])[0]);
+  expect(screen.getByText(title)).toBeVisible();
+  expect(screen.getByText(failure, { exact: false })).toBeVisible();
+});
+
 it("follows a merge request from its checks to the decision", () => {
   const phase = (seq: number, phase: string, more = {}): HistoryEvent => ({ ...room, seq, type: "user.question",
     data: { question_id: 18, phase, question: seq === 1 ? "!12 in team/api" : "!12 Retry once", merge_url: "https://gitlab.example/mr/12", ...more } });

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -18,19 +19,87 @@ const (
 var (
 	// ErrMergeRequestChanged: the card showed another commit.
 	ErrMergeRequestChanged = errors.New("merge request has changed")
-	// ErrMergeDeciding: GitLab still works on another decision about it.
+	// ErrMergeDeciding: The host still works on another decision about it.
 	ErrMergeDeciding = errors.New("another decision about the merge request is being carried out")
 	// ErrMergeForbidden: the connected token may not do this.
 	ErrMergeForbidden = errors.New("GitLab does not allow the token to change the merge request")
-	// ErrMergeLimited: GitLab asked V1 to wait.
+	// ErrMergeLimited: The host asked V1 to wait.
 	ErrMergeLimited = errors.New("GitLab is limiting requests")
 )
 
-// MergeRefusedError is GitLab's refusal of a decision, of a merge with its
-// merge status.
-type MergeRefusedError struct{ Action, Status string }
+// Keep the wire codes shared while naming the site that refused the request.
+// Substitute only in fixed messages, never in agent or repository content.
+var pullRequestWords = strings.NewReplacer("GitLab", "GitHub", "merge request", "pull request",
+	"its pipeline runs again", "its checks run again", "The pipeline", "The checks", "Pipeline not found", "Checks not found")
+
+func (m MergeRequest) siteText(text string) string {
+	if m.Host == githubHost {
+		return pullRequestWords.Replace(text)
+	}
+	return text
+}
+
+type pullRequestError struct{ error }
+
+func (e pullRequestError) Unwrap() error { return e.error }
+func (e pullRequestError) Error() string { return pullRequestWords.Replace(e.error.Error()) }
+
+func (m MergeRequest) hostError(err error) error {
+	if err != nil && m.Host == githubHost {
+		return pullRequestError{err}
+	}
+	return err
+}
+
+// MergeErrorText preserves GitLab messages for existing clients.
+func MergeErrorText(err error, text string) string {
+	var pr pullRequestError
+	if errors.As(err, &pr) {
+		return pullRequestWords.Replace(text)
+	}
+	return text
+}
+
+// The merge status explains a refusal only after the host has rejected
+// the write. The token may be allowed to bypass a blocked check.
+func (m MergeRequest) refusalReason(action, status string) string {
+	fallback := m.siteText(mergeFailureReasons["merge_refused"])
+	if action == MergeClose || status == "" || status == "unknown" || status == "checking" || status == "mergeable" {
+		return fallback
+	}
+	if m.Host == githubHost {
+		switch status {
+		case "dirty":
+			return "GitHub did not merge it: it has conflicts with the target branch."
+		case "behind":
+			return "GitHub did not merge it: the branch is out of date with the target branch."
+		case "blocked":
+			return "GitHub did not merge it: the rules of the repository block it, for example a missing review or check."
+		default:
+			return fallback
+		}
+	}
+	return "GitLab did not merge it: " + strings.ReplaceAll(status, "_", " ") + "."
+}
+
+// MergeRefusedError carries a GitHub explanation or the legacy GitLab merge status.
+type MergeRefusedError struct{ Action, Status, Reason string }
+
+// Refusal describes a rejected immediate decision using the latest merge status.
+func (m MergeRequest) Refusal(action, status string) *MergeRefusedError {
+	refused := &MergeRefusedError{Action: action}
+	if m.Host == githubHost {
+		refused.Reason = m.refusalReason(action, status)
+	} else if action != MergeClose {
+		refused.Status = strings.ReplaceAll(status, "_", " ")
+	}
+	return refused
+}
 
 func (e *MergeRefusedError) Error() string {
+	if e.Reason != "" {
+		return e.Reason
+	}
 	verb := "merge"
 	if e.Action == MergeClose {
 		verb = "close"
@@ -58,7 +127,7 @@ type MergeDecision struct {
 	IdempotencyKey string
 }
 
-// of returns the choice when it is one of the actions: GitLab may show
+// of returns the choice when it is one of the actions: the host may show
 // what somebody else did meanwhile.
 func (d *MergeChoice) of(actions ...string) *MergeChoice {
 	if d == nil || !slices.Contains(actions, d.Action) {
@@ -67,9 +136,9 @@ func (d *MergeChoice) of(actions ...string) *MergeChoice {
 	return d
 }
 
-func (d *MergeChoice) place() string {
+func (d *MergeChoice) place(site string) string {
 	if d == nil {
-		return " on GitLab"
+		return " on " + site
 	}
 	return ""
 }
@@ -111,7 +180,7 @@ func (d MergeDecision) valid() bool {
 	return false
 }
 
-// runningDecisions are the decisions GitLab works on. A second one about the
+// runningDecisions are the decisions the host works on. A second one about the
 // same merge request would answer for the first.
 type runningDecisions struct {
 	mu      sync.Mutex

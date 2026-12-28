@@ -212,11 +212,14 @@ func (r *runner) withdrawQuestion(from Role, arguments json.RawMessage) executio
 	}
 	if request := r.conv.mergeRequest(number); request != nil {
 		if request.Action.Active() && request.Action.State != AnswerPending {
-			return execution.PeerDecision{Code: "decision_in_progress", Message: "A decision is already being checked in GitLab."}
+			return execution.PeerDecision{Code: "decision_in_progress", Message: "A decision is already being checked in " + request.site() + "."}
 		}
 		r.closeDecision(*request, QuestionWithdrawn, "question_withdrawn")
 		r.recordMergeRequest(from, *request, QuestionWithdrawn, map[string]any{"close_reason": reason})
 		r.dropMergeRequest(number)
+		if request.Host == githubHost {
+			return execution.PeerDecision{OK: true, Message: fmt.Sprintf("Question #%d is closed. Pandbox stopped watching %s. Nothing changed in GitHub.", number, request.reference())}
+		}
 		return execution.PeerDecision{OK: true, Message: fmt.Sprintf("Merge request #%d is not watched any more. Nothing changed in GitLab.", number)}
 	}
 	question := r.question(number)

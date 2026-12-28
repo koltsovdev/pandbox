@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/koltsovdev/pandbox/internal/gitlab"
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
 type mergeMessage struct {
@@ -21,7 +21,7 @@ func (r *runner) tellMergeRequest(request MergeRequest, key string, message merg
 	key = mergeMessageKey(request.Number, key)
 	if a := request.Action; a.Active() {
 		// The watch confirmed the requested effect. Record the final action
-		// together with the one message and the normal GitLab outcome.
+		// together with the one message and the observed outcome.
 		key = a.messageKey()
 		settle := message.settle
 		message.settle = func() {
@@ -56,7 +56,7 @@ func (r *runner) admitMergeMessage(request MergeRequest, key, fingerprint string
 	if message.choice != nil {
 		label = questionAnswerLabel
 	}
-	_, err := r.sendWithAdmission(SendRequest{To: Primary, Text: fmt.Sprintf("%s\n#%d MR !%d → %s", label, request.Number, request.IID, message.outcome),
+	_, err := r.sendWithAdmission(SendRequest{To: Primary, Text: fmt.Sprintf("%s\n#%d %s → %s", label, request.Number, request.reference(), message.outcome),
 		Delivery: DeliverySteer, FromWeb: message.choice != nil, IdempotencyKey: key, question: request.Number}, fingerprint,
 		func(payload MessagePayload) (Message, error) {
 			// As for an answer: the message would fail at once.
@@ -69,9 +69,16 @@ func (r *runner) admitMergeMessage(request MergeRequest, key, fingerprint string
 }
 
 // pipelineReport is the result of a finished pipeline for the agent.
-func pipelineReport(pipeline gitlab.Pipeline) string {
-	text := fmt.Sprintf("#%d %s", pipeline.ID, map[string]string{gitlab.StatusSuccess: "passed", gitlab.StatusFailed: "failed", gitlab.StatusCanceled: "was canceled",
-		gitlab.StatusSkipped: "was skipped", gitlab.StatusManual: "finished with manual jobs left"}[pipeline.Status])
+func (m MergeRequest) pipelineReport(pipeline mergerequest.Pipeline) string {
+	name := "checks"
+	if m.Host != githubHost {
+		name = fmt.Sprintf("pipeline #%d", pipeline.ID)
+		if m.Stage == MergeMerged {
+			name = fmt.Sprintf("the pipeline of %s #%d", m.TargetBranch, pipeline.ID)
+		}
+	}
+	text := name + " " + map[string]string{mergerequest.StatusSuccess: "passed", mergerequest.StatusFailed: "failed", mergerequest.StatusCanceled: "was canceled",
+		mergerequest.StatusSkipped: "was skipped", mergerequest.StatusManual: "finished with manual jobs left"}[pipeline.Status]
 	if pipeline.Duration > 0 {
 		text += fmt.Sprintf(" after %d min", max(1, int(pipeline.Duration.Round(time.Minute)/time.Minute)))
 	}
@@ -81,8 +88,8 @@ func pipelineReport(pipeline gitlab.Pipeline) string {
 			text += " " + title + ": " + strings.Join(names, ", ") + "."
 		}
 	}
-	for _, group := range []struct{ status, title string }{{gitlab.StatusSuccess, "Stages passed"}, {gitlab.StatusFailed, "Stages failed"},
-		{gitlab.StatusManual, "Manual stages"}, {gitlab.StatusSkipped, "Stages not run"}} {
+	for _, group := range []struct{ status, title string }{{mergerequest.StatusSuccess, "Stages passed"}, {mergerequest.StatusFailed, "Stages failed"},
+		{mergerequest.StatusManual, "Manual stages"}, {mergerequest.StatusSkipped, "Stages not run"}} {
 		var names []string
 		for _, stage := range pipeline.Stages {
 			if stage.Status == group.status {
