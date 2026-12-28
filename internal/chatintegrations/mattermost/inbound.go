@@ -139,7 +139,8 @@ func (w *worker) routePost(ctx context.Context, r *room, p post, expected *comma
 	if !w.authorized(p.UserID) {
 		return Link{}, false, errRoomAccessDenied
 	}
-	command := commandWord(p)
+	parsed := parseRoomCommand(p)
+	command := parsed.word
 	link, err := w.link(ctx, r)
 	unlinked := errors.Is(err, ErrNoLink)
 	if err != nil && !unlinked {
@@ -154,7 +155,10 @@ func (w *worker) routePost(ctx context.Context, r *room, p post, expected *comma
 		return Link{}, false, delivery.ErrLinkChanged
 	}
 	if p.RootID == "" && (command == "new" || command == "connect" && w.service.deps.Connections != nil) {
-		return Link{}, false, w.startRoomCommand(ctx, r, p, command, link, unlinked, expected)
+		handled, err := w.startRoomCommand(ctx, r, p, parsed, link, unlinked, expected)
+		if handled || err != nil {
+			return Link{}, false, err
+		}
 	}
 	if command == "disconnect" && p.RootID == "" && w.service.deps.Connections != nil {
 		if unlinked {
@@ -196,23 +200,42 @@ func (w *worker) routePost(ctx context.Context, r *room, p post, expected *comma
 
 // The input reader may have waited for room.mu since authorizing this post.
 // Compare its original link and generation before changing any controls.
-func (w *worker) startRoomCommand(ctx context.Context, r *room, p post, command string, link Link, unlinked bool, expected *commandTarget) error {
-	if !w.checkPostAccess(ctx, r) {
-		return nil
+func (w *worker) startRoomCommand(ctx context.Context, r *room, p post, command roomCommand, link Link, unlinked bool, expected *commandTarget) (bool, error) {
+	if command.sandbox != "" && !command.slash && !unlinked {
+		if err := w.checkRoomAccess(ctx, r); err != nil {
+			return false, err
+		}
+	} else if !w.checkPostAccess(ctx, r) {
+		return true, nil
+	}
+	var current chatintegrations.ChatLink
+	if !unlinked {
+		generation, err := w.roomGeneration(ctx, r, link)
+		if err != nil {
+			return false, err
+		}
+		if expected != nil && generation != expected.generation {
+			return false, delivery.ErrLinkChanged
+		}
+		current = w.chatAddress(r)
+		current.ConversationID, current.Generation = link.ConversationID, generation
+	}
+	var open chatintegrations.OpenConnect
+	if command.word == "connect" {
+		var err error
+		open, err = w.prepareConnect(ctx, r, p.UserID, command.sandbox, unlinked || command.slash)
+		if err != nil || open == nil {
+			return false, err
+		}
 	}
 	if unlinked {
-		w.startUnlinked(ctx, r, p.UserID, command)
-		return nil
+		w.startUnlinked(ctx, r, open)
+		return true, nil
 	}
-	generation, err := w.roomGeneration(ctx, r, link)
-	if err != nil {
-		return err
-	}
-	if expected != nil && generation != expected.generation {
-		return delivery.ErrLinkChanged
-	}
-	current := w.chatAddress(r)
-	current.ConversationID, current.Generation = link.ConversationID, generation
+	return true, w.startLinkedCommand(ctx, r, p, link, current, open)
+}
+
+func (w *worker) startLinkedCommand(ctx context.Context, r *room, p post, link Link, current chatintegrations.ChatLink, open chatintegrations.OpenConnect) error {
 	connections := w.service.deps.Connections
 	if connections == nil {
 		if room, ok := w.roomSnapshot(ctx, r, link); ok && room.Status == conversation.StatusActive && room.StopStatus == "" {
@@ -236,8 +259,8 @@ func (w *worker) startRoomCommand(ctx context.Context, r *room, p post, command 
 		return nil
 	}
 	if !state.CanRetire {
-		if command == "connect" {
-			w.openConnect(ctx, r, p.UserID, current)
+		if open != nil {
+			open(ctx, current)
 			return nil
 		}
 		switch state.State {
@@ -267,15 +290,15 @@ func (w *worker) startRoomCommand(ctx context.Context, r *room, p post, command 
 	next, cancel := context.WithTimeout(w.ctx, inboundTimeout)
 	defer cancel()
 	if w.connectEndpoint(r, p.UserID, chatintegrations.ChatLink{}).Check(next) == nil {
-		w.startUnlinked(next, r, p.UserID, command)
+		w.startUnlinked(next, r, open)
 	}
 	// No position write may cross a generation boundary.
 	return delivery.ErrLinkChanged
 }
 
-func (w *worker) startUnlinked(ctx context.Context, r *room, user, command string) {
-	if command == "connect" {
-		w.openConnect(ctx, r, user, chatintegrations.ChatLink{})
+func (w *worker) startUnlinked(ctx context.Context, r *room, open chatintegrations.OpenConnect) {
+	if open != nil {
+		open(ctx, chatintegrations.ChatLink{})
 	} else {
 		w.openOrRecoverWizard(ctx, r)
 	}

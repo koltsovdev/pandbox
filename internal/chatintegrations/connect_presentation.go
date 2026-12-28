@@ -54,6 +54,45 @@ func (p ConnectPresentation) OpenCurrent(ctx context.Context, current ChatLink) 
 	p.show(ctx, current, 0, "")
 }
 
+// OpenConnect runs the selection under the room lock, after the adapter
+// has handled any finished link. A nil selection leaves the message as input.
+type OpenConnect func(context.Context, ChatLink)
+
+// ByName looks through the same choices as the menu, including later pages.
+// Do not reset controls or retire a link until a bare command is recognized.
+func (p ConnectPresentation) ByName(ctx context.Context, name string, explicit bool) (OpenConnect, error) {
+	rooms, err := p.Connections.picker(ctx, p.Owner, p.Describe)
+	if err != nil && !explicit {
+		return nil, err
+	}
+	var selected *ConnectRoom
+	for i := range rooms {
+		if strings.EqualFold(rooms[i].Name, name) {
+			selected = &rooms[i]
+			break
+		}
+	}
+	if selected == nil && !explicit {
+		return nil, nil
+	}
+	return func(ctx context.Context, current ChatLink) {
+		if VerifyChatLink(ctx, current, p.ReadLink) != nil || ctx.Err() != nil {
+			return
+		}
+		p.Reset(current)
+		switch {
+		case err != nil:
+			p.Render(ctx, current, ConnectScreen{Text: ConnectFailure(err)})
+		case selected == nil:
+			p.renderPicker(ctx, current, rooms, 0, "No sandbox with that name is available to connect.")
+		case selected.Link != (ChatLink{}) && selected.Link == current:
+			p.Render(ctx, current, ConnectScreen{Text: "This chat is already connected to " + selected.Name + "."})
+		default:
+			p.selectRoom(ctx, current, *selected)
+		}
+	}, nil
+}
+
 func VerifyChatLink(ctx context.Context, expected ChatLink, read func(context.Context) (ChatLink, error)) error {
 	current, err := read(ctx)
 	if err != nil || current != expected {
@@ -70,13 +109,18 @@ func (p ConnectPresentation) show(ctx context.Context, current ChatLink, page in
 	if VerifyChatLink(ctx, current, p.ReadLink) != nil || ctx.Err() != nil {
 		return false
 	}
-	screen := p.pickerScreen(current, rooms, page)
 	if err != nil {
-		screen = ConnectScreen{Text: ConnectFailure(err)}
+		p.Render(ctx, current, ConnectScreen{Text: strings.TrimSpace(notice + "\n\n" + ConnectFailure(err))})
+	} else {
+		p.renderPicker(ctx, current, rooms, page, notice)
 	}
+	return true
+}
+
+func (p ConnectPresentation) renderPicker(ctx context.Context, current ChatLink, rooms []ConnectRoom, page int, notice string) {
+	screen := p.pickerScreen(current, rooms, page)
 	screen.Text = strings.TrimSpace(notice + "\n\n" + screen.Text)
 	p.Render(ctx, current, screen)
-	return true
 }
 
 func (p ConnectPresentation) pickerScreen(current ChatLink, rooms []ConnectRoom, page int) ConnectScreen {

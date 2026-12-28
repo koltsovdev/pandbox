@@ -345,6 +345,13 @@ func (w *worker) handleMessage(m message, input *roomInput, albumItems ...messag
 	if command.ignore {
 		return nil
 	}
+	if command.sandbox != "" {
+		handled, err := w.namedConnect(ctx, r, link, commandMessage, command)
+		if handled || err != nil {
+			return err
+		}
+		command = roomCommand{} // An unmatched bare name is ordinary input.
+	}
 	if link == (Link{}) {
 		if command.kind == "new" {
 			if err := w.checkAccess(ctx, r, link); err != nil {

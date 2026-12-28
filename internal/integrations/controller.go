@@ -630,11 +630,11 @@ func (s *Service) wakeCodexConnectionCoordinator() {
 			return
 		}
 		if s.coordinatorOneShot {
-			s.mu.Unlock()
 			select {
 			case s.coordinatorWake <- struct{}{}:
 			default:
 			}
+			s.mu.Unlock()
 			return
 		}
 		s.coordinatorOneShot = true
@@ -661,11 +661,13 @@ func (s *Service) runCodexConnectionOneShot() {
 		if err != nil && !errors.Is(err, credentials.ErrNotFound) && !errors.Is(err, context.Canceled) {
 			s.connectionObservation(ctx, "coordinator", "codex_connection_reconcile", fmt.Sprintf("%T", err), []slog.Attr{slog.String("stage", "reconciliation"), slog.String("outcome", "failed")}, err)
 		}
+		// A wake must either reach this pass or start a new one after it exits.
+		s.mu.Lock()
 		select {
 		case <-s.coordinatorWake:
+			s.mu.Unlock()
 			continue
 		default:
-			s.mu.Lock()
 			s.coordinatorOneShot = false
 			s.mu.Unlock()
 			return

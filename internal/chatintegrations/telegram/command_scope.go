@@ -18,7 +18,7 @@ func telegramRoomCommands(paired bool) []botCommand {
 		{"messenger", "View or change Messenger"},
 		{"cancel", "Cancel the Primary turn"},
 		{"close", "Close the room"},
-		{"connect", "Switch to a running sandbox"},
+		{"connect", "Switch to a running sandbox, by name or from a list"},
 		{"disconnect", "Disconnect this chat"},
 		{"recap", "View or change Recap"},
 		{"new", "Set up a room"},
@@ -29,7 +29,7 @@ func telegramRoomCommands(paired bool) []botCommand {
 	return commands
 }
 
-var unlinkedOwnerCommands = []botCommand{{"new", "Set up a room"}, {"connect", "Connect to a running sandbox"}}
+var unlinkedOwnerCommands = []botCommand{{"new", "Set up a room"}, {"connect", "Connect to a running sandbox, by name or from a list"}}
 
 type botCommandScope struct {
 	Type   string `json:"type"`

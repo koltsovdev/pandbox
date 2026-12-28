@@ -32,12 +32,8 @@ func (w *worker) connectLink(ctx context.Context, r *room, user string) (chatint
 	return result, err
 }
 
-func (w *worker) openConnect(ctx context.Context, r *room, user string, current chatintegrations.ChatLink) {
-	config, err := w.client.clientConfig(ctx)
-	if err != nil {
-		w.say(ctx, r.id, "Pandbox could not read the message size limit. Send connect to retry.")
-		return
-	}
+func (w *worker) prepareConnect(ctx context.Context, r *room, user, name string, explicit bool) (chatintegrations.OpenConnect, error) {
+	var postLimit int
 	view := chatintegrations.ConnectPresentation{
 		PageSize: connectPageSize, Describe: connectDescription, FormatRow: connectListRow,
 		Connections: w.service.deps.Connections, Owner: w.owner,
@@ -47,7 +43,7 @@ func (w *worker) openConnect(ctx context.Context, r *room, user string, current 
 		ReadLink: func(ctx context.Context) (chatintegrations.ChatLink, error) { return w.connectLink(ctx, r, user) },
 		Reset:    func(link chatintegrations.ChatLink) { r.beginCommand("", link.Generation) },
 		Render: func(ctx context.Context, _ chatintegrations.ChatLink, screen chatintegrations.ConnectScreen) {
-			w.renderConnect(ctx, r, screen, config.postLimit)
+			w.renderConnect(ctx, r, screen, postLimit)
 		},
 		Notice: func(ctx context.Context, text string) {
 			if allowed, _ := w.roomMembership(ctx, r.id, user); allowed {
@@ -58,7 +54,23 @@ func (w *worker) openConnect(ctx context.Context, r *room, user string, current 
 			return w.applyConnect(ctx, r, user, link, target)
 		},
 	}
-	view.OpenCurrent(ctx, current)
+	open := view.OpenCurrent
+	if name != "" {
+		var err error
+		open, err = view.ByName(ctx, name, explicit)
+		if err != nil || open == nil {
+			return nil, err
+		}
+	}
+	return func(ctx context.Context, current chatintegrations.ChatLink) {
+		config, err := w.client.clientConfig(ctx)
+		if err != nil {
+			w.say(ctx, r.id, "Pandbox could not read the message size limit. Send connect to retry.")
+			return
+		}
+		postLimit = config.postLimit
+		open(ctx, current)
+	}, nil
 }
 
 func (w *worker) renderConnect(ctx context.Context, r *room, screen chatintegrations.ConnectScreen, postLimit int) {

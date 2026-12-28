@@ -950,3 +950,19 @@ func TestMattermostNewExplainsCloseStartedDuringDetach(t *testing.T) {
 		t.Fatalf("refusal: link=%+v posts=%q", links.link, f.messages())
 	}
 }
+
+func TestMattermostNamedConnectResolvesBeforeRetiringLink(t *testing.T) {
+	f, w, r, links := pickerAfterClose(t)
+	target := commandTarget{post: f.channelInput, link: links.link, generation: links.cursor.Generation}
+	f.channelInput.Message = "connect redis"
+	if err := w.catchUpChannelInput(t.Context(), r, links, target); err != nil || links.deletes != 0 || len(f.sent) != 1 || f.sent[0].Text != "connect redis" {
+		t.Fatalf("miss retired the link or lost input: %v, sent=%+v", err, f.sent)
+	}
+	f.channelInput.ID += "-match"
+	f.channelInput.Message = "connect himalia"
+	links.remote = chatintegrations.ChatLink{Provider: chatintegrations.IntegrationTelegram, Instance: "bot", ChatID: "other", ConversationID: links.accepted.ID, Generation: "remote"}
+	if err := w.catchUpChannelInput(t.Context(), r, links, target); !errors.Is(err, delivery.ErrLinkChanged) || links.deletes != 1 || links.advances != 1 {
+		t.Fatalf("matched after close: %v, deletes=%d advances=%d", err, links.deletes, links.advances)
+	}
+	roomButton(t, w, r, "Continue")
+}

@@ -41,7 +41,42 @@ func (w *worker) linkedChat(r *room, link chatintegrations.ChatLink) linkedRoom 
 }
 
 func (w *worker) openConnect(ctx context.Context, r *room, user int64) {
-	view := chatintegrations.ConnectPresentation{
+	w.connectPresentation(r, user).Open(ctx)
+}
+
+func (w *worker) namedConnect(ctx context.Context, r *room, link Link, m message, command roomCommand) (bool, error) {
+	if w.service.deps.Connections == nil {
+		return command.explicit, nil
+	}
+	view := w.connectPresentation(r, m.From.ID)
+	current, err := view.ReadLink(ctx)
+	if err != nil {
+		w.holdForAccess(ctx, r, link, err)
+		return false, err
+	}
+	if w.linkedChat(r, current).link != link {
+		return false, delivery.ErrLinkChanged
+	}
+	// The poller may replay a previously handled command after a disconnect.
+	// Only a bare name in a linked chat still needs a lookup to classify it.
+	explicit := command.explicit || link == (Link{})
+	replayed := m.Date <= w.startedAt.Unix()
+	if !replayed || !explicit {
+		open, err := view.ByName(ctx, command.sandbox, explicit)
+		if err != nil || open == nil {
+			return false, err
+		}
+		if !replayed {
+			open(ctx, current)
+			return true, nil
+		}
+	}
+	view.OpenCurrent(ctx, current)
+	return true, nil
+}
+
+func (w *worker) connectPresentation(r *room, user int64) chatintegrations.ConnectPresentation {
+	return chatintegrations.ConnectPresentation{
 		Connections: w.service.deps.Connections, Owner: w.owner,
 		Endpoint: func(link chatintegrations.ChatLink) chatintegrations.ChatDetach {
 			return w.connectEndpoint(r, user, link)
@@ -64,7 +99,6 @@ func (w *worker) openConnect(ctx context.Context, r *room, user int64) {
 			return w.applyConnect(ctx, r, user, link, target)
 		},
 	}
-	view.Open(ctx)
 }
 
 func (w *worker) renderConnect(ctx context.Context, r *room, link linkedRoom, screen chatintegrations.ConnectScreen) {
