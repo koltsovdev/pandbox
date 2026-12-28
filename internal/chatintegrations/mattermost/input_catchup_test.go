@@ -140,10 +140,10 @@ func TestMattermostInputCatchupDoesNotStallOnAttachments(t *testing.T) {
 		{"upload deadline", 0, false, "ran out of time preparing this post"},
 		{"one file refused", http.StatusNotFound, true, "no longer in Mattermost"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, withVirtualTime(func(t *testing.T) {
 			mm := &historyMattermost{readback: make(map[string]post)}
 			notices := make(chan post, 4)
-			server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
+			server := pipeServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 				switch req.URL.Path {
 				case "/api/v4/files/bad-file/info", "/api/v4/files/good-file/info":
 					id := strings.Split(req.URL.Path, "/")[4]
@@ -177,7 +177,7 @@ func TestMattermostInputCatchupDoesNotStallOnAttachments(t *testing.T) {
 				}
 				return "", context.DeadlineExceeded
 			})
-			worker := connectMembershipTestWorker(t, New(Dependencies{Links: links, Conversations: source, Attachments: upload}), server.URL)
+			worker := connectMembershipTestServer(t, New(Dependencies{Links: links, Conversations: source, Attachments: upload}), server)
 			mm.put(post{ID: "anchor", ChannelID: "room", UserID: "new-bot", CreateAt: 1})
 			withFile := post{ID: "with-file", ChannelID: "room", UserID: "new-owner", FileIDs: []string{"bad-file"}, CreateAt: 2}
 			if tc.partial {
@@ -203,7 +203,7 @@ func TestMattermostInputCatchupDoesNotStallOnAttachments(t *testing.T) {
 			if len(source.input) != 0 || len(notices) != 0 {
 				t.Fatal("failed input was sent or posted more than one notice")
 			}
-		})
+		}))
 	}
 }
 

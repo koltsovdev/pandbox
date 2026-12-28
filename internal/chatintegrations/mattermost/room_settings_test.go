@@ -319,10 +319,15 @@ func (f *roomSettingsFixture) ChangeMessenger(_ context.Context, owner, id strin
 
 func newRoomSettingsFixture(t *testing.T, linked bool) (*roomSettingsFixture, *worker, *room) {
 	t.Helper()
+	return roomSettingsWithServer(t, httptest.NewServer, linked)
+}
+
+func roomSettingsWithServer(t *testing.T, serve func(http.Handler) *httptest.Server, linked bool) (*roomSettingsFixture, *worker, *room) {
+	t.Helper()
 	f := &roomSettingsFixture{}
 	f.ownerMember.Store(true)
 	f.botMember.Store(true)
-	server := httptest.NewServer(f)
+	server := serve(f)
 	t.Cleanup(server.Close)
 	vault, err := cryptoutil.NewAEAD(bytes.Repeat([]byte{1}, 32))
 	if err != nil {
@@ -343,7 +348,7 @@ func newRoomSettingsFixture(t *testing.T, linked bool) (*roomSettingsFixture, *w
 			return status, nil
 		},
 	})
-	w := connectMembershipTestWorker(t, s, server.URL)
+	w := connectMembershipTestServer(t, s, server)
 	w.config.PublicURL = server.URL
 	if err := s.save(t.Context(), w.owner, w.config); err != nil {
 		t.Fatal(err)
@@ -389,6 +394,20 @@ func roomButton(t *testing.T, w *worker, r *room, label string) ActionRequest {
 
 func pressRoomButton(t *testing.T, w *worker, r *room, label string) ActionResponse {
 	t.Helper()
+	response := submitRoomButton(t, w, r, label)
+	// The action owns the room lock until it has published its next view.
+	// Wizard observers can outlive the action.
+	r.mu.Lock()
+	wizardOpen := r.wizard != nil
+	r.mu.Unlock()
+	if !wizardOpen {
+		w.tasks.Wait()
+	}
+	return response
+}
+
+func submitRoomButton(t *testing.T, w *worker, r *room, label string) ActionResponse {
+	t.Helper()
 	action := roomButton(t, w, r, label)
 	response, err := w.service.Action(action)
 	if err != nil || response.EphemeralText != "" {
@@ -402,14 +421,6 @@ func pressRoomButton(t *testing.T, w *worker, r *room, label string) ActionRespo
 		}
 		checkPendingActionUpdate(t, response, action, label, message)
 		fixture.applyActionUpdate(action.PostID, response.Update)
-	}
-	// The action owns the room lock until it has published its next view.
-	// Wizard observers can outlive the action.
-	r.mu.Lock()
-	wizardOpen := r.wizard != nil
-	r.mu.Unlock()
-	if !wizardOpen {
-		w.tasks.Wait()
 	}
 	return response
 }
@@ -576,11 +587,18 @@ func TestSelectionRefusalReadsCurrentChoice(t *testing.T) {
 		{"participant_work_pending", "cannot yet confirm"},
 		{"unknown_code", "did not confirm the change"},
 	} {
-		t.Run(test.code, func(t *testing.T) {
-			f, w, r := newRoomSettingsFixture(t, true)
+		t.Run(test.code, withVirtualTime(func(t *testing.T) {
+			f, w, r := roomSettingsWithServer(t, pipeServer, true)
 			postRoomCommand(w, r, "model", "peer-root", "/MoDeL")
-			pressRoomButton(t, w, r, "Codex · GPT-6.2 Sol")
-			pressRoomButton(t, w, r, "Extra High")
+			// An action can hold the room mutex across retries. Wait on
+			// its task so synctest can advance the retry timer.
+			press := func(label string) {
+				t.Helper()
+				submitRoomButton(t, w, r, label)
+				w.tasks.Wait()
+			}
+			press("Codex · GPT-6.2 Sol")
+			press("Extra High")
 			var got conversation.SelectionChangeRequest
 			attempts := 0
 			f.selectModel = func(request conversation.SelectionChangeRequest) (conversation.SelectionChangeResult, error) {
@@ -593,7 +611,7 @@ func TestSelectionRefusalReadsCurrentChoice(t *testing.T) {
 				f.snapshot.Participants[1].Spec.Effort = "medium"
 				return conversation.SelectionChangeResult{}, &conversation.SelectionChangeRefusal{Code: test.code, Message: "V1 refused this change"}
 			}
-			pressRoomButton(t, w, r, "Confirm")
+			press("Confirm")
 			want := conversation.SelectionChangeRequest{OwnerID: "owner", ConversationID: "linked-room", Role: conversation.Peer,
 				Model: "gpt-6.2-sol", Effort: "xhigh", Expected: conversation.ModelEffort{Model: "gpt-6.1-sol", Effort: "low"}}
 			wantAttempts := 1
@@ -608,7 +626,7 @@ func TestSelectionRefusalReadsCurrentChoice(t *testing.T) {
 			if !strings.Contains(f.currentCard().Text, "GPT-6.2 Astra · Medium") {
 				t.Fatalf("typed retry did not read current choice: %q", f.currentCard().Text)
 			}
-		})
+		}))
 	}
 }
 

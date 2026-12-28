@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
@@ -201,7 +202,11 @@ func TestMattermostCloseStartsWhileOrdinaryInputHoldsTheRoom(t *testing.T) {
 }
 
 func TestMattermostCloseUpdatesTheSamePostWithoutARefreshButton(t *testing.T) {
-	f, w, r := newRoomSettingsFixture(t, true)
+	synctest.Test(t, checkMattermostCloseUpdatesTheSamePostWithoutARefreshButton)
+}
+
+func checkMattermostCloseUpdatesTheSamePostWithoutARefreshButton(t *testing.T) {
+	f, w, r := roomSettingsWithServer(t, pipeServer, true)
 	close := installRoomCloseFixture(w)
 	close.loaded = close.initial
 	link := f.link.link
@@ -225,7 +230,11 @@ func TestMattermostCloseUpdatesTheSamePostWithoutARefreshButton(t *testing.T) {
 }
 
 func TestMattermostCloseResumesAfterRefusedAnswer(t *testing.T) {
-	f, w, r := newRoomSettingsFixture(t, true)
+	synctest.Test(t, checkMattermostCloseResumesAfterRefusedAnswer)
+}
+
+func checkMattermostCloseResumesAfterRefusedAnswer(t *testing.T) {
+	f, w, r := roomSettingsWithServer(t, pipeServer, true)
 	close := installRoomCloseFixture(w)
 	close.answerError = terminal.ErrConflict
 	postRoomCommand(w, r, "first-close", "", "close")
@@ -356,8 +365,8 @@ func TestMattermostPeerCancelBypassesTheInboxAndRetriesTheFrozenTurn(t *testing.
 
 func TestMattermostCancelDoesNotRetryAfterAuthorityChanges(t *testing.T) {
 	for _, changed := range []string{"generation", "membership"} {
-		t.Run(changed, func(t *testing.T) {
-			f, w, r := newRoomSettingsFixture(t, true)
+		t.Run(changed, withVirtualTime(func(t *testing.T) {
+			f, w, r := roomSettingsWithServer(t, pipeServer, true)
 			f.snapshot.Participants[0].TurnID = "active"
 			var calls int
 			f.operation = func(conversation.OperationRequestInput) (conversation.Operation, error) {
@@ -378,7 +387,7 @@ func TestMattermostCancelDoesNotRetryAfterAuthorityChanges(t *testing.T) {
 			if calls != 1 || len(f.messages()) != 0 {
 				t.Fatalf("after authority change: cancel requests=%d messages=%v", calls, f.messages())
 			}
-		})
+		}))
 	}
 }
 

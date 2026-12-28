@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -38,9 +37,9 @@ func TestMattermostPartnerStatusNeedsAConfirmedUpdate(t *testing.T) {
 		{name: "reader and worker replaced between message and delivery", statuses: []int{200}, replace: true, outcome: delivery.Delivered},
 		{name: "process restart loses pending status", replace: true, restart: true, outcome: delivery.Ignored},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, withVirtualTime(func(t *testing.T) {
 			checkPartnerStatus(t, tc.statuses, tc.read, tc.replace, tc.restart, tc.resume, tc.fallback, tc.outcome)
-		})
+		}))
 	}
 }
 
@@ -52,7 +51,7 @@ func checkPartnerStatus(t *testing.T, statuses []int, read int, replace, restart
 	writes := make(chan threadWrite, 8)
 	patches := 0
 	var resumed atomic.Bool
-	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
+	server := pipeServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 		encode := json.NewEncoder(out).Encode
 		var p post
 		if req.Method != http.MethodGet {
@@ -99,7 +98,7 @@ func checkPartnerStatus(t *testing.T, statuses []int, read int, replace, restart
 		}
 	}))
 	defer server.Close()
-	w := &worker{ctx: t.Context(), client: newClient(server.URL, "bot"), service: New(Dependencies{})}
+	w := &worker{ctx: t.Context(), client: pipeClient(server, "bot"), service: New(Dependencies{})}
 	source := &restartConversations{current: conversation.Conversation{ID: "room", Status: conversation.StatusStopped, EventSeq: 1,
 		Participants: []conversation.Participant{{Role: conversation.Primary}, {Role: conversation.Peer}}}}
 	source.events = []conversation.Event{{Seq: 1, Role: conversation.Peer, Type: conversation.EventMessage, Data: map[string]any{
