@@ -172,7 +172,7 @@ func TestTelegramWizardRecentAndRepositoryChoices(t *testing.T) {
 		press("Codex · GPT-6.1 Sol")
 		f.source.createErr = &session.CreateNotStartedError{Err: &session.SandboxLimitError{Limit: 32}}
 		press("High")
-		if len(f.source.created) != 1 || f.links.link != (Link{}) || !strings.Contains(r.wizard.text, "all 32 sandbox places are in use") || !strings.Contains(r.wizard.text, "Nothing was created") {
+		if len(f.source.created) != 1 || f.links.link != (Link{}) || !strings.Contains(r.wizard.text, "(the sandbox maximum of 32 is reached; delete a sandbox or raise the maximum in Settings → Resources)") || !strings.Contains(r.wizard.text, "Nothing was created") {
 			t.Fatal("a proven pre-write failure did not offer a safe retry on the same step")
 		}
 		f.source.createErr = nil

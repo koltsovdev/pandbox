@@ -42,8 +42,8 @@ import {
   type SandboxDraft,
 } from "./preferences";
 import "./design.css";
-export type SandboxSubmission = { draft: SandboxDraft; headless?: AgentSelection; peer?: AgentSelection; classic?: AgentSelection; messenger?: MessengerMode };
-export type SandboxLaunchSelection = { mode: "headless" | "classic"; agent?: AgentSelection; peer?: AgentSelection; messenger?: MessengerMode };
+export type SandboxSubmission = { draft: SandboxDraft; headless?: AgentSelection; peer?: AgentSelection; classic?: AgentSelection; messenger?: MessengerMode; askQuestions?: boolean };
+export type SandboxLaunchSelection = { mode: "headless" | "classic"; agent?: AgentSelection; peer?: AgentSelection; messenger?: MessengerMode; askQuestions?: boolean };
 
 type OpenAs = "chat" | "terminal" | "shell";
 const openAsOptions = [
@@ -55,6 +55,7 @@ const permissionOptions = [
   {value: "ask", label: "Ask for approval", description: "The agent asks when needed"},
   {value: "full", label: "Full access", description: "Run commands and edit files without approval"},
 ] as const;
+const askQuestionsOptions = [{value: "off", label: "Off"}, {value: "on", label: "On"}] as const;
 
 export function NewSandboxDialog({
   ownerID,
@@ -113,6 +114,7 @@ export function NewSandboxDialog({
   const [fullAccessKind, setFullAccessKind] = useState<AgentKind>();
   // Unset until the owner picks one: the last create's position is the default.
   const [messengerChoice, setMessengerChoice] = useState<MessengerMode>();
+  const [askQuestionsChoice, setAskQuestionsChoice] = useState<boolean>();
   const warningRevision = 1;
   const [confirming, setConfirming] = useState<AgentKind | null>(null),
     [remember, setRemember] = useState(false);
@@ -163,6 +165,7 @@ export function NewSandboxDialog({
     setPeerAdded(retryLaunch?.mode === "headless" && Boolean(retryLaunch.peer));
     setFullAccessKind(undefined);
     setMessengerChoice(retryLaunch?.messenger);
+    setAskQuestionsChoice(retryLaunch?.askQuestions);
     setConfirming(null);
     setRemember(false);
     setEditor(null);
@@ -201,6 +204,7 @@ export function NewSandboxDialog({
   // This project needs a repository: without one the position is Off, never widened to All.
   const wantedMessenger = messengerChoice ?? apiAgent.lastMessenger ?? "off";
   const messenger = wantedMessenger === "project" && !repository ? "off" : wantedMessenger;
+  const askQuestions = askQuestionsChoice ?? apiAgent.lastAskQuestions;
   // The button that adds or removes the peer disappears, so focus moves on.
   const addPeerButton = useRef<HTMLButtonElement>(null);
   const peerModel = useRef<HTMLButtonElement>(null);
@@ -294,7 +298,7 @@ export function NewSandboxDialog({
     onCreate(!selection ? { draft: preference }
       : openAs === "terminal" ? { draft: preference, classic: selection }
       // An agent in a chat cannot ask for approval, so a chat always gets full access.
-      : { draft: { ...preference, agentFullAccess: true }, headless: selection, ...(peerSelection ? { peer: peerSelection } : {}), messenger });
+      : { draft: { ...preference, agentFullAccess: true }, headless: selection, ...(peerSelection ? { peer: peerSelection } : {}), messenger, askQuestions });
   };
   const closeEditor = () => { setEditor(null); data.setError(""); };
   const currentProfile = data.profiles.find(profile => profile.id === editor?.base?.id);
@@ -446,6 +450,7 @@ export function NewSandboxDialog({
                                 mode: openAs === "terminal" ? "classic" : "headless", agent: apiAgent.retainedSelection,
                                 ...(pair && apiAgent.peer.retainedSelection ? { peer: apiAgent.peer.retainedSelection } : {}),
                                 ...(messengerChoice ? { messenger: messengerChoice } : {}),
+                                ...(openAs === "chat" || askQuestionsChoice !== undefined ? { askQuestions } : {}),
                               });
                             }}
                           >
@@ -467,6 +472,8 @@ export function NewSandboxDialog({
                       {/* This project needs a repository: without one it is not offered. */}
                       {openAs === "chat" && <SettingSelect label="Message other sandboxes" value={messenger} disabled={!selection}
                         options={messengerOptions.filter(({ value }) => value !== "project" || repository)} onChange={setMessengerChoice} />}
+                      {openAs === "chat" && <SettingSelect label="Ask you questions" value={askQuestions ? "on" : "off"} disabled={!selection}
+                        options={askQuestionsOptions} onChange={value => setAskQuestionsChoice(value === "on")} />}
                     </div>
                     <footer className="design-footer new-sandbox-footer" ref={setFooter}>
                       <p

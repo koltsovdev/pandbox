@@ -2629,6 +2629,7 @@ func seedCoreCatalogE2E(t *testing.T, ctx context.Context, s *mongodb.Store, con
 func e2eConversationEngine(t *testing.T, store *mongodb.Store, sessions *session.Service, executions *execution.Service) *conversation.Service {
 	t.Helper()
 	engine := conversation.NewService(store, sessions, executions, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	engine.SetQuestionStore(store)
 	t.Cleanup(engine.Close)
 	return engine
 }

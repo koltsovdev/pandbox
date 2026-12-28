@@ -41,6 +41,10 @@ type SessionConversation struct {
 	ActivityAt  time.Time
 	Integration chatintegrations.ConversationIntegration
 	Work        *conversation.WorkSummary // absent when no conversation is open
+	// AsksQuestions: the latest conversation was created with questions to
+	// the user. OpenQuestions are the numbers of the open ones.
+	AsksQuestions bool
+	OpenQuestions []int64
 }
 
 type ConversationActivity struct {
@@ -117,6 +121,8 @@ type Session struct {
 	ConversationActivity   *ConversationActivity              `json:"conversation_activity"`
 	ExecutionObservation   *appRuntime.ExecutionObservation   `json:"execution_observation"`
 	LastActivityAt         *time.Time                         `json:"last_activity_at,omitempty"`
+	AsksQuestions          bool                               `json:"asks_questions,omitempty"`
+	OpenQuestions          []int64                            `json:"open_questions,omitempty"`
 	Recap                  *recap.Record                      `json:"recap,omitempty"`
 	RecapEnabled           *bool                              `json:"recap_enabled,omitempty"`
 	RecapSettingRevision   int64                              `json:"recap_setting_revision,omitempty"`

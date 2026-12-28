@@ -31,6 +31,10 @@ export function peerSocketPath(key, directory = PEER_CHANNEL_DIRECTORY) {
 export const SANDBOX_LIST = 'sandbox.list';
 export const SANDBOX_SEND = 'sandbox.send';
 export const CHAT_FILE_REQUEST = 'chat.file.request';
+// The two question tools. V1 defines their fields and checks the arguments,
+// so the channel carries them as they are.
+export const USER_QUESTION_ASK = 'user.question.ask';
+export const USER_QUESTION_CLOSE = 'user.question.close';
 const MAX_CHAT_FILE_PATH_BYTES = 4096;
 
 export function validChatFilePath(value) {
@@ -61,6 +65,11 @@ function parseRequest(request) {
   if (request.type === CHAT_FILE_REQUEST) {
     return validChatFilePath(request.path) && only(['type', 'key', 'path'])
       ? { kind: CHAT_FILE_REQUEST, path: request.path } : null;
+  }
+  if (request.type === USER_QUESTION_ASK || request.type === USER_QUESTION_CLOSE) {
+    const args = request.arguments;
+    return args && typeof args === 'object' && !Array.isArray(args) && only(['type', 'key', 'arguments'])
+      ? { kind: request.type, arguments: args } : null;
   }
   return null;
 }
@@ -188,6 +197,10 @@ export function sendToSandbox(path, key, sandbox, text, timeoutMs = 45_000) {
 
 export function sendFileToChat(socket, key, path, timeoutMs = 45_000) {
   return callPeerChannel(socket, { type: CHAT_FILE_REQUEST, key, path }, timeoutMs);
+}
+
+export function sendUserQuestion(path, key, type, args, timeoutMs = 45_000) {
+  return callPeerChannel(path, { type, key, arguments: args }, timeoutMs);
 }
 
 function callPeerChannel(path, request, timeoutMs, replyChars = REPLY_CHARS) {

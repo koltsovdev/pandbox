@@ -7,34 +7,25 @@ import type { AttachmentFile, UploadState } from "../../ui/attachmentTypes";
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
 import { Disclosure, DisclosureIndicator } from "../../ui/Disclosure";
-import { ExpandableContent } from "../../ui/ExpandableContent";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
 import { attachmentDisplayName, attachmentMessageBody } from "./attachmentNames";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
-import { feedAgentLabel, humanize, numberField, objectField, textField, toolDetails, type HistoryRow } from "./rows";
+import { feedAgentLabel, humanize, numberField, objectField, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistoryEvent } from "./types";
+import { Card, CardContent, type Expansion } from "./HistoryCard";
+import { QuestionRow } from "./QuestionRow";
 import type { FeedPost } from "./projectFeed";
 
 function author(event: HistoryEvent, pair: boolean, agents: ReadonlyMap<string, string>) {
-  if (event.type === "user.input") return historyInputAuthor;
+  if (event.type === "user.input") return questionNumber(event.data) === undefined ? historyInputAuthor : "Your answer from Questions";
   if (event.type.startsWith("sandbox.message")) return "Pandbox";
   const name = isAgentKind(event.agent) ? AGENTS[event.agent].label : undefined;
   return event.role === "primary" || event.role === "peer"
     ? feedAgentLabel(event.role, pair, name, agents)
     : name ?? "Pandbox";
-}
-
-export type Expansion = {
-  expandedSections: ReadonlySet<string>; setOpen: (key: string, open: boolean) => void;
-  expandedCard?: string; setExpandedCard: (key?: string) => void;
-};
-
-function CardContent({ id, expansion, children }: { id: string; expansion: Expansion; children: ReactNode }) {
-  return <ExpandableContent expanded={expansion.expandedCard === id}
-    onChange={open => expansion.setExpandedCard(open ? id : undefined)}>{children}</ExpandableContent>;
 }
 
 function Details({ id, title, children, expansion }: { id: string; title: string; children: ReactNode; expansion: Expansion }) {
@@ -65,19 +56,6 @@ function formatDuration(ms: number) {
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${ms / 1000}s`;
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function Card({ title, status, tone, preview, children }: {
-  title: ReactNode; status?: ReactNode; tone?: "warning" | "danger"; children?: ReactNode;
-  preview?: { id: string; expansion: Expansion };
-}) {
-  const body = <div className="history-card-body">
-    <div className="history-card-header"><strong>{title}</strong>{status && <span className="history-card-status">{status}</span>}</div>
-    {children}
-  </div>;
-  return <div className={preview ? "history-card history-tool-card" : "history-card"} data-tone={tone}>
-    {preview ? <CardContent {...preview}>{body}</CardContent> : body}
-  </div>;
 }
 
 function toolTarget(name: string, details: string | undefined): { caption: string; value: string; code?: boolean } | undefined {
@@ -231,7 +209,10 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
   const files = filesFrom(data, textField(event.data, "client_ref"));
   const body = event.type === "user.input" && !row.local && Array.isArray(data?.attachments) &&
     files.length === data.attachments.length
-    ? attachmentMessageBody(text, files.map(file => file.storageName)) : text;
+    ? attachmentMessageBody(text, files.map(file => file.storageName))
+    // The byline already tells where the answer came from.
+    : event.type === "user.input" && questionNumber(event.data) !== undefined
+      ? text?.replace(/^Answer from the Questions page:\n(#\d+) /, "**$1** ") : text;
   const sender = textField(event.data, "from");
   const recipient = textField(event.data, "to");
   const from = routingLabel(sender, pair, agents, textField(event.data, "from_agent"));
@@ -350,6 +331,8 @@ function RowContent({ row, sandbox, active, expansion, agents, pair, fullText }:
           sandbox={sandbox} conversation={event.conversation_id} active={active} />
       </>;
     }
+    case "user.question":
+      return <QuestionRow row={row} active={active} />;
     case "message":
     case "user.input":
       return <MessageCard row={row} sandbox={sandbox} active={active} expansion={expansion} agents={agents} pair={pair} />;

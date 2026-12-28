@@ -175,6 +175,9 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 		if cfg.RecapDefaults != nil {
 			registerRecapDefaults(mux, authEndpoints, cfg.RecapDefaults)
 		}
+		if questions, ok := cfg.Conversations.(QuestionService); ok {
+			questionAPI{service: questions, auth: authEndpoints}.register(mux)
+		}
 		if cfg.SandboxCount != nil {
 			registerSandboxCount(mux, authEndpoints, cfg.SandboxCount)
 		}

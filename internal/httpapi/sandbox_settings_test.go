@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,9 +16,14 @@ import (
 type sandboxSettingsFixture struct {
 	count session.SandboxCount
 	names session.NameSetting
+	// failReads fails every read after the next save.
+	failReads, unreadable bool
 }
 
 func (f *sandboxSettingsFixture) LoadSandboxCount(context.Context, string) (session.SandboxCount, error) {
+	if f.unreadable {
+		return session.SandboxCount{}, errors.New("unreadable")
+	}
 	return f.count, nil
 }
 
@@ -29,6 +35,7 @@ func (f *sandboxSettingsFixture) SaveSandboxMaximum(_ context.Context, revision 
 		return session.ErrSandboxCountConflict
 	}
 	f.count.Maximum, f.count.Revision = maximum, revision+1
+	f.unreadable = f.failReads
 	return nil
 }
 
@@ -67,6 +74,18 @@ func TestSandboxCountAndNameSettings(t *testing.T) {
 	registerSandboxCount(mux, api, fixture)
 	registerSandboxNames(mux, api, fixture)
 	const count, names = "/v1/settings/sandbox-count", "/v1/settings/sandbox-names"
+	check := func(method, path, body string, status int, want string) {
+		t.Helper()
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Origin", site)
+		request.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "browser-secret"})
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, request)
+		if recorder.Code != status || !strings.Contains(recorder.Body.String(), want) {
+			t.Errorf("%s %s %s = %d %s, want %d %s", method, path, body, recorder.Code, recorder.Body, status, want)
+		}
+	}
 	for _, test := range []struct {
 		method, path, body string
 		status             int
@@ -83,14 +102,12 @@ func TestSandboxCountAndNameSettings(t *testing.T) {
 		{"PUT", names, `{"expected_revision":0,"set":"nato"}`, 200, `{"set":"nato","revision":1,`},
 		{"PUT", names, `{"expected_revision":0,"set":"fruits"}`, 409, "Saved set: nato."},
 	} {
-		request := httptest.NewRequest(test.method, test.path, strings.NewReader(test.body))
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Origin", site)
-		request.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: "browser-secret"})
-		recorder := httptest.NewRecorder()
-		mux.ServeHTTP(recorder, request)
-		if recorder.Code != test.status || !strings.Contains(recorder.Body.String(), test.want) {
-			t.Errorf("%s %s %s = %d %s, want %d %s", test.method, test.path, test.body, recorder.Code, recorder.Body, test.status, test.want)
-		}
+		check(test.method, test.path, test.body, test.status, test.want)
+	}
+	fixture.failReads = true
+	check("PUT", count, `{"expected_revision":1,"maximum":45}`, 200, `{"used":32,"maximum":45,"ceiling":100,"revision":2}`)
+	check("PUT", count, `{"expected_revision":2,"maximum":50}`, 503, `"code":"sandbox_count_unavailable"`)
+	if fixture.count.Maximum != 45 {
+		t.Fatalf("an unavailable setting was saved: %+v", fixture.count)
 	}
 }

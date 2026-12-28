@@ -17,6 +17,16 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   The result means the input was accepted. Wait for a delivery event or read the
   message outcome to learn whether it reached the agent. An `unknown` outcome
   may have reached the process. Retry the same key to read that outcome.
+- The first agent of a new sandbox can put questions to the user when the
+  create has `ask_questions: true`. This does not change later. With
+  `session_id` the field is refused. `GET /v1/questions` lists the questions, and
+  `POST /v1/conversations/{id}/questions/{number}/answer` answers one with
+  `choice` (the number of an option), `text` (an own answer, or a comment on
+  the choice), or both. The answer is admitted as a message to the agent: the
+  202 carries that message. A question that has an outcome already is
+  `409 question_closed`. Both endpoints need the owner's browser session.
+  A question has 3 to 5 options. A yes/no question has exactly two, labeled
+  `yes` and `no` in this order, so its `choice` is 1 for yes and 2 for no.
 - To send files with input, upload them to the conversation's sandbox first.
   Pass the uploaded names with `attachments`. The participant receives their
   sandbox paths. Editing a message keeps its existing attachments.
@@ -120,13 +130,14 @@ Fields may be absent when they do not apply or are unknown.
 | `agent.notice`, `agent.notice.delivered` | `message_id`, `to`, and, on the initial notice, `reason` and `text`. |
 | `agent.process` | `reason` for a confirmed participant process start. |
 | `agent.subagent` | Identifiers and status of subagent work, including `kind`, `phase`, `tool_id`, `name`, `status`, `tool`, `parent_tool_use_id`, `agent_id`, `task_id`, `thread_id`, and `reason`. |
-| `user.input` | `message_id`, `to`, `text`, `delivery`, optional `attachments` with `file` and `path`, `from_web: true` for an input admitted from a browser principal, and `client_ref` when the send had one. |
+| `user.input` | `message_id`, `to`, `text`, `delivery`, optional `attachments` with `file` and `path`, `from_web: true` for an input admitted from a browser principal, `client_ref` when the send had one, and `question_id` when the input answers a question of the agent. |
 | `message`, `message.refused` | Participant-to-participant messages. Accepted messages include `message_id`, `from`, `to`, `from_agent`, `to_agent`, and `text`. A refusal includes `from`, `to`, `code`, and `reason`. |
 | `message.sending`, `message.delivered` | `message_id`, `to`, and the `generation` being written or the confirmed `turn_id`, respectively. |
 | `message.dropped`, `message.unknown`, `message.requeued` | `message_id`, `to`, and `reason`. Requeued input was not delivered and returns to accepted. |
 | `message.edited` | `message_id`, `revision`, `text`, and any retained `attachments`. |
 | `sandbox.message` | `message_id`, `direction`, `from`, `to`, `text`, and `admission` for sent messages. Endpoints identify the sandbox, session and conversation. |
 | `sandbox.message.refused` | `sandbox`, `code`, `reason`, and, when the destination is known, `message_id` and `to`. |
+| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. |
 | `operation.state` | `operation_id`, `kind`, `state`, `state_reason`, `target_turn_id`, and when known `message_id`, `answer`, and `target_end`. |
 
 Codex output events can include `data.author_selection` with the model

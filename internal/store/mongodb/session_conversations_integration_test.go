@@ -31,6 +31,9 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 			Status: conversation.StatusStopped, StatusReason: reason, Participants: participants, Revision: 1,
 			CreatedAt: now.Add(offset), UpdatedAt: now.Add(offset), ActivityAt: now.Add(2 * offset),
 		}
+		if id == "active-pair" || id == "old-solo" || id == "foreign-api" {
+			value.Configuration = &conversation.Configuration{AskQuestions: true}
+		}
 		if reason == "not_admitted" {
 			value.Status = conversation.StatusFailed
 		}
@@ -64,6 +67,9 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 		got["pair"].Integration != chatintegrations.IntegrationMattermost || got["solo"].Integration != chatintegrations.IntegrationTelegram ||
 		got["api"].Integration != chatintegrations.IntegrationAPI || got["conflict"].Integration != chatintegrations.IntegrationUnknown {
 		t.Fatalf("metadata = %+v, err = %v", got, err)
+	}
+	if !got["pair"].AsksQuestions || got["solo"].AsksQuestions || got["api"].AsksQuestions {
+		t.Fatalf("rooms with questions = %+v", got)
 	}
 	foreign, err := store.SessionConversations(t.Context(), "other", ids, links)
 	if err != nil || len(foreign) != 0 {

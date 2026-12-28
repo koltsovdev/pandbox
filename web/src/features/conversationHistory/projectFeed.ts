@@ -1,4 +1,4 @@
-import { buildHistoryRows, historySource, textField, type HistoryRow } from "./rows";
+import { buildHistoryRows, historySource, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistorySource } from "./messageFilterCategories";
 import { inheritedRoots } from "./historyAnchors";
 import { matchPendingSends, type PendingSend } from "./outbox";
@@ -64,6 +64,7 @@ const cancelOutcomes = new Set(["completed", "failed", "unknown", "noop"]);
 function isRenderable({ type, data, generation }: HistoryEvent) {
   switch (type) {
     case "user.input":
+    case "user.question":
     case "message":
     case "message.refused":
     case "sandbox.message":
@@ -155,6 +156,33 @@ function annotateRunningTools(events: HistoryEvent[], tools: Map<number, FeedPos
   }
 }
 
+// The card of a question stands for the calls that asked and closed it. A call
+// that was refused has no card, so it stays.
+function hideQuestionCalls(posts: Iterable<FeedPost>, roots: Map<number | string, FeedPost>) {
+  const questions = new Set<number>();
+  for (const { event } of posts) {
+    const question = event.type === "user.question" ? questionNumber(event.data) : undefined;
+    if (question !== undefined) questions.add(question);
+  }
+  if (!questions.size) return;
+  const shown = (post: FeedPost) => {
+    const { data } = toolDetails(post);
+    if (!/(?:^|\W|_)(?:ask_user|close_question)$/.test(textField(data, "name") ?? "")) return false;
+    const number = /^Question #(\d+) is (?:open|closed)\./.exec(textField(data, "output") ?? "")?.[1];
+    return number !== undefined && questions.has(Number(number));
+  };
+  for (const [id, post] of roots) {
+    if (!post.anchored) {
+      if (post.event.type === "agent.tool" && shown(post)) roots.delete(id);
+      continue;
+    }
+    const tools = post.tools.filter(tool => !shown(tool));
+    if (tools.length === post.tools.length) continue;
+    post.tools = tools;
+    if (post.hideBody && !tools.length && !post.thinking.length && !post.replies.length && !post.outcome) roots.delete(id);
+  }
+}
+
 export function projectFeed(events: HistoryEvent[], anchors: HistoryAnchor[] = [], pages: ReadonlyMap<number, HistoryPageEdges> = new Map()): FeedPost[] {
   const rows = new Map(buildHistoryRows(events).filter(row => isRenderable(row.event)).map(row => [row.event.seq, postFor(row)]));
   const references = new Map(anchors.map(anchor => [anchor.seq, anchor]));
@@ -243,6 +271,7 @@ export function projectFeed(events: HistoryEvent[], anchors: HistoryAnchor[] = [
     roots.set(seq, post);
   }
   annotateRunningTools(events, tools);
+  hideQuestionCalls(rows.values(), roots);
   return Array.from(roots.values()).sort((a, b) => a.seq - b.seq);
 }
 

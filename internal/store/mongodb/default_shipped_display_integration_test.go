@@ -26,6 +26,8 @@ func publishShippedDefault(f *firstTargetFixture) environment.Resolution {
 		if target == nil {
 			return false
 		}
+		// Decoding into a filled slice keeps the fields a document omits.
+		rows = nil
 		cursor, err := f.store.toolUnits().Find(f.ctx, bson.M{"_id": bson.M{"$in": target.Composition.Keys}})
 		if err != nil || cursor.All(f.ctx, &rows) != nil || len(rows) != len(environment.DefaultDefinition().Tools) {
 			return false

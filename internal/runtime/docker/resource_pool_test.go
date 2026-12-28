@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -529,14 +530,17 @@ func TestResourcePoolDesktopUpdatesLiveParentWithoutRestartingRooms(t *testing.T
 }
 
 func TestResourcePoolDesktopRejectsIgnoredCPUSet(t *testing.T) {
-	r, engine, _ := newPoolTestRuntime()
-	r.resourcePool.macPhysicalCPUs = "8"
-	engine.info.OperatingSystem = "Docker Desktop"
-	engine.effectiveCPUs = "0-9"
-	status := r.PrepareResourcePool(t.Context())
-	if status.State != appRuntime.ResourcePoolBlocked || status.Reason != "parent_unverified" || status.Applied != nil || engine.creates != 1 {
-		t.Fatalf("accepted quota without placement: %+v", status)
-	}
+	// The verification reads the limits ten times, 300 ms apart.
+	synctest.Test(t, func(t *testing.T) {
+		r, engine, _ := newPoolTestRuntime()
+		r.resourcePool.macPhysicalCPUs = "8"
+		engine.info.OperatingSystem = "Docker Desktop"
+		engine.effectiveCPUs = "0-9"
+		status := r.PrepareResourcePool(t.Context())
+		if status.State != appRuntime.ResourcePoolBlocked || status.Reason != "parent_unverified" || status.Applied != nil || engine.creates != 1 {
+			t.Fatalf("accepted quota without placement: %+v", status)
+		}
+	})
 }
 
 func TestResourcePoolDesktopChecksPlacementInsideChild(t *testing.T) {
@@ -602,11 +606,14 @@ func TestResourcePoolToolUnitKeepsStoppedParentClosed(t *testing.T) {
 }
 
 func TestResourcePoolUnverifiedControllersBlock(t *testing.T) {
-	runtime, engine, _ := newPoolTestRuntime()
-	engine.subtree = "cpu pids"
-	if status := runtime.PrepareResourcePool(t.Context()); status.State != appRuntime.ResourcePoolBlocked || status.Reason != "parent_unverified" {
-		t.Fatalf("status = %+v", status)
-	}
+	// The verification reads the limits ten times, 300 ms apart.
+	synctest.Test(t, func(t *testing.T) {
+		runtime, engine, _ := newPoolTestRuntime()
+		engine.subtree = "cpu pids"
+		if status := runtime.PrepareResourcePool(t.Context()); status.State != appRuntime.ResourcePoolBlocked || status.Reason != "parent_unverified" {
+			t.Fatalf("status = %+v", status)
+		}
+	})
 }
 
 func TestResourcePoolMemberConfirmationReadsTheParent(t *testing.T) {

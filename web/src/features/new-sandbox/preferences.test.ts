@@ -16,13 +16,15 @@ describe('new sandbox browser preferences', () => {
     expect(loadPending('owner')).toEqual(pending);
   });
 
-  it('keeps the messenger of a pending conversation create for its retry', () => {
+  it('keeps the messenger and the questions of a pending conversation create for its retry', () => {
     const draft: SandboxDraft = {...terminalDraft('42'), launch: 'codex'};
     const pending: PendingCreation = {owner: 'owner', key: 'key', initialOperation: 'initial', state: 'checking', draft,
-      headless: {kind: 'codex', model: 'model', effort: 'low'}, messenger: 'project', requestDispatched: true};
+      headless: {kind: 'codex', model: 'model', effort: 'low'}, messenger: 'project', askQuestions: false, requestDispatched: true};
     savePending('owner', pending);
     expect(loadPending('owner')).toEqual(pending);
     savePending('owner', {...pending, messenger: 'everyone' as PendingCreation['messenger']});
+    expect(loadPending('owner')).toBeNull();
+    savePending('owner', {...pending, askQuestions: 'on' as unknown as boolean});
     expect(loadPending('owner')).toBeNull();
   });
 

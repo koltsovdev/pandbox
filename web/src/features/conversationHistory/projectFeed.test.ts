@@ -252,3 +252,39 @@ it("updates context only after the saved watermark and for the matching process"
   expect(applyAgentContext(snapshot, [event(10, "agent.process", {}, { generation: 2, execution_id: "c" })]).participants[0].context)
     .toBeUndefined();
 });
+
+describe("questions in the feed", () => {
+  const asked = event(3, "user.question", { question_id: 17, phase: "asked", question: "Which one?" });
+  const call = (seq: number, name: string, output: string, placed = true) => [
+    event(seq, "agent.tool", { phase: "started", name, tool_id: `t${seq}` }, placed ? place(1, "text", "tool_start", seq) : {}),
+    event(seq + 1, "agent.tool", { phase: "completed", name, tool_id: `t${seq}`, output }, { placement: {
+      ...(placed ? place(1, "text", "tool_result").placement : { part: "tool_result" }), tool_start_seq: seq } as HistoryPlacement }),
+  ];
+
+  it("closes the card in place", () => {
+    const answered = event(9, "user.question", { question_id: 17, phase: "answered", choice: 1 });
+    expect(projectFeed([asked, answered])).toMatchObject([{ key: "room:question:17", seq: 3, updates: [answered] }]);
+    // The question itself may be on a page that is not loaded.
+    expect(projectFeed([answered])).toMatchObject([{ key: "room:question:17", seq: 9 }]);
+  });
+
+  it.each([true, false])("hides the call the card stands for, anchored: %s", placed => {
+    const posts = projectFeed([
+      ...placed ? [anchor] : [], asked,
+      ...call(4, "mcp__pandbox-peer__ask_user", "Question #17 is open.", placed),
+      ...call(6, "pandbox-peer.close_question", "Question #17 is closed.", placed),
+    ]);
+    expect(posts.map(post => post.event.type)).toEqual(placed ? ["agent.text", "user.question"] : ["user.question"]);
+    expect(posts.flatMap(post => post.tools)).toEqual([]);
+  });
+
+  it("keeps refused calls, calls without a card and other tools", () => {
+    const posts = projectFeed([
+      asked,
+      ...call(4, "mcp__pandbox-peer__ask_user", "Too many open questions.", false),
+      ...call(6, "mcp__pandbox-peer__ask_user", "Question #16 is open.", false),
+      ...call(8, "Bash", "Question #17 is open.", false),
+    ]);
+    expect(posts.map(post => post.seq)).toEqual([3, 4, 6, 8]);
+  });
+});

@@ -28,6 +28,7 @@ func TestChatMessageFilterUsesAgentSourcesAndTheToolAxis(t *testing.T) {
 		{conversation.Event{Type: conversation.EventAgentText, Role: conversation.Primary}, 0},
 		{conversation.Event{Type: conversation.EventAgentText, Role: role}, peer},
 		{conversation.Event{Type: conversation.EventAgentText}, system},
+		{conversation.Event{Type: conversation.EventUserQuestion, Role: conversation.Primary}, 0},
 		{conversation.Event{Type: conversation.EventAgentTool}, system | tools},
 		{conversation.Event{Type: conversation.EventAgentTool, Role: role}, peer | tools},
 		{conversation.Event{Type: conversation.EventAgentTool, Role: conversation.Primary}, tools},

@@ -224,6 +224,8 @@ func (s *eventSender) send(ctx context.Context, current conversation.Conversatio
 		s.updateToolConnection(event)
 	case conversation.EventAgentText:
 		return s.postAgentText(ctx, current, event)
+	case conversation.EventUserQuestion:
+		return s.postAgentText(ctx, current, chatintegrations.QuestionText(event))
 	case conversation.EventAgentReasoning:
 		return s.postReasoning(ctx, current, event)
 	case conversation.EventAgentTool:

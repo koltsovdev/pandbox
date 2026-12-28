@@ -72,6 +72,15 @@ func TestRecentConfigurationsStoreOrderDedupAndLimit(t *testing.T) {
 		entries[0].RepositoryID != "42" || !slices.Equal(entries[0].Participants, want.Participants) || entries[0].OwnerID != "owner" {
 		t.Fatalf("entry = %+v %v", entries, err)
 	}
+	// A replaced entry keeps the last choice of questions, also when it is off.
+	for i, ask := range []bool{true, false} {
+		entry := recentEntry("owner", "b", fmt.Sprint("ask-", i), at.Add(time.Duration(3+i)*time.Second))
+		entry.AskQuestions = ask
+		record(entry)
+		if entries, err := store.RecentConfigurations(ctx, "owner", 5); err != nil || len(entries) != 2 || entries[0].AskQuestions != ask {
+			t.Fatalf("after choice %v: %+v, %v", ask, entries, err)
+		}
+	}
 	// Seven configurations: the newest five are listed and kept.
 	for i := range 7 {
 		record(recentEntry("owner", fmt.Sprint("n", i), fmt.Sprint("n", i), at.Add(time.Duration(10+i)*time.Second)))

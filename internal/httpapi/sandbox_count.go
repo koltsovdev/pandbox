@@ -34,7 +34,11 @@ func registerSandboxCount(mux *http.ServeMux, auth authAPI, store SandboxCountSt
 			writeAPIError(w, http.StatusBadRequest, "invalid_request", "expected_revision (0 or more) and maximum are required")
 			return
 		}
-		err := store.SaveSandboxMaximum(r.Context(), *input.Revision, *input.Maximum)
+		// Read first: a failed read after the write would hide a saved maximum.
+		count, err := store.LoadSandboxCount(r.Context(), owner)
+		if err == nil {
+			err = store.SaveSandboxMaximum(r.Context(), *input.Revision, *input.Maximum)
+		}
 		switch {
 		case errors.Is(err, session.ErrInvalidSandboxMaximum):
 			writeAPIError(w, http.StatusBadRequest, "invalid_sandbox_maximum", fmt.Sprintf("The maximum must be a whole number from 1 to %d", session.MaxSandboxLimit))
@@ -43,8 +47,8 @@ func registerSandboxCount(mux *http.ServeMux, auth authAPI, store SandboxCountSt
 		case err != nil:
 			setting.respond(w, r, session.SandboxCount{}, err)
 		default:
-			saved, err := store.LoadSandboxCount(r.Context(), owner)
-			setting.respond(w, r, saved, err)
+			count.Maximum, count.Revision = *input.Maximum, *input.Revision+1
+			setting.respond(w, r, count, nil)
 		}
 	}, setting.respond)
 }

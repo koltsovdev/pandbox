@@ -13,7 +13,7 @@ export async function resolveCreationRepository(pending: PendingCreation) {
 export async function requestCreation(pending: PendingCreation, signal: AbortSignal): Promise<CreationReceipt> {
   const { draft, headless, peer, classic, key, repositorySource } = pending;
   if (headless) {
-    const result = await api.createConversation(draft.repository, draft.profile, headless, draft.agentFullAccess, key, signal, pending.messenger, peer);
+    const result = await api.createConversation(draft.repository, draft.profile, headless, draft.agentFullAccess, key, signal, pending.messenger, peer, pending.askQuestions);
     const conversation = result?.conversation;
     if (!conversation?.session_id || !conversation.id) throw new Error("Conversation creation was not confirmed");
     return { sessionId: conversation.session_id };
@@ -32,6 +32,9 @@ export function observedCreation(pending: PendingCreation, reason: unknown): Cre
   const session = !pending.headless && reason instanceof APIError ? reason.body.session as Session | undefined : undefined;
   if (session?.id) return { sessionId: session.id, session };
 }
+
+/** The owner cannot raise the maximum above this. Repeats session.MaxSandboxLimit of the server. */
+export const HIGHEST_SANDBOX_LIMIT = 100;
 
 /** The maximum number of sandboxes, when it refused the creation. */
 export function refusedSandboxLimit(reason: APIError): number | undefined {

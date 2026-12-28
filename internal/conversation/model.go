@@ -393,6 +393,10 @@ type Conversation struct {
 	// outsideSendsLimit: a Manager restart hands each over again, to the
 	// stored destination (messenger.go).
 	OutsideSends []OutsideSend `bson:"outside_sends,omitempty" json:"-"`
+	// Questions are the primary's open questions to the user and the
+	// newest closed ones (questions.go). The history limit removes them with
+	// the message set.
+	Questions []Question `bson:"questions,omitempty" json:"-"`
 	// OutsideRate holds, per outside source (the sending sandbox's session
 	// ID), the times its messages were handed to a process within the rate
 	// window: messages_per_minute counts each source on its own.
@@ -508,6 +512,8 @@ const (
 	// a message between two sandboxes, in both conversations.
 	EventSandboxMessage        = "sandbox.message"         // data: message_id, direction (sent|received), from, to, text; sent: admission (admitted|unconfirmed)
 	EventSandboxMessageRefused = "sandbox.message.refused" // data: sandbox, code, reason, message_id; to once the destination was bound
+	// a question of the primary to the user (questions.go).
+	EventUserQuestion = "user.question" // data: question_id, phase (asked|answered|withdrawn|room_closed), question; asked: the form; answered: choice, choice_label, answer, message_id; withdrawn: close_reason
 )
 
 var (
@@ -740,6 +746,7 @@ func (c Conversation) Clone() Conversation {
 	c.MessagesRemovedAt = cloneTime(c.MessagesRemovedAt)
 	c.Configuration, c.SucceededAt = c.Configuration.clone(), cloneTime(c.SucceededAt)
 	c.OutsideSends = slices.Clone(c.OutsideSends)
+	c.Questions = slices.Clone(c.Questions)
 	if c.OutsideRate != nil {
 		rate := make(map[string][]time.Time, len(c.OutsideRate))
 		for source, times := range c.OutsideRate {

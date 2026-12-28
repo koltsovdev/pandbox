@@ -9,6 +9,7 @@ import { NewSandboxDialog, type SandboxLaunchSelection } from './NewSandboxDialo
 import { createButton, openAs, options, pick, setting } from './wizard.test-utils'
 
 const list = 'Message other sandboxes';
+const questions = 'Ask you questions';
 
 const agent = {kind: 'codex' as const, model: 'model', effort: 'low'};
 const recent = (fields: Partial<RecentConversationConfiguration>): RecentConversationConfiguration =>
@@ -83,12 +84,37 @@ describe('NewSandboxDialog messenger', () => {
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({messenger: 'off'}));
   });
 
+  it('asks questions only when chosen, and keeps the last choice', async () => {
+    const first = await openDialog([]);
+    expect(setting(questions)).toHaveTextContent('Off');
+    first.create();
+    expect(first.onCreate).toHaveBeenLastCalledWith(expect.objectContaining({askQuestions: false}));
+    pick(questions, 'On');
+    first.create();
+    expect(first.onCreate).toHaveBeenLastCalledWith(expect.objectContaining({askQuestions: true}));
+    cleanup();
+    const next = await openDialog([recent({ask_questions: true}), recent({})]);
+    expect(setting(questions)).toHaveTextContent('On');
+    pick(questions, 'Off');
+    next.create();
+    expect(next.onCreate).toHaveBeenLastCalledWith(expect.objectContaining({askQuestions: false}));
+  });
+
+  it('does not turn a returned Off into the last On', async () => {
+    const {onCreate, create} = await openDialog([recent({ask_questions: true})], {mode: 'headless', agent, askQuestions: false});
+    expect(setting(questions)).toHaveTextContent('Off');
+    create();
+    expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({askQuestions: false}));
+  });
+
   it('is part of the conversation mode only', async () => {
-    const {onCreate, create} = await openDialog([recent({messenger: true})]);
+    const {onCreate, create} = await openDialog([recent({messenger: true, ask_questions: true})]);
     openAs('Agent in terminal');
     expect(screen.queryByRole('combobox', {name: list})).toBeNull();
+    expect(screen.queryByRole('combobox', {name: questions})).toBeNull();
     create();
     expect(onCreate.mock.lastCall![0]).not.toHaveProperty('messenger');
+    expect(onCreate.mock.lastCall![0]).not.toHaveProperty('askQuestions');
     openAs('Shell only');
     expect(screen.queryByRole('combobox', {name: list})).toBeNull();
   });

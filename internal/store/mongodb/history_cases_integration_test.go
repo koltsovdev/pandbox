@@ -463,7 +463,7 @@ func breakdownMatchesTheDocuments(t *testing.T) {
 			case ConversationEventsCollection:
 				category, at = categoryOther, row.At
 				switch {
-				case slices.Contains([]string{conversation.EventUserInput, conversation.EventMessage, conversation.EventMessageEdited, conversation.EventAgentNotice, conversation.EventAgentText}, row.Type):
+				case slices.Contains([]string{conversation.EventUserInput, conversation.EventMessage, conversation.EventMessageEdited, conversation.EventAgentNotice, conversation.EventAgentText, conversation.EventUserQuestion}, row.Type):
 					category = categoryMessages
 				case row.Type == conversation.EventAgentTool || row.Type == conversation.EventAgentBackground || row.Type == conversation.EventAgentSubagent && row.DataKind == "tool":
 					category = categoryTools

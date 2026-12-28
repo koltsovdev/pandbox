@@ -174,6 +174,8 @@ type MessagePayload struct {
 	// Outside: the content of a message from another sandbox;
 	// Text then starts with V1's label of that source.
 	Outside *OutsideOrigin `bson:"outside,omitempty"`
+	// Question: the number of the question this message answers.
+	Question int64 `bson:"question,omitempty"`
 }
 
 // size is the content size of a payload for the inbox bound: its text,

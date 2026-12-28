@@ -98,6 +98,9 @@ type CreateRequest struct {
 	Messenger        bool
 	MessengerScope   string
 	MattermostOrigin *MattermostOrigin `json:"-"`
+	// AskQuestions lets the primary of a new sandbox put questions to the
+	// user. It never changes after the create.
+	AskQuestions bool
 }
 
 // specs lists the requested participants, primary first.
@@ -115,6 +118,7 @@ type Service struct {
 	chatFiles      chatFileStore
 	chatFileTarget ChatFileTarget
 	chatFileSlots  chan struct{}
+	questions      QuestionStore // nil: no questions
 	logger         *slog.Logger
 	now            func() time.Time
 	audit          *messengerAudit
@@ -280,7 +284,8 @@ func createFingerprint(r CreateRequest) string {
 		MessengerScope string `json:"messenger_scope,omitempty"`
 
 		ServiceControlled bool `json:"service_controlled,omitempty"`
-	}{r.ProfileID, r.ReleaseID, r.RepositoryID, r.TaskDescription, r.ProfileRevision, r.AgentFullAccess, r.Primary, peer, r.SessionID, r.PrimaryNative, r.PeerNative, r.Messenger, r.MessengerScope, r.ServiceControlled})
+		AskQuestions      bool `json:"ask_questions,omitempty"`
+	}{r.ProfileID, r.ReleaseID, r.RepositoryID, r.TaskDescription, r.ProfileRevision, r.AgentFullAccess, r.Primary, peer, r.SessionID, r.PrimaryNative, r.PeerNative, r.Messenger, r.MessengerScope, r.ServiceControlled, r.AskQuestions})
 	sum := sha256.Sum256(encoded)
 	return hex.EncodeToString(sum[:])
 }

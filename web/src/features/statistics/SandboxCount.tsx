@@ -29,6 +29,11 @@ export function SandboxCount() {
   const next = Number(value);
   const changed = value !== String(maximum);
   const valid = Number.isInteger(next) && next >= 1 && next <= ceiling;
+  if (draft && !changed && !busy) {
+    // Nothing is left to save; a read can also confirm a save whose reply was lost.
+    setDraft(undefined);
+    setError("");
+  }
   const problem = changed && !valid ? `Enter a whole number from 1 to ${ceiling}.` : error;
   const note = roomNote(count);
 
@@ -46,7 +51,7 @@ export function SandboxCount() {
         setDraft(undefined);
         setError(resourceError(reason));
       } else if (!isAuthInterruption(reason)) {
-        setError(`Could not save the maximum. It is still ${maximum}. Try again.`);
+        setError("Could not confirm the change. Try again.");
       }
     } finally {
       setBusy(false);

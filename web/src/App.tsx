@@ -45,6 +45,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -70,7 +71,7 @@ import {
 } from "./features/auth/codexConnection";
 import { newIdentity } from "./identity";
 import { useWorkspaceNavigation } from "./useWorkspaceNavigation";
-import type { SettingsSection, WorkspaceRoute } from "./workspaceNavigation";
+import { isPageRoute, type SettingsSection, type WorkspaceRoute } from "./workspaceNavigation";
 import { canViewWorkspaceTab, firstSandboxRoute, firstWorkspaceRoute, isWorkspaceTab } from "./workspaceRouteResources";
 import { MantineProvider } from "@mantine/core";
 import {
@@ -104,6 +105,9 @@ import { GitIdentitySettings } from "./features/account/GitIdentitySettings";
 import { useTitleRename, type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { DateTime } from "./ui/DateTime";
+import { QuestionsPage } from "./features/questions/QuestionsPage";
+import { keyOf, QuestionsContext } from "./features/questions/questionsContext";
+import { useQuestionList } from "./features/questions/useQuestionList";
 import { IconAlertCircleFilled } from "@tabler/icons-react";
 import { automaticNetworkDelay, WorkspaceCoordinator, type WorkspaceConnectionState, type WorkspaceProjection } from "./workspaceStream";
 import {
@@ -314,6 +318,9 @@ function WorkspaceContent({
   onSidebarWidth: (width: number) => void;
 }) {
   const [sandboxes, setSandboxes] = useState<Session[]>([]);
+  const questionState = useQuestionList(sandboxes);
+  const showQuestion = useRef<(number: number) => void>(() => {});
+  const questions = useMemo(() => ({ ...questionState, show: (number: number) => showQuestion.current(number) }), [questionState]);
   const sandboxTombstones = useRef(new Set<string>());
   const sandboxRemovedAt = useRef(new Map<string, number>());
   const addressSession = useRef<string | undefined>(undefined);
@@ -502,6 +509,7 @@ function WorkspaceContent({
   const selectedSandbox = activeCreation && creation ? `pending:${creation.key}` : routedSandbox;
   const selectedTab = activeCreation ? null : routedTab;
   const settings = route.kind === "settings" && !activeCreation ? route.section : null;
+  const questionsSelected = route.kind === "questions" && !activeCreation;
   const selectPendingCreation = (pending: PendingCreation) => {
     const view = { key: pending.key, revision: currentRoute.current.revision, dialogRevision: newSandboxRevision.current };
     localCreationRef.current = view;
@@ -529,6 +537,13 @@ function WorkspaceContent({
     leaveCodexLoginForNavigation();
     return true;
   };
+  const selectQuestions = (question?: number) => {
+    if (!navigate({ kind: "questions", question })) return false;
+    clearPendingCreationView();
+    leaveCodexLoginForNavigation();
+    return true;
+  };
+  showQuestion.current = selectQuestions;
   const publishCreation = useCallback(
     (value: PendingCreation) => {
       creationRef.current = value;
@@ -1978,7 +1993,7 @@ function WorkspaceContent({
     );
   };
   const beginCreate = (submission: SandboxSubmission) => {
-    if (currentRoute.current.route.kind === "settings" && !navigate({ kind: "workspace" })) return;
+    if (isPageRoute(currentRoute.current.route) && !navigate({ kind: "workspace" })) return;
     const key = newIdentity();
     const selected = knownRepositories.find(
       (item) => String(item.id) === submission.draft.repository,
@@ -1993,6 +2008,8 @@ function WorkspaceContent({
       ...(submission.headless ? { headless: submission.headless } : {}),
       ...(submission.headless && submission.peer ? { peer: submission.peer } : {}),
       ...(submission.headless && submission.messenger ? { messenger: submission.messenger } : {}),
+      // Off is a choice too: it must not become the last sandbox's On.
+      ...(submission.headless ? { askQuestions: submission.askQuestions === true } : {}),
       ...(submission.classic ? { classic: submission.classic } : {}),
       ...(selected ? { repositorySource: selected.source } : {}),
       state: "submitting",
@@ -2100,7 +2117,8 @@ function WorkspaceContent({
               const agent = creation.headless ?? creation.classic;
               setRetryLaunch(agent ? {mode: creation.classic ? "classic" : "headless", agent,
                 ...(creation.peer ? { peer: creation.peer } : {}),
-                ...(creation.messenger ? { messenger: creation.messenger } : {})} : undefined);
+                ...(creation.messenger ? { messenger: creation.messenger } : {}),
+                ...(creation.headless ? { askQuestions: creation.askQuestions === true } : {})} : undefined);
               setNewSandbox(true);
             }
             return;
@@ -2461,7 +2479,7 @@ function WorkspaceContent({
       if (!navigate({ kind: "sandbox", sandboxId: creation.sessionId })) return false;
       clearPendingCreationView();
     } else {
-      if (currentRoute.current.route.kind === "settings" && !navigate({ kind: "workspace" })) return false;
+      if (isPageRoute(currentRoute.current.route) && !navigate({ kind: "workspace" })) return false;
       selectPendingCreation(creation);
     }
     leaveCodexLoginForNavigation();
@@ -2483,6 +2501,7 @@ function WorkspaceContent({
     },
   };
   return (
+    <QuestionsContext.Provider value={questions}>
     <AboutSandboxActions.Provider value={aboutActions}>
       <WorkspaceConnectionStatus state={connectionBadge} />
       <WorkspaceSidebar
@@ -2493,6 +2512,7 @@ function WorkspaceContent({
         selectedSandbox={selectedSandbox}
         selectedTab={selectedTab}
         settingsSelected={Boolean(settings)}
+        questions={questions.available ? { count: (questions.list?.open ?? []).filter(question => !questions.away.has(keyOf(question))).length, selected: questionsSelected, onSelect: () => selectQuestions() } : undefined}
         creation={creation}
         grouped={sidebarGrouped}
         inventoryReady={workspaceAuthoritative}
@@ -2580,6 +2600,9 @@ function WorkspaceContent({
               void beginCodexConnection(action, "settings")
             }
           />
+        ) : questionsSelected ? (
+          <QuestionsPage key={route.question ?? "all"} wanted={route.question} sessions={sandboxes} sessionsReady={workspaceAuthoritative}
+            voice={{ controller: voice, openai: Boolean(integrations.openai) }} onOpen={openSandbox} />
         ) : sandbox?.incompatibility ? (
           <RetainedSandboxView
             sandbox={sandbox}
@@ -2821,6 +2844,7 @@ function WorkspaceContent({
         <ThemeStatus />
       </div>
     </AboutSandboxActions.Provider>
+    </QuestionsContext.Provider>
   );
 }
 

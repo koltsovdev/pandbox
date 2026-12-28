@@ -65,7 +65,7 @@ func applySessionConversations(snapshot *Snapshot, previous Snapshot, pending <-
 		// from the owner's filtered list.
 		read.values = make(map[string]SessionConversation, len(previous.Sessions))
 		for _, old := range previous.Sessions {
-			value := SessionConversation{Mode: old.SessionMode, Integration: old.SessionIntegration}
+			value := SessionConversation{Mode: old.SessionMode, Integration: old.SessionIntegration, AsksQuestions: old.AsksQuestions, OpenQuestions: old.OpenQuestions}
 			if old.LastActivityAt != nil {
 				value.ActivityAt = *old.LastActivityAt
 			}
@@ -95,8 +95,8 @@ func applySessionConversation(value *Session, read sessionConversationRead) {
 			return
 		}
 	}
-	value.LastActivityAt = nil
 	metadata, found := read.values[value.ID]
+	value.LastActivityAt, value.AsksQuestions, value.OpenQuestions = nil, metadata.AsksQuestions, metadata.OpenQuestions
 	if found {
 		value.SessionMode = metadata.Mode
 		value.SessionIntegration = metadata.Integration

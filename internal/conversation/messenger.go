@@ -322,7 +322,7 @@ type writableSandbox struct {
 
 // writableSandboxes reads the sandboxes the primary of the owner's sandbox
 // selfSession can write to now, in the order of their names (at most
-// session.SandboxLimit exist), and that sandbox's own name; only: just the
+// session.MaxSandboxLimit exist), and that sandbox's own name; only: just the
 // one of that name. They are found among the sandboxes and conversations
 // that exist: the same owner, the messenger option, a name it holds, and
 // an open conversation that takes an outside message (takesOutside). The

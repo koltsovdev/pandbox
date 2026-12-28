@@ -39,8 +39,9 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
   const { catalog, status, retry } = useAgentCatalog(enabled);
   const [recents, setRecents] = useState<RecentAgentModel[]>([]);
   const [recentPeers, setRecentPeers] = useState<AgentSelection[]>([]);
-  // The messenger position of the newest successful create is the next default.
+  // The choices of the newest successful create are the next defaults.
   const [lastMessenger, setLastMessenger] = useState<MessengerMode>();
+  const [lastAskQuestions, setLastAskQuestions] = useState(false);
   const [choice, setChoice] = useState<ModelChoice>();
   const [peerChoice, setPeerChoice] = useState<ModelChoice>();
   useEffect(() => { setChoice(undefined); setPeerChoice(undefined); }, [opened, ownerID]);
@@ -48,6 +49,7 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
     setRecents([]);
     setRecentPeers([]);
     setLastMessenger(undefined);
+    setLastAskQuestions(false);
     if (!enabled) return;
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(recentReadTimeoutMs)]);
@@ -59,6 +61,7 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
         setRecentPeers(configurations.flatMap(({ participants }) =>
           participants.filter(({ role }) => role === "peer").map(({ agent }) => agent)));
         setLastMessenger(configurations[0] ? messengerMode(configurations[0]) : undefined);
+        setLastAskQuestions(configurations[0]?.ask_questions === true);
       },
       () => { if (!controller.signal.aborted) { setRecents([]); setRecentPeers([]); } },
     );
@@ -128,7 +131,7 @@ export function useAPIAgentSelection({ opened, enabled, ownerID, preferredKind, 
     (otherProvider ? undefined : primary.retainedSelection), otherProvider?.kind, setPeerChoice);
 
   return {
-    ...primary, primary, peer, status, retry, lastMessenger,
+    ...primary, primary, peer, status, retry, lastMessenger, lastAskQuestions,
   };
 }
 

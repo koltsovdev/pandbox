@@ -304,6 +304,7 @@ func (r *runner) setStatus(status Status, reason string) {
 		// Its message keys and outcomes are kept until the history limit
 		// removes its whole message set (it is settled by then).
 		r.settleInbox()
+		r.closeRoomQuestions()
 		r.settleAllOperations()
 		r.afterSave(r.archive)
 	}

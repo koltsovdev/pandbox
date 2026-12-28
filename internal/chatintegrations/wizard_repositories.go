@@ -15,7 +15,11 @@ func WizardAccessReason(err error) string {
 	var full *session.SandboxLimitError
 	switch {
 	case errors.As(err, &full):
-		return fmt.Sprintf("all %d sandbox places are in use; delete a sandbox or raise the maximum in Settings → Resources", full.Limit)
+		remedy := "delete a sandbox or raise the maximum in Settings → Resources"
+		if full.Limit >= session.MaxSandboxLimit {
+			remedy = "delete a sandbox to create another"
+		}
+		return fmt.Sprintf("the sandbox maximum of %d is reached; %s", full.Limit, remedy)
 	case errors.Is(err, context.DeadlineExceeded):
 		return "request timed out"
 	case errors.Is(err, repositories.ErrNotConnected):

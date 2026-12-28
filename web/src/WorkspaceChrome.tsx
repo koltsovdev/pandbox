@@ -12,6 +12,8 @@ import { aboutSandbox } from "./features/about-sandbox/AboutSandbox";
 import { SandboxBadge } from "./SandboxBadge";
 import type { WorkspaceCoordinator } from "./workspaceStream";
 import "./features/recap/recap.css";
+import "./features/questions/questions.css";
+import { IconInbox } from "@tabler/icons-react";
 import {
   Fragment,
   type CSSProperties,
@@ -150,7 +152,7 @@ export function clampSidebarWidth(width: number) {
   return Math.max(minSidebarWidth, Math.min(maxSidebarWidth, window.innerWidth - 320, width));
 }
 
-export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selectedSandbox, selectedTab, settingsSelected, creation, grouped: groupPreference, inventoryReady, connectionBadge, integrations, runtimeSource, now, cursors, pageLoads, pageErrors, width, mobileOpen, blocked, onWidth, onWidthCommit, onGrouped, onNew, onSettings, onSelectCreation, onSelectSandbox, onSelectTab, onOpenTab, onLoadMore, onLoadMoreSessions, canOpenTab, onHideMobile, onNavigate }: {
+export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selectedSandbox, selectedTab, settingsSelected, creation, grouped: groupPreference, inventoryReady, connectionBadge, integrations, runtimeSource, now, cursors, pageLoads, pageErrors, width, mobileOpen, blocked, questions, onWidth, onWidthCommit, onGrouped, onNew, onSettings, onSelectCreation, onSelectSandbox, onSelectTab, onOpenTab, onLoadMore, onLoadMoreSessions, canOpenTab, onHideMobile, onNavigate }: {
   owner: Owner;
   sandboxes: Session[];
   tabs: Record<string, TerminalResource[]>;
@@ -171,6 +173,8 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
   width: number;
   mobileOpen: boolean;
   blocked: boolean;
+  /** Set while an agent can put questions to the owner. */
+  questions?: { count: number; selected: boolean; onSelect: () => boolean };
   onWidth: (value: number) => void;
   onWidthCommit?: (value: number) => void;
   onGrouped: (value: boolean) => void;
@@ -281,6 +285,11 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
   return <aside id="workspace-sidebar" className={`sidebar${mobileOpen ? " mobile-menu-open" : ""}`} aria-label="Primary navigation" inert={blocked || undefined} style={{ "--sidebar-width": `${width}px` } as CSSProperties}>
     <div className="sidebar-header"><div className="brand"><span className="brand-mark"><WorkspaceConnectionBadge state={connectionBadge ?? null} /></span><strong>Pandbox</strong></div><button ref={mobileClose} className="mobile-menu-close" aria-label="Hide menu" title="Hide menu" onClick={onHideMobile}><CloseIcon /></button></div>
     <button className="new-session" onClick={() => navigate(onNew, "modal")}><PlusIcon /><strong>New session</strong></button>
+    {questions && <button className="questions-link" aria-current={questions.selected ? "page" : undefined}
+      aria-label={questions.count > 0 ? `Questions, ${questions.count} open` : "Questions"} onClick={() => navigate(questions.onSelect)}>
+      <IconInbox aria-hidden="true" /><span>Questions</span>
+      {questions.count > 0 && <span className="questions-count" aria-hidden="true">{questions.count}</span>}
+    </button>}
     <nav className="session-nav" aria-label="Sessions">
       <div className="nav-heading"><SidebarViewOptions settings={viewSettings} />{canGroup && <Button variant="secondary" className={`group-toggle${grouped ? " active" : ""}`} aria-label="Group by sandbox" title="Group terminal tabs by sandbox" aria-pressed={grouped} onClick={() => onGrouped(!grouped)}><ContainerIcon /></Button>}</div>
       {!inventoryReady && !sandboxes.length ? <div className="loading-row" role="status" aria-label="Loading sessions"><span /><span /></div> : null}

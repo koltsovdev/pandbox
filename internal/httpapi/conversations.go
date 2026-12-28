@@ -337,6 +337,8 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 		// with session_id it is absent, whatever its value.
 		Messenger      json.RawMessage `json:"messenger"`
 		MessengerScope json.RawMessage `json:"messenger_scope"`
+		// AskQuestions is an option of a new sandbox too; absent is off.
+		AskQuestions bool `json:"ask_questions"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -348,6 +350,10 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 	}
 	if (legacy != nil || input.MessengerScope != nil) && input.SessionID != "" {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "messenger is an option of a new sandbox; an adoption takes the choice of its sandbox")
+		return
+	}
+	if input.AskQuestions && input.SessionID != "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "ask_questions is an option of a new sandbox")
 		return
 	}
 	messenger := legacy != nil && *legacy
@@ -366,7 +372,7 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 	request := conversation.CreateRequest{OwnerID: ownerID, IdempotencyKey: key, ProfileID: input.ProfileID,
 		ProfileRevision: input.ProfileRevision, ReleaseID: input.ReleaseID, RepositoryID: input.RepositoryID,
 		TaskDescription: input.TaskDescription, AgentFullAccess: input.AgentFullAccess, SessionID: input.SessionID,
-		Messenger: messenger, MessengerScope: scope}
+		Messenger: messenger, MessengerScope: scope, AskQuestions: input.AskQuestions}
 	if err := request.SetParticipants(input.Participants); err != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "participants must be primary, or primary and peer")
 		return

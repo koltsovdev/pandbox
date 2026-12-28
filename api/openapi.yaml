@@ -3932,7 +3932,7 @@ components:
       required: [participants]
       description: >-
         profile_id is required without session_id. With session_id, profile_id, profile_revision, release_id,
-        repository_id, task_description, agent_full_access, messenger and messenger_scope are absent. Each participant may name a
+        repository_id, task_description, agent_full_access, messenger, messenger_scope and ask_questions are absent. Each participant may name a
         native_conversation_id to resume. Two participants of one agent kind never name the same ID.
       properties:
         session_id: { type: string, maxLength: 200, description: An existing headless Sandbox of the owner to adopt. }
@@ -3955,6 +3955,13 @@ components:
           type: string
           enum: [project]
           description: Requires a repository and absent or false messenger. Absent with session_id. Null is invalid.
+        ask_questions:
+          type: boolean
+          default: false
+          description: >-
+            true lets the primary of the new Sandbox put questions to the user. It does not change after the
+            create. Absent and false are equivalent; another value under the same key gives 409
+            idempotency_conflict. true is refused with session_id.
         participants:
           type: array
           minItems: 1
@@ -3998,8 +4005,9 @@ components:
       type: object
       additionalProperties: false
       description: >-
-        One configuration from its latest success. Identity is every field but profile_revision and succeeded_at:
-        a newer revision of the same profile is the same entry and carries that revision. release_id and
+        One configuration from its latest success. Identity is every field but profile_revision, ask_questions and
+        succeeded_at: a newer revision of the same profile, or another choice of questions, is the same entry and
+        carries the latest value. release_id and
         agent_full_access are exactly as in that create ("" is no pinned release); a solo and a pair configuration
         are different entries, as are two configurations that differ only by messenger position.
       required: [profile_id, profile_revision, release_id, agent_full_access, repository_id, messenger, participants, succeeded_at]
@@ -4011,6 +4019,7 @@ components:
         repository_id: { type: string, description: '"" when the create asked for no repository.' }
         messenger: { type: boolean, description: True for all. False for off and project. }
         messenger_scope: { type: string, enum: [project], description: Present for a project-scoped create. }
+        ask_questions: { type: boolean, description: Present when that create had questions to the user. }
         participants:
           type: array
           minItems: 1
