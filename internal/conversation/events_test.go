@@ -72,6 +72,10 @@ func TestFailedEventInsertIsRetriedBeforeTheStateMovesOn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// The failed insert is retried by housekeeping: run it now rather
+			// than wait for the automatic tick, whose period (5 s) equals the
+			// wait below.
+			h.onRunner(func(r *runner) { r.housekeeping() })
 			h.eventually("delivered", func() bool { return len(h.eventsOf(EventMessageDelivered)) == 1 })
 			h.onRunner(func(r *runner) { r.housekeeping() })
 			h.requireDenseEvents()

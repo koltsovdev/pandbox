@@ -15,7 +15,7 @@ type SandboxCountStore interface {
 	SaveSandboxMaximum(context.Context, int64, int) error
 }
 
-func registerSandboxCount(mux *http.ServeMux, auth authAPI, store SandboxCountStore) {
+func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore) {
 	setting := ownerSetting[session.SandboxCount]{
 		path: "/v1/settings/sandbox-count", title: "Sandbox count settings", savedName: "maximum",
 		unavailableCode: "sandbox_count_unavailable", conflictMessage: "The sandbox maximum changed in another session.",

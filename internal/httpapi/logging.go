@@ -35,7 +35,7 @@ func observeRepositoryRequests(r *http.Request, route string) *http.Request {
 		return r
 	}
 	authKind := requestAuthKind(r.Context())
-	if authKind != authBrowser && authKind != authService {
+	if authKind != authBrowser && authKind != authService && authKind != authMobile {
 		authKind = "unknown"
 	}
 	ctx := gitlab.WithRepositoryRequestObserver(r.Context(), func(event gitlab.RepositoryRequestEvent) {

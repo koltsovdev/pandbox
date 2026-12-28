@@ -27,7 +27,7 @@ type authAPI struct {
 	feedOpens feedopen.Sink
 }
 
-func (a authAPI) register(mux *http.ServeMux) {
+func (a authAPI) register(mux routes) {
 	mux.HandleFunc("GET /api/v1/auth/status", a.status)
 	mux.HandleFunc("POST /api/v1/auth/login", a.mutation(a.login))
 	mux.HandleFunc("POST /api/v1/auth/password", a.mutation(a.setPassword))

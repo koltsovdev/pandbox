@@ -9,6 +9,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/gitlab"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 )
 
 // QuestionService reads and answers the questions agents put to the user.
@@ -19,18 +20,17 @@ type QuestionService interface {
 	MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []gitlab.PipelineJob, more bool, err error)
 }
 
-// questionAPI serves the Questions page. Only the owner's browser session
-// reaches it: a service credential cannot decide for the user.
+// questionAPI serves the owner. Service credentials cannot read or answer questions.
 type questionAPI struct {
 	service QuestionService
 	auth    authAPI
 }
 
-func (api questionAPI) register(mux *http.ServeMux) {
-	mux.HandleFunc("GET /v1/questions", api.auth.authorizeOwnerBrowser("Questions", api.list))
-	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/answer", api.auth.mutation(api.auth.authorizeOwnerBrowser("Questions", api.answer)))
-	mux.HandleFunc("POST /v1/conversations/{id}/merge-requests/{number}/decision", api.auth.mutation(api.auth.authorizeOwnerBrowser("Questions", api.decide)))
-	mux.HandleFunc("GET /v1/conversations/{id}/merge-requests/{number}/pipeline", api.auth.authorizeOwnerBrowser("Questions", api.pipeline))
+func (api questionAPI) register(mux routes) {
+	mux.HandleFunc("GET /v1/questions", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.list))
+	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/answer", api.auth.questionMutation(api.answer))
+	mux.HandleFunc("POST /v1/conversations/{id}/merge-requests/{number}/decision", api.auth.questionMutation(api.decide))
+	mux.HandleFunc("GET /v1/conversations/{id}/merge-requests/{number}/pipeline", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.pipeline))
 }
 
 func (api questionAPI) list(w http.ResponseWriter, r *http.Request, owner string) {
@@ -38,6 +38,10 @@ func (api questionAPI) list(w http.ResponseWriter, r *http.Request, owner string
 	if err != nil {
 		logRequestError(r, "list questions", err)
 		writeAPIError(w, http.StatusServiceUnavailable, "questions_unavailable", "Questions are unavailable")
+		return
+	}
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		writeJSON(w, http.StatusOK, mobileview.FromQuestions(list))
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
@@ -64,7 +68,7 @@ func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, owner stri
 	message, err := api.service.AnswerQuestion(r.Context(), conversation.AnswerRequest{OwnerID: owner, ConversationID: r.PathValue("id"),
 		Number: number, Choice: input.Choice, Text: input.Text, IdempotencyKey: key})
 	if err == nil {
-		writeJSON(w, http.StatusAccepted, map[string]any{"message": messageJSON(message)})
+		writeJSON(w, http.StatusAccepted, map[string]any{"message": messageForCaller(r, message)})
 		return
 	}
 	writeQuestionError(w, r, "answer question", message, err)
@@ -125,6 +129,12 @@ func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, owner stri
 	if !known {
 		return
 	}
+	if principal, call := mobileCaller(r); call == mobileCallVerified {
+		if refusal := api.auth.recheckDevice(r, principal); refusal != nil {
+			refusal.write(w)
+			return
+		}
+	}
 	err := api.service.DecideMergeRequest(r.Context(), conversation.MergeDecision{OwnerID: owner, ConversationID: r.PathValue("id"), Number: number,
 		MergeChoice: conversation.MergeChoice{Action: input.Action, SHA: input.SHA, Text: input.Text}, IdempotencyKey: key})
 	var refused *conversation.MergeRefusedError
@@ -173,39 +183,5 @@ func (api questionAPI) pipeline(w http.ResponseWriter, r *http.Request, owner st
 		writeAPIError(w, http.StatusServiceUnavailable, "gitlab_unavailable", "The pipeline could not be read from GitLab")
 		return
 	}
-	type finding struct {
-		Severity    string `json:"severity"`
-		Description string `json:"description"`
-		Path        string `json:"path"`
-		Line        int    `json:"line,omitempty"`
-		URL         string `json:"url,omitempty"`
-	}
-	type codeQuality struct {
-		Unreadable bool      `json:"unreadable"`
-		Findings   []finding `json:"findings"`
-		More       int       `json:"more"`
-	}
-	type job struct {
-		Name     string `json:"name"`
-		Stage    string `json:"stage"`
-		Status   string `json:"status"`
-		URL      string `json:"url"`
-		Optional bool   `json:"optional"`
-		Seconds  int    `json:"seconds"`
-		Runs     int    `json:"runs"`
-
-		CodeQuality *codeQuality `json:"code_quality,omitempty"`
-	}
-	list := make([]job, 0, len(jobs))
-	for _, one := range jobs {
-		item := job{Name: one.Name, Stage: one.Stage, Status: one.Status, URL: one.URL, Optional: one.Optional, Seconds: int(one.Duration.Seconds()), Runs: one.Runs}
-		if report := one.CodeQuality; report != nil {
-			item.CodeQuality = &codeQuality{Unreadable: report.Unreadable, Findings: make([]finding, 0, len(report.Findings)), More: report.More}
-			for _, found := range report.Findings {
-				item.CodeQuality.Findings = append(item.CodeQuality.Findings, finding(found))
-			}
-		}
-		list = append(list, item)
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": list, "more": more})
+	writeJSON(w, http.StatusOK, mobileview.FromPipeline(jobs, more))
 }

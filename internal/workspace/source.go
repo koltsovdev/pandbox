@@ -40,7 +40,7 @@ func (s ServiceSource) IntegrationStatus(ctx context.Context, ownerID string) (I
 		return IntegrationStatus{}, err
 	}
 	return IntegrationStatus{Login: s.loginFlow(ownerID), GitLab: status.GitLab, GitHub: status.GitHub, OpenAI: status.OpenAI, Claude: ClaudeConnectionStatus(status.Claude), Codex: CodexConnectionStatus{
-		CanLaunch: status.Codex.CanLaunch, InstanceID: status.Codex.InstanceID, RecoveryReason: status.Codex.RecoveryReason, State: status.Codex.State, Reason: status.Codex.Reason, Generation: status.Codex.Generation,
+		credentialsSaved: status.Codex.CredentialsSaved, CanLaunch: status.Codex.CanLaunch, InstanceID: status.Codex.InstanceID, RecoveryReason: status.Codex.RecoveryReason, State: status.Codex.State, Reason: status.Codex.Reason, Generation: status.Codex.Generation,
 		RuntimeRevision: status.Codex.RuntimeRevision, Revision: status.Codex.Revision, CredentialRevision: status.Codex.CredentialRevision,
 		CheckedAt: status.Codex.CheckedAt, LastSuccessAt: status.Codex.LastSuccessAt,
 		FreshUntil: status.Codex.FreshUntil, AccessExpiresAt: status.Codex.AccessExpiresAt,

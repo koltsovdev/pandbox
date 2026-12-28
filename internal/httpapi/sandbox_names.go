@@ -13,7 +13,7 @@ type SandboxNamesStore interface {
 	SaveSandboxNames(context.Context, string, int64, string) (session.NameSetting, error)
 }
 
-func registerSandboxNames(mux *http.ServeMux, auth authAPI, store SandboxNamesStore) {
+func registerSandboxNames(mux routes, auth authAPI, store SandboxNamesStore) {
 	setting := ownerSetting[session.NameSetting]{
 		path: "/v1/settings/sandbox-names", title: "Sandbox name settings", savedName: "set",
 		unavailableCode: "sandbox_names_unavailable", conflictMessage: "The sandbox names changed in another session.",

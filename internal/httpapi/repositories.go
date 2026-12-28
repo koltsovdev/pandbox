@@ -25,7 +25,7 @@ type repositoryAPI struct {
 	sessions sessionAPI
 }
 
-func (api repositoryAPI) register(mux *http.ServeMux) {
+func (api repositoryAPI) register(mux routes) {
 	mux.HandleFunc("GET /v1/repositories", api.sessions.authorize("repositories:read", api.list))
 	mux.HandleFunc("GET /v1/repositories/recent", api.sessions.authorize("repositories:read", api.recent))
 	mux.HandleFunc("GET /v1/repositories/{id}", api.sessions.authorize("repositories:read", api.get))

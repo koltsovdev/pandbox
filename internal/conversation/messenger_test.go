@@ -1364,3 +1364,39 @@ func TestOwnerEditsAndCancelsAnOutsideMessage(t *testing.T) {
 		t.Fatalf("sender notices = %+v", events)
 	}
 }
+
+// SplitOutsideLabel gives back the text after V1's label of the message's
+// source, and refuses a text with another label or none.
+func TestSplitOutsideLabelInvertsTheLabel(t *testing.T) {
+	origin := OutsideOrigin{Sandbox: "neighbor", Agent: "codex", SessionID: "s", ConversationID: "c"}
+	for _, text := range []string{"", "hello", "\nsecond line", outsideLabel(origin) + "\nquoted"} {
+		if got, ok := SplitOutsideLabel(outsideLabel(origin)+"\n"+text, origin); !ok || got != text {
+			t.Fatalf("Split(label + %q) = %q, %v", text, got, ok)
+		}
+	}
+	other := OutsideOrigin{Sandbox: "elsewhere", Agent: "codex"}
+	for _, text := range []string{"hello", outsideLabel(other) + "\nhello", outsideLabel(origin) + "hello", " " + outsideLabel(origin) + "\nhello"} {
+		if got, ok := SplitOutsideLabel(text, origin); ok || got != text {
+			t.Fatalf("Split(%q) = %q, %v; want the text unchanged and false", text, got, ok)
+		}
+	}
+}
+
+func TestSplitOutsideLabelFromAnEarlierRelease(t *testing.T) {
+	origin := OutsideOrigin{Agent: "claude", Sandbox: "io"}
+	// Keep the word boundaries of the earlier label.
+	word := strings.Repeat("ø", 2)
+	label := strings.Join([]string{word, word, "Claude", word, word, "io:"}, " ")
+	body := label + "\nquoted"
+	if got, ok := SplitOutsideLabel(label+"\n"+body, origin); !ok || got != body {
+		t.Fatalf("quoted label: %q, %v", got, ok)
+	}
+	for _, line := range []string{"Ask Claude about audio:", "Ask agent Claude about sandbox io:",
+		" " + label, strings.Replace(label, " ", "  ", 1),
+		strings.Replace(label, "Claude", "Codex", 1), strings.Replace(label, "io:", "audio:", 1)} {
+		text := line + "\nhello"
+		if got, ok := SplitOutsideLabel(text, origin); ok || got != text {
+			t.Fatalf("stripped an unrelated first line: %q", line)
+		}
+	}
+}

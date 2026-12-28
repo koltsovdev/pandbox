@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/environment"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/tools"
 )
 
@@ -28,7 +29,7 @@ type profileAPI struct {
 	sessions      sessionAPI
 }
 
-func (api profileAPI) register(mux *http.ServeMux) {
+func (api profileAPI) register(mux routes) {
 	mux.HandleFunc("GET /v1/environment-profiles", api.sessions.authorize("sessions:read", api.list))
 	mux.HandleFunc("POST /v1/environment-profiles", api.sessions.authorize("sessions:write", api.create))
 	mux.HandleFunc("GET /v1/environment-profiles/{id}", api.sessions.authorize("sessions:read", api.get))
@@ -66,6 +67,16 @@ func (api profileAPI) list(w http.ResponseWriter, r *http.Request, ownerID strin
 	}
 	for i := range profiles {
 		profiles[i] = profiles[i].PublicAt(now)
+	}
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		views := []mobileview.Profile{}
+		for _, profile := range profiles {
+			if mobileview.Visible(profile) {
+				views = append(views, mobileview.FromProfile(profile))
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"profiles": views, "server_time": now})
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"profiles": profiles, "server_time": now})
 }
@@ -177,7 +188,17 @@ func (api profileAPI) writeProfile(w http.ResponseWriter, r *http.Request, viewe
 			writeAPIError(w, 503, "profiles_unavailable", "Environment preparation could not be observed")
 			return
 		}
-		writeJSON(w, success, map[string]any{"profile": profiles[0].PublicAt(now), "server_time": now})
+		public := profiles[0].PublicAt(now)
+		if _, call := mobileCaller(r); call == mobileCallVerified {
+			// A device does not see archived profiles at all.
+			if !mobileview.Visible(public) {
+				writeAPIError(w, http.StatusNotFound, "profile_not_found", "Environment profile was not found")
+				return
+			}
+			writeJSON(w, success, map[string]any{"profile": mobileview.FromProfile(public), "server_time": now})
+			return
+		}
+		writeJSON(w, success, map[string]any{"profile": public, "server_time": now})
 	}
 }
 

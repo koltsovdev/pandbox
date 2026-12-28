@@ -109,6 +109,7 @@ func (m *Manager) dispatchPendingLocked(id string, owner *ownerProjection) {
 	owner.summaryChanges = nil
 	for sessionID := range owner.conversationChanges {
 		m.broadcastLocked(owner, Message{Type: "resource.upsert", Kind: "conversation_list", ID: sessionID})
+		m.broadcastMobileSignalLocked(owner, sessionID)
 		if summaries == nil {
 			summaries = make(map[string]struct{})
 		}

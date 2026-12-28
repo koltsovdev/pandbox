@@ -83,12 +83,15 @@ func (m *Manager) freshnessRemaining(next *Snapshot, source string, observed tim
 
 func (m *Manager) heartbeatLocked(owner *ownerProjection) {
 	frame := encodeFrame(Message{Type: "heartbeat", FreshForMS: m.freshnessLocked(owner)})
+	// A mobile heartbeat is encoded when it leaves the queue.
+	mobileClock := Frame{Type: "heartbeat", audience: audienceMobile, mobileClock: true, trafficType: frameTrafficType("heartbeat")}
 	for client := range owner.clients {
-		if !client.enqueueLocked(frame, m.cfg.ClientQueueBytes) {
-			delete(owner.clients, client)
-			m.connections--
-			m.markDetachedLocked(owner)
-			m.slowClients++
+		queued := frame
+		if client.audience == audienceMobile {
+			queued = mobileClock
+		}
+		if !client.enqueueLocked(queued, m.cfg.ClientQueueBytes) {
+			m.dropClientLocked(owner, client, true)
 		}
 	}
 }

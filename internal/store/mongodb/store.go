@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/agents"
@@ -36,6 +37,7 @@ const (
 	OwnersCollection              = "owners"
 	WebSessionsCollection         = "web_sessions"
 	ServiceTokensCollection       = "service_tokens"
+	MobileDevicesCollection       = "mobile_devices"
 	CredentialsCollection         = "credentials"
 	SessionsCollection            = "sessions"
 	TerminalsCollection           = "terminals"
@@ -59,6 +61,7 @@ var collectionNames = [...]string{
 	OwnersCollection,
 	WebSessionsCollection,
 	ServiceTokensCollection,
+	MobileDevicesCollection,
 	CredentialsCollection,
 	SessionsCollection,
 	TerminalsCollection,
@@ -100,6 +103,10 @@ type Store struct {
 	// floors are the conversations' event floors (history_events.go).
 	floors eventFloors
 	recaps recapGenerationGates
+	// feedReady: the feed's indexes are built (feed_indexes.go).
+	feedReady atomic.Bool
+	// feedTrace sees every feed read; tests explain them.
+	feedTrace func(feedQuery)
 	// defaultPins replaces this build's pins in tests; nil uses them.
 	defaultPins func() (tools.DefaultPins, error)
 }
@@ -424,9 +431,10 @@ func collectionValidators() map[string]bson.M {
 			"bootstrap_hash":       bson.M{"bsonType": "string", "minLength": 64, "maxLength": 64},
 			"bootstrap_expires_at": bson.M{"bsonType": "date"},
 			"grant":                bson.M{"bsonType": "object"}, "pending_mfa": bson.M{"bsonType": "object"}, "mfa": bson.M{"bsonType": "object"},
-			"factor_failures":   bson.M{"bsonType": "array", "items": bson.M{"bsonType": "date"}},
-			"password_failures": bson.M{"bsonType": "array", "items": bson.M{"bsonType": "date"}},
-			"created_at":        bson.M{"bsonType": "date"}, "updated_at": bson.M{"bsonType": "date"},
+			"factor_failures":     bson.M{"bsonType": "array", "items": bson.M{"bsonType": "date"}},
+			"password_failures":   bson.M{"bsonType": "array", "items": bson.M{"bsonType": "date"}},
+			"mobile_device_epoch": bson.M{"bsonType": "string", "pattern": "^[0-9a-f]{32}$"},
+			"created_at":          bson.M{"bsonType": "date"}, "updated_at": bson.M{"bsonType": "date"},
 		}),
 		WebSessionsCollection: jsonSchema([]string{"owner_id", "token_hash", "session_version", "factor_generation", "created_at", "full_login_at", "password_verified_at", "expires_at"}, bson.M{
 			"owner_id": bson.M{"bsonType": "string", "minLength": 1}, "token_hash": bson.M{"bsonType": "string", "minLength": 1},
@@ -434,6 +442,7 @@ func collectionValidators() map[string]bson.M {
 			"session_version":   bson.M{"bsonType": bson.A{"int", "long"}, "minimum": 0},
 			"factor_generation": bson.M{"bsonType": bson.A{"int", "long"}, "minimum": 0},
 		}),
+		MobileDevicesCollection: mobileDeviceValidator(),
 		ServiceTokensCollection: jsonSchema([]string{"name", "token_hash", "scopes", "created_at"}, bson.M{
 			"name": bson.M{"bsonType": "string", "minLength": 1}, "token_hash": bson.M{"bsonType": "string", "minLength": 1},
 			"scopes":     bson.M{"bsonType": "array", "minItems": 1, "items": bson.M{"bsonType": "string"}},
@@ -960,6 +969,10 @@ func indexDefinitions() map[string][]mongo.IndexModel {
 			{Keys: bson.D{{Key: "token_hash", Value: 1}}, Options: options.Index().SetName("token_hash_unique").SetUnique(true)},
 			{Keys: bson.D{{Key: "expires_at", Value: 1}}, Options: options.Index().SetName("expires_at_ttl").SetExpireAfterSeconds(0)},
 		},
+		MobileDevicesCollection: {
+			{Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "expires_at", Value: 1}}, Options: options.Index().SetName("owner_expires_at")},
+			{Keys: bson.D{{Key: "expires_at", Value: 1}}, Options: options.Index().SetName("expires_at_ttl").SetExpireAfterSeconds(0)},
+		},
 		ServiceTokensCollection: {
 			{Keys: bson.D{{Key: "name", Value: 1}}, Options: options.Index().SetName("name_unique").SetUnique(true)},
 			{Keys: bson.D{{Key: "token_hash", Value: 1}}, Options: options.Index().SetName("token_hash_unique").SetUnique(true)},
@@ -1263,13 +1276,20 @@ func (s *Store) CreateOwner(ctx context.Context, owner auth.Owner) error {
 
 func (s *Store) OwnerByUsername(ctx context.Context, username string) (auth.Owner, error) {
 	var owner auth.Owner
-	err := s.database.Collection(OwnersCollection).FindOne(ctx, bson.M{"username": username}).Decode(&owner)
+	err := s.authCollection(OwnersCollection).FindOne(ctx, bson.M{"username": username}).Decode(&owner)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// A definite absence, distinct from a storage failure.
+		return owner, fmt.Errorf("%w: %w", auth.ErrNotFound, err)
+	}
 	return owner, err
 }
 
 func (s *Store) OwnerByID(ctx context.Context, id string) (auth.Owner, error) {
 	var owner auth.Owner
-	err := s.database.Collection(OwnersCollection).FindOne(ctx, bson.M{"_id": id}).Decode(&owner)
+	err := s.authCollection(OwnersCollection).FindOne(ctx, bson.M{"_id": id}).Decode(&owner)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		return owner, fmt.Errorf("%w: %w", auth.ErrNotFound, err)
+	}
 	return owner, err
 }
 
@@ -1282,7 +1302,7 @@ func (s *Store) ReplaceOwnerCAS(ctx context.Context, expectedRevision int64, own
 		filter["$or"] = bson.A{bson.M{"revision": 0}, bson.M{"revision": bson.M{"$exists": false}}}
 		delete(filter, "revision")
 	}
-	result, err := s.database.Collection(OwnersCollection).ReplaceOne(ctx, filter, owner)
+	result, err := s.authCollection(OwnersCollection).ReplaceOne(ctx, filter, owner)
 	if err == nil && result.MatchedCount != 1 {
 		return auth.ErrConflict
 	}
@@ -1293,11 +1313,12 @@ func (s *Store) ResetOwnerPassword(ctx context.Context, ownerID, passwordHash st
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
-	result, err := s.database.Collection(OwnersCollection).UpdateOne(ctx,
+	result, err := s.authCollection(OwnersCollection).UpdateOne(ctx,
 		bson.M{"_id": ownerID},
 		bson.M{
 			"$set": bson.M{"password_hash": passwordHash, "setup_state": auth.SetupActive, "updated_at": now},
-			"$inc": bson.M{"session_version": 1},
+			// revision too: a stale owner CAS must not undo the reset.
+			"$inc": bson.M{"session_version": 1, "revision": 1},
 		})
 	if err == nil && result.MatchedCount != 1 {
 		return mongo.ErrNoDocuments
