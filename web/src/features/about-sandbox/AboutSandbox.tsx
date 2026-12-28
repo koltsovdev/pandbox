@@ -218,6 +218,8 @@ export function AboutSandbox({ onClose, sandbox, workspace, agents, messenger }:
         })}
         {chat && <Row label="Controlled from">{chat}</Row>}
         {messenger && <Row label="Messenger">{messengerLabel(messenger)}</Row>}
+        {/* Known once the conversation's data arrives; a terminal has no questions. */}
+        {sandbox.launch_mode === "headless" && sandbox.session_mode && <Row label="Ask you questions">{sandbox.asks_questions ? "On" : "Off"}</Row>}
       </dl>
     </section>
     <section aria-labelledby="about-sandbox-resources">

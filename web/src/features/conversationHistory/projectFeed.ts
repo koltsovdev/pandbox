@@ -1,4 +1,4 @@
-import { buildHistoryRows, historySource, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
+import { buildHistoryRows, historySource, isRestart, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistorySource } from "./messageFilterCategories";
 import { inheritedRoots } from "./historyAnchors";
 import { matchPendingSends, type PendingSend } from "./outbox";
@@ -16,6 +16,8 @@ export type FeedPost = HistoryRow & {
   toolStatus?: "ended" | "reconnecting";
   connectionLostAt?: string;
   updatedAt?: string;
+  // The text Pandbox gave this process, when the row shows it.
+  instructions?: string;
   // local: a send the history does not show yet (outbox.ts).
   local?: LocalSend;
 };
@@ -61,7 +63,8 @@ const processEnded = new Set(["exited", "idle", "unavailable", "restarting", "st
 const terminalConversations = new Set(["failed", "stopped"]);
 const cancelOutcomes = new Set(["completed", "failed", "unknown", "noop"]);
 
-function isRenderable({ type, data, generation }: HistoryEvent) {
+function isRenderable(event: HistoryEvent) {
+  const { type, data } = event;
   switch (type) {
     case "user.input":
     case "user.question":
@@ -76,6 +79,7 @@ function isRenderable({ type, data, generation }: HistoryEvent) {
     case "agent.notice":
     case "agent.output_gap":
     case "agent.file.export":
+    case "agent.messenger":
       return true;
     case "agent.reasoning":
     case "agent.text":
@@ -83,7 +87,7 @@ function isRenderable({ type, data, generation }: HistoryEvent) {
     case "agent.turn":
       return data?.phase !== "started";
     case "agent.process":
-      return (generation ?? 0) > 1;
+      return isRestart(event) || Boolean(textField(data, "instructions"));
     case "agent.status":
       return data?.state === "exited" || data?.state === "unavailable" ||
         data?.reason === "start_failed" || data?.reason === "agent_error";
@@ -184,8 +188,22 @@ function hideQuestionCalls(posts: Iterable<FeedPost>, roots: Map<number | string
   }
 }
 
+// A restart shows its instructions only when they differ from the last ones the
+// loaded history knows for the same role, or when it knows none.
+function showInstructions(rows: Iterable<FeedPost>) {
+  const known = new Map<HistoryEvent["role"], string>();
+  for (const post of rows) {
+    const { type, role, data } = post.event;
+    const text = type === "agent.process" ? textField(data, "instructions") : undefined;
+    if (!text) continue;
+    if (!isRestart(post.event) || known.get(role) !== text) post.instructions = text;
+    known.set(role, text);
+  }
+}
+
 export function projectFeed(events: HistoryEvent[], anchors: HistoryAnchor[] = [], pages: ReadonlyMap<number, HistoryPageEdges> = new Map()): FeedPost[] {
   const rows = new Map(buildHistoryRows(events).filter(row => isRenderable(row.event)).map(row => [row.event.seq, postFor(row)]));
+  showInstructions(rows.values());
   const references = new Map(anchors.map(anchor => [anchor.seq, anchor]));
   const tools = new Map<number, FeedPost>();
   const invocations = new Map<string, FeedPost>();

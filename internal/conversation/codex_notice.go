@@ -9,6 +9,15 @@ const codexInjectMethod = "thread/inject_items"
 // told about at its start is gone.
 const messengerOffNotice = "The messenger between sandboxes is off now: list_sandboxes and send_to_sandbox are no longer available.\n"
 
+// messengerNotice is the exact text of the notice for the messenger's new
+// position.
+func messengerNotice(on bool) string {
+	if on {
+		return "The messenger between sandboxes is on now.\n" + messengerInstructions
+	}
+	return messengerOffNotice
+}
+
 // A Codex thread keeps the developer instructions of its thread/start:
 // thread/resume takes new MCP servers from the process configuration but
 // ignores new developerInstructions (codex app-server 0.174). When the
@@ -39,18 +48,15 @@ func (r *runner) injectCodexNotice(role Role) bool {
 	if role != Primary || r.codexTold == nil || *r.codexTold == tools.Messenger {
 		return false
 	}
-	text := messengerOffNotice
-	if tools.Messenger {
-		text = "The messenger between sandboxes is on now.\n" + messengerInstructions
-	}
 	item := map[string]any{"type": "message", "role": "developer",
-		"content": []map[string]any{{"type": "input_text", "text": text}}}
+		"content": []map[string]any{{"type": "input_text", "text": messengerNotice(tools.Messenger)}}}
 	r.codexSend(role, codexInjectMethod, map[string]any{"threadId": r.conv.Participant(role).ConversationID, "items": []any{item}},
 		rpcPending{purpose: "inject"})
 	return true
 }
 
-// codexNoticeInjected applies the answer to a notice. A refused notice
+// codexNoticeInjected applies the answer to a notice: an accepted one is
+// shown in the chat, saved with the ready state that follows. A refused notice
 // does not fail the start: the process has the right tools, and the next
 // resume owes the notice again.
 func (r *runner) codexNoticeInjected(role Role, message *rpcMessage) {
@@ -58,6 +64,12 @@ func (r *runner) codexNoticeInjected(role Role, message *rpcMessage) {
 	if message.Error == nil {
 		told := r.startTools(role).Messenger
 		r.codexTold = &told
+		state := "off"
+		if told {
+			state = "on"
+		}
+		r.record(EventAgentMessenger, role, map[string]any{"state": state, "text": messengerNotice(told)})
+		r.dirty = true
 	} else {
 		r.service.logger.Warn("pair Codex thread refused the messenger notice", "pair_id", r.conv.ID, "role", role, "error", message.Error)
 	}

@@ -294,10 +294,11 @@ func (c *Controller) materializeProjectContext(ctx context.Context, agent appRun
 		if e := json.Unmarshal(value.ContextPayload, &dto); e != nil {
 			return e
 		}
-		if err := appRuntime.MaterializeEnvironmentContext(ctx, agent, sandbox, dto); err != nil {
+		guide, err := appRuntime.MaterializeEnvironmentContext(ctx, agent, sandbox, dto)
+		if err != nil {
 			return err
 		}
-		value.ContextConfirmed = true
+		value.ContextConfirmed, value.EnvironmentGuide = true, guide
 		c.projectEvent(record, value, "environment_context_materialized")
 		if value.Complete() {
 			c.projectEvent(record, value, "agent_context_available")

@@ -105,6 +105,16 @@ it("says that an agent in a terminal asks for approval", async () => {
   await expectRow(dialog, "Agent", "Codex · GPT-6.1 Sol · High effortAsk for approval");
 });
 
+it("says whether the agent can ask the user, once it is known and only for a chat", async () => {
+  await expectRow(await open({ ...solo, asks_questions: true }), "Ask you questions", "On");
+  cleanup();
+  await expectRow(await open(solo), "Ask you questions", "Off");
+  for (const record of [{ ...solo, session_mode: undefined }, { ...solo, launch_mode: "interactive" }] as Session[]) {
+    cleanup();
+    expect(within(await open(record)).queryByText("Ask you questions")).not.toBeInTheDocument();
+  }
+});
+
 it("explains an outdated profile and opens New sandbox with it, or the profile itself", async () => {
   vi.mocked(api.environmentProfiles).mockResolvedValue({ profiles: [profile({ ready: { environment_fingerprint: "fingerprint-2",
     tools: [{ id: "codex", version: "0.161.0" }, { id: "python", version: "3.15.0" }], services: [] } })], server_time: new Date().toISOString() });

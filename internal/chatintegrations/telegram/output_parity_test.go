@@ -66,6 +66,27 @@ func TestTelegramParityTurnDetailsOnRootAndFooter(t *testing.T) {
 	})
 }
 
+func TestTelegramDoesNotRepeatWhatAgentsWereTold(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const private = "PRIVATE_CANARY"
+		event := func(seq uint64, kind string, data map[string]any) conversation.Event {
+			e := thinkingEvent(seq, "")
+			e.Type, e.Data = kind, data
+			return e
+		}
+		f := setupChatFixture(t,
+			event(1, conversation.EventConversationStatus, map[string]any{"status": "active", "reason": "sandbox_ready", "instructions_follow": true, "asks_questions": true, "environment_guide": private}),
+			event(2, conversation.EventAgentProcess, map[string]any{"reason": "started_for_input", "instructions": private}),
+			event(3, conversation.EventAgentMessenger, map[string]any{"state": "on", "text": private}),
+			event(4, conversation.EventAgentText, map[string]any{"text": "Visible reply"}))
+		f.worker.checkLinkedChat(testGroup)
+		<-f.worker.room(testGroup).output.Reader.Done
+		if len(f.posted) != 1 || len(f.edits) != 0 || !strings.Contains(f.posted[0].Text, "Visible reply") || strings.Contains(f.posted[0].Text, private) || f.links.seq.Load() != 4 {
+			t.Fatalf("posts=%+v edits=%+v seq=%d", f.posted, f.edits, f.links.seq.Load())
+		}
+	})
+}
+
 func assertTurnFooterEntities(t *testing.T, edit editMessage) {
 	t.Helper()
 	labels := []string{"Done", "Execution time", "Model", "Effort", "Service Tier", "Input Total", "Output Total", "Cached Total"}
