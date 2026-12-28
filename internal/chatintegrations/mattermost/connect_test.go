@@ -820,3 +820,133 @@ func TestMattermostDisconnectResumesReaderAfterFailedCheck(t *testing.T) {
 		t.Fatal("reader was not restored for the live generation")
 	}
 }
+
+// discoverDrained runs the discovery pass that finds the finished reader.
+// The first pass starts the reader when the worker has just started.
+func discoverDrained(t *testing.T, w *worker, r *room) {
+	t.Helper()
+	w.discover()
+	r.mu.Lock()
+	reader := r.output.Reader
+	r.mu.Unlock()
+	if reader == nil {
+		return // already detached
+	}
+	select {
+	case <-reader.Done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reader of the finished room did not stop")
+	}
+	w.discover()
+}
+
+func TestMattermostWebDeletionDetachesChatWithoutCommand(t *testing.T) {
+	f, w, r, links := linkedAfterClose(t)
+	f.channelInput = post{}
+	var changed []string
+	w.service.deps.ConversationChanged = func(_, sessionID string) { changed = append(changed, sessionID) }
+	// The conversation stops before the web close finishes deleting.
+	links.sandbox.Status = session.StateDeleting
+	links.closes = []terminal.CloseOperation{{OwnerID: w.owner, SessionID: f.snapshot.SessionID, State: terminal.CloseDeleting}}
+	discoverDrained(t, w, r)
+	if links.link != f.link.link || links.deletes != 0 {
+		t.Fatalf("a pending close lost its link: %+v", links.link)
+	}
+	links.sandbox.Status = session.StateDeleted
+	links.closes[0].State = terminal.CloseDeleted
+	w.discover()
+	if links.link != (Link{}) || links.deletes != 1 || r.output.Reader != nil || !slices.Equal(changed, []string{f.snapshot.SessionID}) {
+		t.Fatalf("web deletion kept the chat connected: link=%+v deletes=%d changed=%v", links.link, links.deletes, changed)
+	}
+	if len(f.messages()) != 0 || f.cardEdits != 0 {
+		t.Fatalf("automatic detach wrote to the channel: %q", f.messages())
+	}
+}
+
+func TestMattermostRestartDetachesDeliveredClosedRoom(t *testing.T) {
+	f, w, r, links := linkedAfterClose(t)
+	f.channelInput = post{}
+	w.cancel()
+	w.tasks.Wait()
+	restarted := connectMembershipTestWorker(t, w.service, w.config.ServerURL)
+	discoverDrained(t, restarted, restarted.room(r.id))
+	if links.link != (Link{}) || links.deletes != 1 || len(f.messages()) != 0 {
+		t.Fatalf("restart kept the closed room: link=%+v deletes=%d posts=%q", links.link, links.deletes, f.messages())
+	}
+}
+
+// closedRoomEvents serves the last events of a closed room.
+type closedRoomEvents struct {
+	Conversations
+	room   conversation.Conversation
+	events []conversation.Event
+}
+
+func (s closedRoomEvents) Events(_ context.Context, _, _ string, after uint64, _ int) ([]conversation.Event, <-chan struct{}, conversation.Conversation, error) {
+	var next []conversation.Event
+	for _, event := range s.events {
+		if event.Seq > after {
+			next = append(next, event)
+		}
+	}
+	return next, nil, s.room, nil
+}
+
+func TestMattermostWebOnlyFileDoesNotHoldAClosedRoom(t *testing.T) {
+	f, w, r, links := linkedAfterClose(t)
+	f.channelInput = post{}
+	last := f.snapshot.EventSeq
+	w.service.deps.Conversations = closedRoomEvents{Conversations: f, room: f.snapshot, events: []conversation.Event{{
+		Seq: last, Type: conversation.EventAgentFileExport, Role: conversation.Primary,
+		Data: map[string]any{"name": "report.txt", "size": int64(4)}, FileExport: &conversation.FileExportRef{SessionID: f.snapshot.SessionID}}}}
+	links.cursor.Seq = last - 1
+	discoverDrained(t, w, r)
+	if links.link != (Link{}) || links.deletes != 1 || len(f.messages()) != 0 {
+		t.Fatalf("a web-only file kept the closed room: link=%+v deletes=%d posts=%q", links.link, links.deletes, f.messages())
+	}
+}
+
+func TestMattermostDiscoveryKeepsUnfinishedRoom(t *testing.T) {
+	for _, scenario := range []string{"live", "final event undelivered", "close question", "sandbox kept", "access lost"} {
+		t.Run(scenario, func(t *testing.T) {
+			f, w, r, links := linkedAfterClose(t)
+			f.channelInput = post{}
+			switch scenario {
+			case "live":
+				links.sandbox.Status = session.StateReady
+				links.accepted.Status, links.accepted.StatusReason = conversation.StatusActive, ""
+			case "final event undelivered":
+				links.cursor.Seq--
+			case "close question":
+				links.closes = []terminal.CloseOperation{{OwnerID: w.owner, SessionID: f.snapshot.SessionID, State: terminal.CloseQuestion}}
+			case "sandbox kept":
+				links.sandbox.Status = session.StateReady
+				links.accepted.StatusReason = "user_stopped"
+			case "access lost":
+				f.ownerMember.Store(false)
+			}
+			discoverDrained(t, w, r)
+			if links.link != f.link.link || links.deletes != 0 {
+				t.Fatalf("discovery detached the room: link=%+v deletes=%d", links.link, links.deletes)
+			}
+		})
+	}
+}
+
+// closingFence starts a close between the first check and the sandbox gate.
+type closingFence struct{ *newAfterCloseLinks }
+
+func (s closingFence) HoldSessionForChatUnlink(context.Context, string, string) (func(), error) {
+	s.closes = []terminal.CloseOperation{{OwnerID: s.accepted.OwnerID, SessionID: s.accepted.SessionID, State: terminal.CloseDeleting}}
+	return func() {}, nil
+}
+
+func TestMattermostNewExplainsCloseStartedDuringDetach(t *testing.T) {
+	f, w, r, links := linkedAfterClose(t)
+	w.service.deps.Connections.Fence = closingFence{links}
+	w.readChannelInput(r, f.channelInput, links)
+	want := []string{chatintegrations.ConnectFailure(chatintegrations.ErrLinkFinishing)}
+	if links.link != f.link.link || r.wizard != nil || !slices.Equal(f.messages(), want) {
+		t.Fatalf("refusal: link=%+v posts=%q", links.link, f.messages())
+	}
+}

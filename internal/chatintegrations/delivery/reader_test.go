@@ -422,6 +422,48 @@ func TestReaderHoldsReservedFileEventForAnAdapterThatCanDeliverIt(t *testing.T) 
 	}
 }
 
+func TestReaderPassesAWebOnlyFileWithoutTheSink(t *testing.T) {
+	webOnly := &conversation.FileExportRef{SessionID: "workspace", RelativePath: "private"}
+	partial := &conversation.FileExportRef{SessionID: "workspace", RelativePath: "private", Provider: "provider"}
+	for _, tc := range []struct {
+		name string
+		ref  *conversation.FileExportRef
+		want []string
+	}{
+		{"web only", webOnly, []string{"agent.text:2"}},
+		{"no reference", nil, []string{"agent.file.export:1"}},
+		{"partial destination", partial, []string{"agent.file.export:1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &checkpointMemory{state: Checkpoint{Generation: "generation", Seeded: true}}
+			current := testConversation(2, 0, conversation.StatusStopped)
+			file := testEvent(1, conversation.EventAgentFileExport)
+			file.FileExport = tc.ref
+			source := &scriptedSource{t: t, steps: []readStep{
+				{after: 0, current: current, events: []conversation.Event{file, testEvent(2, conversation.EventAgentText)}},
+				{after: 2, current: current},
+			}}
+			sink := &recordingSink{event: func(event conversation.Event) Result {
+				if event.Type == conversation.EventAgentFileExport {
+					return Result{Outcome: Refused, Err: ErrUnsupported}
+				}
+				return Result{Outcome: Delivered}
+			}}
+			err := testReader(source, store, sink).Run(t.Context(), store.state)
+			if !reflect.DeepEqual(sink.delivered, tc.want) {
+				t.Fatalf("delivery=%v, want %v", sink.delivered, tc.want)
+			}
+			if tc.ref == webOnly {
+				if err != nil || store.state.Seq != 2 {
+					t.Fatalf("error=%v, checkpoint=%+v", err, store.state)
+				}
+			} else if !errors.Is(err, ErrUnsupported) || store.state.Seq != 0 {
+				t.Fatalf("unproven destination: error=%v, checkpoint=%+v", err, store.state)
+			}
+		})
+	}
+}
+
 func TestReaderUsesWholeMultipartOutcomeFromSinksWithDifferentRetryGuarantees(t *testing.T) {
 	for _, retrySafe := range []bool{false, true} {
 		t.Run(fmt.Sprintf("retry-safe=%t", retrySafe), func(t *testing.T) {

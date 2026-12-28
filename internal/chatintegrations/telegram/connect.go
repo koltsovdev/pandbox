@@ -136,9 +136,86 @@ func (w *worker) connectEndpoint(r *room, user int64, expected chatintegrations.
 			})
 		},
 		Unlink: func(ctx context.Context) error {
-			return w.detachChat(ctx, r, user, expected)
+			return w.detachChat(ctx, r, user, expected, false)
 		},
 	}
+}
+
+// silentEndpoint detaches only after a confirmed sandbox close and leaves
+// the room's messages as they are.
+func (w *worker) silentEndpoint(r *room, user int64, expected chatintegrations.ChatLink) chatintegrations.ChatDetach {
+	endpoint := w.connectEndpoint(r, user, expected)
+	endpoint.Silent = true
+	endpoint.Unlink = func(ctx context.Context) error { return w.detachChat(ctx, r, user, expected, true) }
+	return endpoint
+}
+
+// retireFinishedRoom removes the link of a closed sandbox once its reader has
+// delivered everything. The caller holds room.mu. Anything unconfirmed keeps
+// the link, and the next discovery pass checks it again.
+func (w *worker) retireFinishedRoom(ctx context.Context, r *room, link Link) {
+	connections, reader := w.service.deps.Connections, r.output.Reader
+	if connections == nil || reader == nil || !reader.Drained() {
+		return
+	}
+	expected := w.chatAddress(r)
+	expected.ConversationID, expected.Generation = link.ConversationID, reader.Generation
+	endpoint := w.silentEndpoint(r, w.bound.Load(), expected)
+	if state, err := connections.CurrentRoom(ctx, w.owner, expected, endpoint); err == nil && state.CanRetire {
+		_ = connections.Disconnect(ctx, w.owner, expected, endpoint)
+	}
+}
+
+// replaceFinishedRoom lets New leave a closed sandbox and open the wizard.
+// It reports false when the room still needs the ordinary refusal.
+func (w *worker) replaceFinishedRoom(ctx context.Context, r *room, link Link, m message) bool {
+	connections := w.service.deps.Connections
+	if connections == nil {
+		return false
+	}
+	cp, err := w.service.deps.Links.TelegramCheckpoint(ctx, link)
+	if err != nil || cp.Generation == "" {
+		return false
+	}
+	user, expected := m.From.ID, w.chatAddress(r)
+	expected.ConversationID, expected.Generation = link.ConversationID, cp.Generation
+	endpoint := w.silentEndpoint(r, user, expected)
+	state, err := connections.CurrentRoom(ctx, w.owner, expected, endpoint)
+	if err != nil {
+		return false
+	}
+	if state.State == chatintegrations.LinkFinishing {
+		w.say(ctx, r, chatintegrations.ConnectFailure(chatintegrations.ErrLinkFinishing))
+		return true
+	}
+	if !state.CanRetire {
+		return false
+	}
+	if !afterRoomLink(m.Date, cp) {
+		return true // a retained update from before this link
+	}
+	if err := connections.Disconnect(ctx, w.owner, expected, endpoint); err != nil {
+		w.refuseDisconnect(ctx, r, endpoint, err, "/new")
+		return true
+	}
+	// Readback may have confirmed deletion after the original deadline.
+	next, cancel := context.WithTimeout(w.ctx, roomActionTimeout)
+	defer cancel()
+	if w.connectEndpoint(r, user, chatintegrations.ChatLink{}).Check(next) == nil {
+		w.openWizard(next, r)
+	}
+	return true
+}
+
+func (w *worker) refuseDisconnect(ctx context.Context, r *room, endpoint chatintegrations.ChatDetach, err error, command string) {
+	if endpoint.Check(ctx) != nil {
+		return
+	}
+	text := "Pandbox could not confirm disconnection. Send " + command + " to try again."
+	if errors.Is(err, chatintegrations.ErrLinkFinishing) {
+		text = chatintegrations.ConnectFailure(err)
+	}
+	w.say(ctx, r, text)
 }
 
 func (s *Service) ReserveChatDetach(ctx context.Context, owner string, link chatintegrations.ChatLink) (chatintegrations.ChatDetach, func(), error) {
@@ -168,7 +245,7 @@ func (s *Service) ReserveChatDetach(ctx context.Context, owner string, link chat
 	return endpoint, r.mu.Unlock, nil
 }
 
-func (w *worker) detachChat(ctx context.Context, r *room, user int64, expected chatintegrations.ChatLink) error {
+func (w *worker) detachChat(ctx context.Context, r *room, user int64, expected chatintegrations.ChatLink, silent bool) error {
 	target := w.linkedChat(r, expected)
 	sessionID, err := w.service.deps.Connections.ConfirmOriginRetired(ctx, w.owner, expected.ConversationID)
 	if err != nil {
@@ -185,7 +262,7 @@ func (w *worker) detachChat(ctx context.Context, r *room, user int64, expected c
 		menuCard.id = menu.messageID
 	}
 	for _, card := range []*wizardCard{&r.form.card, &r.closing.card, &menuCard} {
-		if card.id != 0 {
+		if !silent && card.id != 0 {
 			clear, cancel := context.WithTimeout(ctx, chatintegrations.ChatCleanupTimeout)
 			_ = w.editControlCard(clear, r, card, target.link, target.generation, "Chat disconnected.", &inlineKeyboard{Buttons: [][]inlineButton{}})
 			cancel()
@@ -216,9 +293,7 @@ func (w *worker) disconnectChat(ctx context.Context, r *room, user int64, target
 	expected.ConversationID, expected.Generation = target.link.ConversationID, target.generation
 	endpoint := w.connectEndpoint(r, user, expected)
 	if err := w.service.deps.Connections.Disconnect(ctx, w.owner, expected, endpoint); err != nil {
-		if endpoint.Check(ctx) == nil {
-			w.say(ctx, r, "Pandbox could not confirm disconnection. Send /disconnect to try again.")
-		}
+		w.refuseDisconnect(ctx, r, endpoint, err, "/disconnect")
 		return
 	}
 	if w.access(ctx, r.id, user) == nil {

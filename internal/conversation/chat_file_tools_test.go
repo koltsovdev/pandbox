@@ -22,16 +22,25 @@ func (f chatFileReaderFunc) ReadWorkspaceFile(ctx context.Context, owner, sessio
 	return f(ctx, owner, sessionID, incarnation, relative, limit)
 }
 
-func TestSoloWithoutBoundChatKeepsTheOrdinaryStart(t *testing.T) {
+func (f chatFileReaderFunc) UploadFile(context.Context, string, string, string, []byte) (string, error) {
+	return "", errors.New("unexpected copy of a workspace file")
+}
+
+func (f chatFileReaderFunc) ReadFile(context.Context, string, string, string) ([]byte, error) {
+	return nil, errors.New("unexpected read of a copy")
+}
+
+func TestSoloOnARuntimeWithoutChatFilesKeepsTheOrdinaryStart(t *testing.T) {
 	for _, kind := range []string{agents.Codex, agents.Claude} {
 		t.Run(kind, func(t *testing.T) {
-			s := NewService(nil, nil, newFakeExecutions(), nil)
+			executions := newFakeExecutions()
+			executions.without = map[string]bool{"workspace": true}
+			s := NewService(nil, nil, executions, nil)
 			defer s.cancel()
 			s.chatFiles = chatFileReaderFunc(func(context.Context, string, string, string, string, int64) ([]byte, error) {
-				t.Fatal("unlinked execution read a workspace file")
+				t.Fatal("the start read a workspace file")
 				return nil, nil
 			})
-			s.chatFileAvailable = func(owner string) bool { return owner == "different-owner" }
 			conv := Conversation{ID: "ordinary", OwnerID: "owner", SessionID: "workspace", Status: StatusActive,
 				Participants: []Participant{{Role: Primary, Spec: AgentSpec{Kind: kind}}}}
 			r := newRunner(s, conv)
@@ -60,7 +69,6 @@ func TestSoloChatFileToolsFreezeStartAndReplay(t *testing.T) {
 			s.chatFiles = chatFileReaderFunc(func(context.Context, string, string, string, string, int64) ([]byte, error) {
 				return nil, nil
 			})
-			s.chatFileAvailable = func(owner string) bool { return owner == "owner" }
 			conv := Conversation{ID: "chat", OwnerID: "owner", SessionID: "workspace", Status: StatusActive,
 				Participants: []Participant{{Role: Primary, Spec: AgentSpec{Kind: kind}}}}
 			r := newRunner(s, conv)
@@ -122,6 +130,28 @@ func TestSoloChatFileToolsFreezeStartAndReplay(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestTransientRuntimeFailureKeepsTheChatFileTool(t *testing.T) {
+	executions := newFakeExecutions()
+	s := NewService(nil, nil, executions, nil)
+	defer s.cancel()
+	s.SetChatFileExports(chatFileReaderFunc(func(context.Context, string, string, string, string, int64) ([]byte, error) {
+		return nil, nil
+	}), nil)
+	r := newRunner(s, Conversation{ID: "room", OwnerID: "owner", SessionID: "workspace", Status: StatusActive,
+		Participants: []Participant{{Role: Primary, Spec: AgentSpec{Kind: agents.Claude}}}})
+	defer r.cancel()
+	executions.capabilityErrs = 1
+	r.nextGeneration(Primary, "key", false)
+	if tools := r.startTools(Primary); tools != (processTools{ChatFiles: true}) {
+		t.Fatalf("tools after a transient failure = %+v", tools)
+	}
+	executions.without = map[string]bool{"workspace": true}
+	r.nextGeneration(Primary, "next", false)
+	if tools := r.startTools(Primary); tools != (processTools{}) {
+		t.Fatalf("tools on a runtime without the capability = %+v", tools)
 	}
 }
 

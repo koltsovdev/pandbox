@@ -435,6 +435,22 @@ type FileExportRef struct {
 	SHA256             string `bson:"sha256"`
 }
 
+// HasDestination reports a reference that names one exact chat.
+func (r FileExportRef) HasDestination() bool {
+	return r.Provider != "" && r.Instance != "" && r.ChannelID != "" && r.LinkGeneration != ""
+}
+
+// WebOnly reports an export admitted without a chat: it names the source
+// file and no part of a destination. Only the web conversation offers it,
+// from a copy that later changes of the source do not affect.
+func (r FileExportRef) WebOnly() bool {
+	return r.SessionID != "" && r.Provider == "" && r.Instance == "" && r.ChannelID == "" && r.LinkGeneration == ""
+}
+
+// copyName names the copy of a web-only export among the sandbox's
+// attachments. Equal content shares one copy.
+func (r FileExportRef) copyName() string { return "export-" + r.SHA256 }
+
 // Event is one client-neutral conversation observation. Seq is dense per
 // conversation and is the SSE event ID. At is when V1 recorded it; operation
 // times are in Data. A participant event also names the process generation

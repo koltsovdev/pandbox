@@ -111,7 +111,7 @@ Fields may be absent when they do not apply or are unknown.
 | `agent.turn` | `phase`, `kind`, `started_at`, `message_ids`. Completion can include `status`, `model`, `effort`, `service_tier`, `completed_at`, `duration_ms`, `usage`, `usage_incomplete`, `output_gap`, `failure`, and `reason`. |
 | `agent.text` | `text` is a complete text item. |
 | `agent.tool` | `tool_id`, `phase`, `name`, `input`, `output`, `is_error`, `exit_code`, `started_at`, `completed_at`, and `duration_ms`. |
-| `agent.file.export` | `export_id`, `name` (safe basename) and `size` in bytes. A file was queued for the linked chat. This event confirms admission to the queue. |
+| `agent.file.export` | `export_id`, `name` (safe basename) and `size` in bytes. The web conversation offers the file for download while the sandbox is running. If a connected chat can receive files, the file is also queued for it, and the web download works only while the same sandbox runtime still holds the same bytes. Otherwise Pandbox saves a copy in the sandbox, and later changes of the original file or a restart of the container do not affect the download. This event confirms admission, not delivery to the chat. |
 | `agent.context` | `model`, `used`, `window`, `threshold`, `percentage_base`, `limit`, and `percentage`. |
 | `agent.compact` | `occurrence_id`, `trigger`, `threshold`, `before_tokens`, and `after_tokens`. |
 | `agent.background` | `task_id`, `phase`, and `description`. |

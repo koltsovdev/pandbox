@@ -244,7 +244,7 @@ func TestTelegramFileTargetUsesBoundBotAndSeededLink(t *testing.T) {
 	want := conversation.FileExportRef{Provider: credentials.TelegramKind, Instance: idString(testBot), ChannelID: idString(testGroup),
 		LinkGeneration: "first-generation"}
 	got, maxSize, err := s.ResolveChatFileTarget(t.Context(), "owner", link.ConversationID)
-	if !s.CanOfferChatFileTool("owner") || got != want || maxSize != session.MaxUploadBytes || err != nil {
+	if got != want || maxSize != session.MaxUploadBytes || err != nil {
 		t.Fatalf("wrong exact target: %+v, %d, %v", got, maxSize, err)
 	}
 	twin := link

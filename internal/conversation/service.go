@@ -109,16 +109,15 @@ func (r CreateRequest) specs() []AgentSpec {
 }
 
 type Service struct {
-	repository        Repository
-	sandboxes         Sandboxes
-	executions        Executions
-	chatFiles         chatFileReader
-	chatFileTarget    ChatFileTarget
-	chatFileAvailable func(ownerID string) bool
-	chatFileSlots     chan struct{}
-	logger            *slog.Logger
-	now               func() time.Time
-	audit             *messengerAudit
+	repository     Repository
+	sandboxes      Sandboxes
+	executions     Executions
+	chatFiles      chatFileStore
+	chatFileTarget ChatFileTarget
+	chatFileSlots  chan struct{}
+	logger         *slog.Logger
+	now            func() time.Time
+	audit          *messengerAudit
 
 	ctx     context.Context
 	cancel  context.CancelFunc

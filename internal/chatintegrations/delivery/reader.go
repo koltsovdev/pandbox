@@ -211,6 +211,11 @@ func (r Reader) sendEvent(ctx context.Context, cursor *Checkpoint, current conve
 	}
 	ctx, cancel := admittedDelivery(ctx)
 	defer cancel()
+	// No chat was available when this file was admitted. Only the web
+	// conversation offers it, so no sink has anything to deliver.
+	if event.Type == conversation.EventAgentFileExport && event.FileExport != nil && event.FileExport.WebOnly() {
+		return r.commit(ctx, cursor, event.Seq, event.Type, Result{Outcome: Skipped})
+	}
 	result, err := r.sendWithDeferredRetry(ctx, current, event)
 	if err != nil {
 		return err

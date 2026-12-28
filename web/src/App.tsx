@@ -837,6 +837,9 @@ function WorkspaceContent({
         const next: Record<string, TerminalResource[]> = {};
         const projectedTabs = { ...projection.terminals };
         if (addressed && !(addressed in projectedTabs)) projectedTabs[addressed] = [];
+        // A sandbox without streamed Tabs has no entry, but may own a kept row.
+        for (const session of projection.sessions)
+          if (pagedTabIDs.current[session.id]?.size) projectedTabs[session.id] ??= [];
         for (const [sessionID, incoming] of Object.entries(projectedTabs)) {
           if (sandboxTombstones.current.has(sessionID)) continue;
           const known = new Map(
@@ -2728,6 +2731,11 @@ function WorkspaceContent({
             const ownsDialog = openTabAction.current === action;
             if (ownsDialog) setOpenIn(null);
             if (!belongsToCurrentOwner || result.terminal.closed_at || terminalClosedIDs.current.has(result.terminal.id)) return;
+            // The stream may publish before it lists this accepted Tab. Keep the row
+            // so its mounted terminal and socket survive that publication.
+            const paged = pagedTabIDs.current[sessionID] ?? new Set<string>();
+            paged.add(result.terminal.id);
+            pagedTabIDs.current[sessionID] = paged;
             setTabs((current) => {
               if (terminalClosedIDs.current.has(result.terminal.id)) return current;
               const existing = current[sessionID] ?? [];

@@ -96,6 +96,9 @@ func (w *worker) handleCommand(ctx context.Context, r *room, link Link, m messag
 			}
 		}
 	case "new":
+		if w.replaceFinishedRoom(ctx, r, link, m) {
+			return true
+		}
 		if current, ok := w.getRoom(ctx, r, link); ok {
 			kind := "conversation"
 			if current.Paired() {

@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import "./App.test.fixtures";
-import { authenticatedFetch, findButtonByText, jsonResponse, ownerWithMFA, terminal } from "./App.test.fixtures";
+import { authenticatedFetch, emitWorkspaceProjection, findButtonByText, jsonResponse, ownerWithMFA, terminal } from "./App.test.fixtures";
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -12,6 +13,7 @@ import {
 } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App } from "./App";
+import type { TerminalResource } from "./api";
 import { loadPending, savePending } from "./features/new-sandbox/preferences";
 
 it("confirms unavailable close inspection, keeps cancellation unchanged and exposes pending deletion errors", async () => {
@@ -400,6 +402,53 @@ describe("App sandbox and tab UX", () => {
     expect(
       calls.some((value) => value.startsWith("DELETE /v1/sessions/")),
     ).toBe(false);
+  });
+
+  it.each([
+    ["an additional", [terminal("tab-a", "Codex")]],
+    ["the first", []],
+  ])("keeps %s newly opened Tab mounted until the stream lists it, and removes it once closed", async (_, existing) => {
+    const opened = terminal("tab-b", "Terminal");
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    vi.stubGlobal(
+      "fetch",
+      authenticatedFetch(async (path, init) => {
+        if (path === "/v1/sessions")
+          return jsonResponse({
+            sessions: [{ id: "sandbox-1", status: "ready", capabilities: [], tools: [], created_at: opened.created_at }],
+          });
+        if (path === "/v1/sessions/sandbox-1/terminals" && init?.method === "POST")
+          return jsonResponse({ terminal: opened }, 201);
+        if (path === "/v1/terminals/tab-b" && init?.method === "DELETE")
+          return jsonResponse({
+            terminal: { ...opened, state: "ended", closed_at: new Date().toISOString() },
+          });
+        if (path === "/v1/terminals/tab-b") return jsonResponse({ terminal: opened });
+      }, existing),
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Group by sandbox" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^SANDBOX$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Open tab$/ }));
+    const dialog = screen.getByRole("dialog", { name: "Open tab" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open Terminal" }));
+    const mounted = await screen.findByLabelText("Terminal terminal");
+    const publishWithoutTab = () =>
+      // The stream has no terminals entry for a sandbox until it lists a Tab.
+      act(async () => emitWorkspaceProjection({ terminals: existing.length ? { "sandbox-1": existing as TerminalResource[] } : {} }));
+
+    await publishWithoutTab();
+    expect(await screen.findByLabelText("Terminal terminal")).toBe(mounted);
+    const tabButton = () => document.querySelector('button.tab-link[data-terminal-id="tab-b"]');
+    expect(tabButton()).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Close tab" }));
+    await waitFor(() => expect(tabButton()).not.toBeInTheDocument());
+    await publishWithoutTab();
+    // A delayed frame can still list the closed Tab as open.
+    await act(async () => (globalThis as any).__emitWorkspaceTerminal(opened));
+    expect(tabButton()).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Terminal terminal")).not.toBeInTheDocument();
   });
 
   it("creates and revokes a scoped API token while showing its secret once", async () => {

@@ -164,6 +164,31 @@ func (w *worker) connectEndpoint(r *room, user string, expected chatintegrations
 	}
 }
 
+// silentEndpoint detaches only after a confirmed sandbox close and leaves
+// the room's posts as they are.
+func (w *worker) silentEndpoint(r *room, user string, expected chatintegrations.ChatLink) chatintegrations.ChatDetach {
+	endpoint := w.connectEndpoint(r, user, expected)
+	endpoint.Silent = true
+	endpoint.Unlink = func(ctx context.Context) error { return w.detachChat(ctx, r, user, expected, true) }
+	return endpoint
+}
+
+// retireFinishedRoom removes the link of a closed sandbox once its reader has
+// delivered everything. The caller holds room.mu. Anything unconfirmed keeps
+// the link, and the next discovery pass checks it again.
+func (w *worker) retireFinishedRoom(ctx context.Context, r *room, link Link) {
+	connections, reader := w.service.deps.Connections, r.output.Reader
+	if connections == nil || reader == nil || !reader.Drained() {
+		return
+	}
+	expected := w.chatAddress(r)
+	expected.ConversationID, expected.Generation = link.ConversationID, reader.Generation
+	endpoint := w.silentEndpoint(r, w.boundUser(), expected)
+	if state, err := connections.CurrentRoom(ctx, w.owner, expected, endpoint); err == nil && state.CanRetire {
+		_ = connections.Disconnect(ctx, w.owner, expected, endpoint)
+	}
+}
+
 func (s *Service) ReserveChatDetach(ctx context.Context, owner string, link chatintegrations.ChatLink) (chatintegrations.ChatDetach, func(), error) {
 	w, user := s.boundChatWorker(owner)
 	if w == nil || link.Provider != chatintegrations.IntegrationMattermost || link.Instance != w.server || link.ChatID == "" {
