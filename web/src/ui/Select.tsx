@@ -164,7 +164,8 @@ export function Select({
         store.closeDropdown("keyboard");
       }}>
       <span id={currentOptionDescriptionID} hidden>Current selection</span>
-      <Combobox store={searchableStore} withinPortal={false} position="bottom-start" width={dropdownWidth}
+      {/* A list kept in the page while closed is placed while hidden, so opening it scrolled the page to a wrong place. */}
+      <Combobox store={searchableStore} keepMounted={false} withinPortal={false} position="bottom-start" width={dropdownWidth}
         offset={5.6} middlewares={{ flip: fitViewport, shift: fitViewport, size: fitViewport }} preventPositionChangeWhenVisible={!fitViewport}
         transitionProps={{ duration: 0 }}
         onOptionSubmit={next => {

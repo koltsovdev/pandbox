@@ -753,6 +753,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	timeZoneSettings, _ := store.(httpapi.TimeZoneSettingsStore)
 	gitIdentitySettings, _ := store.(httpapi.GitIdentitySettingsStore)
 	recapDefaults, _ := store.(httpapi.RecapDefaultsStore)
+	sandboxCount, _ := store.(httpapi.SandboxCountStore)
+	sandboxNames, _ := store.(httpapi.SandboxNamesStore)
 	themeSettings, _ := store.(httpapi.ThemeSettingsStore)
 	ownerView, _ := store.(httpapi.OwnerViewSettingsStore)
 	var releaseChecker *publicrelease.Checker
@@ -796,6 +798,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		GitIdentitySettings:    gitIdentitySettings,
 		WorkspaceLimits:        workspaceLimits,
 		RecapDefaults:          recapDefaults,
+		SandboxCount:           sandboxCount,
+		SandboxNames:           sandboxNames,
 		ThemeSettings:          themeSettings,
 		OwnerViewSettings:      ownerView,
 		ReleaseUpdates:         releaseUpdates,

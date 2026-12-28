@@ -70,7 +70,8 @@ applies to new sandboxes, and running ones keep theirs.
 An agent you talk to in a chat has full access: it runs commands and edits
 files in that workspace without approval prompts. An agent opened in its
 terminal asks for approval unless you choose Full access. Keep up to 32
-sandboxes, subject to host resources.
+sandboxes, or raise the maximum to as many as 100 in **Settings → Resources**,
+subject to host resources.
 
 ### An agent backend for your own tools
 

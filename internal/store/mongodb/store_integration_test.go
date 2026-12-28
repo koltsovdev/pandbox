@@ -76,7 +76,7 @@ func TestSandboxDisplayIdentityAdmission(t *testing.T) {
 	}
 	wait.Wait()
 	accepted, limited := 0, 0
-	names, colors, slots := map[string]bool{}, map[string]bool{}, map[int]bool{}
+	names, slots := map[string]bool{}, map[int]bool{}
 	for index, insertErr := range errorsByRequest {
 		if insertErr != nil {
 			var limit *session.SandboxLimitError
@@ -88,12 +88,12 @@ func TestSandboxDisplayIdentityAdmission(t *testing.T) {
 		}
 		accepted++
 		record := records[index]
-		if record.DisplayIdentity == nil || record.NamespaceSlot == nil || names[record.DisplayIdentity.Name] || colors[record.DisplayIdentity.ColorKey] || slots[*record.NamespaceSlot] {
+		if record.DisplayIdentity == nil || record.NamespaceSlot == nil || names[record.DisplayIdentity.Name] || slots[*record.NamespaceSlot] {
 			t.Fatalf("duplicate or missing identity: %+v", record)
 		}
-		names[record.DisplayIdentity.Name], colors[record.DisplayIdentity.ColorKey], slots[*record.NamespaceSlot] = true, true, true
+		names[record.DisplayIdentity.Name], slots[*record.NamespaceSlot] = true, true
 	}
-	if accepted != session.SandboxLimit || limited != 8 {
+	if accepted != session.DefaultSandboxLimit || limited != 8 {
 		t.Fatalf("accepted=%d limited=%d", accepted, limited)
 	}
 	otherID := "independent-owner"
@@ -792,9 +792,9 @@ func validSessionDocument(id, idempotencyKey string) bson.M {
 	now := time.Now().UTC()
 	lifecycle := session.NewLifecycle(id, now)
 	lifecycle.Provision.Step = session.StepObserveReady
-	slot := int(id[0]) % session.SandboxLimit
+	slot := int(id[0]) % session.DefaultSandboxLimit
 	identity := session.DisplayIdentity{
-		Name:           session.DisplayNames()[slot],
+		Name:           fmt.Sprintf("sandbox%d", slot),
 		ColorKey:       session.DisplayPalette()[slot].ColorKey,
 		PaletteVersion: session.DisplayPalette()[slot].PaletteVersion,
 	}
@@ -861,6 +861,12 @@ func precreateCollectionsWithoutValidators(t *testing.T, ctx context.Context, ur
 			t.Fatalf("precreate %s without validator: %v", name, err)
 		}
 	}
+	// Earlier versions kept one color per sandbox.
+	if _, err := database.Collection(SessionsCollection).Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "display_identity.color_key", Value: 1}}, Options: options.Index().SetName("owner_display_color_unique").SetUnique(true),
+	}); err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	if _, err := database.Collection(OwnersCollection).InsertOne(ctx, bson.M{"_id": "owner", "username": "owner", "password_hash": "hash", "setup_state": "active", "session_version": int64(1), "created_at": now, "updated_at": now}); err != nil {
 		t.Fatalf("insert current owner: %v", err)
@@ -891,7 +897,6 @@ func assertIndexContract(t *testing.T, ctx context.Context, database *mongo.Data
 			{name: "idempotency_key_unique", keys: []string{"idempotency_key"}, values: []int32{1}, unique: true},
 			{name: "owner_namespace_slot_unique", keys: []string{"owner_id", "namespace_slot"}, values: []int32{1, 1}, unique: true},
 			{name: "owner_display_name_unique", keys: []string{"owner_id", "display_identity.name"}, values: []int32{1, 1}, unique: true},
-			{name: "owner_display_color_unique", keys: []string{"owner_id", "display_identity.color_key"}, values: []int32{1, 1}, unique: true},
 			{name: "owner_status_created_at", keys: []string{"owner_id", "status", "created_at"}, values: []int32{1, 1, -1}},
 			{name: "lifecycle_due", keys: []string{"lifecycle.next_attempt_at", "_id"}, values: []int32{1, 1}},
 			{name: "owner_tool_history", keys: []string{"owner_id", "first_ready_at", "tools.name", "tools.version"}, values: []int32{1, -1, 1, 1}},

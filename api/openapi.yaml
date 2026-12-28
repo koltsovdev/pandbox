@@ -2601,6 +2601,50 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/settings/sandbox-count:
+    get:
+      operationId: getSandboxCount
+      security: [{ cookieAuth: [] }]
+      description: How many sandboxes exist and the maximum. The maximum is initially 32 at revision 0.
+      responses:
+        "200": { description: Current setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCount" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: updateSandboxCount
+      security: [{ cookieAuth: [] }]
+      description: Changes the maximum from the next creation on, without a restart. A maximum below the number in use deletes nothing; creation is refused with sandbox_limit_reached until fewer sandboxes are left.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCountUpdate" } } } }
+      responses:
+        "200": { description: Saved setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCount" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/settings/sandbox-names:
+    get:
+      operationId: getSandboxNames
+      security: [{ cookieAuth: [] }]
+      description: The set new sandboxes take their names from, initially space at revision 0.
+      responses:
+        "200": { description: Current setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxNames" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: updateSandboxNames
+      security: [{ cookieAuth: [] }]
+      description: Changes the set for new sandboxes. Existing sandboxes keep their names.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SandboxNamesUpdate" } } } }
+      responses:
+        "200": { description: Saved setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxNames" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/settings/session-recap:
     get:
       operationId: getRecapDefaults
@@ -5353,6 +5397,46 @@ components:
       properties:
         summary: { type: string, minLength: 1, maxLength: 200, description: Plain-text catch-up generated through the source conversation provider subscription (Codex Luna or Claude Sonnet with low effort). }
         updated_at: { type: string, format: date-time }
+    SandboxCount:
+      type: object
+      additionalProperties: false
+      required: [used, maximum, ceiling, revision]
+      properties:
+        used: { type: integer, minimum: 0, description: Every sandbox until its deletion is confirmed. It can exceed a lowered maximum. }
+        maximum: { type: integer, minimum: 1, maximum: 100 }
+        ceiling: { type: integer, minimum: 1, description: The highest maximum that can be saved. }
+        revision: { type: integer, format: int64, minimum: 0 }
+    SandboxCountUpdate:
+      type: object
+      additionalProperties: false
+      required: [maximum, expected_revision]
+      properties:
+        maximum: { type: integer, minimum: 1, maximum: 100 }
+        expected_revision: { type: integer, format: int64, minimum: 0, description: The observed revision. Use zero when no maximum was saved. }
+    SandboxNames:
+      type: object
+      additionalProperties: false
+      required: [set, revision, sets]
+      properties:
+        set: { type: string, minLength: 1 }
+        revision: { type: integer, format: int64, minimum: 0 }
+        sets:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [key, label, examples]
+            properties:
+              key: { type: string, minLength: 1 }
+              label: { type: string, minLength: 1 }
+              examples: { type: array, items: { type: string, minLength: 1 }, description: Some of the best known names. }
+    SandboxNamesUpdate:
+      type: object
+      additionalProperties: false
+      required: [set, expected_revision]
+      properties:
+        set: { type: string, minLength: 1, description: The key of a listed set. }
+        expected_revision: { type: integer, format: int64, minimum: 0, description: The observed revision. Use zero when no set was saved. }
     RecapDefaults:
       type: object
       additionalProperties: false

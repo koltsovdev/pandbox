@@ -68,9 +68,17 @@ func Run(ctx context.Context, request Request) error {
 	// Every branch is fetched with the standard refspec, so other branches
 	// can be checked out and fetched in a handed-over workspace.
 	command := exec.CommandContext(ctx, "git", "clone", "--branch", request.Branch, "--", request.CloneURL, staging)
-	command.Stdout, command.Stderr = os.Stdout, os.Stderr
-	if err := command.Run(); err != nil {
-		return &initError{cloneFailed, fmt.Errorf("clone repository: %w", err)}
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	// Output keeps a bounded part of stderr. It stays in the sandbox: the
+	// manager gets only the exit code.
+	if _, err := command.Output(); err != nil {
+		code := cloneFailed
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			_, _ = os.Stderr.Write(exit.Stderr)
+			code = cloneExitCode(exit.Stderr)
+		}
+		return &initError{code, fmt.Errorf("clone repository: %w", err)}
 	}
 	commitBytes, err := exec.CommandContext(ctx, "git", "-C", staging, "rev-parse", "HEAD").Output()
 	if err != nil {

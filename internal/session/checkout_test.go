@@ -193,6 +193,10 @@ func TestPreparationFailurePreservesSafeStage(t *testing.T) {
 		{41, "payload_exited", "repository_checkout_failed", "commit"},
 		{42, "payload_exited", "repository_receipt_failed", "save"},
 		{43, "payload_exited", "repository_publish_failed", "move"},
+		{44, "payload_exited", "repository_server_unreachable", "connect"},
+		{45, "payload_exited", "repository_download_interrupted", "interrupted"},
+		{46, "payload_exited", "repository_access_denied", "denied"},
+		{47, "payload_exited", "repository_branch_missing", "default branch"},
 		{1, "payload_exited", "repository_initialization_failed", "initialization failed"},
 		{40, "deadline_exceeded", "repository_initialization_timeout", "timed out"},
 	} {
