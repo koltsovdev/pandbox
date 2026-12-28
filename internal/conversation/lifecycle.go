@@ -841,4 +841,7 @@ func (r *runner) cancelExecution(role Role, id string, cause execution.CancelRea
 
 // closing reports a terminal pair or one with a stop intent: it takes no new
 // work and does not restart processes.
-func (r *runner) closing() bool { return r.conv.Status.Terminal() || r.conv.StopStatus != "" }
+func (r *runner) closing() bool { return r.conv.closing() }
+
+// closing reports a conversation that ended or has a stop intent saved.
+func (c *Conversation) closing() bool { return c.Status.Terminal() || c.StopStatus != "" }

@@ -118,7 +118,7 @@ func safeResourceID(value string) string {
 	}
 	return ""
 }
-func registerBrowserDiagnostics(mux *http.ServeMux, a authAPI) {
+func registerBrowserDiagnostics(mux routes, a authAPI) {
 	limiter := newAttemptLimiter()
 	limiter.limit = 120
 	limiter.window = time.Minute

@@ -209,6 +209,144 @@ paths:
         "204": { description: Token revoked. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+  /api/v1/mobile/config:
+    get:
+      operationId: getMobileConfig
+      description: >-
+        Public; any credential is ignored, whatever its form, and the answer is always 200, also when
+        mobile access is unavailable. HEAD is answered as GET; it is the only HEAD a request with a
+        mobile token gets answered. Names the product and the mobile API versions this server serves (a
+        list, each version fixing its paths and payloads) and whether mobile access is available here.
+        Nothing about the owner or their second factor. Mobile access is available only when the
+        installation's public origin is HTTPS.
+      security: []
+      responses:
+        "200":
+          description: Mobile configuration.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileConfig" }
+  /api/v1/mobile/auth/login:
+    post:
+      operationId: signInMobileDevice
+      description: >-
+        Signs one device in with the password and exactly one second factor, in one request. Only an owner
+        with an active second factor can sign in; 403 two_factor_not_enabled is answered only after the
+        right password. A wrong name, password or factor is the same 401 invalid_credentials. Shares the
+        browser sign-in's attempt limits; a request refused for its shape (400 invalid_request) spends no
+        attempt. Any Authorization header, a mobile token of any form included, or a browser cookie is
+        refused with 400 ambiguous_credentials before anything else, also when mobile access is
+        unavailable. Errors: 400 ambiguous_credentials, invalid_json or invalid_request; 401
+        invalid_credentials; 403 mobile_unavailable or two_factor_not_enabled; 409 auth_conflict; 415
+        unsupported_media_type; 429 rate_limited with Retry-After; 503 dependency_unavailable. A body that
+        is not one JSON object of the listed fields, or is too large, is 400 invalid_json. The token is returned once, only after the device is stored, and lives a
+        fixed 30 days without renewal. No cookie is set. If the device could not be stored the factor is
+        spent and the client signs in again with a new code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MobileLoginRequest" }
+      responses:
+        "200":
+          description: The device token, returned only here.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileLoginResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/mobile/auth/logout:
+    post:
+      operationId: signOutMobileDevice
+      description: >-
+        Revokes the calling device. The device comes from the token; a request body is refused (400
+        invalid_request). A 401 means the token no longer works, which the client treats as signed out.
+        Other errors are those of mobileBearer.
+      security: [{ mobileBearer: [] }]
+      responses:
+        "204": { description: Device signed out. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/MobileUnauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/mobile/auth/session:
+    get:
+      operationId: getMobileSession
+      description: The calling device and when its token expires. Errors are those of mobileBearer.
+      security: [{ mobileBearer: [] }]
+      responses:
+        "200":
+          description: The device session.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileDeviceSession" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/MobileUnauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/mobile-devices:
+    get:
+      operationId: listMobileDevices
+      description: >-
+        Browser owner session only. Lists the devices whose tokens work now. A browser session that owes its
+        second-factor recheck gets 403 mfa_required.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "200":
+          description: Signed-in devices.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [devices]
+                properties:
+                  devices: { type: array, items: { $ref: "#/components/schemas/MobileDevice" } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    delete:
+      operationId: revokeAllMobileDevices
+      description: >-
+        Browser owner session with a trusted Origin. Signs every mobile device out, including one whose
+        sign-in is completing; browser sessions stay signed in. No fresh password or factor is required.
+      security: [{ cookieAuth: [] }]
+      responses:
+        "204": { description: Every device signed out. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/auth/mobile-devices/{id}:
+    delete:
+      operationId: revokeMobileDevice
+      description: >-
+        Browser owner session with a trusted Origin. Signs one device out; an unknown or already signed-out
+        device also answers 204. No fresh password or factor is required.
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+      responses:
+        "204": { description: Device signed out. }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/resources/current:
     get:
       operationId: getCurrentResources
@@ -307,7 +445,96 @@ paths:
         reason. Statistics frames are bounded to 1.75 MiB and coalesced, and are
         outside the inventory epoch and sequence. Send statistics.unsubscribe
         when leaving the tab. Bearer sessions are ineligible for the capability.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+        Only a Bearer service token is exempt from the browser Origin check;
+        any other, non-browser Authorization header does not exempt a cookie.
+
+
+        With mobileBearer the stream is the mobile workspace: subprotocol
+        pandbox.mobile.workspace.v1 (another one is 426 naming it; a browser or
+        service client asking for it is 426 naming pandbox.workspace.v1). The
+        token's expiry bounds the stream from the upgrade on; the device is
+        rechecked every 5 seconds, each write has 3 seconds, so data stops at
+        most 10 seconds after the device is revoked. The device sends text
+        messages only: {"type":"subscribe"} within 5 seconds (without it the
+        connection closes without a close code), then only
+        {"type":"heartbeat"} (optional, never answered); any other frame,
+        resync, statistics and binary messages included, closes with 1002 and
+        does nothing else. Frames are JSON text,
+        each at most 65536 bytes: snapshot.begin (snapshot_id, snapshot_boundary
+        always present, data with server_time, source_health of projection, profiles
+        and integrations as pending, healthy or degraded, fresh_for_ms), snapshot.chunk
+        and snapshot.end (snapshot_id), resource.upsert and resource.remove
+        (sequence, kind, id; remove has no data), source.health (sequence, kind
+        projection, profiles or integrations, data.status) and heartbeat every 5 seconds (data
+        with server_time and fresh_for_ms, no sequence). sequence is the mobile
+        stream's own and counts from the snapshot boundary within one connection;
+        there is no epoch. Kinds are session (a session card), environment_profile
+        (a profile card), conversation_list (the session id, no data) and
+        subscription_limits (id owner, data described under x-pandbox-mobile-resources). The latter
+        appears on the first successful integrations read. A degraded source
+        retains the last measurement. A new frame replaces both providers.
+        Each session card may carry open_questions (up to 16 int64 numbers of
+        open questions and merge requests, absent when empty). Read GET
+        /v1/questions on subscription and when these numbers change, including
+        when a session with open questions disappears. A
+        session card is id, title and title_truncated (512 bytes), status,
+        launch_mode, session_mode, view_revision, created_at, updated_at,
+        last_activity_at, display_identity, repository_path, profile_id,
+        agent_selection, recap (summary of 2 KiB, truncated, updated_at),
+        chat_available, presentation, provisioning, recovery, incompatibility,
+        current_deletion and last_deletion_result; the details are read with
+        GET /v1/sessions/{id}. presentation is the server's meaning of the
+        state: state (error, ended, starting, unknown, working, idle), code
+        (unavailable_after_update, closing, deleted, failed, preparing,
+        status_unavailable, termination_unconfirmed, stopping, working, idle),
+        live, and for a working session an optional activity (code
+        running_command, waiting_for_model, running_code, no_recent_progress or
+        progress_unavailable, with since or last_progress_at). These sets only
+        grow. A finished deletion is a removal, not a card. A profile card is id,
+        name and name_truncated, revision, status, updated_at, admission,
+        preparation (identity, state, stage, percentage, reason_code, can_retry)
+        and candidate. A client treats 15 seconds without a frame as a dead
+        stream. Close codes are best effort: 1008 access ended, 1013 try again
+        later (overflow, capacity, an unavailable dependency or recheck), 4001
+        replaced by a newer stream of the same device (one per device; do not
+        reconnect), 1002 protocol violation, 1011 server failure.
+      x-pandbox-mobile-resources:
+        subscription_limits:
+          type: object
+          additionalProperties: false
+          required: [codex, claude]
+          properties:
+            codex:
+              type: object
+              additionalProperties: false
+              required: [connected]
+              description: A connected subscription without usage has no measurement yet.
+              properties:
+                connected: { type: boolean }
+                usage:
+                  type: object
+                  additionalProperties: false
+                  required: [measured_at, windows]
+                  properties:
+                    plan: { type: string, maxLength: 128 }
+                    measured_at: { type: string, format: date-time }
+                    windows_truncated: { type: boolean, description: True if more windows were available. }
+                    windows:
+                      type: array
+                      maxItems: 24
+                      description: An empty array means no limits. Hide expired windows locally using resets_at.
+                      items:
+                        type: object
+                        additionalProperties: false
+                        required: [duration_minutes, used_percent, resets_at, measured_at]
+                        properties:
+                          scope: { type: string, maxLength: 128, description: Omitted for a general limit. }
+                          duration_minutes: { type: integer, format: int64, minimum: 1 }
+                          used_percent: { type: integer, minimum: 0, maximum: 100 }
+                          resets_at: { type: string, format: date-time }
+                          measured_at: { type: string, format: date-time }
+            claude: { $ref: "#/paths/~1v1~1workspace~1stream/get/x-pandbox-mobile-resources/subscription_limits/properties/codex" }
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "101": { description: Workspace WebSocket established. }
         "401": { $ref: "#/components/responses/Error" }
@@ -630,12 +857,16 @@ paths:
     post:
       operationId: transcribeVoice
       description: >-
-        Browser owner session only; bearer and service tokens are rejected. Forwards exactly one audio part to
+        An owner browser session or mobileBearer; service tokens and other bearers are rejected. A device sends
+        the same form and gets the same answers as the browser, and shares the owner's one transcription and the
+        global limit with it; connecting the OpenAI key is closed to a device. A device is checked once more after
+        its body was received and before OpenAI is called (401 with reason, 503 dependency_unavailable), and its
+        body is read at most until its token expires (401 expired). Forwards exactly one audio part to
         OpenAI POST /v1/audio/transcriptions with the server-fixed model gpt-transcribe, automatic language and
         response_format json, using the owner's OpenAI key. One transcription per owner and a small global
         limit, without a queue. No automatic retry. Audio and text are neither stored nor logged. OpenAI
         failures never produce 401 unauthorized or mfa_required.
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -713,7 +944,7 @@ paths:
   /v1/repositories:
     get:
       operationId: searchRepositories
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         One page of the repositories of every connected source (GitLab and
         github.com), merged without a snapshot: each source supplies its first
@@ -753,7 +984,7 @@ paths:
     get:
       operationId: getRepository
       description: Finds one repository through the adapter of its own source. A repository of a source that is not connected is 404.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/RepositoryID" } }
         - name: X-Pandbox-Repository-Purpose
@@ -782,7 +1013,7 @@ paths:
     get:
       operationId: listTools
       description: Lists current stable recommendations and owner-specific recent versions. Image references are not exposed.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Tool version catalog.
@@ -802,7 +1033,7 @@ paths:
     get:
       operationId: searchComponents
       description: Searches one component catalog. Exact IDs and aliases rank first across the full registry before pagination. Empty searches show suggested components.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: search, in: query, schema: { type: string, maxLength: 200 } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1 } }
@@ -829,7 +1060,7 @@ paths:
     get:
       operationId: searchComponentVersions
       description: Reads saved versions and durable refresh state without provider I/O. Search and pagination never enqueue discovery.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: kind, in: path, required: true, schema: { type: string, enum: [tools, services, browser] } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -884,7 +1115,7 @@ paths:
     get:
       operationId: searchMiseTools
       description: Searches the cached mise registry by ID, alias and description. This read never runs an installer.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: search, in: query, schema: { type: string } }
         - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
@@ -910,7 +1141,7 @@ paths:
   /v1/tools/{name}/versions:
     get:
       operationId: searchToolVersions
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: name, in: path, required: true, schema: { type: string, enum: [codex, gitlab-cli] } }
         - { name: search, in: query, schema: { type: string } }
@@ -951,7 +1182,7 @@ paths:
         models and effort levels each agent accepts. V1 owns this catalog; clients show it and send the chosen IDs back
         in agent_selection or a pair agent. A model or effort outside it is rejected with unsupported_agent_selection.
         Service tokens require sessions:read.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Launch verdict, connection reason and catalog for each supported agent; no credentials or diagnostics.
@@ -974,7 +1205,8 @@ paths:
   /v1/environment-profiles:
     get:
       operationId: listEnvironmentProfiles
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: With mobileBearer every profile is a MobileEnvironmentProfile and archived profiles are left out.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Default and active profiles visible to the owner.
@@ -985,7 +1217,7 @@ paths:
                 additionalProperties: false
                 required: [profiles]
                 properties:
-                  profiles: { type: array, items: { $ref: "#/components/schemas/EnvironmentProfile" } }
+                  profiles: { type: array, items: { anyOf: [{ $ref: "#/components/schemas/EnvironmentProfile" }, { $ref: "#/components/schemas/MobileEnvironmentProfile" }] } }
     post:
       operationId: createEnvironmentProfile
       security: [{ cookieAuth: [] }, { bearerAuth: [] }]
@@ -1006,7 +1238,8 @@ paths:
       - { name: id, in: path, required: true, schema: { type: string } }
     get:
       operationId: getEnvironmentProfile
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: With mobileBearer the profile is a MobileEnvironmentProfile; an archived profile is 404 profile_not_found.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Owner visible profile.
@@ -1105,7 +1338,7 @@ paths:
     get:
       operationId: getInstance
       description: Authenticated installation identity; requires sessions:read. Stable across manager restarts and token rotation.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Existing durable installation identity.
@@ -1171,7 +1404,7 @@ paths:
         that fails is listed in incomplete_sources; when no connected source
         answered, a retryable 503 is returned. Reads and deletion do not refresh
         history. Failed or infra-only preparation never contributes.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 20, default: 5 } }
       responses:
@@ -1195,7 +1428,8 @@ paths:
   /v1/sessions:
     get:
       operationId: listSessions
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: With mobileBearer every session is a MobileSession, without the close report of its last deletion.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Sessions owned by this installation.
@@ -1206,7 +1440,7 @@ paths:
                 additionalProperties: false
                 required: [sessions]
                 properties:
-                  sessions: { type: array, items: { $ref: "#/components/schemas/Session" } }
+                  sessions: { type: array, items: { anyOf: [{ $ref: "#/components/schemas/Session" }, { $ref: "#/components/schemas/MobileSession" }] } }
         "401": { $ref: "#/components/responses/Error" }
     post:
       operationId: createSession
@@ -1320,12 +1554,13 @@ paths:
   /v1/sessions/{id}:
     get:
       operationId: getSession
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: With mobileBearer the session is a MobileSession.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       responses:
         "200":
           description: Session state.
-          content: { application/json: { schema: { $ref: "#/components/schemas/SessionEnvelope" } } }
+          content: { application/json: { schema: { anyOf: [{ $ref: "#/components/schemas/SessionEnvelope" }, { $ref: "#/components/schemas/MobileSessionEnvelope" }] } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
     patch:
@@ -1361,7 +1596,19 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     delete:
       operationId: deleteSession
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: >-
+        With mobileBearer one rule holds: 202 is MobileSessionDeletion and always names in deletion_operation_id the
+        deletion this request was admitted into, also when observing it failed after admission; session is added when it
+        could be read back. The outcome comes in the workspace stream (the card's current_deletion and
+        last_deletion_result, then resource.remove), never by polling; the event may arrive before this answer, so the
+        device matches it by the id. When nothing proves the request was applied (a force retry that was not confirmed),
+        the answer is 503 deletion_unavailable with Retry-After, not 202. A refusal for unsaved work (409 unsaved_work)
+        is MobileDeletionRefusal: a MobileCloseCheck bounded as on close-check, report_truncated, and the operation's
+        id. Any other outcome after admission is 202 with the id as well. The deletion runs in the request's context: a
+        client gone before the admission write is sent admits nothing, and an admitted deletion is not canceled when the
+        connection closes. A connection lost while the write commits may leave the outcome unknown to the device: it
+        checks the workspace stream and does not repeat force by itself.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - { name: force, in: query, schema: { type: boolean, default: false } }
@@ -1372,12 +1619,22 @@ paths:
           headers:
             Location: { schema: { type: string } }
             Retry-After: { schema: { type: integer, minimum: 1 } }
-          content: { application/json: { schema: { $ref: "#/components/schemas/SessionEnvelope" } } }
-        "409": { $ref: "#/components/responses/Error" }
+          content: { application/json: { schema: { anyOf: [{ $ref: "#/components/schemas/SessionEnvelope" }, { $ref: "#/components/schemas/MobileSessionDeletion" }] } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409":
+          description: unsaved_work carries the close report (MobileDeletionRefusal with mobileBearer); explicit_force_required and session_busy are errors alone.
+          content: { application/json: { schema: { anyOf: [{ $ref: "#/components/schemas/Error" }, { $ref: "#/components/schemas/MobileDeletionRefusal" }] } } }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/sessions/{id}/close-check:
     get:
       operationId: checkSessionClose
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: >-
+        With mobileBearer the report is a MobileCloseCheck bounded as a stored deletion result is (64 KiB of JSON,
+        measured on the server's report: lists are shortened, flags and counts kept), with report_truncated beside
+        it. A missing list is sent as an empty one, so the bytes sent may differ slightly from that measure. clean is
+        the server's verdict; truncation never makes a report clean.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       responses:
         "200": { description: Modified files and unpushed commit report. }
@@ -1398,8 +1655,10 @@ paths:
   /v1/sessions/{id}/conversations:
     get:
       operationId: listSessionConversations
-      security: [{ cookieAuth: [] }]
-      description: Identifies the sandbox's current Conversation and lists the owner's readable history.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        Identifies the sandbox's current Conversation and lists the owner's readable history. With mobileBearer the
+        answer is MobileSessionConversations.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
       responses:
@@ -1410,17 +1669,19 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                required: [current, conversations]
-                properties:
-                  current:
-                    description: The launch's canonical Conversation, or null when older history is ambiguous.
-                    anyOf:
-                      - { $ref: "#/components/schemas/ConversationSummary" }
-                      - { type: "null" }
-                  conversations:
-                    type: array
-                    items: { $ref: "#/components/schemas/ConversationSummary" }
+                anyOf:
+                  - type: object
+                    required: [current, conversations]
+                    properties:
+                      current:
+                        description: The launch's canonical Conversation, or null when older history is ambiguous.
+                        anyOf:
+                          - { $ref: "#/components/schemas/ConversationSummary" }
+                          - { type: "null" }
+                      conversations:
+                        type: array
+                        items: { $ref: "#/components/schemas/ConversationSummary" }
+                  - $ref: "#/components/schemas/MobileSessionConversations"
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -1429,7 +1690,7 @@ paths:
     get:
       operationId: readSessionFile
       description: Downloads one bounded regular file from the owned session attachment directory. Symbolic links and non-regular files are rejected.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - name: name
@@ -1448,8 +1709,11 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: uploadSessionFile
-      description: Uploads one bounded attachment into the owned session attachment directory.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: >-
+        Uploads one bounded attachment into the owned session attachment directory. With mobileBearer the answer names
+        the stored file (file, the key a message's attachments use), never its path in the workspace; a device has at most
+        2 uploads in progress, another is refused with 429 too_many_uploads and Retry-After before its body is read.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - name: name
@@ -1467,11 +1731,9 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                additionalProperties: false
-                required: [path]
-                properties:
-                  path: { type: string }
+                oneOf:
+                  - { type: object, additionalProperties: false, required: [path], properties: { path: { type: string } } }
+                  - { type: object, additionalProperties: false, required: [file], properties: { file: { type: string, description: The stored file's name (mobileBearer). } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -1479,6 +1741,11 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "413": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
+        "429":
+          description: too_many_uploads (mobileBearer).
+          headers:
+            Retry-After: { schema: { type: integer, minimum: 1 } }
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "503": { $ref: "#/components/responses/Error" }
   /v1/sessions/{id}/terminals:
     get:
@@ -2952,7 +3219,7 @@ paths:
   /v1/conversations:
     post:
       operationId: createConversation
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         Creates one headless Sandbox and a conversation of one
         participant (primary) or two (primary and a read-only peer) on the live provider protocols. With session_id
@@ -2961,6 +3228,10 @@ paths:
         agent execution (or one left processes running); 503 sandbox_check_unavailable when that could not be read;
         404 when the owner has no such Sandbox. Requires sessions:write. Repeating the key returns the same
         conversation, also after it stopped. Browser cookie requests require the configured public Origin.
+        With mobileBearer this is how a device makes a Sandbox (POST /v1/sessions stays closed to it): a messenger or
+        messenger_scope field, whatever its value, is 403 mobile_option_forbidden before the rest of the form, which
+        is also why a recent configuration that chose the messenger has repeat.reason_code
+        messenger_option_forbidden. The conversation is a MobileConversation; a refusal is a MobileSessionCreateError.
       parameters:
         - name: Idempotency-Key
           in: header
@@ -2974,14 +3245,19 @@ paths:
       responses:
         "202":
           description: Conversation accepted; the Sandbox provisions in the background (none when adopting). Each participant waits idle (not_started) and its process starts, or resumes its native conversation, with its first message.
-          content: { application/json: { schema: { $ref: "#/components/schemas/ConversationEnvelope" } } }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationEnvelope"
+                  - $ref: "#/components/schemas/MobileConversationEnvelope"
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/ConversationCreateError" }
         "429": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/ConversationCreateError" }
   /v1/conversations/controlled:
     post:
       operationId: createControlledConversation
@@ -3106,40 +3382,63 @@ paths:
   /v1/conversations/recent-configurations:
     get:
       operationId: listRecentConversationConfigurations
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         The owner's last 5 distinct
         configurations whose conversation became active through sandbox_ready, newest success first, in the shape of
         the create's fields. One list per owner, shared by every client. A conversation's stop or delete leaves its
         entry. Whether a profile, revision, release or repository is still offered is the client's to check against
         the live catalog; V1 hides no entry and does not promise that create accepts an outdated one. Requires
-        sessions:read.
+        sessions:read. With mobileBearer the answer is MobileRecentConfigurations: only the fields a device may send
+        in a create, and for each configuration whether a device may start it again, read against the owner's live
+        profiles; when those cannot be read the answer is 503 profiles_unavailable, never a refusal.
       responses:
         "200":
           description: The owner's recent configurations, newest first; an empty array when there are none.
-          content: { application/json: { schema: { $ref: "#/components/schemas/RecentConversationConfigurations" } } }
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/RecentConversationConfigurations"
+                  - $ref: "#/components/schemas/MobileRecentConfigurations"
         "401": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /v1/conversations/{id}:
     get:
       operationId: getConversation
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
+      description: With mobileBearer the conversation is a MobileConversation.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
-        "200": { description: Current conversation snapshot., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationEnvelope" } } } }
+        "200":
+          description: Current conversation snapshot.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationEnvelope"
+                  - $ref: "#/components/schemas/MobileConversationEnvelope"
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /v1/conversations/{id}/stop:
     post:
       operationId: stopConversation
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         Saves a stop intent and cancels every agent process. The status is stopping until every cancellation is
-        confirmed, then stopped. 503 when the intent could not be saved. The Sandbox stays. Idempotent.
+        confirmed, then stopped. 503 when the intent could not be saved. The Sandbox stays. Idempotent. With
+        mobileBearer the conversation is a MobileConversation.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
-        "200": { description: Conversation snapshot., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationEnvelope" } } } }
+        "200":
+          description: Conversation snapshot.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationEnvelope"
+                  - $ref: "#/components/schemas/MobileConversationEnvelope"
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -3260,7 +3559,7 @@ paths:
   /v1/conversations/{id}/history/{seq}/file:
     get:
       operationId: readConversationExport
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Downloads the verified workspace file named by a retained export event while the sandbox is available.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
@@ -3281,78 +3580,94 @@ paths:
   /v1/conversations/{id}/events:
     get:
       operationId: streamConversationEvents
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         Server-sent events. Each `conversation` frame carries one ConversationEvent with `id:` equal to its seq; resume
         with Last-Event-ID (or `after`). A `caught_up` frame follows the backlog once per connection. Comment keepalives
         are sent while quiet; credentials are rechecked every 10 seconds. The stream closes with an `end` frame once the
         conversation is terminal and every event was sent. See the [event types and data](../docs/conversation-contract.md#types).
+        With mobileBearer the stream is a signal only, for a device that reads the conversation elsewhere: a
+        `conversation` frame per batch of stored events (one or more), with `id:` and data seq equal to the batch's last
+        seq and nothing of the events; `caught_up` and `end` carry only the published seq; `gap` and `error` are as
+        above. While the stream waits, a comment keepalive is sent every 15 seconds, so a device may take a connection
+        silent for 45 seconds as dead and reconnect with Last-Event-ID. A device's cursor is at most 2^63-1 (a larger
+        one is 400 invalid_cursor). A cursor past the published seq is not trusted: the stream reads again from the
+        published seq at once. Within one stream a device is never told a lower seq than one it was already told
+        (a signal, `caught_up` or `gap`); a new connection agrees on its cursor afresh. The device is rechecked every
+        5 seconds apart from reads and writes, each recheck within 2 seconds, and a write to it is bounded to 3 seconds: a revoked device loses the
+        stream within 10 seconds, a slow client included. A failed recheck, including a storage failure, closes the
+        stream; the next request answers 401 or 503. No write outlives the token's expiry. One device holds at most 8
+        streams; another is refused with 429 too_many_streams and Retry-After. Cache-Control is no-store.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: Last-Event-ID, in: header, schema: { type: string, pattern: "^[0-9]+$" } }
         - { name: after, in: query, schema: { type: integer, minimum: 0 } }
       x-pandbox-sse-events:
         conversation:
-          type: object
-          additionalProperties: false
-          required: [conversation_id, seq, type, at]
-          properties:
-            conversation_id: { type: string }
-            seq: { type: integer, minimum: 1 }
-            type: { type: string }
-            role: { $ref: '#/components/schemas/PairRole' }
-            agent: { $ref: '#/components/schemas/AgentKind' }
-            generation: { type: integer, minimum: 1 }
-            execution_id: { type: string }
-            turn_id: { type: string }
-            at: { type: string, format: date-time }
-            data:
-              type: object
-              additionalProperties: true
-              description: >-
-                An agent.status with reason start_failed may give the refusal code.
-                If Create stored nothing, the event has no execution_id. An exited status names the execution that ended.
-                exit_code is omitted when unknown and can be zero. Failed Codex handshakes carry the request phase,
-                including when the reason is handshake_reply_too_large.
-                An exited status may set stderr_tail_truncated when earlier stderr bytes were omitted.
-                An agent.reasoning event gives item_id and the visible reasoning text of a completed CLI item.
-                truncated_for_storage is true only when its UTF-8 text exceeded 256 KiB and was cut.
-                A user.question event reports a question of the agent or a merge request it asks the user to accept: question_id,
-                phase and question (its wording or the merge request's name). Phase asked carries the whole form; answered,
-                withdrawn and room_closed end a question. An event with merge_url is about a merge request.
-                A user.input event with question_id carries the user's decision when from_web is true; otherwise Pandbox itself
-                writes to the agent about that merge request.
-                An agent.todo event is the complete ordered native Codex plan for the named turn.
-                Its items array replaces the previous snapshot, including an empty array that clears it.
-                See the [conversation events](../docs/conversation-contract.md#events).
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [conversation_id, seq, type, at]
               properties:
-                items: { $ref: "#/components/schemas/ConversationPlanItems" }
-                question_id: { type: integer, format: int64, minimum: 1, description: "On user.question, and on user.input about a question or a merge request: its number in GET /v1/questions." }
-                author_selection:
+                conversation_id: { type: string }
+                seq: { type: integer, minimum: 1 }
+                type: { type: string }
+                role: { $ref: '#/components/schemas/PairRole' }
+                agent: { $ref: '#/components/schemas/AgentKind' }
+                generation: { type: integer, minimum: 1 }
+                execution_id: { type: string }
+                turn_id: { type: string }
+                at: { type: string, format: date-time }
+                data:
                   type: object
+                  additionalProperties: true
                   description: >-
-                    On new Codex agent.text, agent.reasoning, agent.todo, agent.tool, agent.compact, message and completed agent.turn events, the nonempty fields the author
-                    confirmed for this event's generation. On message the author is from. An empty object means neither
-                    field is known. Older events and Claude events omit this object.
+                    An agent.status with reason start_failed may give the refusal code.
+                    If Create stored nothing, the event has no execution_id. An exited status names the execution that ended.
+                    exit_code is omitted when unknown and can be zero. Failed Codex handshakes carry the request phase,
+                    including when the reason is handshake_reply_too_large.
+                    An exited status may set stderr_tail_truncated when earlier stderr bytes were omitted.
+                    An agent.reasoning event gives item_id and the visible reasoning text of a completed CLI item.
+                    truncated_for_storage is true only when its UTF-8 text exceeded 256 KiB and was cut.
+                    A user.question event reports a question of the agent or a merge request it asks the user to accept: question_id,
+                    phase and question (its wording or the merge request's name). Phase asked carries the whole form; answered,
+                    withdrawn and room_closed end a question. An event with merge_url is about a merge request.
+                    A user.input event with question_id carries the user's decision when from_web is true; otherwise Pandbox itself
+                    writes to the agent about that merge request.
+                    An agent.todo event is the complete ordered native Codex plan for the named turn.
+                    Its items array replaces the previous snapshot, including an empty array that clears it.
+                    See the [conversation events](../docs/conversation-contract.md#events).
                   properties:
-                    model: { type: string, minLength: 1 }
-                    effort: { type: string, minLength: 1 }
+                    items: { $ref: "#/components/schemas/ConversationPlanItems" }
+                    question_id: { type: integer, format: int64, minimum: 1, description: "On user.question, and on user.input about a question or a merge request: its number in GET /v1/questions." }
+                    author_selection:
+                      type: object
+                      description: >-
+                        On new Codex agent.text, agent.reasoning, agent.todo, agent.tool, agent.compact, message and completed agent.turn events, the nonempty fields the author
+                        confirmed for this event's generation. On message the author is from. An empty object means neither
+                        field is known. Older events and Claude events omit this object.
+                      properties:
+                        model: { type: string, minLength: 1 }
+                        effort: { type: string, minLength: 1 }
+            - { type: object, description: "A device's signal: a seq only (mobileBearer).", required: [seq], properties: { seq: { type: integer, minimum: 0 } } }
         caught_up:
-          type: object
-          required: [seq, state_seq, participants]
-          properties:
-            seq: { type: integer, minimum: 0 }
-            state_seq: { type: integer, minimum: 0 }
-            participants:
-              type: array
-              items:
-                type: object
-                required: [role, generation]
-                properties:
-                  role: { $ref: '#/components/schemas/PairRole' }
-                  generation: { type: integer, minimum: 0 }
-                  execution_id: { type: string }
-                  stream: { $ref: '#/components/schemas/ConversationStream' }
+          anyOf:
+            - type: object
+              required: [seq, state_seq, participants]
+              properties:
+                seq: { type: integer, minimum: 0 }
+                state_seq: { type: integer, minimum: 0 }
+                participants:
+                  type: array
+                  items:
+                    type: object
+                    required: [role, generation]
+                    properties:
+                      role: { $ref: '#/components/schemas/PairRole' }
+                      generation: { type: integer, minimum: 0 }
+                      execution_id: { type: string }
+                      stream: { $ref: '#/components/schemas/ConversationStream' }
+            - { type: object, description: "A device's signal: a seq only (mobileBearer).", required: [seq], properties: { seq: { type: integer, minimum: 0 } } }
         gap:
           type: object
           required: [from_seq, through_seq, reason]
@@ -3363,7 +3678,10 @@ paths:
             from_seq: { type: integer, minimum: 1 }
             through_seq: { type: integer, minimum: 1 }
             reason: { type: string, enum: [retention_expired] }
-        end: { $ref: "#/components/schemas/ConversationEnvelope" }
+        end:
+          anyOf:
+            - $ref: "#/components/schemas/ConversationEnvelope"
+            - { type: object, description: "A device's signal: a seq only (mobileBearer).", required: [seq], properties: { seq: { type: integer, minimum: 0 } } }
         error: { type: object, properties: { code: { type: string }, retryable: { type: boolean } } }
       responses:
         "200":
@@ -3372,16 +3690,19 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /v1/conversations/{id}/messages:
     post:
       operationId: sendConversationMessage
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         Stores a message to a participant before it answers; the process gets it later, one message at a
         time per participant. Requires sessions:write. Repeating the key
         returns the same message in its current state, also after the conversation ended; a 503
         conversation_unconfirmed is resolved by repeating it. Browser cookie requests require the configured public Origin.
+        A linked Telegram or Mattermost chat quotes the owner's message, from a browser or with mobileBearer, once; a
+        service token's message is not quoted. With mobileBearer the message is a MobileMessage.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
@@ -3431,7 +3752,14 @@ paths:
                     queued; for a Claude participant as for a Codex one. 409 turn_not_cancelable, 503 turn_unknown
                     as for the cancel.
       responses:
-        "202": { description: Message stored., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationMessageEnvelope" } } } }
+        "202":
+          description: Message stored.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationMessageEnvelope"
+                  - $ref: "#/components/schemas/MobileMessageEnvelope"
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -3446,10 +3774,19 @@ paths:
       - { name: message_id, in: path, required: true, schema: { type: string } }
     get:
       operationId: getConversationMessage
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
-      description: The message in its stored state, with its content.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        The message in its stored state, with its content. With mobileBearer the message, in the answer and in a
+        refusal that carries it, is a MobileMessage.
       responses:
-        "200": { description: The message., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationMessageEnvelope" } } } }
+        "200":
+          description: The message.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationMessageEnvelope"
+                  - $ref: "#/components/schemas/MobileMessageEnvelope"
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -3644,7 +3981,7 @@ paths:
   /v1/conversations/{id}/participants/{role}/cancel:
     post:
       operationId: cancelConversationTurn
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
         Cancels the turn the participant runs when the request is accepted; with none the operation is noop.
         Requires sessions:write. Until the interrupt is answered
@@ -3658,6 +3995,8 @@ paths:
         that has run no turn for a message of V1's: nothing names it), idempotency_conflict; 503 conversation_unconfirmed is resolved by repeating the request. 503 turn_unknown (V1 cannot
         determine the running turn: its output is not read yet, output of a Codex process was lost, or a Codex start V1 cannot name may run)
         can persist: a repeat only re-evaluates it; evidence of the current turn or the process's end resolves it.
+        With mobileBearer expected_turn_id is required (400 invalid_request when absent or blank): a device cancels
+        only the turn it showed, never one that started since. The operation is then a MobileOperation.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: role, in: path, required: true, schema: { $ref: '#/components/schemas/PairRole' } }
@@ -3672,7 +4011,14 @@ paths:
               properties:
                 expected_turn_id: { type: string, maxLength: 200 }
       responses:
-        "202": { description: Operation stored., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationOperationEnvelope" } } } }
+        "202":
+          description: Operation stored.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationOperationEnvelope"
+                  - $ref: "#/components/schemas/MobileOperationEnvelope"
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -3681,12 +4027,13 @@ paths:
   /v1/questions:
     get:
       operationId: listQuestions
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         The questions agents of the owner's sandboxes put to the user, and the merge requests they ask the user to accept.
         open has the ones that block a task first, then the others, each group oldest first. merges has the merge requests
         that wait for a decision, oldest first; one is absent while the pipeline of a new commit is awaited. closed has the
         50 newest answered or withdrawn questions, newest first. A question whose conversation ended first is not listed.
+        With mobileBearer the same list omits message_id. All three arrays are present even when empty.
       responses:
         "200": { description: Open and closed questions and open merge requests., content: { application/json: { schema: { $ref: "#/components/schemas/QuestionList" } } } }
         "401": { $ref: "#/components/responses/Error" }
@@ -3698,18 +4045,26 @@ paths:
   /v1/conversations/{id}/questions/{number}/answer:
     post:
       operationId: answerQuestion
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Closes an open question with the user's decision and admits it as a message to the agent that asked, in one save.
         The first decision counts. Repeating the key with the same decision returns the same message in its current state,
-        also after the question or the conversation ended. Requires the configured public Origin.
+        also after the question or the conversation ended. Browser requests require the configured public Origin.
+        With mobileBearer the answer carries a MobileMessage.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - { name: number, in: path, required: true, description: "The question's number.", schema: { type: integer, format: int64, minimum: 1 } }
         - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/QuestionAnswer" } } } }
       responses:
-        "202": { description: The answer is stored; the message carries it to the agent., content: { application/json: { schema: { $ref: "#/components/schemas/ConversationMessageEnvelope" } } } }
+        "202":
+          description: The answer is stored and its message carries it to the agent.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/ConversationMessageEnvelope"
+                  - $ref: "#/components/schemas/MobileMessageEnvelope"
         "400":
           description: >-
             idempotency_key_required without the header. invalid_request without a choice and a text, for a choice the
@@ -3746,12 +4101,13 @@ paths:
   /v1/conversations/{id}/merge-requests/{number}/decision:
     post:
       operationId: decideMergeRequest
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Applies the user's decision on a merge request from merges: merges or closes it in GitLab, or returns it to the
         agent, which leaves it open there. 204 follows once GitLab has accepted the change or shows its result, which can
         take up to 40 seconds. The agent gets the outcome as a message. Repeating a decision that has taken effect is 204
-        again. Requires the configured public Origin; merging and closing need a GitLab token with the api scope.
+        again. Browser requests require the configured public Origin. Devices are revalidated after body upload.
+        Merging and closing need a GitLab token with the api scope.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - { name: number, in: path, required: true, description: "The number of the merge request's card in merges, not its number in GitLab.", schema: { type: integer, format: int64, minimum: 1 } }
@@ -3805,7 +4161,7 @@ paths:
   /v1/conversations/{id}/merge-requests/{number}/pipeline:
     get:
       operationId: getMergeRequestPipeline
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Reads the jobs behind the pipeline of a merge request from merges as GitLab shows them now, with the Code Quality
         findings of the failed ones. Nothing of it is stored.
@@ -3828,6 +4184,23 @@ components:
   securitySchemes:
     cookieAuth: { type: apiKey, in: cookie, name: pandbox_session }
     bearerAuth: { type: http, scheme: bearer }
+    mobileBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: pbm1
+      description: >-
+        Mobile device token from signInMobileDevice, sent only in one Authorization header: the scheme
+        Bearer (any case), one space or more, the token. Never accepted from a cookie or the query. A
+        request carries a mobile token when any Authorization value holds a pbm1. word, whatever the
+        scheme, list or SP/HTAB separator. getMobileConfig ignores it and signInMobileDevice refuses it
+        with 400 ambiguous_credentials. Everywhere else the checks run in this order, before the route:
+        400 invalid_authorization (not exactly one header of the form above); 400 ambiguous_credentials
+        (a browser cookie as well); 401 reason invalid (malformed token); 403 mobile_unavailable (mobile
+        access off; nothing is read); 403 mobile_route_forbidden (HEAD, a non-canonical path, or a route
+        not open to mobile devices); 401 with reason, or 503 dependency_unavailable (temporary). A token
+        that expires while the request is being authenticated is 401 expired. Operations that list mobileBearer
+        accept it; every answer to a device is Cache-Control no-store, and service-token scopes do not apply to it.
+        Sessions and environment profiles reach a device only as MobileSession and MobileEnvironmentProfile.
   parameters:
     ResourceID: { name: id, in: path, required: true, schema: { type: string, minLength: 1 } }
   requestBodies:
@@ -3977,6 +4350,24 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    ConversationCreateError:
+      description: A refused create; the sandbox's refusals carry the session or profile they concern.
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - $ref: "#/components/schemas/SessionCreateError"
+              - $ref: "#/components/schemas/MobileSessionCreateError"
+    MobileUnauthorized:
+      description: >-
+        The device token does not work: the client drops it and signs in again. reason is always present
+        (invalid, expired, revoked or credentials_changed; best effort, any value means sign in again).
+        A temporary failure is 503, never 401.
+      headers:
+        WWW-Authenticate: { schema: { type: string, const: 'Bearer error="invalid_token"' } }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/MobileUnauthorizedError" }
     MessageRefusal:
       description: >-
         The message was not changed: message_not_pending (it is sending or has an outcome) or revision_conflict; the
@@ -5568,6 +5959,505 @@ components:
       required: [status]
       properties:
         status: { type: string }
+    MobileUnauthorizedError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, reason]
+          properties:
+            code: { type: string, const: unauthorized }
+            message: { type: string }
+            reason: { type: string, enum: [invalid, expired, revoked, credentials_changed] }
+    MobileConfig:
+      type: object
+      additionalProperties: false
+      required: [product, supported_mobile_api_versions, mobile_access]
+      properties:
+        product: { type: string, const: pandbox }
+        supported_mobile_api_versions:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Ascending; a client is compatible when its version is listed.
+          items: { type: integer, minimum: 1 }
+        mobile_access:
+          type: object
+          additionalProperties: false
+          required: [available]
+          description: >-
+            Whether mobile access works on this server at all. When available is false, sign-in and every
+            request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
+            the client keeps it. getMobileConfig itself always answers. Errors in the form of the request
+            come first: an Authorization header not of the mobileBearer form (400 invalid_authorization),
+            a browser cookie beside the token (400 ambiguous_credentials) and a malformed token (401
+            invalid) are answered before 403 mobile_unavailable, and sign-in refuses any credential with
+            400 ambiguous_credentials.
+          properties:
+            available: { type: boolean }
+            unavailable_reason:
+              type: string
+              enum: [https_origin_required]
+              description: Present only when available is false. New values may be added.
+    MobileLoginRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password, device_name, device_platform]
+      description: Exactly one of code and recovery_code.
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        password: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
+        code: { type: string, pattern: "^[0-9]{6}$", writeOnly: true }
+        recovery_code: { type: string, minLength: 1, maxLength: 64, writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 64, description: Trimmed; no control or bidirectional-control characters. }
+        device_platform: { type: string, enum: [ios, macos] }
+    MobileLoginResponse:
+      type: object
+      additionalProperties: false
+      required: [token, token_type, expires_at, device]
+      properties:
+        token: { type: string, pattern: "^pbm1\\.[0-9a-f]{32}\\.[A-Za-z0-9_-]{43}$", readOnly: true }
+        token_type: { type: string, const: Bearer }
+        expires_at: { type: string, format: date-time, description: Equals device.expires_at. }
+        device: { $ref: "#/components/schemas/MobileDevice" }
+    MobileDeviceSession:
+      type: object
+      additionalProperties: false
+      required: [device, expires_at, owner]
+      properties:
+        device: { $ref: "#/components/schemas/MobileDevice" }
+        expires_at: { type: string, format: date-time }
+        owner:
+          type: object
+          additionalProperties: false
+          required: [username]
+          properties:
+            username: { type: string }
+    MobileSessionEnvelope:
+      type: object
+      additionalProperties: false
+      required: [session]
+      properties:
+        session: { $ref: "#/components/schemas/MobileSession" }
+    MobileSessionDeletion:
+      type: object
+      additionalProperties: false
+      required: [deletion_operation_id]
+      properties:
+        deletion_operation_id: { type: string, description: The deletion this request was admitted into. }
+        session: { $ref: "#/components/schemas/MobileSession", description: Present when the session could be read back. }
+    MobileDeletionRefusal:
+      type: object
+      additionalProperties: false
+      required: [error, close_check, report_truncated]
+      properties:
+        error: { $ref: "#/components/schemas/Error/properties/error" }
+        close_check: { $ref: "#/components/schemas/MobileCloseCheck" }
+        report_truncated: { type: boolean }
+        deletion_operation_id: { type: string, description: The deletion this request was admitted into and that refused it. }
+    MobileSession:
+      type: object
+      required: [id, status, ready_for_work, launch_mode, view_revision, created_at, updated_at, tools, runtime_reachable, active_executions]
+      description: >-
+        A session as a mobile device receives it: an allowlist. No initial terminal, runtime profile, service
+        connections, failure text or other diagnostics. Fields may be added and code sets may grow, never repurposed;
+        a client ignores fields and values it does not know. Every reason is a code ([a-z][a-z0-9_]*); a value of another
+        form is sent as unknown. A record with a lower view_revision never replaces one with a higher.
+      properties:
+        id: { type: string }
+        title: { type: string }
+        task_description: { type: string }
+        status: { type: string }
+        ready_for_work: { type: boolean }
+        launch_mode: { type: string }
+        view_revision: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        first_work_ready_at: { type: string, format: date-time }
+        display_identity:
+          type: object
+          required: [name, color_key, background, foreground]
+          properties:
+            name: { type: string }
+            color_key: { type: string }
+            background: { type: string }
+            foreground: { type: string }
+        repository_id: { type: string }
+        repository_path: { type: string, description: Only a safe path; any other is left out. }
+        profile_id: { type: string }
+        agent_selection:
+          type: object
+          required: [kind, model, effort]
+          properties:
+            kind: { type: string }
+            model: { type: string }
+            effort: { type: string }
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, version]
+            properties:
+              name: { type: string }
+              version: { type: string }
+        recap:
+          type: object
+          description: Present only when the recap is shown (the setting is on and there is no task description).
+          required: [summary, updated_at]
+          properties:
+            summary: { type: string }
+            updated_at: { type: string, format: date-time }
+        runtime_reachable: { type: boolean }
+        active_executions: { type: integer, minimum: 0 }
+        provisioning: { $ref: "#/components/schemas/MobileStateReason" }
+        recovery: { $ref: "#/components/schemas/MobileStateReason" }
+        incompatibility:
+          type: object
+          required: [reason_code]
+          properties:
+            reason_code: { type: string }
+        current_deletion:
+          type: object
+          description: The deletion in progress, while there is one.
+          required: [operation_id, phase]
+          properties:
+            operation_id: { type: string }
+            phase: { type: string, description: "pending, then the deletion step." }
+            requested_at:
+              type: string
+              format: date-time
+              description: >-
+                When the owner requested the deletion. Absent for a cleanup the server started itself after a
+                failed creation, without a command of the owner.
+        last_deletion_result:
+          type: object
+          description: >-
+            The last finished deletion, matched to a command by operation_id. Not sent while the current operation with
+            the same id was forced: a forced deletion ignores the rejection it overrides. A completed deletion removes
+            the session from the list instead.
+          required: [operation_id, outcome, completed_at]
+          properties:
+            operation_id: { type: string }
+            outcome: { type: string, enum: [rejected, failed, deleted, unknown] }
+            reason_code: { type: string, description: "explicit_force_required, sandbox_busy, inspection_failed, workspace_not_clean or unknown." }
+            completed_at: { type: string, format: date-time }
+            report_truncated: { type: boolean }
+            close_check: { $ref: "#/components/schemas/MobileCloseCheck" }
+    MobileStateReason:
+      type: object
+      required: [state]
+      properties:
+        state: { type: string }
+        reason_code: { type: string }
+    MobileConversationEnvelope:
+      type: object
+      required: [conversation]
+      properties:
+        conversation: { $ref: "#/components/schemas/MobileConversation" }
+    MobileConversation:
+      type: object
+      description: >-
+        A conversation's state as a mobile device receives it; its content is read elsewhere. actions and each
+        participant's can_send and can_cancel are computed by the rules the commands are refused with; every command is
+        still checked, and a client must handle any refusal whatever a flag says. can_send counts the state only: a full
+        inbox or a backlog may still refuse for a while. can_cancel comes with turn.id, which a cancel sends as
+        expected_turn_id; right after a server restart, until the server has read the agent's output again, a cancel
+        may still be refused with turn_unknown.
+      required: [id, session_id, status, state_seq, event_seq, created_at, updated_at, participants, actions]
+      properties:
+        id: { type: string }
+        session_id: { type: string }
+        status: { type: string, description: "provisioning, active, stopping or a terminal status." }
+        status_reason: { type: string, description: A code. }
+        state_seq: { type: integer, minimum: 0 }
+        event_seq: { type: integer, minimum: 0, description: The last published seq. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        stopped_at: { type: string, format: date-time }
+        linked_chat:
+          type: string
+          enum: [mattermost, telegram, unknown]
+          description: Where else the conversation is visible; unknown when the links could not be read; absent for none.
+        participants:
+          type: array
+          items:
+            type: object
+            required: [role, agent, state, generation, waiting, can_send, can_cancel]
+            properties:
+              role: { type: string, enum: [primary, peer] }
+              agent:
+                type: object
+                required: [kind, model, effort]
+                properties:
+                  kind: { type: string }
+                  model: { type: string }
+                  effort: { type: string }
+              state: { type: string }
+              state_reason: { type: string, description: A code. }
+              generation: { type: integer, minimum: 0 }
+              waiting: { type: boolean, description: The start waits for the sandbox or for capacity. }
+              connection: { type: string, enum: [attached, reconnecting], description: Absent without a process. }
+              turn:
+                type: object
+                required: [id]
+                properties:
+                  id: { type: string }
+                  kind: { type: string }
+                  started_at: { type: string, format: date-time }
+              can_send: { type: boolean }
+              can_cancel: { type: boolean }
+        actions:
+          type: object
+          required: [can_send, can_stop]
+          properties:
+            can_send: { type: boolean, description: A message to at least one participant would be accepted. }
+            can_stop: { type: boolean }
+    MobileSessionConversations:
+      type: object
+      required: [conversations, current]
+      properties:
+        conversations: { type: array, items: { $ref: "#/components/schemas/MobileSessionConversation" } }
+        current:
+          description: The conversation a client opens by default, or null when older history is ambiguous.
+          anyOf:
+            - $ref: "#/components/schemas/MobileSessionConversation"
+            - type: "null"
+    MobileSessionConversation:
+      type: object
+      required: [id, status, created_at]
+      properties:
+        id: { type: string }
+        status: { type: string }
+        created_at: { type: string, format: date-time }
+        linked_chat: { type: string, enum: [mattermost, telegram, unknown] }
+    MobileMessageEnvelope:
+      type: object
+      required: [message]
+      properties:
+        message: { $ref: "#/components/schemas/MobileMessage" }
+    MobileMessage:
+      type: object
+      description: >-
+        A message as a mobile device receives it. text is the user's text, without the server's block of attachment
+        paths and, for a message from another sandbox, without its label; when the stored text does not end and begin
+        with exactly those, it is sent whole and incomplete.reason_code is text_composed. Attachments are named, never
+        given a path; a file is downloaded by its name. A message from another sandbox names that sandbox and its agent.
+      required: [id, to, state, delivery, revision, text, attachments, accepted_at]
+      properties:
+        id: { type: string }
+        to: { type: string, enum: [primary, peer] }
+        from: { type: string, enum: [primary, peer], description: The partner that sent it; absent for the user's. }
+        state: { type: string }
+        state_reason: { type: string, description: A code. }
+        delivery: { type: string }
+        revision: { type: integer, minimum: 1 }
+        text: { type: string }
+        attachments:
+          type: array
+          items: { type: object, required: [file], properties: { file: { type: string } } }
+        accepted_at: { type: string, format: date-time }
+        sent_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time }
+        turn_id: { type: string }
+        outside:
+          type: object
+          required: [kind, sandbox]
+          properties:
+            kind: { type: string, enum: [sandbox] }
+            sandbox: { type: string }
+            agent: { type: string }
+        incomplete: { $ref: "#/components/schemas/MobileIncomplete" }
+    MobileOperationEnvelope:
+      type: object
+      required: [operation]
+      properties:
+        operation: { $ref: "#/components/schemas/MobileOperation" }
+    MobileOperation:
+      type: object
+      description: A turn's cancel as a mobile device receives it; the provider's answer is never sent.
+      required: [id, kind, participant, state, requested_at]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [cancel] }
+        participant: { type: string, enum: [primary, peer] }
+        state: { type: string }
+        state_reason: { type: string, description: A code. }
+        target_turn_id: { type: string }
+        requested_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+    MobileIncomplete:
+      type: object
+      description: A value the server could not give exactly; reason_code says why. Codes may be added.
+      required: [reason_code]
+      properties:
+        reason_code: { type: string }
+    MobileRecentConfigurations:
+      type: object
+      description: The recent configurations as a mobile device receives them (mobileBearer).
+      required: [configurations]
+      properties:
+        configurations: { type: array, items: { $ref: "#/components/schemas/MobileRecentConfiguration" } }
+        models:
+          type: array
+          items:
+            type: object
+            required: [kind, model, effort, succeeded_at]
+            properties:
+              kind: { type: string }
+              model: { type: string }
+              effort: { type: string }
+              succeeded_at: { type: string, format: date-time }
+    MobileRecentConfiguration:
+      type: object
+      description: >-
+        A configuration in the shape of a mobile create, repeated on the profile's current state: a device pins no
+        release, and the profile revision to send is repeat.profile_revision. repeat.allowed means the create form can
+        be filled; the create still decides (a profile being prepared or edited again, a repository or agent that is
+        gone give a typed refusal). When it is false the fields a device could not send are left out and reason_code
+        says why: messenger_option_forbidden (the configuration chose the messenger, which a device cannot set) or
+        profile_unavailable (the profile is archived or gone). When both apply, messenger_option_forbidden is given.
+        The set of codes may grow.
+      required: [profile_id, agent_full_access, participants, succeeded_at, repeat]
+      properties:
+        profile_id: { type: string }
+        agent_full_access: { type: boolean }
+        repository_id: { type: string, description: Absent when the create asked for none. }
+        participants:
+          type: array
+          items:
+            type: object
+            required: [role, agent]
+            properties:
+              role: { type: string, enum: [primary, peer] }
+              agent:
+                type: object
+                required: [kind, model, effort]
+                properties:
+                  kind: { type: string }
+                  model: { type: string }
+                  effort: { type: string }
+                  service_tier: { type: string }
+        succeeded_at: { type: string, format: date-time }
+        repeat:
+          type: object
+          required: [allowed]
+          properties:
+            allowed: { type: boolean }
+            reason_code: { type: string, description: "With allowed false: messenger_option_forbidden or profile_unavailable." }
+            profile_revision:
+              type: integer
+              format: int64
+              description: With allowed true, the profile's current revision, the create's optimistic check.
+    MobileCloseCheck:
+      type: object
+      description: >-
+        The server's own verdict in clean; a report bounded to 64 KiB (measured on the server's report, before missing
+        lists become empty ones) keeps every flag and count.
+      required: [clean, modified_files, untracked_files, ignored_files, local_commits, stashes, ahead_by, has_upstream, active_terminal, active_executions, active_file_writes]
+      properties:
+        clean: { type: boolean }
+        modified_files: { type: array, items: { type: string } }
+        untracked_files: { type: array, items: { type: string } }
+        ignored_files: { type: array, items: { type: string } }
+        local_commits: { type: array, items: { type: string } }
+        stashes: { type: array, items: { type: string } }
+        ahead_by: { type: integer }
+        has_upstream: { type: boolean }
+        active_terminal: { type: boolean }
+        active_executions: { type: integer }
+        active_file_writes: { type: integer }
+    MobileEnvironmentProfile:
+      type: object
+      required: [id, name, revision, status, created_at, updated_at, definition]
+      description: >-
+        An environment profile as a mobile device receives it: an allowlist. No API connections, failure text, images,
+        digests or build keys; archived profiles are never sent. definition is returned whole, as the body of an update.
+        Fields may be added, never repurposed; a client ignores fields and values it does not know; reasons are codes.
+        GET /v1/components/{kind}/{id}/versions does not start discovery and answers an empty catalog on a fresh host: the
+        app then offers Latest or an exact version typed in.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        revision: { type: integer }
+        status: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        definition: { $ref: "#/components/schemas/EnvironmentDefinition" }
+        candidate:
+          type: object
+          required: [definition, state]
+          properties:
+            definition: { $ref: "#/components/schemas/EnvironmentDefinition" }
+            state: { type: string }
+            reason_code: { type: string }
+        admission:
+          type: object
+          required: [state]
+          properties:
+            state: { type: string }
+            reason_code: { type: string }
+            next_attempt_at: { type: string, format: date-time }
+        preparation:
+          type: object
+          description: identity is the expected_preparation of a retry.
+          required: [identity, profile_revision, state, stage, attempt, max_attempts, can_retry, percentage]
+          properties:
+            identity: { type: string }
+            profile_revision: { type: integer }
+            state: { type: string }
+            stage: { type: string }
+            stage_started_at: { type: string, format: date-time }
+            last_progress_at: { type: string, format: date-time }
+            attempt: { type: integer }
+            max_attempts: { type: integer }
+            next_attempt_at: { type: string, format: date-time }
+            retry_available_at: { type: string, format: date-time }
+            reason_code: { type: string }
+            can_retry: { type: boolean }
+            percentage: { type: [integer, "null"] }
+        ready: { $ref: "#/components/schemas/MobileResolvedEnvironment" }
+        desired: { $ref: "#/components/schemas/MobileResolvedEnvironment" }
+    MobileResolvedEnvironment:
+      type: object
+      description: What a release or the desired state actually chose, for example under Latest.
+      required: [tools, services]
+      properties:
+        tools:
+          type: array
+          items: { $ref: "#/components/schemas/MobileResolvedComponent" }
+        services:
+          type: array
+          items:
+            type: object
+            required: [id, version]
+            properties:
+              id: { type: string }
+              version: { type: string }
+              mongo_mode: { type: string }
+        browser: { $ref: "#/components/schemas/MobileResolvedComponent" }
+        valid_until: { type: string, format: date-time }
+    MobileResolvedComponent:
+      type: object
+      required: [id, version]
+      properties:
+        id: { type: string }
+        version: { type: string }
+    MobileDevice:
+      type: object
+      additionalProperties: false
+      required: [id, name, platform, created_at, expires_at]
+      description: Times are RFC 3339 with at most millisecond precision; the same instants in every response.
+      properties:
+        id: { type: string, pattern: "^[0-9a-f]{32}$" }
+        name: { type: string }
+        platform: { type: string, enum: [ios, macos] }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: created_at plus 30 days; never extended. }
+        last_used_at: { type: string, format: date-time, description: Updated at most every ten minutes. }
     Error:
       type: object
       additionalProperties: false
@@ -5679,6 +6569,19 @@ components:
                 limit: { type: integer, minimum: 1 }
         session: { $ref: "#/components/schemas/Session" }
         profile: { $ref: "#/components/schemas/EnvironmentProfile" }
+    MobileSessionCreateError:
+      type: object
+      additionalProperties: false
+      required: [error]
+      description: >-
+        A refused create as a mobile device receives it: the codes of SessionCreateError, with the session as a
+        MobileSession and the profile as a MobileEnvironmentProfile (absent for an archived profile).
+        environment_failed and environment_preparing have a fixed message without the failure text (the profile's
+        codes tell why), and the reason of an agent connection error is a code.
+      properties:
+        error: { $ref: "#/components/schemas/SessionCreateError/properties/error" }
+        session: { $ref: "#/components/schemas/MobileSession" }
+        profile: { $ref: "#/components/schemas/MobileEnvironmentProfile" }
     ProjectPreparation:
       type: object
       required: [state, generation, context_confirmed, feature_available]

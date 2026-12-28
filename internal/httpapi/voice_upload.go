@@ -43,7 +43,17 @@ func readVoiceUpload(w http.ResponseWriter, r *http.Request) (openai.Audio, *api
 	if err != nil {
 		return openai.Audio{}, errOneAudioPart
 	}
-	audio, failure := readAudioPart(w, reader)
+	// A context deadline alone does not interrupt a blocked body read.
+	var expiry time.Time
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		expiry, _ = r.Context().Deadline()
+		if !expiry.IsZero() && time.Until(expiry) < 30*time.Second {
+			if err := http.NewResponseController(w).SetReadDeadline(expiry); err != nil {
+				return openai.Audio{}, errVoiceUnavailable
+			}
+		}
+	}
+	audio, failure := readAudioPart(w, reader, expiry)
 	if failure == nil {
 		failure = requireNoMoreParts(reader)
 	}
@@ -53,7 +63,7 @@ func readVoiceUpload(w http.ResponseWriter, r *http.Request) (openai.Audio, *api
 	return audio, failure
 }
 
-func readAudioPart(w http.ResponseWriter, reader *multipart.Reader) (openai.Audio, *apiFailure) {
+func readAudioPart(w http.ResponseWriter, reader *multipart.Reader, expiry time.Time) (openai.Audio, *apiFailure) {
 	part, err := reader.NextPart()
 	if err != nil {
 		return openai.Audio{}, uploadFailure(err, errOneAudioPart)
@@ -63,7 +73,11 @@ func readAudioPart(w http.ResponseWriter, reader *multipart.Reader) (openai.Audi
 		return audio, failure
 	}
 	// Keep the ordinary deadline until a valid part header has been read.
-	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(voiceUploadTimeout)); err != nil {
+	deadline := time.Now().Add(voiceUploadTimeout)
+	if !expiry.IsZero() && expiry.Before(deadline) {
+		deadline = expiry
+	}
+	if err := http.NewResponseController(w).SetReadDeadline(deadline); err != nil {
 		return audio, errVoiceUnavailable
 	}
 	audio.Data, err = io.ReadAll(io.LimitReader(part, openai.MaxAudioBytes+1))

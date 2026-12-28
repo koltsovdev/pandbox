@@ -17,21 +17,22 @@ type apiFailure struct {
 func (f *apiFailure) write(w http.ResponseWriter) { writeAPIError(w, f.status, f.code, f.message) }
 
 var (
-	errInvalidOpenAIKey    = &apiFailure{http.StatusBadRequest, "invalid_openai_key", "Enter an OpenAI API key without spaces"}
-	errOpenAIKeyRejected   = &apiFailure{http.StatusBadRequest, "openai_key_rejected", "OpenAI rejected this API key"}
-	errOpenAICheckFailed   = &apiFailure{http.StatusServiceUnavailable, "openai_check_unavailable", "OpenAI could not check the key. The key was not saved; try again"}
-	errOpenAIKeyNotSaved   = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "The OpenAI key could not be saved; try again"}
-	errTranscriptionBusy   = &apiFailure{http.StatusTooManyRequests, "transcription_busy", "Another transcription is running; try again when it finishes"}
-	errOpenAINotConnected  = &apiFailure{http.StatusConflict, "openai_not_connected", "Connect OpenAI in Settings to use voice input"}
-	errVoiceUnavailable    = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "Voice input is temporarily unavailable"}
-	errTranscriptionEmpty  = &apiFailure{http.StatusUnprocessableEntity, "transcription_empty", "No speech was recognized"}
-	errRecordingEmpty      = &apiFailure{http.StatusUnprocessableEntity, "recording_empty", "The recording is empty"}
-	errAudioTooLarge       = &apiFailure{http.StatusRequestEntityTooLarge, "audio_too_large", "The recording exceeds 25 MB"}
-	errAudioUnsupported    = &apiFailure{http.StatusUnsupportedMediaType, "audio_unsupported", "This audio format is not supported"}
-	errOneAudioPart        = &apiFailure{http.StatusBadRequest, "invalid_request", "Send exactly one multipart audio part"}
-	errVoiceUploadTimeout  = &apiFailure{http.StatusRequestTimeout, "audio_upload_timeout", "The audio upload timed out. Try again."}
-	errUploadInterrupted   = &apiFailure{http.StatusBadRequest, "invalid_request", "The audio upload was interrupted"}
-	errTranscriptionFailed = &apiFailure{http.StatusBadGateway, "transcription_failed", "Transcription failed; try again"}
+	errAuthenticationUnavailable = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "Authentication service is unavailable"}
+	errInvalidOpenAIKey          = &apiFailure{http.StatusBadRequest, "invalid_openai_key", "Enter an OpenAI API key without spaces"}
+	errOpenAIKeyRejected         = &apiFailure{http.StatusBadRequest, "openai_key_rejected", "OpenAI rejected this API key"}
+	errOpenAICheckFailed         = &apiFailure{http.StatusServiceUnavailable, "openai_check_unavailable", "OpenAI could not check the key. The key was not saved; try again"}
+	errOpenAIKeyNotSaved         = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "The OpenAI key could not be saved; try again"}
+	errTranscriptionBusy         = &apiFailure{http.StatusTooManyRequests, "transcription_busy", "Another transcription is running; try again when it finishes"}
+	errOpenAINotConnected        = &apiFailure{http.StatusConflict, "openai_not_connected", "Connect OpenAI in Settings to use voice input"}
+	errVoiceUnavailable          = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "Voice input is temporarily unavailable"}
+	errTranscriptionEmpty        = &apiFailure{http.StatusUnprocessableEntity, "transcription_empty", "No speech was recognized"}
+	errRecordingEmpty            = &apiFailure{http.StatusUnprocessableEntity, "recording_empty", "The recording is empty"}
+	errAudioTooLarge             = &apiFailure{http.StatusRequestEntityTooLarge, "audio_too_large", "The recording exceeds 25 MB"}
+	errAudioUnsupported          = &apiFailure{http.StatusUnsupportedMediaType, "audio_unsupported", "This audio format is not supported"}
+	errOneAudioPart              = &apiFailure{http.StatusBadRequest, "invalid_request", "Send exactly one multipart audio part"}
+	errVoiceUploadTimeout        = &apiFailure{http.StatusRequestTimeout, "audio_upload_timeout", "The audio upload timed out. Try again."}
+	errUploadInterrupted         = &apiFailure{http.StatusBadRequest, "invalid_request", "The audio upload was interrupted"}
+	errTranscriptionFailed       = &apiFailure{http.StatusBadGateway, "transcription_failed", "Transcription failed; try again"}
 )
 
 // The browser treats 401 unauthorized and mfa_required as a lost Pandbox

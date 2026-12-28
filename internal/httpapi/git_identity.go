@@ -28,7 +28,7 @@ type gitIdentityView struct {
 	Default  installation.GitIdentity `json:"default"`
 }
 
-func (api gitIdentityAPI) register(mux *http.ServeMux) {
+func (api gitIdentityAPI) register(mux routes) {
 	api.setting = ownerSetting[installation.GitIdentitySettings]{
 		path:            "/v1/settings/git-identity",
 		title:           "Git identity settings",

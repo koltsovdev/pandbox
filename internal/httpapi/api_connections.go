@@ -23,7 +23,7 @@ type apiConnectionAPI struct {
 	invalidate  func(string)
 }
 
-func (a apiConnectionAPI) register(mux *http.ServeMux) {
+func (a apiConnectionAPI) register(mux routes) {
 	mux.HandleFunc("GET /api/v1/api-connections", a.auth.requireOwner(a.list))
 	mux.HandleFunc("POST /api/v1/api-connections", a.mutation(a.save))
 	mux.HandleFunc("PUT /api/v1/api-connections/{id}", a.mutation(a.save))

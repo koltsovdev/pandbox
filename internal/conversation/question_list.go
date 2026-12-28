@@ -104,6 +104,9 @@ func (room QuestionRoom) view(question Question) QuestionView {
 	return view
 }
 
+// MaxOpenCards bounds one conversation's question and merge request numbers.
+const MaxOpenCards = openQuestionLimit + waitingMergeLimit
+
 // OpenQuestions are the numbers of the conversation's open cards.
 func (c Conversation) OpenQuestions() []int64 {
 	var open []int64

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -136,6 +137,24 @@ func outsideMessageID(conversationID, executionID, requestID string) string {
 // follows the partner's label (instructions.go).
 func outsideLabel(origin OutsideOrigin) string {
 	return fmt.Sprintf("Message from %s in sandbox %s:", agentLabel(origin.Agent), origin.Sandbox)
+}
+
+// Older releases stored a six-word label in the payload. Check both
+// source fields against the recorded origin before removing the line.
+var legacyOutsideLabel = regexp.MustCompile(`^[^\x00-\x7F]+ [^\x00-\x7F]+ (\S+) [^\x00-\x7F]+ [^\x00-\x7F]+ (\S+):$`)
+
+// SplitOutsideLabel removes only the first label, preserving any quoted one.
+func SplitOutsideLabel(text string, origin OutsideOrigin) (string, bool) {
+	if rest, found := strings.CutPrefix(text, outsideLabel(origin)+"\n"); found {
+		return rest, true
+	}
+	if label, rest, found := strings.Cut(text, "\n"); found {
+		match := legacyOutsideLabel.FindStringSubmatch(label)
+		if match != nil && match[1] == agentLabel(origin.Agent) && match[2] == origin.Sandbox {
+			return rest, true
+		}
+	}
+	return text, false
 }
 
 // messengerTools reports whether role's process gets the messenger's

@@ -28,7 +28,7 @@ func (p recapPatch) valid() bool {
 	return p.Enabled != nil && p.Revision != nil && *p.Revision >= 0
 }
 
-func registerRecapDefaults(mux *http.ServeMux, auth authAPI, store RecapDefaultsStore) {
+func registerRecapDefaults(mux routes, auth authAPI, store RecapDefaultsStore) {
 	setting := ownerSetting[recap.Setting]{
 		path: "/v1/settings/session-recap", title: "Session summary defaults", savedName: "default",
 		unavailableCode: "session_recap_defaults_unavailable", conflictMessage: "The session summary default changed.",

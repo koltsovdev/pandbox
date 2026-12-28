@@ -46,7 +46,7 @@ func (api terminalAPI) pingPolicy() (time.Duration, time.Duration, func(context.
 	return interval, timeout, ping
 }
 
-func (api terminalAPI) register(mux *http.ServeMux) {
+func (api terminalAPI) register(mux routes) {
 	mux.HandleFunc("GET /v1/sessions/{id}/terminals", api.sessions.authorize("terminals:read", api.list))
 	mux.HandleFunc("POST /v1/sessions/{id}/terminals", api.sessions.authorize("terminals:write", api.open))
 	mux.HandleFunc("GET /v1/terminals/{id}", api.sessions.authorize("terminals:read", api.get))

@@ -8,6 +8,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/environment"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/observability"
 	"github.com/koltsovdev/pandbox/internal/projectsetup"
 	"github.com/koltsovdev/pandbox/internal/recap"
@@ -96,6 +97,7 @@ type IntegrationStatus struct {
 }
 
 type CodexConnectionStatus struct {
+	credentialsSaved   bool
 	CanLaunch          bool                      `json:"can_launch"`
 	InstanceID         string                    `json:"instance_id,omitempty"`
 	RecoveryReason     string                    `json:"recovery_reason,omitempty"`
@@ -158,6 +160,8 @@ type Session struct {
 
 	// Retain the input for rebinding on an independent conversation delta.
 	executionObservation *appRuntime.ExecutionObservation
+	// mobile is the stored part of the session's mobile card.
+	mobile *mobileview.SessionBase
 }
 
 // InitialTerminal is intentionally a lifecycle reference, not the accepted

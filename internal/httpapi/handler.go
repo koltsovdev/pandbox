@@ -113,24 +113,32 @@ type DependencyChecker interface {
 }
 
 func NewHandler(cfg HandlerConfig) (http.Handler, error) {
+	handler, _, err := newRouter(cfg)
+	return handler, err
+}
+
+// newRouter builds the handler and also returns its route registry: the
+// ServeMux and every pattern registered on it, for the mobile route tests.
+func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 	if cfg.LifecycleContext == nil {
 		cfg.LifecycleContext = context.Background()
 	}
 	if cfg.Readiness == nil {
-		return nil, errors.New("readiness is required")
+		return nil, nil, errors.New("readiness is required")
 	}
 	if cfg.Dependencies == nil {
-		return nil, errors.New("dependency checker is required")
+		return nil, nil, errors.New("dependency checker is required")
 	}
 	if cfg.DependencyCheckTimeout <= 0 {
-		return nil, errors.New("dependency check timeout must be positive")
+		return nil, nil, errors.New("dependency check timeout must be positive")
 	}
 
 	if cfg.IntegrationIcons == nil {
 		cfg.IntegrationIcons = integrationicons.New(nil, os.DirFS(cfg.WebDir), auth.OwnerID)
 	}
 	iconAPI := integrationIconAPI{icons: cfg.IntegrationIcons, uploads: make(chan struct{}, 2)}
-	mux := http.NewServeMux()
+	serveMux := http.NewServeMux()
+	mux := &routeRegistry{mux: serveMux}
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -150,6 +158,7 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if cfg.Auth != nil {
 		authEndpoints := authAPI{service: cfg.Auth, cookieSecure: cfg.CookieSecure, publicOrigin: cfg.PublicOrigin, limiter: newAttemptLimiter(), feedOpens: cfg.FeedOpens}
 		authEndpoints.register(mux)
+		mobileAPI{auth: authEndpoints, available: mobileAccessAvailable(cfg.PublicOrigin)}.register(mux)
 		if cfg.Mattermost != nil {
 			mattermostAPI{service: cfg.Mattermost, auth: authEndpoints}.register(mux)
 		}
@@ -253,6 +262,9 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 			}
 			if cfg.Conversations != nil {
 				conversations := conversationAPI{service: cfg.Conversations, sessions: sessions}
+				if cfg.Profiles != nil {
+					conversations.profiles = cfg.Profiles
+				}
 				if cfg.Mattermost != nil {
 					conversations.mattermostLinks = cfg.Mattermost.LinkedConversations
 				}
@@ -295,7 +307,10 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 	if logger == nil {
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	return requestLogging(logger, securityHeaders(withLifecycleContext(cfg.LifecycleContext, iconAPI.publicImages(mux)))), nil
+	// The mobile gate decides every request that carries a mobile credential
+	// before the public images and the ServeMux see it.
+	gate := mobileGate{service: cfg.Auth, mux: serveMux, available: mobileAccessAvailable(cfg.PublicOrigin), next: iconAPI.publicImages(serveMux)}
+	return requestLogging(logger, securityHeaders(withLifecycleContext(cfg.LifecycleContext, gate))), mux, nil
 }
 
 func withLifecycleContext(lifecycle context.Context, next http.Handler) http.Handler {

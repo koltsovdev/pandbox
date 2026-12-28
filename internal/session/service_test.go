@@ -462,6 +462,98 @@ func TestDeleteRequiresForceForDirtyOrUnpushedWork(t *testing.T) {
 	}
 }
 
+// DeleteOperation names the deletion each request was admitted into: the
+// one whose stored result refused it, and a new one for the next request.
+func TestDeleteOperationNamesTheAdmittedDeletion(t *testing.T) {
+	record := Record{ID: "session", OwnerID: "owner", RepositoryID: "1", ContainerID: "container", Status: StateReady, Lifecycle: completedTestLifecycle("session")}
+	repository := &sessionRepo{records: map[string]Record{"session": record}, byKey: map[string]string{}}
+	runtime := &fakeRuntime{runResults: []appRuntime.RunResult{{ExitCode: 0, Stdout: []byte(" M file.go\x00")}, {ExitCode: 0}, {ExitCode: 0, Stdout: []byte("0\n")}, {ExitCode: 0}}}
+	service, _ := NewService(repository, runtime, passProvisioner{}, fixedImages("image"))
+	_, refused, err := service.DeleteOperation(context.Background(), "owner", "session", false)
+	result := repository.records["session"].Lifecycle.LastDeleteResult
+	if !errors.Is(err, ErrUnsafeClose) || refused == "" || result == nil || result.OperationID != refused || result.Outcome != "rejected" {
+		t.Fatalf("refused operation %q err %v, stored result %+v", refused, err, result)
+	}
+	runtime.runIndex = 0
+	_, accepted, err := service.DeleteOperation(context.Background(), "owner", "session", true)
+	result = repository.records["session"].Lifecycle.LastDeleteResult
+	if err != nil || accepted == "" || accepted == refused || result == nil || result.OperationID != accepted || repository.records["session"].Status != StateDeleted {
+		t.Fatalf("accepted operation %q (refused %q) err %v, stored result %+v", accepted, refused, err, result)
+	}
+	if _, again, err := service.DeleteOperation(context.Background(), "owner", "session", true); err != nil || again != "" {
+		t.Fatalf("a deleted session's operation = %q, %v", again, err)
+	}
+}
+
+// admissionContextRepo admits a deletion only in a live context, as the
+// store does, and calls admitted once a deletion intent is written.
+type admissionContextRepo struct {
+	*sessionRepo
+	admitted func()
+}
+
+func (r *admissionContextRepo) RequestSessionDeletion(ctx context.Context, id, operationID string, force bool, now time.Time) (LifecycleWriteOutcome, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	outcome, err := r.sessionRepo.RequestSessionDeletion(ctx, id, operationID, force, now)
+	if err == nil && outcome == LifecycleApplied && r.admitted != nil {
+		r.admitted()
+	}
+	return outcome, err
+}
+
+// A deletion requested by a client already gone admits nothing; one whose
+// client goes away right after admission runs to its end in the lifecycle
+// controller, and its request still names the operation.
+func TestDeleteOperationIsBoundToTheRequestOnlyUntilAdmission(t *testing.T) {
+	newService := func() (*Service, *admissionContextRepo, *fakeRuntime) {
+		record := Record{ID: "session", OwnerID: "owner", RepositoryID: "1", ContainerID: "container", Status: StateReady, Lifecycle: completedTestLifecycle("session")}
+		repository := &admissionContextRepo{sessionRepo: &sessionRepo{records: map[string]Record{"session": record}, byKey: map[string]string{}}}
+		runtime := &fakeRuntime{repository: repository.sessionRepo}
+		service, err := NewService(repository, runtime, passProvisioner{}, fixedImages("image"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service, repository, runtime
+	}
+	service, repository, _ := newService()
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, operation, err := service.DeleteOperation(gone, "owner", "session", true); err == nil || operation != "" {
+		t.Fatalf("a canceled request: operation %q, err %v", operation, err)
+	}
+	if current := repository.records["session"]; current.Lifecycle.PendingDelete != nil || current.Lifecycle.Delete != nil || current.Status != StateReady {
+		t.Fatalf("a canceled request wrote a deletion: %+v", current.Lifecycle)
+	}
+
+	service, repository, runtime := newService()
+	controller, err := service.lifecycleController()
+	if err != nil {
+		t.Fatal(err)
+	}
+	controller.Start()
+	closeController := sync.OnceValue(controller.Close)
+	t.Cleanup(func() { closeController() })
+	request, drop := context.WithCancel(context.Background())
+	repository.admitted = drop
+	_, operation, err := service.DeleteOperation(request, "owner", "session", true)
+	if operation == "" || err == nil {
+		t.Fatalf("a request dropped after admission: operation %q, err %v", operation, err)
+	}
+	wait, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	current, completed, err := controller.Wait(wait, "session", func(record Record) bool { return record.Status == StateDeleted })
+	// Closing waits for the workers: the runtime is read after them.
+	closeController()
+	if err != nil || !completed || runtime.deletes != 1 {
+		t.Fatalf("the admitted deletion did not finish: %+v completed %v err %v deletes %d", current.Status, completed, err, runtime.deletes)
+	}
+	if result := current.Lifecycle.LastDeleteResult; result == nil || result.OperationID != operation {
+		t.Fatalf("the finished deletion is not the admitted one: %+v, want %q", result, operation)
+	}
+}
+
 func TestCloseAndDeleteCleanEmptySandboxUsesFilesystemInspection(t *testing.T) {
 	now := time.Now().UTC()
 	lifecycle := NewLifecycle("session", now)

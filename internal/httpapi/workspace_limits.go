@@ -19,7 +19,7 @@ type workspaceLimitsAPI struct {
 	auth    authAPI
 }
 
-func (api workspaceLimitsAPI) register(mux *http.ServeMux) {
+func (api workspaceLimitsAPI) register(mux routes) {
 	const path = "/v1/settings/sandbox-limits"
 	const label = "Sandbox limits settings"
 	mux.HandleFunc("GET "+path, api.auth.authorizeOwnerBrowser(label, api.read))

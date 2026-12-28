@@ -50,6 +50,7 @@ func TestOwnedCollectionNamesMatchDatabaseContract(t *testing.T) {
 		"owners",
 		"web_sessions",
 		"service_tokens",
+		"mobile_devices",
 		"credentials",
 		"sessions",
 		"terminals",

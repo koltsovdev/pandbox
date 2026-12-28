@@ -29,8 +29,9 @@ type openAICredentials interface {
 	Get(context.Context, string, string, string) ([]byte, error)
 }
 
-// voiceAPI owns the per-user OpenAI key and the browser-only transcription
-// endpoint. The key never reaches a Sandbox; audio and text are never stored
+// voiceAPI owns the per-user OpenAI key and the transcription endpoint of
+// the browser and the mobile app; the key is connected only from the
+// browser. The key never reaches a Sandbox; audio and text are never stored
 // or logged.
 type voiceAPI struct {
 	auth        authAPI
@@ -39,9 +40,11 @@ type voiceAPI struct {
 	slots       *openai.Admission
 }
 
-func (api voiceAPI) register(mux *http.ServeMux) {
+func (api voiceAPI) register(mux routes) {
 	mux.HandleFunc("PUT /api/v1/integrations/openai", api.auth.mutation(api.auth.requireOwner(api.connect)))
-	mux.HandleFunc("POST "+voiceTranscriptPath, api.auth.ownerBrowserMutation(api.transcribe))
+	// A device shares the owner's slot and the global limit with the
+	// browser: one body per owner is in memory at a time.
+	mux.HandleFunc("POST "+voiceTranscriptPath, api.auth.ownerBrowserMutationOrMobile(api.transcribe))
 }
 
 func (api voiceAPI) connect(w http.ResponseWriter, r *http.Request, owner auth.Owner) {
@@ -78,7 +81,7 @@ func (api voiceAPI) checkAndSave(r *http.Request, ownerID, key string) (openai.K
 }
 
 func (api voiceAPI) transcribe(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-	text, failure := api.transcription(w, r, principal.Owner.ID)
+	text, failure := api.transcription(w, r, principal)
 	if failure != nil {
 		if r.ProtoMajor == 1 {
 			w.Header().Set("Connection", "close")
@@ -93,7 +96,8 @@ func (api voiceAPI) transcribe(w http.ResponseWriter, r *http.Request, principal
 
 // transcription admits the owner without queueing, then reads the upload and
 // forwards it once.
-func (api voiceAPI) transcription(w http.ResponseWriter, r *http.Request, ownerID string) (string, *apiFailure) {
+func (api voiceAPI) transcription(w http.ResponseWriter, r *http.Request, principal auth.Principal) (string, requestFailure) {
+	ownerID := principal.Owner.ID
 	if !api.slots.TryAcquire(ownerID) {
 		return "", errTranscriptionBusy
 	}
@@ -102,11 +106,27 @@ func (api voiceAPI) transcription(w http.ResponseWriter, r *http.Request, ownerI
 	if failure != nil {
 		return "", failure
 	}
+	_, call := mobileCaller(r)
+	device := call == mobileCallVerified
 	audio, failure := readVoiceUpload(w, r)
+	if failure != nil {
+		// A device whose token expired while it was sending is told so; a
+		// client that only went away is not an expired device.
+		if device && api.auth.service.MobileDeviceExpired(principal) {
+			return "", deviceSignedOut(auth.MobileExpired)
+		}
+		return "", failure
+	}
+	if device {
+		if refusal := api.auth.recheckDevice(r, principal); refusal != nil {
+			return "", refusal
+		}
+	}
+	text, failure := api.recognize(r, key, audio)
 	if failure != nil {
 		return "", failure
 	}
-	return api.recognize(r, key, audio)
+	return text, nil
 }
 
 func (api voiceAPI) ownerKey(r *http.Request, ownerID string) ([]byte, *apiFailure) {

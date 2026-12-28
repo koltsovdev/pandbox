@@ -10,13 +10,16 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 )
 
-func (api conversationAPI) registerHistory(mux *http.ServeMux) {
-	browser := api.sessions.auth.authorizeOwnerBrowser
-	mux.HandleFunc("GET /v1/sessions/{id}/conversations", browser("Conversation history", api.sessionConversations))
+func (api conversationAPI) registerHistory(mux routes) {
+	// Devices may list conversations and download exported files.
+	// Only the browser may read raw history.
+	browser, browserOrMobile := api.sessions.auth.authorizeOwnerBrowser, api.sessions.auth.authorizeOwnerBrowserOrMobile
+	mux.HandleFunc("GET /v1/sessions/{id}/conversations", browserOrMobile("Conversation history", api.sessionConversations))
 	mux.HandleFunc("GET /v1/conversations/{id}/history", browser("Conversation history", api.history))
-	mux.HandleFunc("GET /v1/conversations/{id}/history/{seq}/file", browser("Conversation files", api.historyFile))
+	mux.HandleFunc("GET /v1/conversations/{id}/history/{seq}/file", browserOrMobile("Conversation files", api.historyFile))
 }
 
 func (api conversationAPI) sessionConversations(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -47,8 +50,21 @@ func (api conversationAPI) sessionConversations(w http.ResponseWriter, r *http.R
 		}
 		result = append(result, entry)
 	}
+	index := canonicalConversation(conversations)
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		view := mobileview.SessionConversations{Conversations: make([]mobileview.SessionConversation, 0, len(conversations))}
+		for _, c := range conversations {
+			view.Conversations = append(view.Conversations, mobileview.SessionConversation{ID: c.ID, Status: string(c.Status), CreatedAt: c.CreatedAt,
+				LinkedChat: linkedChat(links, c.ID)})
+		}
+		if index >= 0 {
+			view.Current = &view.Conversations[index]
+		}
+		writeJSON(w, http.StatusOK, view)
+		return
+	}
 	var current *item
-	if index := canonicalConversation(conversations); index >= 0 {
+	if index >= 0 {
 		current = &result[index]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"conversations": result, "current": current})

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/environment"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/session"
 )
 
@@ -19,12 +21,17 @@ type conversationAPI struct {
 	service         ConversationService
 	sessions        sessionAPI
 	mattermostLinks func(context.Context, string) (map[string]bool, error)
-	telegramLinks   func(context.Context, string) (map[string]bool, error)
+	// profiles is read only for a device's recent configurations.
+	profiles      profileLister
+	telegramLinks func(context.Context, string) (map[string]bool, error)
 	// keepalive and revalidate are shortened by tests.
 	keepalive, revalidate time.Duration
+	// streams bounds the event streams per mobile device; nil is the
+	// process-wide mobileStreamSlots.
+	streams *deviceSlots
 }
 
-func (api conversationAPI) register(mux *http.ServeMux) {
+func (api conversationAPI) register(mux routes) {
 	api.registerHistory(mux)
 	api.registerControlledTurns(mux)
 	mux.HandleFunc("POST /v1/conversations", api.sessions.authorize("sessions:write", api.create))
@@ -123,12 +130,18 @@ func writeConversationCommandError(w http.ResponseWriter, r *http.Request, opera
 
 // cancelTurn accepts a cancel of the participant's running turn (step 3):
 // 202 with the operation, whose operation.state events tell the rest. The
-// body ({"expected_turn_id"}) is optional.
+// body ({"expected_turn_id"}) is optional, except from a device.
 func (api conversationAPI) cancelTurn(w http.ResponseWriter, r *http.Request, ownerID string) {
 	var input struct {
 		ExpectedTurnID string `json:"expected_turn_id"`
 	}
 	if !decodeOptionalJSON(w, r, &input) {
+		return
+	}
+	// Without a turn the cancel takes whatever turn runs now: a device's
+	// button drawn from an older snapshot would cancel the next turn.
+	if _, call := mobileCaller(r); call == mobileCallVerified && strings.TrimSpace(input.ExpectedTurnID) == "" {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "expected_turn_id is required from the mobile app")
 		return
 	}
 	key := r.Header.Get("Idempotency-Key")
@@ -142,7 +155,7 @@ func (api conversationAPI) cancelTurn(w http.ResponseWriter, r *http.Request, ow
 		writeOperationError(w, r, "cancel turn", err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"operation": o})
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation": operationForCaller(r, o)})
 }
 
 // writeOperationError answers an operation command.
@@ -204,7 +217,7 @@ func (api conversationAPI) sendMessage(w http.ResponseWriter, r *http.Request, o
 	}
 	m, err := api.service.SendMessage(r.Context(), conversation.SendRequest{OwnerID: ownerID, ConversationID: r.PathValue("id"),
 		IdempotencyKey: key, To: input.To, Text: input.Text, Delivery: input.Delivery, Attachments: attachmentNames(input.Attachments),
-		ClientRef: input.ClientRef, FromWeb: requestAuthKind(r.Context()) == authBrowser})
+		ClientRef: input.ClientRef, FromWeb: quotedAsWeb(r)})
 	if errors.Is(err, conversation.ErrUnconfirmed) {
 		w.Header().Set("Retry-After", "2")
 		writeAPIError(w, http.StatusServiceUnavailable, "conversation_unconfirmed", "The outcome is not known yet; repeat the request with the same Idempotency-Key")
@@ -214,7 +227,27 @@ func (api conversationAPI) sendMessage(w http.ResponseWriter, r *http.Request, o
 		writeMessageError(w, r, "send message", m, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"message": messageJSON(m)})
+	writeJSON(w, http.StatusAccepted, map[string]any{"message": messageForCaller(r, m)})
+}
+
+// mobileInputQuotedAsWeb: the owner types a device's message as in the
+// web, so a linked Telegram or Mattermost chat quotes it the same way;
+// otherwise the chat would show the agent's answer to a message it never
+// saw.
+const mobileInputQuotedAsWeb = true
+
+// quotedAsWeb is whether a message is the owner's own input to quote in a
+// linked chat: the kind comes from the authenticated context, never from
+// the request.
+func quotedAsWeb(r *http.Request) bool {
+	switch requestAuthKind(r.Context()) {
+	case authBrowser:
+		return true
+	case authMobile:
+		_, call := mobileCaller(r)
+		return call == mobileCallVerified && mobileInputQuotedAsWeb
+	}
+	return false
 }
 
 func (api conversationAPI) getMessage(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -223,7 +256,7 @@ func (api conversationAPI) getMessage(w http.ResponseWriter, r *http.Request, ow
 		writeMessageError(w, r, "load message", m, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"message": messageJSON(m)})
+	writeJSON(w, http.StatusOK, map[string]any{"message": messageForCaller(r, m)})
 }
 
 func (api conversationAPI) editMessage(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -285,7 +318,7 @@ func messageJSON(m conversation.Message) conversation.Message {
 // happened.
 func writeMessageError(w http.ResponseWriter, r *http.Request, operation string, m conversation.Message, err error) {
 	refuse := func(status int, code, text string) {
-		writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": text}, "message": messageJSON(m)})
+		writeJSON(w, status, map[string]any{"error": map[string]string{"code": code, "message": text}, "message": messageForCaller(r, m)})
 	}
 	switch {
 	case errors.Is(err, conversation.ErrMessageNotPending):
@@ -341,6 +374,12 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 		AskQuestions bool `json:"ask_questions"`
 	}
 	if !decodeJSON(w, r, &input) {
+		return
+	}
+	// Linking a chat is not done from a phone: any messenger field, even
+	// false or null, is refused, before the rest of the form.
+	if _, call := mobileCaller(r); call == mobileCallVerified && (input.Messenger != nil || input.MessengerScope != nil) {
+		writeAPIError(w, http.StatusForbidden, "mobile_option_forbidden", "Messenger options are not available from the mobile app")
 		return
 	}
 	var legacy *bool
@@ -405,8 +444,13 @@ func (api conversationAPI) createResponse(w http.ResponseWriter, r *http.Request
 	case err != nil:
 		writeSessionCreateError(w, r, err)
 	default:
-		writeJSON(w, http.StatusAccepted, map[string]any{"conversation": c.Snapshot()})
+		writeJSON(w, http.StatusAccepted, map[string]any{"conversation": api.conversationForCaller(r, request.OwnerID, c)})
 	}
+}
+
+// profileLister reads an owner's live environment profiles.
+type profileLister interface {
+	ListEnvironmentProfiles(context.Context, string) ([]environment.Profile, error)
 }
 
 // recentConfigurations lists the owner's last successful configurations,
@@ -421,10 +465,11 @@ func (api conversationAPI) recentConfigurations(w http.ResponseWriter, r *http.R
 		entries = []conversation.RecentConfiguration{}
 	}
 	result := map[string]any{"configurations": entries}
+	var models []session.RecentAgentModel
 	if reader, ok := api.service.(interface {
 		RecentAgentModels(context.Context, string) ([]session.RecentAgentModel, error)
 	}); ok {
-		models, err := reader.RecentAgentModels(r.Context(), ownerID)
+		models, err = reader.RecentAgentModels(r.Context(), ownerID)
 		if err != nil {
 			writeConversationError(w, r, "list recent agent models", err)
 			return
@@ -432,6 +477,27 @@ func (api conversationAPI) recentConfigurations(w http.ResponseWriter, r *http.R
 		if models != nil {
 			result["models"] = models
 		}
+	}
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		// A device repeats a configuration on the profile's current state:
+		// whether the profile is still there is read here, once, and a
+		// failed read is no refusal. Without a configuration that needs
+		// them, the profiles are not read.
+		var profiles []environment.Profile
+		if mobileview.NeedsProfiles(entries) {
+			if api.profiles == nil {
+				writeAPIError(w, http.StatusServiceUnavailable, "profiles_unavailable", "Environment profiles are unavailable")
+				return
+			}
+			profiles, err = api.profiles.ListEnvironmentProfiles(r.Context(), ownerID)
+			if err != nil {
+				logRequestError(r, "list environment profiles", err)
+				writeAPIError(w, http.StatusServiceUnavailable, "profiles_unavailable", "Environment profiles are unavailable")
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, mobileview.FromRecentConfigurations(entries, models, profiles))
+		return
 	}
 	writeJSON(w, http.StatusOK, result)
 }
@@ -442,7 +508,7 @@ func (api conversationAPI) get(w http.ResponseWriter, r *http.Request, ownerID s
 		writeConversationError(w, r, "load conversation", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"conversation": c.Snapshot()})
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": api.conversationForCaller(r, ownerID, c)})
 }
 
 func (api conversationAPI) stop(w http.ResponseWriter, r *http.Request, ownerID string) {
@@ -451,7 +517,7 @@ func (api conversationAPI) stop(w http.ResponseWriter, r *http.Request, ownerID 
 		writeConversationError(w, r, "stop conversation", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"conversation": c.Snapshot()})
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": api.conversationForCaller(r, ownerID, c)})
 }
 
 func writeConversationError(w http.ResponseWriter, r *http.Request, operation string, err error) {
