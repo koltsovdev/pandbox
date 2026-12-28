@@ -85,11 +85,19 @@ func (s *Service) Questions(ctx context.Context, ownerID string) (QuestionList, 
 			}
 		}
 		for _, request := range room.Conversation.MergeRequests {
-			if request.Stage == MergeOpen {
+			if isOpenMerge(request) {
 				view := room.view(Question{Number: request.Number, State: QuestionOpen, AskedAt: request.Since,
 					QuestionForm: QuestionForm{Question: request.Title, BlocksTask: true}})
 				view.Merge = &request
-				list.Merges = append(list.Merges, view)
+				if request.Action.Active() {
+					view.Action = request.Action.View(now)
+					list.Pending = append(list.Pending, view)
+				} else {
+					if request.Action != nil {
+						view.LastAction = request.Action.View(now)
+					}
+					list.Merges = append(list.Merges, view)
+				}
 			}
 		}
 	}
@@ -138,7 +146,7 @@ func (c Conversation) OpenQuestions() []int64 {
 		}
 	}
 	for _, request := range c.MergeRequests {
-		if request.Stage == MergeOpen {
+		if request.Stage == MergeOpen && !request.Action.Active() {
 			open = append(open, request.Number)
 		}
 	}
@@ -169,7 +177,7 @@ func questionCardsChanged(before, after Conversation) bool {
 
 	previous := before.MergeRequests
 	for _, request := range after.MergeRequests {
-		if request.Stage != MergeOpen {
+		if !isOpenMerge(request) {
 			continue
 		}
 		i := slices.IndexFunc(previous, isOpenMerge)
@@ -197,10 +205,12 @@ func isListedQuestion(q Question) bool {
 		q.State == QuestionRoomClosed && q.Action != nil && q.Action.State == AnswerFailed
 }
 
-func isOpenMerge(request MergeRequest) bool { return request.Stage == MergeOpen }
+func isOpenMerge(request MergeRequest) bool {
+	return request.Stage == MergeOpen || request.Action.Active()
+}
 
 func sameMergeCard(a, b MergeRequest) bool {
-	return a.Number == b.Number && a.Since.Equal(b.Since) && a.Title == b.Title &&
+	return reflect.DeepEqual(a.Action, b.Action) && a.Number == b.Number && a.Since.Equal(b.Since) && a.Title == b.Title &&
 		a.MergeForm == b.MergeForm && a.IID == b.IID && a.SHA == b.SHA &&
 		a.SourceBranch == b.SourceBranch && a.TargetBranch == b.TargetBranch &&
 		a.Files == b.Files && a.Additions == b.Additions && a.Deletions == b.Deletions &&

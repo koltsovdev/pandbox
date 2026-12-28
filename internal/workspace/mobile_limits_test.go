@@ -42,6 +42,13 @@ func TestMobileFramesLimits(t *testing.T) {
 	mobileFrameGolden(t, "workspace_upsert_subscription_limits_unlimited.json", frame, err)
 }
 
+func TestMobileFramesVoice(t *testing.T) {
+	frame, err := encodeMobileChunk("m9Qx2kVt", voiceResource(true))
+	mobileFrameGolden(t, "workspace_snapshot_chunk_voice.json", frame, err)
+	frame, err = encodeMobileUpsert(16, voiceResource(false))
+	mobileFrameGolden(t, "workspace_upsert_voice.json", frame, err)
+}
+
 func TestMobileLimitsBounds(t *testing.T) {
 	usage := &agents.SubscriptionUsage{Plan: hostile(mobileview.CardLabelBytes), MeasuredAt: standTime(0)}
 	for range mobileview.CardWindows + 1 {
@@ -79,21 +86,27 @@ func TestMobileLimitAndQuestionUpdates(t *testing.T) {
 			t.Fatal(payloads(initial))
 		}
 		for _, f := range initial {
-			if f.Kind == mobileKindLimits {
-				t.Fatal("limits before the first read")
+			if f.Kind == mobileKindLimits || f.Kind == mobileKindVoice {
+				t.Fatalf("%s before the first read", f.Kind)
 			}
 		}
-		s.release("integrations")
 		frames := func() []mobileFrame { return numbered(decodeMobile(t, available(t, phone))) }
-		first := frames()
-		if len(first) != 2 || first[0].Kind != mobileKindLimits || first[1].Kind != "integrations" || string(first[1].Data) != `{"status":"healthy"}` {
-			t.Fatalf("initial limits: %+v", first)
-		}
 		update := func(change func(*standSource)) []mobileFrame {
 			source.change(change)
 			s.manager.InvalidateIntegrations("owner")
 			s.flush()
 			return frames()
+		}
+		source.change(func(src *standSource) { src.integrationErr = errStand })
+		s.release("integrations")
+		if failed := frames(); len(failed) != 1 || failed[0].Kind != "integrations" || string(failed[0].Data) != `{"status":"degraded"}` {
+			t.Fatalf("before first successful read: %+v", failed)
+		}
+		first := update(func(src *standSource) { src.integrationErr = nil })
+		if len(first) != 3 || first[0].Kind != mobileKindLimits ||
+			first[1].Kind != mobileKindVoice || string(first[1].Data) != `{"available":false}` ||
+			first[2].Kind != "integrations" || string(first[2].Data) != `{"status":"healthy"}` {
+			t.Fatalf("initial integrations: %+v", first)
 		}
 		check := func(set []mobileFrame, want string) {
 			t.Helper()
@@ -129,5 +142,71 @@ func TestMobileLimitAndQuestionUpdates(t *testing.T) {
 				t.Fatalf("questions %v: %+v", numbers, changed)
 			}
 		}
+	})
+}
+
+func TestMobileVoiceUpdates(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := standWorkspace()
+		s := newStand(t, source)
+		phone := s.mustSubscribe("device")
+		available(t, phone)
+
+		// Even diagnostics containing a key or its masked form must stay private.
+		reader := &claudeStatusReader{status: integrations.Status{
+			OpenAI: true,
+			Claude: integrations.ClaudeConnectionStatus{State: "not_connected", Diagnostic: "sk-canary-8Jpr"},
+			Codex:  integrations.CodexConnectionStatus{State: "not_connected", Reason: "sk-...8Jpr"},
+		}}
+		connected, err := (ServiceSource{Integrations: reader}).IntegrationStatus(t.Context(), "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		read := func(sub *Subscription) []mobileFrame {
+			t.Helper()
+			frames := decodeMobile(t, available(t, sub))
+			for _, f := range frames {
+				for _, part := range []string{"sk-", "canary", "8Jpr"} {
+					if strings.Contains(f.ID, part) || strings.Contains(string(f.Data), part) {
+						t.Fatal("mobile workspace exposed part of the key")
+					}
+				}
+			}
+			return frames
+		}
+		update := func(status IntegrationStatus, err error) []mobileFrame {
+			source.change(func(src *standSource) { src.integration, src.integrationErr = status, err })
+			s.manager.InvalidateIntegrations("owner")
+			s.flush()
+			return numbered(read(phone))
+		}
+		checkVoice := func(frames []mobileFrame, data string) {
+			t.Helper()
+			if len(frames) != 1 || frames[0].Type != "resource.upsert" || frames[0].Kind != "voice" ||
+				frames[0].ID != "owner" || string(frames[0].Data) != data {
+				t.Fatalf("want one voice update %s, got %+v", data, frames)
+			}
+		}
+		checkVoice(update(connected, nil), `{"available":true}`)
+		connected.GitHub = true
+		if frames := update(connected, nil); len(frames) != 0 {
+			t.Fatalf("unchanged availability: %+v", frames)
+		}
+		failed := update(IntegrationStatus{}, errStand)
+		if len(failed) != 1 || failed[0].Kind != "integrations" || string(failed[0].Data) != `{"status":"degraded"}` {
+			t.Fatalf("on read failure: %+v", failed)
+		}
+		joined := read(s.mustSubscribe("another"))
+		if !slices.ContainsFunc(joined, func(f mobileFrame) bool {
+			return f.Type == "snapshot.chunk" && f.Kind == "voice" && f.ID == "owner" && string(f.Data) == `{"available":true}`
+		}) {
+			t.Fatal("degraded snapshot lost last known availability")
+		}
+		recovered := update(connected, nil)
+		if len(recovered) != 1 || recovered[0].Kind != "integrations" || string(recovered[0].Data) != `{"status":"healthy"}` {
+			t.Fatalf("on recovery: %+v", recovered)
+		}
+		connected.OpenAI = false
+		checkVoice(update(connected, nil), `{"available":false}`)
 	})
 }

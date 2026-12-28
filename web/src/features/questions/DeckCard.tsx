@@ -1,5 +1,5 @@
 import { useRef, type RefObject } from "react";
-import type { ClosedQuestion, Question } from "../../api";
+import type { ClosedQuestion, Question, QuestionAction } from "../../api";
 import { Button } from "../../ui/Button";
 import { Markdown } from "../../ui/Markdown";
 import { effort, isYesNo, no, optionName, yes } from "./answers";
@@ -46,7 +46,7 @@ export type DeckCardProps = {
   position: CardPosition;
   /** Set when the card left the list before the user's answer was sent. */
   missed?: boolean;
-  pending?: boolean;
+  pending?: QuestionAction;
   /** The width the deck gives the card, one of those it chose with `onWidth`. */
   width?: string;
   room: number;
@@ -58,14 +58,14 @@ export type DeckCardProps = {
   voice?: AnswerVoice;
   onChoose: (choice: number) => void;
   onSend: (text: string) => void;
-  onRetry: () => void;
+  onRetry?: () => void;
 };
 
 /** What went wrong with the answer the card still keeps. */
-export function CardError({ answered, error, disabled, onRetry }: { answered?: string; error: string; disabled: boolean; onRetry: () => void }) {
+export function CardError({ answered, error, disabled, onRetry }: { answered?: string; error: string; disabled: boolean; onRetry?: () => void }) {
   return <div className="deck-error" role="alert">
     <p>{answered && <strong dir="auto">{answered}. </strong>}{error}</p>
-    <Button appearance="compact" disabled={disabled || !answered} onClick={onRetry}>Try again</Button>
+    {onRetry && <Button appearance="compact" disabled={disabled || !answered} onClick={onRetry}>Try again</Button>}
   </div>;
 }
 
@@ -120,7 +120,7 @@ export function DeckCard({ question, outcome, position, missed, pending, width, 
       <span className="deck-stamp" data-answer="no" aria-hidden="true">NO</span>
     </>}>
     {illustrated ? <div className="deck-illustrated">{content}</div> : content}
-    {!missed && <AnswerField question={question} label="Your own answer" pending={pending} active={isFront(position)} voice={voice} onSend={onSend} />}
+    {!missed && <AnswerField question={question} label="Your own answer" pending={Boolean(pending)} active={isFront(position)} voice={voice} onSend={onSend} />}
   </CardFrame>;
 }
 

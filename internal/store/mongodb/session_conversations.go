@@ -45,7 +45,7 @@ func (s *Store) SessionConversations(ctx context.Context, ownerID string, ids []
 					{{Key: "$limit", Value: 1}},
 					{{Key: "$project", Value: bson.M{"_id": 0, "agents.role": 1, "agents.state": 1, "agents.background": 1,
 						"agents.background_overflow": 1, "agents.spec.kind": 1, "agents.gapped": 1, "agents.execution_id": 1, "agents.process_ended": 1,
-						"questions.number": 1, "questions.state": 1, "questions.action.state": 1, "merge_requests.number": 1, "merge_requests.stage": 1}}},
+						"questions.number": 1, "questions.state": 1, "questions.action.state": 1, "merge_requests.number": 1, "merge_requests.stage": 1, "merge_requests.action.state": 1}}},
 				},
 			}}},
 			{{Key: "$project", Value: bson.M{"_id": 1, "conversation": 1, "open": 1}}},

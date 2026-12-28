@@ -1,8 +1,10 @@
 package conversation
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -10,11 +12,15 @@ import (
 )
 
 const (
-	AnswerPending   = "pending"
-	AnswerCancelled = "cancelled"
-	AnswerExecuted  = "executed"
-	AnswerFailed    = "failed"
+	AnswerPending     = "pending"
+	DecisionExecuting = "executing"
+	DecisionChecking  = "checking"
+	AnswerCancelled   = "cancelled"
+	AnswerExecuted    = "executed"
+	AnswerFailed      = "failed"
 
+	mergeCommand       = "merge_decision"
+	cancelBeforeMerge  = "merge_undo"
 	answerCommand      = "question_answer"
 	cancelBeforeAnswer = "question_undo"
 	answerDelay        = 5 * time.Second
@@ -23,6 +29,10 @@ const (
 // QuestionAction is immutable. Deadline and Access are private, and only
 // the pending action needs the revocation boundaries.
 type QuestionAction struct {
+	Decision       string              `bson:"decision,omitempty" json:"action,omitempty"`
+	SHA            string              `bson:"sha,omitempty" json:"sha,omitempty"`
+	TargetBranch   string              `bson:"target_branch,omitempty" json:"target_branch,omitempty"`
+	StartedAt      time.Time           `bson:"started_at,omitempty" json:"-"`
 	ID             string              `bson:"action_id,omitempty" json:"action_id,omitempty"`
 	Kind           string              `bson:"kind" json:"kind"`
 	ConversationID string              `bson:"conversation_id" json:"conversation_id"`
@@ -58,10 +68,31 @@ type AnswerCheck func(context.Context, string, auth.DeferredAccess) (string, err
 func (s *Service) SetAnswerCheck(check AnswerCheck) { s.checkAnswer = check }
 
 type QuestionActionRequest struct {
+	// Merge distinguishes a merge decision (or Undo by its key) from an answer.
+	Merge        *MergeChoice
+	TargetBranch string
 	AnswerRequest
 	Access   auth.DeferredAccess
 	Cancel   bool
 	ActionID string
+}
+
+func (in QuestionActionRequest) commandKinds() (kind, command, undo string) {
+	if in.Merge != nil {
+		return mergeCommand, mergeCommand, cancelBeforeMerge
+	}
+	return "answer", answerCommand, cancelBeforeAnswer
+}
+
+func (in QuestionActionRequest) fingerprint() string {
+	if in.Merge != nil {
+		return messageFingerprint(Primary, mergeCommand, in.Text, []string{strconv.FormatInt(in.Number, 10), in.Merge.Action, in.Merge.SHA, in.TargetBranch})
+	}
+	return in.AnswerRequest.fingerprint()
+}
+
+func (a *QuestionAction) Active() bool {
+	return a != nil && (a.State == AnswerPending || a.State == DecisionExecuting || a.State == DecisionChecking)
 }
 
 type AnswerConflict struct {
@@ -76,16 +107,22 @@ func (e *AnswerConflict) Error() string {
 	return "answer already pending"
 }
 
-// ApplyQuestionAction admits a deferred answer or cancels by action ID
+// ApplyQuestionAction admits an answer or decision, or cancels by action ID
 // or original key. Replay is also available after the runner has stopped.
 func (s *Service) ApplyQuestionAction(ctx context.Context, in QuestionActionRequest) (QuestionAction, error) {
+	if in.Merge != nil {
+		in.Text = in.Merge.Text
+		if !in.Cancel && !in.validDecision() {
+			return QuestionAction{}, ErrInvalidInput
+		}
+	}
 	in.Text = strings.TrimSpace(in.Text)
 	if in.ActionID != "" {
 		if !in.Cancel || len(in.ActionID) > maxKeyLength || in.IdempotencyKey != "" {
 			return QuestionAction{}, ErrInvalidInput
 		}
 	} else if in.Number <= 0 || in.IdempotencyKey == "" || len(in.IdempotencyKey) > maxKeyLength ||
-		!in.Cancel && (in.Choice < 0 || in.Choice == 0 && in.Text == "") {
+		!in.Cancel && in.Merge == nil && (in.Choice < 0 || in.Choice == 0 && in.Text == "") {
 		return QuestionAction{}, ErrInvalidInput
 	}
 	if len(in.Text) > questionAnswerBytes {
@@ -144,10 +181,11 @@ func (s *Service) lookupAnswer(ctx context.Context, c Conversation, in QuestionA
 		if op == nil || op.QuestionNumber != in.Number {
 			return nil, "", ErrIdempotencyConflict
 		}
-		if op.Kind == cancelBeforeAnswer {
-			return &QuestionAction{Kind: "answer", ConversationID: c.ID, Number: in.Number, State: AnswerCancelled}, "", nil
+		kind, commandKind, undoKind := in.commandKinds()
+		if op.Kind == undoKind {
+			return &QuestionAction{Kind: kind, ConversationID: c.ID, Number: in.Number, State: AnswerCancelled}, "", nil
 		}
-		if op.Kind != answerCommand || !in.Cancel && op.Fingerprint != in.fingerprint() {
+		if op.Kind != commandKind || !in.Cancel && op.Fingerprint != in.fingerprint() {
 			return nil, "", ErrIdempotencyConflict
 		}
 		id = op.OperationID
@@ -157,11 +195,16 @@ func (s *Service) lookupAnswer(ctx context.Context, c Conversation, in QuestionA
 			return q.Action, id, nil
 		}
 	}
+	for _, mr := range c.MergeRequests {
+		if mr.Action != nil && mr.Action.ID == id {
+			return mr.Action, id, nil
+		}
+	}
 	outcome, found, err := s.storedOperation(ctx, c, id)
 	if err != nil {
 		return nil, "", err
 	}
-	if found && outcome.Kind == answerCommand && outcome.QuestionAction != nil {
+	if found && outcome.QuestionAction != nil {
 		return outcome.QuestionAction, id, nil
 	}
 	if found || in.ActionID != "" {
@@ -185,41 +228,55 @@ func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, 
 			if !in.Cancel || existing.State != AnswerPending || !r.now().Before(existing.Deadline) {
 				return resolvedAnswer(*existing, in.Cancel)
 			}
+			if existing.Kind == mergeCommand {
+				mr := r.conv.mergeRequest(existing.Number)
+				mr.Action = r.finishAction(*existing, AnswerCancelled, "")
+				r.replaceMergeRequest(*mr)
+				return r.saveAction(*mr.Action)
+			}
 			q := r.question(existing.Number)
 			r.finishAnswer(q, AnswerCancelled, "")
 			return r.saveAction(*q.Action)
 		}
-		q := r.question(in.Number)
+		kind, commandKind, undoKind := in.commandKinds()
 		if id != "" && in.Cancel {
 			if r.finishedCount() >= finishedAdmission || r.backlogged.Load() {
 				return QuestionAction{}, ErrBacklog
 			}
 			// The answer reserved the key but never stored its pending state.
 			// Record its cancellation without disturbing a later action.
-			orphan := Question{Action: &QuestionAction{ID: id, Kind: "answer", ConversationID: r.conv.ID, Number: in.Number}}
-			r.finishAnswer(&orphan, AnswerCancelled, "")
-			return r.saveAction(*orphan.Action)
+			orphan := QuestionAction{ID: id, Kind: kind, ConversationID: r.conv.ID, Number: in.Number}
+			return r.saveAction(*r.finishAction(orphan, AnswerCancelled, ""))
 		}
-		if q == nil {
-			return QuestionAction{}, ErrQuestionNotFound
-		}
-		if q.State != QuestionOpen || r.closing() {
-			return QuestionAction{}, ErrQuestionClosed
-		}
-		if !in.Cancel && q.pending() {
-			return QuestionAction{}, &AnswerConflict{Action: *q.Action}
-		}
-		if in.Choice > len(q.Options) {
-			return QuestionAction{}, ErrInvalidInput
+		q := r.question(in.Number)
+		var mr *MergeRequest
+		if in.Merge != nil {
+			mr = r.conv.mergeRequest(in.Number)
+			if err := r.validateDecision(mr, in); err != nil {
+				return QuestionAction{}, err
+			}
+		} else {
+			if q == nil {
+				return QuestionAction{}, ErrQuestionNotFound
+			}
+			if q.State != QuestionOpen || r.closing() {
+				return QuestionAction{}, ErrQuestionClosed
+			}
+			if !in.Cancel && q.pending() {
+				return QuestionAction{}, &AnswerConflict{Action: *q.Action}
+			}
+			if in.Choice > len(q.Options) {
+				return QuestionAction{}, ErrInvalidInput
+			}
 		}
 		if r.finishedCount() >= finishedAdmission || r.backlogged.Load() {
 			return QuestionAction{}, ErrBacklog
 		}
 		if id == "" {
-			cmd := OperationCommand{ConversationID: r.conv.ID, OperationID: newMessageID(), Kind: answerCommand,
+			cmd := OperationCommand{ConversationID: r.conv.ID, OperationID: newMessageID(), Kind: commandKind,
 				Role: Primary, QuestionNumber: in.Number, IdempotencyKey: in.IdempotencyKey, Fingerprint: in.fingerprint(), CreatedAt: r.now()}
 			if in.Cancel {
-				cmd.Kind = cancelBeforeAnswer
+				cmd.Kind = undoKind
 			}
 			inserted, err := r.service.repository.InsertOperationCommand(ctx, cmd)
 			if err != nil {
@@ -230,12 +287,18 @@ func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, 
 				continue
 			}
 			if in.Cancel {
-				return QuestionAction{Kind: "answer", ConversationID: r.conv.ID, Number: in.Number, State: AnswerCancelled}, nil
+				return QuestionAction{Kind: kind, ConversationID: r.conv.ID, Number: in.Number, State: AnswerCancelled}, nil
 			}
 			id = cmd.OperationID
 		}
-		action := QuestionAction{ID: id, Kind: "answer", ConversationID: r.conv.ID, Number: in.Number,
+		action := QuestionAction{ID: id, Kind: kind, ConversationID: r.conv.ID, Number: in.Number,
 			State: AnswerPending, Choice: in.Choice, Text: in.Text, Deadline: r.now().Add(answerDelay), Access: in.Access}
+		if mr != nil {
+			action.Decision, action.SHA, action.TargetBranch = in.Merge.Action, in.Merge.SHA, cmp.Or(in.TargetBranch, mr.TargetBranch)
+			mr.Action, mr.UnseenFailure = &action, false
+			r.replaceMergeRequest(*mr)
+			return r.saveAction(action)
+		}
 		if action.Choice > 0 {
 			action.ChoiceLabel = q.Options[action.Choice-1].Label
 		}
@@ -256,22 +319,58 @@ func (r *runner) saveAction(action QuestionAction) (QuestionAction, error) {
 // finishAnswer joins the card transition and the replayable outcome in
 // one runner save. Only the ordinary operation archiver removes the latter.
 func (r *runner) finishAnswer(q *Question, state, reason string) {
-	a := *q.Action
-	a.State, a.ReasonCode, a.Reason = state, reason, answerFailureReasons[reason]
+	q.Action = r.finishAction(*q.Action, state, reason)
+}
+
+func (r *runner) finishAction(a QuestionAction, state, reason string) *QuestionAction {
+	reasons := answerFailureReasons
+	if a.Kind == mergeCommand {
+		reasons = mergeFailureReasons
+	}
+	return r.finishActionWithReason(a, state, reason, reasons[reason])
+}
+
+func (r *runner) finishActionWithReason(a QuestionAction, state, code, reason string) *QuestionAction {
+	a.State, a.ReasonCode, a.Reason = state, code, reason
 	a.Access = auth.DeferredAccess{}
-	q.Action = &a
 	now := r.now()
 	started := a.Deadline.Add(-answerDelay)
 	if a.Deadline.IsZero() {
 		started = now
 	}
-	op := Operation{ConversationID: r.conv.ID, ID: a.ID, Kind: answerCommand, Role: Primary, State: OperationCompleted,
+	commandKind := answerCommand
+	if a.Kind == mergeCommand {
+		commandKind = mergeCommand
+	}
+	op := Operation{ConversationID: r.conv.ID, ID: a.ID, Kind: commandKind, Role: Primary, State: OperationCompleted,
 		RequestedAt: started, CompletedAt: &now, QuestionAction: &a}
 	if state == AnswerFailed {
 		op.State = OperationFailed
 	}
 	r.conv.FinishedOperations = append(r.conv.FinishedOperations, op)
 	r.dirty = true
+	return &a
+}
+
+var mergeFailureReasons = map[string]string{
+	"decision_expired":        "The decision expired before it could be sent to GitLab. Check the merge request and decide again.",
+	"merge_request_changed":   "The merge request changed or was decided in GitLab. Check its current state.",
+	"merge_refused":           "GitLab refused the decision. Check the merge request before trying again.",
+	"gitlab_forbidden":        "GitLab did not allow this decision.",
+	"gitlab_limited":          "GitLab is limiting requests. Try again later.",
+	"gitlab_unavailable":      "GitLab could not be reached before the decision was sent.",
+	"outcome_unconfirmed":     "GitLab did not confirm the decision. Check the merge request in GitLab before deciding again.",
+	"question_withdrawn":      "The agent withdrew the merge request before the decision was sent.",
+	"room_closed":             "The conversation ended before the decision was sent.",
+	"device_revoked":          "The owner revoked the device. The decision was not sent.",
+	"device_missing":          "The device record expired. The decision was not sent.",
+	"credentials_changed":     "Sign-in settings changed. The decision was not sent.",
+	"inbox_full":              "The agent's inbox is full. Try returning the merge request again later.",
+	"conversation_not_active": "The agent cannot receive the comment right now.",
+	"conversation_stopped":    "The conversation stopped before the comment was sent.",
+	"message_too_large":       "The comment is too large for the agent.",
+	"unsupported_command":     "The agent does not support returning a merge request.",
+	"answer_failed":           "The comment could not be sent to the agent.",
 }
 
 var answerFailureReasons = map[string]string{
@@ -305,24 +404,36 @@ func (s *answerSchedule) stop() {
 func (s *answerSchedule) next(r *runner) <-chan time.Time {
 	// A withdrawal or room close may have ended an action between retries.
 	for a := range s.retry {
-		if q := r.question(a.Number); q == nil || q.Action != a {
+		if !r.currentAction(a) {
 			delete(s.retry, a)
 		}
 	}
 	var first *QuestionAction
 	var due time.Time
+	consider := func(a *QuestionAction) {
+		at := a.Deadline
+		if retry, ok := s.retry[a]; ok {
+			if retry.IsZero() {
+				return
+			}
+			at = retry
+		}
+		if first == nil || at.Before(due) || at.Equal(due) && a.ID < first.ID {
+			first, due = a, at
+		}
+	}
+	for i := range r.conv.MergeRequests {
+		a := r.conv.MergeRequests[i].Action
+		if a != nil && a.State == AnswerPending {
+			consider(a)
+		}
+	}
 	for i := range r.conv.Questions {
 		q := &r.conv.Questions[i]
 		if !q.pending() {
 			continue
 		}
-		at := q.Action.Deadline
-		if retry, ok := s.retry[q.Action]; ok {
-			at = retry
-		}
-		if first == nil || at.Before(due) || at.Equal(due) && q.Action.ID < first.ID {
-			first, due = q.Action, at
-		}
+		consider(q.Action)
 	}
 	if first != s.armed {
 		s.stop()
@@ -337,13 +448,48 @@ func (s *answerSchedule) next(r *runner) <-chan time.Time {
 	return s.timer.C
 }
 
+func (r *runner) currentAction(a *QuestionAction) bool {
+	if a.Kind == mergeCommand {
+		m := r.conv.mergeRequest(a.Number)
+		return m != nil && m.Action == a
+	}
+	q := r.question(a.Number)
+	return q != nil && q.Action == a
+}
+
 func (s *answerSchedule) execute(r *runner) {
 	a := s.armed
 	s.armed = nil
+	if a.Kind == mergeCommand {
+		// Wake the existing GitLab watch once per deadline. Only a
+		// fresh observation can dispatch the decision or reconcile it.
+		if s.retry == nil {
+			s.retry = make(map[*QuestionAction]time.Time)
+		}
+		if a.writeExpired(r.now()) {
+			if err := r.confirmMemory(); err != nil {
+				s.retry[a] = r.now().Add(time.Second)
+				return
+			}
+			if m := r.conv.mergeRequest(a.Number); m != nil && m.Action == a {
+				r.rejectDecision(m, "decision_expired")
+				r.save()
+			}
+			return
+		}
+		s.retry[a] = time.Time{}
+		if a.Decision != MergeReturn {
+			// The watch might be blocked. Expire the card independently of the
+			// next observation, on the first tick strictly past the limit.
+			s.retry[a] = a.Deadline.Add(decisionMaxDelay + time.Millisecond)
+		}
+		r.service.wakeMergeWatch()
+		return
+	}
 	r.executeAnswer(*a)
 	// Unconfirmed storage or permission read. Never spin at an expired
 	// deadline or turn an unknown save into a failure.
-	if q := r.question(a.Number); q != nil && q.Action == a {
+	if r.currentAction(a) {
 		if s.retry == nil {
 			s.retry = make(map[*QuestionAction]time.Time)
 		}
@@ -371,24 +517,14 @@ func (r *runner) executeAnswer(a QuestionAction) {
 	if reason == "" {
 		// This namespace exceeds the maximum external key length. Only this
 		// action can replay its immutable message payload after a lost write.
-		key := strings.Repeat(":", maxKeyLength) + a.ID
+		key := a.messageKey()
 		in := AnswerRequest{OwnerID: r.conv.OwnerID, ConversationID: r.conv.ID, Number: a.Number, Choice: a.Choice, Text: a.Text, IdempotencyKey: key}
 		_, err = r.admitQuestionAnswer(in, q, true)
 		switch {
 		case err == nil, errors.Is(err, ErrUnconfirmed), errors.Is(err, ErrConflict), errors.Is(err, ErrBacklog):
 			return
-		case errors.Is(err, ErrInboxFull):
-			reason = "inbox_full"
-		case errors.Is(err, ErrUnavailable):
-			reason = "conversation_not_active"
-		case errors.Is(err, ErrStopped):
-			reason = "conversation_stopped"
-		case errors.Is(err, ErrMessageTooLarge):
-			reason = "message_too_large"
-		case errors.Is(err, ErrUnsupportedCommand):
-			reason = "unsupported_command"
 		default:
-			reason = "answer_failed"
+			reason = admissionFailure(err)
 		}
 	}
 	// A wake may itself have produced an outcome after admission.
@@ -398,4 +534,23 @@ func (r *runner) executeAnswer(a QuestionAction) {
 	}
 	r.finishAnswer(q, AnswerFailed, reason)
 	r.save()
+}
+
+func (a QuestionAction) messageKey() string { return strings.Repeat(":", maxKeyLength) + a.ID }
+
+func admissionFailure(err error) string {
+	switch {
+	case errors.Is(err, ErrInboxFull):
+		return "inbox_full"
+	case errors.Is(err, ErrUnavailable):
+		return "conversation_not_active"
+	case errors.Is(err, ErrStopped):
+		return "conversation_stopped"
+	case errors.Is(err, ErrMessageTooLarge):
+		return "message_too_large"
+	case errors.Is(err, ErrUnsupportedCommand):
+		return "unsupported_command"
+	default:
+		return "answer_failed"
+	}
 }

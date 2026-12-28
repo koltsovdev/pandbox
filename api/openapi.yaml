@@ -535,10 +535,13 @@ paths:
         with server_time and fresh_for_ms, no sequence). sequence is the mobile
         stream's own and counts from the snapshot boundary within one connection;
         there is no epoch. Kinds are session (a session card), environment_profile
-        (a profile card), conversation_list (the session id, no data) and
-        subscription_limits (id owner, data described under x-pandbox-mobile-resources). The latter
-        appears on the first successful integrations read. A degraded source
-        retains the last measurement. A new frame replaces both providers.
+        (a profile card), conversation_list (the session id, no data),
+        subscription_limits and voice. The last two use id owner and the
+        data shapes under x-pandbox-mobile-resources. Both appear after the
+        first successful integrations read and retain their last values while
+        degraded. Each subscription_limits frame replaces both providers.
+        After the initial voice snapshot chunk or upsert, the server sends
+        a voice upsert only when available changes. Absence means unknown.
         Each session card may carry open_questions (up to 16 int64 numbers of
         open questions and merge requests, absent when empty). Read GET
         /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
@@ -565,6 +568,14 @@ paths:
         replaced by a newer stream of the same device (one per device; do not
         reconnect), 1002 protocol violation, 1011 server failure.
       x-pandbox-mobile-resources:
+        voice:
+          type: object
+          additionalProperties: false
+          required: [available]
+          properties:
+            available:
+              type: boolean
+              description: True when the owner has saved an OpenAI key. Transcription may still fail.
         subscription_limits:
           type: object
           additionalProperties: false
@@ -2762,21 +2773,29 @@ paths:
   /v1/settings/view:
     get:
       operationId: getOwnerViewSettings
-      security: [{ cookieAuth: [] }]
-      description: Owner-only web view preferences. Revision 0 without a view means the owner has never saved a view.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: |
+        Owner view preferences. Revision 0 without a view means the owner has never saved a view.
+        Devices receive only the sandbox list preferences. Browser sessions also receive hidden_feed_sources.
       responses:
         "200":
           description: The current view and revision.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/OwnerViewSettings" }
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/OwnerViewSettings"
+                  - $ref: "#/components/schemas/MobileOwnerViewSettings"
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: saveOwnerViewSettings
-      security: [{ cookieAuth: [] }]
-      description: Saves the owner view with a trusted origin and the expected view revision.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: |
+        Saves the owner view at the expected revision. Browser sessions require a trusted origin and the
+        complete OwnerView. Devices send MobileOwnerView and preserve the saved hidden_feed_sources.
+        Both share the same revision. On revision_conflict, reread the settings before retrying.
       requestBody:
         required: true
         content:
@@ -2787,13 +2806,19 @@ paths:
               required: [expected_revision, view]
               properties:
                 expected_revision: { type: integer, format: int64, minimum: 0 }
-                view: { $ref: "#/components/schemas/OwnerView" }
+                view:
+                  oneOf:
+                    - $ref: "#/components/schemas/OwnerView"
+                    - $ref: "#/components/schemas/MobileOwnerView"
       responses:
         "200":
           description: The saved view and revision.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/OwnerViewSettings" }
+              schema:
+                anyOf:
+                  - $ref: "#/components/schemas/OwnerViewSettings"
+                  - $ref: "#/components/schemas/MobileOwnerViewSettings"
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -4099,7 +4124,10 @@ paths:
         open has the ones that block a task first, then the others, each group oldest first. merges has the merge requests
         that wait for a decision, oldest first; one is absent while the pipeline of a new commit is awaited. closed has the
         50 newest answered or withdrawn questions and room_closed questions with a failed action, newest first.
-        pending contains open cards awaiting execution, excluded from open and session.open_questions.
+        pending contains active answers and merge decisions, excluded from open, merges and session.open_questions.
+        A merge decision stays there while executing or checking, with can_undo false. Disable all decision buttons
+        until it leaves pending. A cancelled or failed decision returns with last_action when the card is eligible
+        again. If the watch ends before delivery, closed can include the outcome with the original comment.
         All four arrays are present even when empty. With mobileBearer the same list omits message_id.
         Read again after any conversation_list upsert or a replacement workspace snapshot.
         Compare undo_until to server_time locally. The server sends no countdown ticks.
@@ -4246,7 +4274,7 @@ paths:
     post:
       operationId: undoQuestionAnswerById
       description: >-
-        Cancel only this action before its server deadline. No body or idempotency key required.
+        Cancel this answer or merge decision before its server deadline. No body or idempotency key required.
         Any current session of the owner may cancel. Browser requests require the configured public Origin.
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       parameters:
@@ -4272,31 +4300,86 @@ paths:
         "503":
           description: conversation_unconfirmed or conversation_recovering. Retry with the same key or action id.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+  /v1/conversations/{id}/merge-requests/{number}/undo:
+    post:
+      operationId: undoMergeDecisionByKey
+      description: >-
+        Cancel using the original decision key, including before the decision response arrives. No body.
+        An unknown key for this open merge request card is reserved as cancelled, so a late decision will never take effect.
+        This cancellation has no undo_until and may omit action_id. Other pending actions stay unchanged.
+        Any current session of the owner may cancel. Browser requests require the configured public Origin.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: number, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, minLength: 1, maxLength: 200 } }
+      responses:
+        "200":
+          description: The action is cancelled. Repeating Undo returns the same cancellation.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionResponse" } } }
+        "400":
+          description: invalid_request for an invalid key or nonempty body. The key route requires Idempotency-Key (idempotency_key_required).
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404":
+          description: not_found for an unknown conversation or merge request card.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+        "409":
+          description: >-
+            undo_expired includes the current action and server_time beside error. idempotency_conflict
+            means the key belongs to a different command. question_closed means no action can be created.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
+        "503":
+          description: conversation_unconfirmed or conversation_recovering. Retry with the same key or action id.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /v1/conversations/{id}/merge-requests/{number}/decision:
     post:
       operationId: decideMergeRequest
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
-        Applies the user's decision on a merge request from merges: merges or closes it in GitLab, or returns it to the
-        agent, which leaves it open there. 204 follows once GitLab has accepted the change or shows its result, which can
-        take up to 40 seconds. The agent gets the outcome as a message. Repeating a decision that has taken effect is 204
-        again. Browser requests require the configured public Origin. Devices are revalidated after body upload.
-        Merging and closing need a GitLab token with the api scope.
+        Without undo or with undo false, apply the decision immediately and return 204 as before.
+        With undo true, defer any of the four decisions for five seconds. Any active owner session can cancel
+        before undo_until by action_id or by original key. Browser requests require the configured public Origin.
+        Devices are revalidated after upload. Sign-out and expiry after acceptance do not cancel the decision.
+        Explicit revocation, a missing device record or changed credentials prevent execution.
+        At execution recheck access and read GitLab. A return needs text and read access. It can still be
+        delivered after a change to the commit or target. If the commit changed, tell the agent which
+        commit the comment concerned and that there is a newer one. A merged or closed request cannot be returned.
+        Merge and close require write access. GitLab accepts a SHA guard for merge. Close can only check the
+        head before and after the request. For merge, merge_delete_branch and close a changed head or target
+        gives state failed and reason_code merge_request_changed. If the write has not started more than two
+        minutes after undo_until, these three decisions fail with decision_expired. Returns and ordinary
+        answers have no such limit. Only owner Undo produces cancelled. A definite refusal returns
+        the card with a reason. After an uncertain write, checking blocks decisions without retrying the write.
+        A successful observation started at least 60 seconds after execution began that finds the same open,
+        stable, idle request ends checking with outcome_unconfirmed. Only a new user decision with a new key
+        can try again. Temporary read errors do not end checking. If a read started after the same grace period
+        confirms access is lost, the action fails with outcome_unconfirmed, the watch ends and the agent
+        is notified. The merge request state is unknown in this case. Replays return the original action in its
+        current state, even after cancellation or execution, while the conversation history is retained.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - { name: number, in: path, required: true, description: "The number of the merge request's card in merges, not its number in GitLab.", schema: { type: integer, format: int64, minimum: 1 } }
         - name: Idempotency-Key
           in: header
           required: true
-          description: Identifies a return. A merge or a close is identified by its outcome.
+          description: Identifies all deferred decisions and immediate returns. Immediate merges and closes retain outcome-based replay.
           schema: { type: string, minLength: 1, maxLength: 200 }
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MergeRequestDecision" } } } }
       responses:
-        "204": { description: The decision has taken effect. }
+        "200":
+          description: A deferred decision is cancelled, executed or failed, including cancellation before admission.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionResponse" } } }
+        "202":
+          description: Pending, executing or checking. Use the list on stream updates to learn the final outcome.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionResponse" } } }
+        "204": { description: The immediate decision has taken effect. }
         "400":
           description: >-
             idempotency_key_required without the header. invalid_request for an unknown action, a merge or close without
-            sha, or a return without text. invalid_json for another field or an unreadable body.
+            sha, a return without text, a deferred return without sha, or a deferred merge without target_branch.
+            invalid_json for another field or an unreadable body.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "401": { $ref: "#/components/responses/Error" }
         "403":
@@ -4315,7 +4398,10 @@ paths:
             merge the message gives its merge status when known.
             question_closed: it is not watched any more, was decided otherwise, or never had this number. For a return
             also idempotency_conflict, conversation_not_active and conversation_stopped.
-          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
+            A deferred decision blocks other decisions, even immediate ones. decision_in_progress includes
+            action and server_time for this conflict. idempotency_conflict applies to all deferred decisions
+            when the key names different input or a different command.
+          content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
         "413":
           description: >-
             answer_too_long: the text exceeds 4096 bytes in UTF-8.
@@ -5142,11 +5228,14 @@ components:
       additionalProperties: false
       required: [kind, conversation_id, number, state, can_undo]
       properties:
-        kind: { type: string, const: answer }
+        kind: { type: string, enum: [answer, merge_decision] }
         conversation_id: { type: string }
         number: { type: integer, format: int64, minimum: 1 }
         action_id: { type: string, description: Stable opaque identifier. May be absent for a cancellation before acceptance. }
-        state: { type: string, enum: [pending, cancelled, executed, failed] }
+        state: { type: string, enum: [pending, executing, checking, cancelled, executed, failed], description: Only merge decisions can be executing or checking. }
+        action: { type: string, enum: [merge, merge_delete_branch, close, return], description: The submitted merge decision. Absent for a cancellation before admission. }
+        sha: { type: string, description: The commit selected for a deferred decision. }
+        target_branch: { type: string, description: The target branch bound to the decision. }
         undo_until: { $ref: "#/components/schemas/QuestionTime", description: Exclusive deadline. Absent for a cancellation before acceptance. }
         can_undo: { type: boolean, description: True for every current owner session while pending and strictly before undo_until. }
         choice: { type: integer, minimum: 1, maximum: 5 }
@@ -5154,8 +5243,8 @@ components:
         text: { type: string, description: Original answer or comment. Restore as a draft without restoring the selection or replacing a local draft. }
         reason_code:
           type: string
-          enum: [inbox_full, conversation_not_active, conversation_stopped, question_withdrawn, room_closed, credentials_changed, device_revoked, device_missing, message_too_large, unsupported_command, answer_failed]
-        reason: { type: string, description: User-facing explanation when the action failed. }
+          enum: [inbox_full, conversation_not_active, conversation_stopped, question_withdrawn, room_closed, credentials_changed, device_revoked, device_missing, message_too_large, unsupported_command, answer_failed, merge_request_changed, merge_refused, gitlab_forbidden, gitlab_limited, gitlab_unavailable, outcome_unconfirmed, decision_expired]
+        reason: { type: string, description: User-facing explanation for a failed action. Only an explicit Undo results in cancelled. }
     QuestionActionResponse:
       type: object
       additionalProperties: false
@@ -5186,7 +5275,7 @@ components:
         server_time: { $ref: "#/components/schemas/QuestionTime" }
         pending:
           type: array
-          description: Flat question cards with action, ordered by undo_until then action_id.
+          description: Flat cards with action, ordered by undo_until then action_id. Includes merge decisions in pending, executing or checking without answer options.
           items:
             allOf:
               - $ref: "#/components/schemas/Question"
@@ -5199,7 +5288,7 @@ components:
                       - type: object
                         required: [action_id, undo_until]
                         properties:
-                          state: { const: pending }
+                          state: { enum: [pending, executing, checking] }
                           action_id: { type: string }
                           undo_until: { $ref: "#/components/schemas/QuestionTime" }
         open: { type: array, items: { $ref: "#/components/schemas/Question" } }
@@ -5314,6 +5403,15 @@ components:
       type: object
       additionalProperties: false
       required: [action]
+      allOf:
+        - if: { required: [undo], properties: { undo: { const: true } } }
+          then:
+            required: [sha]
+            properties: { sha: { minLength: 1 } }
+            if: { properties: { action: { enum: [merge, merge_delete_branch] } } }
+            then:
+              required: [target_branch]
+              properties: { target_branch: { minLength: 1 } }
       oneOf:
         - { required: [sha], properties: { action: { enum: [merge, merge_delete_branch, close] }, sha: { minLength: 1 } } }
         - { required: [text], properties: { action: { enum: [return] }, text: { minLength: 1 } } }
@@ -5322,7 +5420,9 @@ components:
           type: string
           enum: [merge, merge_delete_branch, close, return]
           description: merge keeps the source branch; merge_delete_branch also asks GitLab to delete it.
-        sha: { type: string, description: The commit the user saw. A return does not use it. }
+        sha: { type: string, description: The commit the user saw. Optional only for an immediate return. }
+        target_branch: { type: string, description: Required for deferred merge and merge_delete_branch. Checked when supplied for deferred close. Informational for a return. }
+        undo: { type: boolean, default: false, description: Give all owner sessions five seconds to cancel before execution. }
         text: { type: string, description: "A comment for the agent, required for a return; at most 4096 bytes in UTF-8." }
     MergeRequestPipelineJobs:
       type: object
@@ -5394,6 +5494,7 @@ components:
             notes_url: { type: string, format: uri }
             command: { type: string, description: The manual update command to run on the installation host. }
     OwnerViewSettings:
+      description: At revision 0, view is absent. Defaults are group_by_repository true, session_sort activity and session_show all. No feed sources are hidden.
       type: object
       additionalProperties: false
       required: [revision]
@@ -5410,6 +5511,26 @@ components:
           uniqueItems: true
           maxItems: 7
           items: { type: string, enum: [primary, peer, input, tools, peers, sandbox, system] }
+        group_by_repository: { type: boolean }
+        session_sort:
+          type: string
+          enum: [activity, name]
+          default: activity
+          description: When absent, the sidebar sorts by last activity.
+        session_show: { type: string, enum: [all, pairs, solo] }
+    MobileOwnerViewSettings:
+      description: At revision 0, view is absent. Defaults are group_by_repository true, session_sort activity and session_show all.
+      type: object
+      additionalProperties: false
+      required: [revision]
+      properties:
+        revision: { type: integer, format: int64, minimum: 0 }
+        view: { $ref: "#/components/schemas/MobileOwnerView" }
+    MobileOwnerView:
+      type: object
+      additionalProperties: false
+      required: [group_by_repository, session_show]
+      properties:
         group_by_repository: { type: boolean }
         session_sort:
           type: string
@@ -6244,7 +6365,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login, question_undo]
+          required: [available, two_step_login, question_undo, merge_undo]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6257,7 +6378,13 @@ components:
             available: { type: boolean }
             question_undo:
               type: boolean
-              description: Supports undo on question answers. Older servers omit this flag. Merge decisions still use client-side Undo.
+              description: Supports undo on question answers. Older servers omit this flag.
+            merge_undo:
+              type: boolean
+              description: >-
+                Clients that update independently of the server use this flag to detect support for
+                deferred merge decisions. If absent or false, keep client-side Undo for decisions.
+                The web app shipped with the server does not read this flag.
             two_step_login:
               type: boolean
               description: Supports startMobileLogin and completeMobileLogin. Older servers omit this flag and support only signInMobileDevice.

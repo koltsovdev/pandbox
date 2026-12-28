@@ -38,6 +38,7 @@ func (api questionAPI) register(mux routes) {
 	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/undo", api.auth.questionMutation(api.undo))
 	mux.HandleFunc("POST /v1/conversations/{id}/question-actions/{action_id}/undo", api.auth.questionMutation(api.undo))
 	mux.HandleFunc("POST /v1/conversations/{id}/merge-requests/{number}/decision", api.auth.questionMutation(api.decide))
+	mux.HandleFunc("POST /v1/conversations/{id}/merge-requests/{number}/undo", api.auth.questionMutation(api.undoMerge))
 	mux.HandleFunc("GET /v1/conversations/{id}/merge-requests/{number}/pipeline", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.pipeline))
 }
 
@@ -114,12 +115,18 @@ func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, principal 
 }
 
 func (api questionAPI) undo(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	api.undoAction(w, r, principal, nil)
+}
+func (api questionAPI) undoMerge(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	api.undoAction(w, r, principal, &conversation.MergeChoice{})
+}
+func (api questionAPI) undoAction(w http.ResponseWriter, r *http.Request, principal auth.Principal, merge *conversation.MergeChoice) {
 	var first [1]byte
 	if _, err := io.ReadFull(r.Body, first[:]); err != io.EOF {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Undo takes no request body")
 		return
 	}
-	in := conversation.QuestionActionRequest{Cancel: true, ActionID: r.PathValue("action_id")}
+	in := conversation.QuestionActionRequest{Merge: merge, Cancel: true, ActionID: r.PathValue("action_id")}
 	in.OwnerID, in.ConversationID = principal.Owner.ID, r.PathValue("id")
 	if in.ActionID == "" {
 		var ok bool
@@ -142,11 +149,17 @@ func (api questionAPI) applyAction(w http.ResponseWriter, r *http.Request, princ
 	}
 	a, err := api.service.ApplyQuestionAction(r.Context(), in)
 	if err != nil {
-		writeQuestionError(w, r, "apply question action", conversation.Message{}, err)
+		if in.Merge != nil && errors.Is(err, conversation.ErrInvalidInput) {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "A deferred decision requires sha, a merge needs target_branch and a return needs text")
+		} else if in.Merge != nil {
+			writeMergeError(w, r, err)
+		} else {
+			writeQuestionError(w, r, "apply question action", conversation.Message{}, err)
+		}
 		return
 	}
 	status := http.StatusOK
-	if a.State == conversation.AnswerPending {
+	if a.Active() {
 		status = http.StatusAccepted
 	}
 	writeAction(w, r, status, a, "", "")
@@ -188,9 +201,9 @@ func writeQuestionError(w http.ResponseWriter, r *http.Request, operation string
 	var conflict *conversation.AnswerConflict
 	switch {
 	case errors.As(err, &conflict):
-		code, text := "decision_in_progress", "An answer to this question is already pending"
+		code, text := "decision_in_progress", "Another action on this card is in progress"
 		if conflict.Expired {
-			code, text = "undo_expired", "This answer can no longer be cancelled"
+			code, text = "undo_expired", "This action can no longer be cancelled"
 		}
 		writeAction(w, r, http.StatusConflict, conflict.Action, code, text)
 	case errors.Is(err, conversation.ErrQuestionNotFound), errors.Is(err, conversation.ErrNotFound):
@@ -213,9 +226,11 @@ func writeQuestionError(w http.ResponseWriter, r *http.Request, operation string
 // answer comes once GitLab has shown the result.
 func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var input struct {
-		Action string `json:"action"`
-		SHA    string `json:"sha"`
-		Text   string `json:"text"`
+		Undo         bool   `json:"undo"`
+		TargetBranch string `json:"target_branch"`
+		Action       string `json:"action"`
+		SHA          string `json:"sha"`
+		Text         string `json:"text"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -228,6 +243,12 @@ func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal 
 	if !known {
 		return
 	}
+	choice := conversation.MergeChoice{Action: input.Action, SHA: input.SHA, Text: input.Text}
+	if input.Undo {
+		in := conversation.QuestionActionRequest{AnswerRequest: conversation.AnswerRequest{OwnerID: principal.Owner.ID, ConversationID: r.PathValue("id"), Number: number, IdempotencyKey: key}, Merge: &choice, TargetBranch: input.TargetBranch, Access: principal.DeferredAccess()}
+		api.applyAction(w, r, principal, in)
+		return
+	}
 	if principal, call := mobileCaller(r); call == mobileCallVerified {
 		if refusal := api.auth.recheckDevice(r, principal); refusal != nil {
 			refusal.write(w)
@@ -235,11 +256,17 @@ func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal 
 		}
 	}
 	err := api.service.DecideMergeRequest(r.Context(), conversation.MergeDecision{OwnerID: principal.Owner.ID, ConversationID: r.PathValue("id"), Number: number,
-		MergeChoice: conversation.MergeChoice{Action: input.Action, SHA: input.SHA, Text: input.Text}, IdempotencyKey: key})
+		MergeChoice: choice, IdempotencyKey: key})
+	if err == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	writeMergeError(w, r, err)
+}
+
+func writeMergeError(w http.ResponseWriter, r *http.Request, err error) {
 	var refused *conversation.MergeRefusedError
 	switch {
-	case err == nil:
-		w.WriteHeader(http.StatusNoContent)
 	case errors.Is(err, conversation.ErrMergeRequestChanged):
 		writeAPIError(w, http.StatusConflict, "merge_request_changed", "The merge request changed or its pipeline runs again")
 	case errors.Is(err, conversation.ErrMergeDeciding):

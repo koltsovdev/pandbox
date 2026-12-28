@@ -183,12 +183,14 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	// change of the mobile contract.
 	want := []string{"GET " + mobileConfigPath, "GET " + mobileSessionPath, "POST " + mobileLoginPath, "POST " + mobileLogoutPath,
 		"POST " + mobileLoginStartPath, "POST " + mobileLoginCompletePath,
+		"GET /v1/settings/view", "PUT /v1/settings/view",
 		"GET /v1/questions",
 		"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 		"POST /v1/conversations/{id}/questions/{number}/answer",
 		"POST /v1/conversations/{id}/questions/{number}/undo",
 		"POST /v1/conversations/{id}/question-actions/{action_id}/undo",
 		"POST /v1/conversations/{id}/merge-requests/{number}/decision",
+		"POST /v1/conversations/{id}/merge-requests/{number}/undo",
 		"GET /v1/conversations/{id}/merge-requests/{number}/pipeline",
 		"GET /v1/sessions", "GET /v1/sessions/{id}", "GET /v1/sessions/{id}/close-check", "GET /v1/sessions/{id}/files/{name}",
 		"GET /v1/sessions/{id}/conversations", "DELETE /v1/sessions/{id}", "POST /v1/conversations", "PUT /v1/sessions/{id}/files/{name}", "GET /v1/instance", "GET /v1/conversations/{id}", "GET /v1/conversations/{id}/events",
@@ -203,8 +205,8 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	if got := sortedKeys(open); !slices.Equal(got, want) {
 		t.Fatalf("routes not closed to mobile credentials = %q, want %q", got, want)
 	}
-	if len(open) != 43 {
-		t.Fatalf("%d routes are open to mobile credentials, want 43", len(open))
+	if len(open) != 46 {
+		t.Fatalf("%d routes are open to mobile credentials, want 46", len(open))
 	}
 }
 

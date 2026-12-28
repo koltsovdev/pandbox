@@ -61,17 +61,20 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // catalog; deleting a session and uploading its files; creating a
 // conversation (a new headless sandbox or the adoption of a free one),
 // sending a message, canceling a participant's turn and stopping a
-// conversation; questions; dictation; and the workspace stream. What a device
+// conversation; sidebar settings; questions; dictation; and the workspace stream. What a device
 // receives is built by internal/mobileview; the workspace stream sends a
 // device only its own frames. Dictation answers a device as the browser:
 // its answer holds the text alone.
 var mobileOpenRoutes = []string{
+	"GET /v1/settings/view",
+	"PUT /v1/settings/view",
 	"GET /v1/questions",
 	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",
 	"POST /v1/conversations/{id}/questions/{number}/undo",
 	"POST /v1/conversations/{id}/question-actions/{action_id}/undo",
 	"POST /v1/conversations/{id}/merge-requests/{number}/decision",
+	"POST /v1/conversations/{id}/merge-requests/{number}/undo",
 	"GET /v1/conversations/{id}/merge-requests/{number}/pipeline",
 	"GET /v1/sessions",
 	"GET /v1/sessions/{id}",
@@ -160,8 +163,6 @@ var mobileClosedRoutes = []string{
 	"POST /v1/settings/sandbox-limits/reapply",
 	"GET /v1/settings/session-recap",
 	"PUT /v1/settings/session-recap",
-	"GET /v1/settings/view",
-	"PUT /v1/settings/view",
 	"GET /v1/settings/theme",
 	"PUT /v1/settings/theme",
 	"GET /v1/settings/updates",

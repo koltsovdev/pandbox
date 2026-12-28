@@ -1,5 +1,5 @@
-import { APIError, type MergeAction, type MergeQuestion, type PipelineJob, type Question } from "../../api";
-import { answerProblem } from "./answers";
+import { APIError, type MergeAction, type MergeQuestion, type PipelineJob, type Question, type QuestionAction } from "../../api";
+import { answerProblem, isUnconfirmed } from "./answers";
 import type { QuestionAnswer } from "./questionsContext";
 
 export type OpenCard = Question | MergeQuestion;
@@ -20,6 +20,16 @@ export const mergeAndDeleteChoice = 3;
 export const decisionName = (choice: number) => actions[choice]?.name;
 export const mergeAction = (choice: number) => actions[choice].action;
 
+export function actionAnswer(action: QuestionAction): QuestionAnswer {
+  const choice = action.kind === "merge_decision" ? actions.findIndex(item => item.action === action.action) : action.choice ?? 0;
+  return { choice, text: action.text ?? "" };
+}
+
+export function decisionFailure(action: QuestionAction) {
+  if (action.reason_code === "outcome_unconfirmed") return action.reason || "GitLab did not confirm the outcome.";
+  return action.reason || "The decision was not carried out.";
+}
+
 /** What is about to happen, while it can still be undone. */
 export function decisionLabel({ merge, sandbox }: MergeQuestion, { choice, text }: QuestionAnswer) {
   const name = `!${merge.iid}`;
@@ -32,10 +42,11 @@ export function decisionLabel({ merge, sandbox }: MergeQuestion, { choice, text 
 }
 
 export function decisionProblem(reason: unknown) {
+  if (isUnconfirmed(reason)) return "Pandbox could not confirm the decision. Try again to check.";
   if (reason instanceof APIError) switch (reason.code) {
+    case "decision_in_progress": return "Another decision about this merge request is being carried out. Nothing more was done.";
     case "question_closed": return "This merge request is no longer waiting for you. Nothing was done.";
     case "merge_request_changed": return "The merge request changed or its pipeline runs again. Nothing was done.";
-    case "decision_in_progress": return "Another decision about this merge request is being carried out. Nothing more was done.";
     case "merge_refused": return `${reason.message}.`;
     case "gitlab_forbidden": return "GitLab does not let the connected token do this. Nothing was done.";
     case "gitlab_limited": return "GitLab is limiting requests right now. Try again in a minute.";

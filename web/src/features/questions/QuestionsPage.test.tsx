@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, screen, within } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import { api, type QuestionList } from "../../api";
 import { answerRoom } from "./answers";
-import { card, closedOf, drafts, front, limit, listOf, refusal, renderQuestions, session, wait } from "./questions.test.fixtures";
+import { card, closedOf, drafts, front, limit, listOf, pendingMerge, refusal, renderQuestions, session, wait } from "./questions.test.fixtures";
 
 afterEach(() => {
   cleanup();
@@ -191,4 +191,28 @@ it.each([
   expect(row.getByText(/Your answer was not sent/)).toHaveTextContent("No longer needed.");
   if (choice) expect(row.getByText("2. Slow down")).toBeVisible();
   if (text) expect(row.getByText(text)).toBeVisible();
+});
+
+it.each(["withdrawn", "room_closed"])("shows a %s decision without inventing a merge card or claiming an unknown outcome failed", async state => {
+  const question = "!12 Retry a declined card";
+  const last_action = { ...pendingMerge().action, state: "failed" as const, can_undo: false,
+    reason_code: "outcome_unconfirmed", reason: "GitLab access was lost.", text: "Check the pipeline" };
+  const { ready } = renderQuestions({ open: [], closed: [closedOf(limit, { number: 20, question, state, last_action })] });
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "Answered" }));
+  expect(closed(question).getByText("Merge: outcome unknown. GitLab access was lost.")).toBeVisible();
+  expect(closed(question).getByText("Check the pipeline")).toBeVisible();
+  expect(closed(question).queryByText(/not carried out|not sent|closed by the agent/i)).toBeNull();
+});
+
+it("names a closed Return and falls back to the closing reason", async () => {
+  const question = "!12 Update invoices";
+  const last_action = { ...pendingMerge().action, action: "return" as const, state: "failed" as const, can_undo: false, text: "Review this" };
+  const { ready } = renderQuestions({ open: [], closed: [closedOf(limit, {
+    number: 20, question, state: "withdrawn", close_reason: "The request was closed.", last_action,
+  })] });
+  await ready();
+  fireEvent.click(screen.getByRole("button", { name: "Answered" }));
+  expect(closed(question).getByText("Return: not carried out. The request was closed.")).toBeVisible();
+  expect(closed(question).getByText("Review this")).toBeVisible();
 });

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { VisuallyHidden } from "@mantine/core";
 import { useReducedMotion } from "@mantine/hooks";
-import type { ClosedQuestion, Session } from "../../api";
+import type { ClosedQuestion, QuestionAction, Session } from "../../api";
 import { Button } from "../../ui/Button";
 import { useVoiceSnapshot } from "../voice/useVoice";
 import { answerRoom, isYesNo } from "./answers";
@@ -9,11 +9,10 @@ import type { AnswerVoice } from "./AnswerField";
 import { isFront } from "./CardFrame";
 import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
 import { cardSelection } from "./cardSelection";
-import { DisableSelectableButtons } from "./SelectableButton";
 import { DeckFooter } from "./DeckFooter";
 import { MergeCard } from "./MergeCard";
-import { isMerge, type OpenCard } from "./mergeDecision";
-import { isAnswer, keyOf, useQuestions } from "./questionsContext";
+import { actionAnswer, isMerge, mergeAndDeleteChoice, type OpenCard } from "./mergeDecision";
+import { isAnswer, keyOf, matchesAnswer, useQuestions } from "./questionsContext";
 import { useDeckGestures, type Direction } from "./useDeckGestures";
 import "./deck.css";
 
@@ -24,11 +23,23 @@ const doubleClickMs = 600;
 const shownBars = 12;
 const scrollStep = 90;
 
+const answerInput = ".deck-field textarea";
 const editable = "input, textarea, select, [contenteditable]";
 // These use the arrow keys themselves.
 const ownKeys = "[role=menu], [role=listbox], [role=dialog], [role=tablist], [role=radiogroup], [role=separator]";
 
-export type DeckItem = { key: string; question: OpenCard; missed?: boolean; pending?: boolean };
+// A single line has nowhere to move vertically. Wrapped lines behave like explicit newlines.
+function canLeaveAnswer(field: HTMLTextAreaElement, direction: Direction) {
+  const { value, selectionStart, selectionEnd } = field;
+  if (selectionStart !== selectionEnd) return false;
+  if (selectionStart === (direction < 0 ? 0 : value.length)) return true;
+  if (value.includes("\n")) return false;
+  const style = getComputedStyle(field);
+  const oneLine = parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  return !Number.isFinite(oneLine) || field.scrollHeight <= oneLine + 1;
+}
+
+export type DeckItem = { key: string; question: OpenCard; missed?: boolean; pending?: QuestionAction };
 type Leaving = { key: string; to: "left" | "right" | "up"; unfolded: boolean };
 
 /** The open questions as a deck: one card at a time, answered or passed. */
@@ -48,9 +59,12 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
   const [widths, setWidths] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [room, setRoom] = useState(0);
   const place = useRef(0);
-  const decided = useRef(-Infinity);
+  const pointerClick = useRef(false);
+  const lastClick = useRef(-Infinity);
 
   const [editing, setEditing] = useState<string>();
+  // A browser blur (for example, when a card disappears) is not an intentional end to typing.
+  const typing = useRef(false);
   const blockedUntil = useRef(0);
   const previousOrder = useRef<string[]>([]);
   const items = useMemo(() => {
@@ -60,10 +74,13 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     ];
     for (const question of list?.pending ?? []) {
       const key = keyOf(question);
-      if (!question.local && (editing === key || isAnswer(drafts.get(key)))) {
+      const { action } = question;
+      const draft = drafts.get(key);
+      const writing = isAnswer(draft) && (action.state !== "executing" || !matchesAnswer(draft, actionAnswer(action)));
+      if (action.state === "checking" || (!question.local && (editing === key || writing))) {
         // Keep the same keyed field mounted while another device decides.
         const at = previousOrder.current.indexOf(key);
-        deck.splice(Math.max(0, at), 0, { key, question, pending: true });
+        deck.splice(Math.max(0, at), 0, { key, question, pending: question.action });
       } else if (leaving?.key === key) deck.push({ key, question });
     }
     return deck;
@@ -98,29 +115,39 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     setSelected(key);
   };
   const page = (direction: Direction) => {
-    if (canPage(direction)) select(cards[index + direction].key);
+    if (!canPage(direction)) return;
+    typing.current = false;
+    select(cards[index + direction].key);
   };
-  // The arrows and a swipe answer a yes/no question, the numbers any other
-  // question. A merge request is decided only by its own buttons.
-  const asked = current && !current.missed && !current.pending && !isMerge(current.question) ? current.question : undefined;
+  const open = current && !current.missed && !current.pending ? current.question : undefined;
+  const asked = open && !isMerge(open) ? open : undefined;
+  const merge = open && isMerge(open) && open.merge.can_decide ? open.merge : undefined;
   const swipe = asked !== undefined && isYesNo(asked);
-  const respond = (choice: number, text: string) => {
+  const choices = merge ? mergeAndDeleteChoice : !swipe && asked ? asked.options.length : 0;
+  // A run of numbered answers must not decide a newly exposed or revised merge request.
+  const mergeKeysFrom = useRef(0);
+  useLayoutEffect(() => {
+    mergeKeysFrom.current = Date.now() + doubleClickMs;
+  }, [currentKey, merge?.sha, merge?.target_branch]);
+  const respond = (choice: number, text: string, retry?: () => void) => {
     const room = answerRoom(text);
-    if (!current || current.missed || current.pending || Date.now() < blockedUntil.current || dictating || !choice && !text.trim() || room !== undefined && room < 0) return;
-    decided.current = Date.now();
+    if (!current || current.missed || current.pending || Date.now() < blockedUntil.current || dictating || !choice && !text.trim() || room !== undefined && room < 0) return false;
+    typing.current = false;
     if (!reducedMotion) setLeaving({ key: current.key, unfolded, to: !choice || !swipe ? "up" : choice === swipedChoice(1) ? "right" : "left" });
     select();
-    answer(current.question, { choice, text });
+    if (retry) retry();
+    else answer(current.question, { choice, text });
+    return true;
   };
-  const choose = (choice: number) => { if (current) respond(choice, drafts.get(current.key).text); };
+  const choose = (choice: number) => Boolean(current && respond(choice, drafts.get(current.key).text));
   // A double click must not also answer the card that moves into the same spot.
-  const press = (decide: () => void) => {
-    if (Date.now() - decided.current >= doubleClickMs) decide();
+  const press = (decide: () => boolean) => {
+    if (pointerClick.current && Date.now() - lastClick.current < doubleClickMs) return;
+    if (decide() && pointerClick.current) lastClick.current = Date.now();
   };
   const takeBack = async () => {
-    const result = undo();
-    const question = result instanceof Promise ? await result : result;
-    if (!question) return;
+    const question = await undo();
+    if (!question || focusedField()) return;
     setLeaving(undefined);
     select(keyOf(question));
   };
@@ -171,6 +198,8 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     swipe: swipe ? side => choose(swipedChoice(side)) : undefined,
   });
 
+  // After paging, repeats of the same press go to the new card instead of the field.
+  const fieldArrow = useRef("");
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || root.current?.closest("[inert]")) return;
     if (event.target instanceof Element && event.target.closest("[data-question-gallery]")) return;
@@ -193,8 +222,20 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
       event.preventDefault();
       return;
     }
-    if (field || dictating || !current || event.target instanceof Element && event.target.closest(`${editable}, ${ownKeys}`)) return;
+    if (dictating || !current) return;
     const direction = event.key === "ArrowDown" ? 1 : event.key === "ArrowUp" ? -1 : 0;
+    if (!event.repeat) fieldArrow.current = "";
+    if (direction && fieldArrow.current === event.key) return;
+    if (field) {
+      if (direction && !event.repeat && canPage(direction) && field instanceof HTMLTextAreaElement &&
+        field.closest(".deck-field") && canLeaveAnswer(field, direction)) {
+        fieldArrow.current = event.key;
+        event.preventDefault();
+        page(direction);
+      }
+      return;
+    }
+    if (event.target instanceof Element && event.target.closest(`${editable}, ${ownKeys}`)) return;
     const side = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     // Outside the deck a key belongs to the button or link that has the focus.
     const elsewhere = event.target instanceof Element && !root.current?.contains(event.target) && event.target.closest("button, a, summary, [role=button]");
@@ -202,9 +243,9 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     if (direction) {
       if (unfolded) body.current?.scrollBy({ top: direction * scrollStep });
       else page(direction);
-    } else if (event.repeat || !asked || elsewhere) return;
+    } else if (event.repeat || elsewhere || typing.current) return;
     else if (side && swipe) choose(swipedChoice(side));
-    else if (number && !swipe && number <= asked.options.length) choose(number);
+    else if (number && number <= choices && (!merge || !event.shiftKey && Date.now() >= mergeKeysFrom.current)) choose(number);
     else return;
     event.preventDefault();
   };
@@ -214,13 +255,20 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     // Capture before the dialog consumes Escape and unmounts. On the last
     // image the focused Next button disappears, so the target can be body.
     let viewerOpen = false;
-    const capture = () => {
+    const pointerDown = (event: PointerEvent) => {
+      if (!(event.target instanceof Element && event.target.matches(answerInput))) typing.current = false;
+    };
+    const capture = (event: KeyboardEvent) => {
+      if (event.key === "Escape" || event.key === "Tab") typing.current = false;
+      else if (event.target instanceof Element && event.target.matches(answerInput)) typing.current = true;
       viewerOpen = Boolean(root.current?.querySelector("[data-gallery-open]"));
     };
     const listen = (event: KeyboardEvent) => { if (!viewerOpen) keyDown.current(event); };
+    window.addEventListener("pointerdown", pointerDown, true);
     window.addEventListener("keydown", capture, true);
     window.addEventListener("keydown", listen);
     return () => {
+      window.removeEventListener("pointerdown", pointerDown, true);
       window.removeEventListener("keydown", capture, true);
       window.removeEventListener("keydown", listen);
     };
@@ -239,11 +287,13 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
       <Button variant="link" className="deck-answered" onClick={onAnswered}>Answered</Button>
     </div>
     <div className="deck-stage" ref={stage}
-      onKeyDownCapture={event => {
-        // Keyboard activation and form submission are independent of the previous click.
-        if (event.key === "Enter" || event.key === " ") decided.current = -Infinity;
+      onClickCapture={event => { pointerClick.current = event.detail > 0; }}
+      onKeyDownCapture={() => { pointerClick.current = false; }}
+      onFocusCapture={event => {
+        if (event.target.matches(answerInput)) typing.current = true;
+        if (event.target.matches(editable)) { setTarget(undefined); setEditing(currentKey); }
       }}
-      onFocusCapture={event => { if (event.target.matches(editable)) setEditing(currentKey); }}
+      onInputCapture={event => { if (event.target instanceof Element && event.target.matches(answerInput)) typing.current = true; }}
       onBlurCapture={event => { if (event.target.matches(editable)) setEditing(undefined); }}>
       {!current && <div className="deck-done">
         <strong>All decided</strong>
@@ -255,15 +305,23 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
         const position = cards.indexOf(item) - index;
         if (!gone && (!item.pending && away.has(item.key) || position < -1 || position > 2)) return null;
         const session = sessions.find(session => session.id === item.question.session_id);
+        const error = item.pending ? undefined : errors.get(item.key);
+        const check = error?.check;
+        const changed = check && isMerge(item.question) && (check.sha !== item.question.merge.sha || check.target_branch !== item.question.merge.target_branch);
+        const retry = () => {
+          const value = check?.answer ?? drafts.get(item.key);
+          return respond(value.choice, value.text, check?.retry);
+        };
         return <DeckSlot key={item.key} body={body} question={item.question} missed={item.missed} pending={item.pending}
           outcome={item.missed ? list?.closed.find(other => keyOf(other) === keyOf(item.question)) : undefined}
           position={{ place: gone ? 0 : position, leaving: gone, unfolded: gone ? Boolean(leaving?.unfolded) : unfoldedKey === item.key, now, onOpenChat: session && (() => onOpen(session)) }}
           // A wide card must not stick out behind a narrow one.
           width={widths.get(!gone && position > 0 && currentKey ? currentKey : item.key)} room={room}
           onWidth={width => setWidths(previous => previous.get(item.key) === width ? previous : new Map(previous).set(item.key, width))}
-          onUnfold={open => setUnfoldedKey(open ? item.key : undefined)} disabled={dictating || Boolean(item.pending)} error={item.pending ? undefined : errors.get(item.key)?.message} voice={voice}
+          onUnfold={open => setUnfoldedKey(open ? item.key : undefined)} disabled={dictating || Boolean(item.pending)}
+          error={changed ? "The merge request changed. Review it and decide again." : error?.message} voice={voice}
           onChoose={choice => press(() => choose(choice))} onSend={text => press(() => respond(0, text))}
-          onRetry={() => press(() => { const draft = drafts.get(item.key); respond(draft.choice, draft.text); })} />;
+          onRetry={!isMerge(item.question) || (check && !changed) ? () => press(retry) : undefined} />;
       })}
       {several && <div className="deck-steps">
         <button type="button" aria-label="Previous question" disabled={!canPage(-1)} onClick={() => page(-1)}>↑</button>
@@ -271,11 +329,11 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
       </div>}
     </div>
     <DeckFooter cards={cards} currentKey={currentKey} dictating={dictating} onUndo={takeBack} onShow={select}>
-      {current?.pending && <p role="status">Answer pending on another device</p>}
+      {current?.pending?.kind === "answer" && <p role="status">Answer pending on another device</p>}
       {current?.missed && list?.closed.some(item => keyOf(item) === keyOf(current.question) && item.state === "answered") &&
         <p role="status">Answered on another device</p>}
       {current && !current.missed && !current.pending && <p className="deck-keys" aria-hidden="true">
-        {!asked ? null : swipe ? <><kbd>←</kbd> No <kbd>→</kbd> Yes</> : <><kbd>1</kbd>–<kbd>{asked.options.length}</kbd> choose</>}
+        {swipe ? <><kbd>←</kbd> No <kbd>→</kbd> Yes</> : choices > 0 && <><kbd>1</kbd>–<kbd>{choices}</kbd> choose</>}
         {several && <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>}
       </p>}
     </DeckFooter>
@@ -289,10 +347,6 @@ function DeckSlot({ body, question, outcome, ...card }: Omit<DeckCardProps, "bod
   const own = useRef<HTMLDivElement>(null);
   const front = isFront(card.position);
   useLayoutEffect(() => { if (front) body.current = own.current; }, [front, body]);
-  return isMerge(question) ? <fieldset disabled={card.pending} style={{ display: "contents" }}>
-    <DisableSelectableButtons value={Boolean(card.pending)}>
-      <MergeCard {...card} question={question} body={own} />
-    </DisableSelectableButtons>
-  </fieldset>
+  return isMerge(question) ? <MergeCard {...card} question={question} body={own} />
     : <DeckCard {...card} question={question} outcome={outcome} body={own} />;
 }

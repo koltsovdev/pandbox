@@ -54,11 +54,15 @@ type MergeForm struct {
 // MergeRequest is one watched merge request. It lives in the document of its
 // conversation until the last message about it is admitted.
 type MergeRequest struct {
-	Number    int64  `bson:"number" json:"-"` // from the numbers of the questions
-	Project   string `bson:"project" json:"-"`
-	IID       int    `bson:"iid" json:"iid"`
-	MergeForm `bson:",inline"`
-	Stage     string `bson:"stage" json:"-"`
+	// UnseenFailure keeps the comment until a failed decision is shown
+	// on an open card or admitted with the end of the watch.
+	UnseenFailure bool            `bson:"unseen_failure,omitempty" json:"-"`
+	Action        *QuestionAction `bson:"action,omitempty" json:"-"`
+	Number        int64           `bson:"number" json:"-"` // from the numbers of the questions
+	Project       string          `bson:"project" json:"-"`
+	IID           int             `bson:"iid" json:"iid"`
+	MergeForm     `bson:",inline"`
+	Stage         string `bson:"stage" json:"-"`
 	// Since is when the stage began, or its commit was first seen.
 	Since time.Time `bson:"since" json:"-"`
 	// What GitLab showed last; empty before the first read.
@@ -144,6 +148,7 @@ func (r *runner) dropMergeRequest(number int64) {
 func (r *runner) closeRoomMergeRequests() {
 	for _, request := range r.conv.MergeRequests {
 		if request.Stage != MergeMerged {
+			r.closeDecision(request, QuestionRoomClosed, "room_closed")
 			r.recordMergeRequest(Primary, request, QuestionRoomClosed, nil)
 		}
 	}

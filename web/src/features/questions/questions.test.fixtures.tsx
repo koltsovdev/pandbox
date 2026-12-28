@@ -55,6 +55,12 @@ export function pendingOf(question: Question, actionID = "other"): PendingQuesti
     undo_until: "2026-12-25T11:00:05.000Z", conversation_id: question.conversation_id, number: question.number,
   } };
 }
+export function pendingMerge(state: "pending" | "executing" | "checking" = "pending"): PendingQuestion {
+  return { ...ready, action: {
+    ...pendingOf(limit, "decision").action, kind: "merge_decision", number: ready.number, action: "merge",
+    sha: ready.merge.sha, target_branch: ready.merge.target_branch, state, can_undo: state === "pending",
+  } };
+}
 export const listOf = (open: OpenCard[], closed: ClosedQuestion[] = []): QuestionList =>
   ({ pending: [], server_time: serverTime, open: open.filter((card): card is Question => !isMerge(card)), merges: open.filter(isMerge), closed });
 export const refusal = (status: number, code: string, message = code) =>
@@ -75,7 +81,12 @@ export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], c
   const undo = vi.spyOn(api, "undoQuestion").mockImplementation(async (conversation_id, number, key) => ({
     action: { kind: "answer", conversation_id, number, action_id: key, state: "cancelled", can_undo: false }, server_time: serverTime,
   }));
-  const decide = vi.spyOn(api, "decideMergeRequest").mockResolvedValue();
+  const decide = vi.spyOn(api, "decideMergeRequest").mockImplementation(async (conversation_id, number, value, key) => ({
+    action: { ...pendingMerge().action, conversation_id, number, action_id: key, ...value }, server_time: serverTime,
+  }));
+  const undoMerge = vi.spyOn(api, "undoMergeDecision").mockImplementation(async (conversation_id, number, key) => ({
+    action: { kind: "merge_decision", conversation_id, number, action_id: key, state: "cancelled", can_undo: false }, server_time: serverTime,
+  }));
   const pipeline = vi.spyOn(api, "mergeRequestPipeline").mockResolvedValue({ jobs: [], more: false });
   const onOpen = vi.fn();
   const app = {} as { state: QuestionState; signal: (value: QuestionSignals) => void; showSessions: (sessions: Session[]) => void; showPage: (shown: boolean) => void };
@@ -92,7 +103,7 @@ export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], c
   }
   const view = render(<MantineProvider env="test"><App /></MantineProvider>);
   return {
-    view, questions, answer, undo, decide, pipeline, onOpen, app,
+    view, questions, answer, undo, decide, undoMerge, pipeline, onOpen, app,
     ready: () => wait(),
     /** The list as V1 serves it from now on, read as after an event of the stream. */
     serve: async (next: QuestionList) => {

@@ -19,6 +19,24 @@ type mergeMessage struct {
 // save never tells it twice.
 func (r *runner) tellMergeRequest(request MergeRequest, key string, message mergeMessage) error {
 	key = mergeMessageKey(request.Number, key)
+	if a := request.Action; a.Active() {
+		// The watch confirmed the requested effect. Record the final action
+		// together with the one message and the normal GitLab outcome.
+		key = a.messageKey()
+		settle := message.settle
+		message.settle = func() {
+			r.finishAction(*a, AnswerExecuted, "")
+			settle()
+		}
+	} else if request.UnseenFailure {
+		// The watch ended before the failed decision could reappear on
+		// an open card. Keep its comment with the terminal observation.
+		settle := message.settle
+		message.settle = func() {
+			r.closeDecision(request, QuestionWithdrawn, request.Action.ReasonCode)
+			settle()
+		}
+	}
 	return r.admitMergeMessage(request, key, mergeMessageFingerprint(key), message)
 }
 
