@@ -2496,6 +2496,7 @@ function WorkspaceContent({
         grouped={sidebarGrouped}
         inventoryReady={workspaceAuthoritative}
         connectionBadge={connectionBadge}
+        integrations={integrations}
         runtimeSource={runtimeSource}
         now={agentNow}
         cursors={tabCursors}

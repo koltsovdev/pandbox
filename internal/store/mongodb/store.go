@@ -83,6 +83,7 @@ var collectionNames = [...]string{
 	ConversationMessagesCollection,
 	RecentConfigurationsCollection,
 	RecentAgentModelsCollection,
+	SubscriptionLimitsCollection,
 	MattermostLinksCollection,
 	TelegramLinksCollection,
 	StorageCollection,
@@ -390,6 +391,7 @@ func collectionValidators() map[string]bson.M {
 		ConversationMessagesCollection:  conversationMessageValidator(),
 		RecentConfigurationsCollection:  recentConfigurationValidator(),
 		RecentAgentModelsCollection:     recentAgentModelValidator(),
+		SubscriptionLimitsCollection:    subscriptionLimitsValidator(),
 		MattermostLinksCollection:       mattermostLinksValidator(),
 		TelegramLinksCollection:         telegramLinksValidator(),
 		EnvironmentProfilesCollection: jsonSchema([]string{"owner_id", "active", "name", "revision", "definition", "status", "created_at", "updated_at"}, bson.M{

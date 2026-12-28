@@ -392,6 +392,9 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		return fmt.Errorf("attach Codex login terminal service: %w", err)
 	}
 	integrationService.ConfigureClaude(immutableBaseImage, store)
+	if limitStore, ok := store.(integrations.SubscriptionLimitStore); ok {
+		integrationService.ConfigureSubscriptionLimits(limitStore, executionService)
+	}
 	executionService.SetAgentFailureNotifier(integrationService.NotifyAgentFailure)
 	terminalService.SetAgentFailureNotifier(integrationService.NotifyAgentFailure)
 	if checkStore, ok := store.(interface {
@@ -560,6 +563,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		conversationService.SetAuditRecorder(audit)
 		conversationService.SetConversationChangeNotifier(workspaceManager.InvalidateConversations)
 		conversationService.SetConversationActivityNotifier(workspaceManager.InvalidateConversationActivity)
+		conversationService.SetSubscriptionReporter(integrationService.ReportSubscriptionLimits)
 		// Recovery can start agent processes, and their tools are fixed at the
 		// start. The chat resolver follows when the integrations exist.
 		conversationService.SetChatFileExports(sessionService, nil)

@@ -6,9 +6,11 @@ type Props = Pick<TooltipProps, "children" | "label" | "opened" | "position" | "
   variant?: "action";
   shortcut?: readonly string[];
   description?: ReactNode;
+  /** Whether a tap opens it. The browser ends the hover it emulates for a tap at once, so a tooltip that has to stay is opened by its owner. */
+  touch?: boolean;
 };
 
-export function Tooltip({ position = "top", label, variant, shortcut, description, ...props }: Props) {
+export function Tooltip({ position = "top", label, variant, shortcut, description, touch = variant !== "action", ...props }: Props) {
   const action = variant === "action";
   return (
     <MantineTooltip
@@ -28,7 +30,7 @@ export function Tooltip({ position = "top", label, variant, shortcut, descriptio
       inline
       interactive={!action}
       multiline
-      events={{ hover: true, focus: true, touch: !action }}
+      events={{ hover: true, focus: true, touch }}
     />
   );
 }

@@ -4891,6 +4891,32 @@ components:
         check_running: { type: boolean }
         check_stage: { type: string, enum: [prepare, request] }
         diagnostic: { type: string }
+        subscription_limits: { $ref: '#/components/schemas/SubscriptionLimits' }
+    SubscriptionLimits:
+      type: object
+      additionalProperties: false
+      required: [measured_at, windows]
+      description: >-
+        Last known usage of the connected subscription. Absent when nothing is known about the current account; that is
+        neither zero usage nor an answer without limits, which has an empty list of windows.
+      properties:
+        plan: { type: string, description: The provider's own name of the subscription. }
+        measured_at: { type: string, format: date-time }
+        windows:
+          type: array
+          description: >-
+            One entry per limit, the general ones first, then shortest first. A provider can report any set of windows, and
+            one that has reset is left out.
+          items:
+            type: object
+            additionalProperties: false
+            required: [duration_minutes, used_percent, resets_at, measured_at]
+            properties:
+              scope: { type: string, description: 'The model the limit is for: its name from Codex, an opaque key from Claude Code. Absent on a general limit.' }
+              duration_minutes: { type: integer, format: int64, minimum: 1, description: Length of the window; identifies it within its scope. }
+              used_percent: { type: integer, format: int64, minimum: 0, maximum: 100 }
+              resets_at: { type: string, format: date-time }
+              measured_at: { type: string, format: date-time }
     AgentAnnotation:
       type: object
       additionalProperties: false
@@ -5087,6 +5113,7 @@ components:
           minimum: 0
           description: Server-derived remaining verification lifetime at response generation; clients count it down using elapsed time.
         access_expires_at: { type: string, format: date-time }
+        subscription_limits: { $ref: '#/components/schemas/SubscriptionLimits' }
     ToolBuilderDiagnostics:
       type: object
       description: Authenticated builder health and durable reconciliation evidence; never contains credentials or build logs.

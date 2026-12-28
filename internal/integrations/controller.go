@@ -1259,6 +1259,7 @@ func (s *Service) reconcileCodexClosing(ctx context.Context, ownerID string, sto
 		if !deleted {
 			return errCodexLifecycleChanged
 		}
+		s.forgetLimits(ctx, ownerID, agents.Codex)
 
 		s.mu.Lock()
 		for _, state := range s.flows {

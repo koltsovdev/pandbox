@@ -833,9 +833,26 @@ export interface IntegrationStatus {
     check_running?: boolean;
     check_stage?: string;
     diagnostic?: string;
+    subscription_limits?: SubscriptionUsage;
   };
 }
+/** Usage of a connected subscription. No windows is an answer: the provider limits nothing now. */
+export interface SubscriptionUsage {
+  plan?: string;
+  measured_at: string;
+  windows: SubscriptionWindow[];
+}
+/** One usage limit; its scope and duration identify it. */
+export interface SubscriptionWindow {
+  /** The model the limit is for: its name from Codex, an opaque key from Claude Code. A general limit has none. */
+  scope?: string;
+  duration_minutes: number;
+  used_percent: number;
+  resets_at: string;
+  measured_at: string;
+}
 export interface CodexConnectionStatus {
+  subscription_limits?: SubscriptionUsage;
   can_launch: boolean;
   credentials_saved?: boolean;
   instance_id?: string;

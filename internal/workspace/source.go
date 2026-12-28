@@ -44,7 +44,7 @@ func (s ServiceSource) IntegrationStatus(ctx context.Context, ownerID string) (I
 		RuntimeRevision: status.Codex.RuntimeRevision, Revision: status.Codex.Revision, CredentialRevision: status.Codex.CredentialRevision,
 		CheckedAt: status.Codex.CheckedAt, LastSuccessAt: status.Codex.LastSuccessAt,
 		FreshUntil: status.Codex.FreshUntil, AccessExpiresAt: status.Codex.AccessExpiresAt,
-		FreshForMS: status.Codex.FreshForMS,
+		FreshForMS: status.Codex.FreshForMS, SubscriptionLimits: status.Codex.SubscriptionLimits,
 	}}, nil
 }
 
