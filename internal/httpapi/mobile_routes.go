@@ -22,6 +22,8 @@ const (
 const (
 	mobileConfigPath        = "/api/v1/mobile/config"
 	mobileLoginPath         = "/api/v1/mobile/auth/login"
+	mobileLoginStartPath    = mobileLoginPath + "/start"
+	mobileLoginCompletePath = mobileLoginPath + "/complete"
 	mobileLogoutPath        = "/api/v1/mobile/auth/logout"
 	mobileSessionPath       = "/api/v1/mobile/auth/session"
 	mobileDevicesPath       = "/api/v1/auth/mobile-devices"
@@ -36,6 +38,8 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 	policy := map[string]mobileAccess{
 		"GET " + mobileConfigPath:               mobileIgnoresCredentials,
 		"POST " + mobileLoginPath:               mobileRejectsCredentials,
+		"POST " + mobileLoginStartPath:          mobileRejectsCredentials,
+		"POST " + mobileLoginCompletePath:       mobileRejectsCredentials,
 		"POST " + mobileLogoutPath:              mobileOpen,
 		"GET " + mobileSessionPath:              mobileOpen,
 		"GET " + mobileDevicesPath:              mobileClosed,

@@ -111,7 +111,8 @@ type Owner struct {
 	// MobileDeviceEpoch is a random value replaced by "revoke all mobile
 	// devices". A device issued under another epoch is invalid; web sessions
 	// are unaffected.
-	MobileDeviceEpoch string `bson:"mobile_device_epoch,omitempty" json:"-"`
+	MobileDeviceEpoch string             `bson:"mobile_device_epoch,omitempty" json:"-"`
+	MobileLoginGrants []mobileLoginGrant `bson:"mobile_login_grants,omitempty" json:"-"`
 }
 
 func (o Owner) MFAEnabled() bool { return o.MFA != nil }

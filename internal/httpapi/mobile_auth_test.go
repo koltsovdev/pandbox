@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/auth"
+	"github.com/pquerna/otp/totp"
 )
 
 func decodeBody(t *testing.T, result *httptest.ResponseRecorder) map[string]any {
@@ -32,7 +33,7 @@ func TestMobileConfigIsPublicAndMinimal(t *testing.T) {
 	if plain.Code != http.StatusOK || plain.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("config = %d %v", plain.Code, plain.Header())
 	}
-	want := `{"mobile_access":{"available":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
+	want := `{"mobile_access":{"available":true,"two_step_login":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
 	if got, _ := json.Marshal(decodeBody(t, plain)); string(got) != want {
 		t.Fatalf("config body = %s, want %s", got, want)
 	}
@@ -53,7 +54,7 @@ func TestMobileConfigIsPublicAndMinimal(t *testing.T) {
 	}
 
 	insecure := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.PublicOrigin = "http://pandbox.example" })
-	want = `{"mobile_access":{"available":false,"unavailable_reason":"https_origin_required"},"product":"pandbox","supported_mobile_api_versions":[1]}`
+	want = `{"mobile_access":{"available":false,"two_step_login":true,"unavailable_reason":"https_origin_required"},"product":"pandbox","supported_mobile_api_versions":[1]}`
 	if got, _ := json.Marshal(decodeBody(t, insecure.serve(httptest.NewRequest(http.MethodGet, mobileConfigPath, nil)))); string(got) != want {
 		t.Fatalf("config without HTTPS = %s", got)
 	}
@@ -640,5 +641,141 @@ func TestMobileCredentialsStayOutOfRequestLogs(t *testing.T) {
 		if strings.Contains(logs.String(), secret) {
 			t.Fatalf("request log contains a credential: %s", logs.String())
 		}
+	}
+}
+
+func (f *mobileHTTPFixture) startBody() map[string]string {
+	body := f.loginBody("")
+	delete(body, "recovery_code")
+	return body
+}
+
+func (f *mobileHTTPFixture) startGrant() string {
+	f.t.Helper()
+	body := f.startBody()
+	body["model"], body["os_version"], body["app_version"] = "Phone", "26.1", "1.2"
+	result := f.serve(jsonRequest(http.MethodPost, mobileLoginStartPath, body))
+	var challenge struct {
+		Grant     string    `json:"grant"`
+		ExpiresAt time.Time `json:"expires_at"`
+		Next      string    `json:"next_action"`
+	}
+	if result.Code != http.StatusOK || result.Header().Get("Cache-Control") != "no-store" || len(result.Result().Cookies()) != 0 ||
+		json.Unmarshal(result.Body.Bytes(), &challenge) != nil || len(decodeBody(f.t, result)) != 3 ||
+		challenge.Next != "verify_mfa" || len(challenge.Grant) != 43 || !challenge.ExpiresAt.After(time.Now()) {
+		f.t.Fatalf("unexpected login challenge (status %d)", result.Code)
+	}
+	return challenge.Grant
+}
+
+func TestMobileTwoStepHTTPAndCredentialRedaction(t *testing.T) {
+	var logs, audit bytes.Buffer
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) {
+		cfg.Logger = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	f.service.SetAuditRecorder(func(event auth.AuditEvent) {
+		if err := json.NewEncoder(&audit).Encode(event); err != nil {
+			t.Fatal(err)
+		}
+	})
+	grant := f.startGrant()
+	complete := func(body map[string]string) *httptest.ResponseRecorder {
+		body["grant"] = grant
+		return f.serve(jsonRequest(http.MethodPost, mobileLoginCompletePath, body))
+	}
+	recovery := f.nextRecovery()
+	wantError(t, complete(map[string]string{"recovery_code": recovery, "device_name": "replacement"}), 400, "invalid_json")
+	wantError(t, complete(map[string]string{"recovery_code": recovery, "code": "123456"}), 400, "invalid_request")
+	wantError(t, complete(map[string]string{"recovery_code": "incorrect-recovery"}), 401, "invalid_credentials")
+
+	// Exercise actual error logging on both routes, including a failed
+	// attempt to persist the TOTP consumption.
+	code, err := totp.GenerateCode(f.totpKey, time.Now().Add(30*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.store.ownerWriteErr = errors.New("storage unavailable")
+	wantError(t, f.serve(jsonRequest(http.MethodPost, mobileLoginStartPath, f.startBody())), 503, "dependency_unavailable")
+	wantError(t, complete(map[string]string{"code": code}), 503, "dependency_unavailable")
+	f.store.ownerWriteErr = nil
+
+	result := complete(map[string]string{"recovery_code": recovery})
+	body := decodeBody(t, result)
+	token, _ := body["token"].(string)
+	device, _ := body["device"].(map[string]any)
+	if result.Code != 200 || result.Header().Get("Cache-Control") != "no-store" || len(result.Result().Cookies()) != 0 ||
+		len(body) != 4 || body["token_type"] != "Bearer" || !auth.WellFormedMobileToken(token) ||
+		device["name"] != "Owner's iPhone" || len(device) != 5 || device["expires_at"] != body["expires_at"] {
+		t.Fatalf("unexpected device response (status %d)", result.Code)
+	}
+	wantError(t, complete(map[string]string{"recovery_code": recovery}), 401, "login_challenge_expired")
+	if strings.Count(logs.String(), "mobile_sign-in") < 2 || !strings.Contains(audit.String(), "mobile_login_started") ||
+		!strings.Contains(audit.String(), "recovery_code_used") {
+		t.Fatal("missing sign-in error logs or audit events")
+	}
+	for _, secret := range []string{mobileHTTPPassword, grant, token, recovery, "incorrect-recovery", `"` + code + `"`} {
+		if strings.Contains(logs.String(), secret) || strings.Contains(audit.String(), secret) {
+			t.Fatal("sign-in credential appeared in request log or audit")
+		}
+	}
+}
+
+func TestMobileTwoStepHTTPAttemptLimits(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, nil)
+	exchange := func(grant, recovery string) *httptest.ResponseRecorder {
+		return f.serve(jsonRequest(http.MethodPost, mobileLoginCompletePath, map[string]string{"grant": grant, "recovery_code": recovery}))
+	}
+	first := f.startGrant()
+	for range 4 {
+		f.startGrant()
+	}
+	last := f.startGrant() // correct passwords clear the shared IP limiter
+	recovery := f.nextRecovery()
+	wantError(t, exchange(first, recovery), 401, "login_challenge_expired")
+	for range 5 {
+		web := jsonRequest(http.MethodPost, "/api/v1/auth/login", map[string]string{"username": "unknown", "password": "incorrect"})
+		web.Header.Set("Origin", mobileHTTPOrigin)
+		if result := f.serve(web); result.Code != 401 {
+			t.Fatalf("web failure = %d", result.Code)
+		}
+	}
+	wantError(t, f.serve(jsonRequest(http.MethodPost, mobileLoginStartPath, f.startBody())), 429, "rate_limited")
+	if result := exchange(last, recovery); result.Code != 200 {
+		t.Fatalf("IP limiter blocked second step: %d", result.Code)
+	}
+	wantError(t, f.serve(jsonRequest(http.MethodPost, mobileLoginStartPath, f.startBody())), 429, "rate_limited")
+
+	f = newMobileHTTPFixture(t, true, nil)
+	grant := f.startGrant()
+	for range 5 {
+		wantError(t, exchange(grant, "wrong"), 401, "invalid_credentials")
+	}
+	limited := exchange(grant, f.nextRecovery())
+	wantError(t, limited, 429, "rate_limited")
+	if limited.Header().Get("Retry-After") == "" || len(f.store.owner.MobileLoginGrants) != 1 {
+		t.Fatal("missing retry information or grant consumed by rate limit")
+	}
+}
+
+func TestMobileTwoStepHTTPRefusals(t *testing.T) {
+	plain := newMobileHTTPFixture(t, false, nil)
+	start := func(body map[string]string) *httptest.ResponseRecorder {
+		return plain.serve(jsonRequest(http.MethodPost, mobileLoginStartPath, body))
+	}
+	badName, badPassword := plain.startBody(), plain.startBody()
+	badName["username"], badPassword["password"] = "unknown", "wrong"
+	a, b := start(badName), start(badPassword)
+	wantError(t, a, 401, "invalid_credentials")
+	if a.Code != b.Code || a.Body.String() != b.Body.String() {
+		t.Fatal("wrong name and wrong password differ")
+	}
+	wantError(t, start(plain.startBody()), 403, "two_factor_not_enabled")
+	wantError(t, start(plain.loginBody("extra")), 400, "invalid_json")
+	insecure := newMobileHTTPFixture(t, false, func(cfg *HandlerConfig) { cfg.PublicOrigin = "http://pandbox.example" })
+	for _, path := range []string{mobileLoginStartPath, mobileLoginCompletePath} {
+		request := func() *http.Request { return jsonRequest(http.MethodPost, path, map[string]string{}) }
+		wantError(t, insecure.serve(request()), 403, "mobile_unavailable")
+		wantError(t, plain.serve(withBrowser(request(), plain.browser, true)), 400, "ambiguous_credentials")
+		wantError(t, plain.serve(withBearer(request(), "other")), 400, "ambiguous_credentials")
 	}
 }

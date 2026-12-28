@@ -141,6 +141,30 @@ func TestMobileFactorsAreSingleUseAcrossBrowserAndPhone(t *testing.T) {
 			t.Fatalf("losing sign-in = %v, want invalid credentials", err)
 		}
 	}
+
+	// Two servers receive the same grant with different valid factors.
+	// Only the owner CAS winner may issue a device.
+	input := mobileInput("", "")
+	input.Model = "Phone"
+	grant, _, err := m.a.StartMobileLogin(m.ctx, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var issued [2]auth.MobileLoginResult
+	complete := func(i int, service *auth.Service) error {
+		result, err := service.CompleteMobileLogin(m.ctx, grant, "", m.recovery[2+i])
+		issued[i] = result
+		return err
+	}
+	results = race(func() error { return complete(0, m.a) }, func() error { return complete(1, m.b) })
+	winner := exactlyOneAuthSuccess(t, results)
+	if !errors.Is(results[1-winner], auth.ErrLoginChallengeExpired) {
+		t.Fatalf("losing exchange = %v", results[1-winner])
+	}
+	device, err := m.store.MobileDeviceByID(m.ctx, issued[winner].Device.ID)
+	if err != nil || device.Model != input.Model {
+		t.Fatalf("device metadata did not survive grant exchange: %v", err)
+	}
 }
 
 // Whatever the order, a device that authenticates after "revoke all" was
