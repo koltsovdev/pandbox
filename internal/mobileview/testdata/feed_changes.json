@@ -23,6 +23,7 @@
       "state": "completed",
       "data": {
         "name": "Bash",
+        "summary": "go test -race ./...",
         "input_preview": "{\"command\":\"go test -race ./...\"}",
         "output_preview": "ok  \texample.com/app\t4.810s",
         "exit_code": 0,
@@ -52,6 +53,7 @@
       "state": "ended",
       "data": {
         "name": "Read",
+        "summary": "internal/app/build.go",
         "input_preview": "{\"file_path\":\"internal/app/build.go\"}",
         "started_at": "2026-12-02T12:13:00Z",
         "ended_reason": "turn_completed"

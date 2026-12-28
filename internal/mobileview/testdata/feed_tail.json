@@ -140,6 +140,7 @@
       "state": "completed",
       "data": {
         "name": "Bash",
+        "summary": "go test ./...",
         "input_preview": "{\"command\":\"go test ./...\"}",
         "output_preview": "ok  \texample.com/app\t1.204s",
         "exit_code": 0,
@@ -169,6 +170,7 @@
       "state": "failed",
       "data": {
         "name": "Bash",
+        "summary": "go test ./...",
         "input_preview": "{\"command\":\"go test ./...\"}",
         "output_preview": "--- FAIL: TestBuild (0.01s)\n    build_test.go:14: want 2, got 3",
         "is_error": true,
@@ -199,6 +201,7 @@
       "state": "open",
       "data": {
         "name": "Bash",
+        "summary": "go test -race ./...",
         "input_preview": "{\"command\":\"go test -race ./...\"}",
         "started_at": "2026-12-02T12:13:00Z"
       },
@@ -228,6 +231,7 @@
       "state": "open",
       "data": {
         "name": "Read",
+        "summary": "internal/app/build.go",
         "input_preview": "{\"file_path\":\"internal/app/build.go\"}",
         "started_at": "2026-12-02T12:13:00Z"
       },
@@ -329,6 +333,7 @@
       "state": "completed",
       "data": {
         "name": "shell",
+        "summary": "git diff --stat",
         "input_preview": "{\"command\":[\"git\",\"diff\",\"--stat\"]}",
         "output_preview": " internal/app/build.go | 4 ++--",
         "exit_code": 0,

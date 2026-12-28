@@ -361,8 +361,16 @@ func validatedCollectionOptions(validator bson.M) *options.CreateCollectionOptio
 }
 
 func (s *Store) ensureValidatedCollections(ctx context.Context) error {
-	validators := collectionValidators()
-	for name, validator := range validators {
+	current, err := s.currentValidators(ctx)
+	if err != nil {
+		return err
+	}
+	for name, validator := range collectionValidators() {
+		// Avoid taking a collection lock for an unchanged validator. An
+		// index build may still be running after a server restart.
+		if current[name].enforces(validator) {
+			continue
+		}
 		if err := s.checkMutation(); err != nil {
 			return err
 		}

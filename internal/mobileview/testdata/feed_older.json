@@ -27,6 +27,7 @@
       "state": "completed",
       "data": {
         "name": "Bash",
+        "summary": "go test ./...",
         "input_preview": "{\"command\":\"go test ./...\"}",
         "output_preview": "ok  \texample.com/app\t1.204s",
         "exit_code": 0,
@@ -142,6 +143,7 @@
       "state": "open",
       "data": {
         "name": "Bash",
+        "summary": "npm run dev",
         "input_preview": "{\"command\":\"npm run dev\",\"run_in_background\":true}",
         "started_at": "2026-12-02T12:07:00Z"
       },
@@ -172,6 +174,7 @@
       "state": "ended",
       "data": {
         "name": "Bash",
+        "summary": "make lint",
         "input_preview": "{\"command\":\"make lint\"}",
         "started_at": "2026-12-02T12:08:00Z",
         "ended_reason": "turn_completed"

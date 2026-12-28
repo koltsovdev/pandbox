@@ -194,6 +194,7 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 		"GET /v1/conversations/{id}/merge-requests/{number}/pipeline",
 		"GET /v1/sessions", "GET /v1/sessions/{id}", "GET /v1/sessions/{id}/close-check", "GET /v1/sessions/{id}/files/{name}",
 		"GET /v1/sessions/{id}/conversations", "DELETE /v1/sessions/{id}", "POST /v1/conversations", "PUT /v1/sessions/{id}/files/{name}", "GET /v1/instance", "GET /v1/conversations/{id}", "GET /v1/conversations/{id}/events",
+		"GET /v1/conversations/{id}/feed", "GET /v1/conversations/{id}/feed/changes", "GET /v1/conversations/{id}/feed/tools/{origin_seq}",
 		"GET /v1/conversations/{id}/messages/{message_id}", "POST /v1/conversations/{id}/messages",
 		"POST /v1/conversations/{id}/participants/{role}/cancel", "POST /v1/conversations/{id}/stop",
 		"GET /v1/conversations/{id}/history/{seq}/file", "GET /v1/conversations/recent-configurations",
@@ -205,8 +206,8 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	if got := sortedKeys(open); !slices.Equal(got, want) {
 		t.Fatalf("routes not closed to mobile credentials = %q, want %q", got, want)
 	}
-	if len(open) != 46 {
-		t.Fatalf("%d routes are open to mobile credentials, want 46", len(open))
+	if len(open) != 49 {
+		t.Fatalf("%d routes are open to mobile credentials, want 49", len(open))
 	}
 }
 

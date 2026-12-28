@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/mobilefeed"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -48,7 +49,7 @@ func (j *feedJournal) flush() {
 	j.events = j.events[:0]
 }
 
-func participant(eventType string, scope FeedTurnScope, data map[string]any) conversation.Event {
+func participant(eventType string, scope mobilefeed.TurnScope, data map[string]any) conversation.Event {
 	return conversation.Event{Type: eventType, Role: scope.Role, Agent: "claude", Generation: scope.Generation, ExecutionID: scope.ExecutionID,
 		TurnID: scope.TurnID, Data: data}
 }
@@ -113,9 +114,14 @@ func TestFeedReadsAreBoundedByTheirIndex(t *testing.T) {
 	store := readyFeedStore(t)
 	ctx := t.Context()
 	j := &feedJournal{t: t, store: store, id: "feed-heavy", at: time.Now().UTC().Truncate(time.Millisecond)}
-	turn := FeedTurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: "turn-1"}
-	tool := FeedToolSeries{ToolID: "toolu_1", Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1"}
+	turn := mobilefeed.TurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: "turn-1"}
+	tool := mobilefeed.ToolSeries{ToolID: "toolu_1", Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1"}
 	j.add(conversation.Event{Type: conversation.EventConversationStatus, Data: map[string]any{"status": "active", "reason": "sandbox_ready"}})
+	firstQuestion := j.add(conversation.Event{Type: conversation.EventUserQuestion, Data: map[string]any{"question_id": int64(7), "phase": "asked"}})
+	for range 500 {
+		j.add(conversation.Event{Type: conversation.EventUserInput, Data: map[string]any{"question_id": int64(7)}})
+	}
+	lastQuestion := j.add(conversation.Event{Type: conversation.EventUserQuestion, Data: map[string]any{"question_id": int64(7), "phase": "answered"}})
 	origin := j.add(conversation.Event{Type: conversation.EventUserInput, Data: map[string]any{"message_id": "m1", "to": "primary", "text": "first", "delivery": "steer"}})
 	var edit uint64
 	for revision := 2; revision <= 1001; revision++ {
@@ -128,12 +134,12 @@ func TestFeedReadsAreBoundedByTheirIndex(t *testing.T) {
 	started := j.add(participant(conversation.EventAgentTurn, turn, map[string]any{"phase": "started"}))
 	start := j.add(participant(conversation.EventAgentTool, turn, map[string]any{"tool_id": "toolu_1", "name": "Bash", "phase": "started"}))
 	for range 1000 {
-		j.add(participant(conversation.EventAgentStatus, FeedTurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1"}, map[string]any{"state": "waiting", "reason": "approval"}))
+		j.add(participant(conversation.EventAgentStatus, mobilefeed.TurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1"}, map[string]any{"state": "waiting", "reason": "approval"}))
 	}
-	exited := j.add(participant(conversation.EventAgentStatus, FeedTurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1"}, map[string]any{"state": "exited"}))
+	exited := j.add(participant(conversation.EventAgentStatus, mobilefeed.TurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1"}, map[string]any{"state": "exited"}))
 	var firstOther, lastOther uint64
 	for index := range 500 {
-		other := FeedTurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: fmt.Sprint("turn-other-", index)}
+		other := mobilefeed.TurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: fmt.Sprint("turn-other-", index)}
 		seq := j.add(participant(conversation.EventAgentTool, other, map[string]any{"tool_id": "toolu_1", "name": "Bash", "phase": "started"}))
 		firstOther = cmp.Or(firstOther, seq)
 		lastOther = j.add(participant(conversation.EventAgentTool, other, map[string]any{"tool_id": "toolu_1", "name": "Bash", "phase": "completed", "output": "ok"}))
@@ -143,8 +149,8 @@ func TestFeedReadsAreBoundedByTheirIndex(t *testing.T) {
 		plan = j.add(participant(conversation.EventAgentTodo, turn, map[string]any{"items": []any{map[string]any{"text": fmt.Sprint("step ", index), "status": "pending"}}}))
 	}
 	legacyEnd := j.add(conversation.Event{Type: legacyPairStatus, Data: map[string]any{"status": "stopped"}})
-	newProcess := j.add(participant(conversation.EventAgentProcess, FeedTurnScope{Role: conversation.Primary, Generation: 2, ExecutionID: "exec-2"}, map[string]any{"reason": "restart"}))
-	gap := j.add(participant(conversation.EventAgentOutputGap, FeedTurnScope{Role: conversation.Primary, Generation: 2, ExecutionID: "exec-2"}, map[string]any{"reason": "lost"}))
+	newProcess := j.add(participant(conversation.EventAgentProcess, mobilefeed.TurnScope{Role: conversation.Primary, Generation: 2, ExecutionID: "exec-2"}, map[string]any{"reason": "restart"}))
+	gap := j.add(participant(conversation.EventAgentOutputGap, mobilefeed.TurnScope{Role: conversation.Primary, Generation: 2, ExecutionID: "exec-2"}, map[string]any{"reason": "lost"}))
 	ended := j.add(participant(conversation.EventAgentTurn, turn, map[string]any{"phase": "completed", "status": "completed"}))
 	j.flush()
 
@@ -152,7 +158,7 @@ func TestFeedReadsAreBoundedByTheirIndex(t *testing.T) {
 	if err != nil || floor != 0 || through != ended {
 		t.Fatalf("bounds = %d %d %v, want 0 %d", floor, through, err, ended)
 	}
-	expect := func(name string, event *FeedEvent, seq uint64) {
+	expect := func(name string, event *mobilefeed.Event, seq uint64) {
 		t.Helper()
 		if seq == 0 && event != nil || seq != 0 && (event == nil || event.Seq != seq) {
 			t.Fatalf("%s = %+v, want seq %d", name, event, seq)
@@ -161,73 +167,100 @@ func TestFeedReadsAreBoundedByTheirIndex(t *testing.T) {
 			t.Fatalf("%s has no size", name)
 		}
 	}
-	var event *FeedEvent
-	read := func(name string, bound int, seq uint64, call func() (*FeedEvent, error)) {
+	var event *mobilefeed.Event
+	read := func(name string, bound int, seq uint64, call func() (*mobilefeed.Event, error)) {
 		t.Helper()
 		tracedRead(t, store, name, bound, func() (err error) { event, err = call(); return err })
 		expect(name, event, seq)
 	}
-	read("message origin", 3, origin, func() (*FeedEvent, error) {
-		return store.FeedMessageEvent(ctx, NewFeedBudget(32<<20), j.id, "m1", []string{conversation.EventUserInput, conversation.EventMessage, conversation.EventSandboxMessage}, 0, through, false)
+	read("first question phase", 2, firstQuestion, func() (*mobilefeed.Event, error) {
+		return store.FeedQuestionEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, 7, 0, through, false)
 	})
-	read("latest edit", 2, edit, func() (*FeedEvent, error) {
-		return store.FeedMessageEvent(ctx, NewFeedBudget(32<<20), j.id, "m1", []string{conversation.EventMessageEdited}, 0, through, true)
+	read("latest question phase", 2, lastQuestion, func() (*mobilefeed.Event, error) {
+		return store.FeedQuestionEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, 7, 0, through, true)
 	})
-	read("latest delivery", 6, delivered, func() (*FeedEvent, error) {
-		return store.FeedMessageEvent(ctx, NewFeedBudget(32<<20), j.id, "m1", []string{conversation.EventMessageSending, conversation.EventMessageDelivered, conversation.EventMessageDropped,
+	read("message origin", 3, origin, func() (*mobilefeed.Event, error) {
+		return store.FeedMessageEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, "m1", []string{conversation.EventUserInput, conversation.EventMessage, conversation.EventSandboxMessage}, 0, through, false)
+	})
+	read("latest edit", 2, edit, func() (*mobilefeed.Event, error) {
+		return store.FeedMessageEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, "m1", []string{conversation.EventMessageEdited}, 0, through, true)
+	})
+	read("latest delivery", 6, delivered, func() (*mobilefeed.Event, error) {
+		return store.FeedMessageEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, "m1", []string{conversation.EventMessageSending, conversation.EventMessageDelivered, conversation.EventMessageDropped,
 			conversation.EventMessageUnknown, conversation.EventMessageRequeued}, 0, through, true)
 	})
-	read("an edit at a boundary before the latest", 2, edit-1, func() (*FeedEvent, error) {
-		return store.FeedMessageEvent(ctx, NewFeedBudget(32<<20), j.id, "m1", []string{conversation.EventMessageEdited}, 0, edit-1, true)
+	read("an edit at a boundary before the latest", 2, edit-1, func() (*mobilefeed.Event, error) {
+		return store.FeedMessageEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, "m1", []string{conversation.EventMessageEdited}, 0, edit-1, true)
 	})
-	read("the tool's next event", 2, firstOther, func() (*FeedEvent, error) {
-		return store.FeedToolNeighbour(ctx, NewFeedBudget(32<<20), j.id, tool, start, 0, through, false)
+	tracedRead(t, store, "tool proof window", 100, func() error {
+		events, err := store.FeedToolWindow(ctx, mobilefeed.NewBudget(32<<20), j.id, 0, through, 100)
+		if err == nil && (len(events) != 100 || events[0].Seq != through) {
+			t.Fatal(len(events))
+		}
+		return err
 	})
-	read("no next event before the reuse", 1, 0, func() (*FeedEvent, error) {
-		return store.FeedToolNeighbour(ctx, NewFeedBudget(32<<20), j.id, tool, start, 0, exited, false)
+	tracedRead(t, store, "open tool proofs", 6, func() error {
+		events, err := store.FeedOpenProofs(ctx, mobilefeed.NewBudget(32<<20), j.id, []uint64{start, firstOther, lastOther})
+		if err == nil && len(events) != 3 {
+			t.Fatal(len(events))
+		}
+		return err
 	})
-	read("the series past five hundred turns", 2, lastOther, func() (*FeedEvent, error) {
-		return store.FeedToolNeighbour(ctx, NewFeedBudget(32<<20), j.id, tool, plan, 0, through, true)
+	tracedRead(t, store, "has next tool", 2, func() error {
+		found, err := store.FeedHasNextTool(ctx, mobilefeed.NewBudget(32<<20), j.id, tool, start, through)
+		if err == nil && !found {
+			t.Fatal("missing next tool")
+		}
+		return err
 	})
-	read("the tool's start", 2, start, func() (*FeedEvent, error) {
-		return store.FeedToolNeighbour(ctx, NewFeedBudget(32<<20), j.id, tool, start+1, 0, through, true)
+	read("the tool's next event", 2, firstOther, func() (*mobilefeed.Event, error) {
+		return store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(32<<20), j.id, tool, start, 0, through, false)
 	})
-	read("process ended", 6, exited, func() (*FeedEvent, error) {
-		return store.FeedClosingEvent(ctx, NewFeedBudget(32<<20), j.id, FeedClosingProcessEnded, conversation.Primary, start, through)
+	read("no next event before the reuse", 1, 0, func() (*mobilefeed.Event, error) {
+		return store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(32<<20), j.id, tool, start, 0, exited, false)
 	})
-	read("new process", 2, newProcess, func() (*FeedEvent, error) {
-		return store.FeedClosingEvent(ctx, NewFeedBudget(32<<20), j.id, FeedClosingNewProcess, conversation.Primary, start, through)
+	read("the series past five hundred turns", 2, lastOther, func() (*mobilefeed.Event, error) {
+		return store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(32<<20), j.id, tool, plan, 0, through, true)
 	})
-	read("conversation ended (legacy name)", 3, legacyEnd, func() (*FeedEvent, error) {
-		return store.FeedClosingEvent(ctx, NewFeedBudget(32<<20), j.id, FeedClosingConversationEnded, "", start, through)
+	read("the tool's start", 2, start, func() (*mobilefeed.Event, error) {
+		return store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(32<<20), j.id, tool, start+1, 0, through, true)
 	})
-	read("output gap", 2, gap, func() (*FeedEvent, error) {
-		return store.FeedClosingEvent(ctx, NewFeedBudget(32<<20), j.id, FeedClosingOutputGap, conversation.Primary, start, through)
+	read("process ended", 6, exited, func() (*mobilefeed.Event, error) {
+		return store.FeedClosingEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, mobilefeed.ClosingProcessEnded, conversation.Primary, start, through)
 	})
-	read("no process end before it", 6, 0, func() (*FeedEvent, error) {
-		return store.FeedClosingEvent(ctx, NewFeedBudget(32<<20), j.id, FeedClosingProcessEnded, conversation.Primary, start, exited-1)
+	read("new process", 2, newProcess, func() (*mobilefeed.Event, error) {
+		return store.FeedClosingEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, mobilefeed.ClosingNewProcess, conversation.Primary, start, through)
 	})
-	read("turn started", 2, started, func() (*FeedEvent, error) {
-		return store.FeedTurnEvent(ctx, NewFeedBudget(32<<20), j.id, turn, conversation.EventAgentTurn, "started", 0, through, false)
+	read("conversation ended (legacy name)", 3, legacyEnd, func() (*mobilefeed.Event, error) {
+		return store.FeedClosingEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, mobilefeed.ClosingConversationEnded, "", start, through)
 	})
-	read("turn completed", 3, ended, func() (*FeedEvent, error) {
-		return store.FeedTurnEvent(ctx, NewFeedBudget(32<<20), j.id, turn, conversation.EventAgentTurn, "completed", start, through, false)
+	read("output gap", 2, gap, func() (*mobilefeed.Event, error) {
+		return store.FeedClosingEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, mobilefeed.ClosingOutputGap, conversation.Primary, start, through)
 	})
-	read("latest plan", 2, plan, func() (*FeedEvent, error) {
-		return store.FeedTurnEvent(ctx, NewFeedBudget(32<<20), j.id, turn, conversation.EventAgentTodo, "", 0, through, true)
+	read("no process end before it", 6, 0, func() (*mobilefeed.Event, error) {
+		return store.FeedClosingEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, mobilefeed.ClosingProcessEnded, conversation.Primary, start, exited-1)
+	})
+	read("turn started", 2, started, func() (*mobilefeed.Event, error) {
+		return store.FeedTurnEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, turn, conversation.EventAgentTurn, "started", 0, through, false)
+	})
+	read("turn completed", 3, ended, func() (*mobilefeed.Event, error) {
+		return store.FeedTurnEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, turn, conversation.EventAgentTurn, "completed", start, through, false)
+	})
+	read("latest plan", 2, plan, func() (*mobilefeed.Event, error) {
+		return store.FeedTurnEvent(ctx, mobilefeed.NewBudget(32<<20), j.id, turn, conversation.EventAgentTodo, "", 0, through, true)
 	})
 	var more bool
-	var page []FeedEvent
+	var page []mobilefeed.Event
 	tracedRead(t, store, "the page's tools", 9, func() (err error) {
-		page, more, err = store.FeedToolEvents(ctx, NewFeedBudget(32<<20), j.id, []string{"toolu_1"}, 0, through, 8)
+		page, more, err = store.FeedToolEvents(ctx, mobilefeed.NewBudget(32<<20), j.id, []string{"toolu_1"}, 0, through, 8)
 		return err
 	})
 	if !more || page != nil {
 		t.Fatalf("a reused id read with the page: %d events, more %v", len(page), more)
 	}
-	var window []FeedEvent
+	var window []mobilefeed.Event
 	tracedRead(t, store, "window", 200, func() (err error) {
-		window, err = store.FeedWindow(ctx, NewFeedBudget(32<<20), j.id, 0, through, 200, true)
+		window, err = store.FeedWindow(ctx, mobilefeed.NewBudget(32<<20), j.id, 0, through, 200, true)
 		return err
 	})
 	if len(window) != 200 || window[0].Seq != through || window[199].Seq != through-199 {
@@ -236,9 +269,9 @@ func TestFeedReadsAreBoundedByTheirIndex(t *testing.T) {
 }
 
 // seriesOf is the series of a tool event as the feed reads it.
-func seriesOf(event FeedEvent) FeedToolSeries {
+func seriesOf(event mobilefeed.Event) mobilefeed.ToolSeries {
 	toolID, _ := event.Data["tool_id"].(string)
-	return FeedToolSeries{ToolID: toolID, Role: event.Role, Generation: event.Generation, ExecutionID: event.ExecutionID}
+	return mobilefeed.ToolSeries{ToolID: toolID, Role: event.Role, Generation: event.Generation, ExecutionID: event.ExecutionID}
 }
 
 // The page's batched read and the seeks give the same neighbours: across
@@ -252,10 +285,10 @@ func TestFeedToolBatchFindsTheNeighboursSeeksFind(t *testing.T) {
 	store := readyFeedStore(t)
 	ctx := t.Context()
 	j := &feedJournal{t: t, store: store, id: "feed-series", at: time.Now().UTC().Truncate(time.Millisecond)}
-	scope := func(role conversation.Role, generation int, execution, turn string) FeedTurnScope {
-		return FeedTurnScope{Role: role, Generation: generation, ExecutionID: execution, TurnID: turn}
+	scope := func(role conversation.Role, generation int, execution, turn string) mobilefeed.TurnScope {
+		return mobilefeed.TurnScope{Role: role, Generation: generation, ExecutionID: execution, TurnID: turn}
 	}
-	add := func(id, phase string, where FeedTurnScope) uint64 {
+	add := func(id, phase string, where mobilefeed.TurnScope) uint64 {
 		return j.add(participant(conversation.EventAgentTool, where, map[string]any{"tool_id": id, "phase": phase}))
 	}
 	p, peer := conversation.Primary, conversation.Peer
@@ -276,13 +309,13 @@ func TestFeedToolBatchFindsTheNeighboursSeeksFind(t *testing.T) {
 	j.flush()
 	through := j.seq
 
-	all, err := store.FeedWindow(ctx, NewFeedBudget(32<<20), j.id, 0, through, 100, false)
+	all, err := store.FeedWindow(ctx, mobilefeed.NewBudget(32<<20), j.id, 0, through, 100, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	seek := func(event FeedEvent, above, through uint64, before bool) uint64 {
+	seek := func(event mobilefeed.Event, above, through uint64, before bool) uint64 {
 		t.Helper()
-		found, err := store.FeedToolNeighbour(ctx, NewFeedBudget(1<<20), j.id, seriesOf(event), event.Seq, above, through, before)
+		found, err := store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(1<<20), j.id, seriesOf(event), event.Seq, above, through, before)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -309,21 +342,21 @@ func TestFeedToolBatchFindsTheNeighboursSeeksFind(t *testing.T) {
 			t.Errorf("%s: %d, want %d", c.name, got, c.want)
 		}
 	}
-	if _, err := store.FeedToolNeighbour(ctx, NewFeedBudget(1<<20), j.id, FeedToolSeries{ToolID: "b", Role: p, Generation: 1}, 1, 0, through, false); err == nil {
+	if _, err := store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(1<<20), j.id, mobilefeed.ToolSeries{ToolID: "b", Role: p, Generation: 1}, 1, 0, through, false); err == nil {
 		t.Fatal("a series without an execution was read")
 	}
 
 	ids := []string{"a", "b"}
 	for _, bounds := range [][2]uint64{{0, through}, {3, through}, {0, result}, {again, unpaired}} {
 		above, upper := bounds[0], bounds[1]
-		proofs, more, err := store.FeedToolEvents(ctx, NewFeedBudget(32<<20), j.id, ids, above, upper, 100)
+		proofs, more, err := store.FeedToolEvents(ctx, mobilefeed.NewBudget(32<<20), j.id, ids, above, upper, 100)
 		if err != nil || more {
 			t.Fatalf("batch: %v %v", err, more)
 		}
-		if _, more, _ := store.FeedToolEvents(ctx, NewFeedBudget(32<<20), j.id, ids, above, upper, 3); !more {
+		if _, more, _ := store.FeedToolEvents(ctx, mobilefeed.NewBudget(32<<20), j.id, ids, above, upper, 3); !more {
 			t.Fatal("a batch over its limit is not reported")
 		}
-		batched := func(event FeedEvent, before bool) uint64 {
+		batched := func(event mobilefeed.Event, before bool) uint64 {
 			var found uint64
 			for _, proof := range proofs {
 				if seriesOf(proof) != seriesOf(event) {
@@ -390,7 +423,7 @@ func TestFeedIndexesAreBuiltApartFromTheSchema(t *testing.T) {
 		t.Fatalf("after the build: ready %v, logged %v", store.FeedReady(), states)
 	}
 	names := feedIndexNames(t, store)
-	for _, name := range []string{feedMessageIndex, feedToolIndex, feedClosingIndex, feedTurnIndex} {
+	for _, name := range []string{feedMessageIndex, feedToolIndex, feedClosingIndex, feedTurnIndex, feedQuestionIndex} {
 		if names[name] == nil {
 			t.Fatalf("%s is not listed after the build: %v", name, names)
 		}
@@ -595,29 +628,29 @@ func TestFeedReadsSpendTheAnswersBudget(t *testing.T) {
 	store := readyFeedStore(t)
 	ctx := t.Context()
 	j := &feedJournal{t: t, store: store, id: "feed-budget", at: time.Now().UTC().Truncate(time.Millisecond)}
-	turn := FeedTurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: "turn-1"}
+	turn := mobilefeed.TurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: "turn-1"}
 	large := strings.Repeat("x", 1<<20)
 	for index := range 5 {
 		j.add(participant(conversation.EventAgentTool, turn, map[string]any{"tool_id": fmt.Sprint("toolu_", index), "phase": "started", "input": large}))
 	}
 	j.flush()
 
-	budget := NewFeedBudget(5 << 19) // two and a half events
+	budget := mobilefeed.NewBudget(5 << 19) // two and a half events
 	window, err := store.FeedWindow(ctx, budget, j.id, 0, j.seq, 5, true)
-	if !errors.Is(err, ErrFeedBudget) || len(window) != 2 || window[0].Seq != 5 || window[1].Seq != 4 || budget.Left() >= 1<<20 {
+	if !errors.Is(err, mobilefeed.ErrBudget) || len(window) != 2 || window[0].Seq != 5 || window[1].Seq != 4 || budget.Left() >= 1<<20 {
 		t.Fatalf("window over the budget: %d events, %v, left %d", len(window), err, budget.Left())
 	}
 	spent := 5<<19 - budget.Left()
 	if spent != window[0].Bytes+window[1].Bytes || window[0].Bytes < 1<<20 {
 		t.Fatalf("spent %d for events of %d and %d bytes", spent, window[0].Bytes, window[1].Bytes)
 	}
-	if event, err := store.FeedToolNeighbour(ctx, budget, j.id, FeedToolSeries{ToolID: "toolu_0", Role: turn.Role, Generation: 1, ExecutionID: "exec-1"}, 0, 0, j.seq, false); !errors.Is(err, ErrFeedBudget) || event != nil {
+	if event, err := store.FeedToolNeighbour(ctx, budget, j.id, mobilefeed.ToolSeries{ToolID: "toolu_0", Role: turn.Role, Generation: 1, ExecutionID: "exec-1"}, 0, 0, j.seq, false); !errors.Is(err, mobilefeed.ErrBudget) || event != nil {
 		t.Fatalf("a seek over the budget: %+v %v", event, err)
 	}
 
 	// The events outside the range are dropped after reading; they are
 	// spent.
-	budget = NewFeedBudget(32 << 20)
+	budget = mobilefeed.NewBudget(32 << 20)
 	dropped, more, err := store.FeedToolEvents(ctx, budget, j.id, []string{"toolu_0"}, j.seq, j.seq, 4)
 	if err != nil || more || len(dropped) != 0 || budget.Left() == 32<<20 {
 		t.Fatalf("a dropped event: %d events, %v, spent %d", len(dropped), err, 32<<20-budget.Left())
@@ -625,7 +658,7 @@ func TestFeedReadsSpendTheAnswersBudget(t *testing.T) {
 
 	// The page's tool read reads proofs, not bodies; the bodies are read
 	// by seq.
-	budget = NewFeedBudget(32 << 20)
+	budget = mobilefeed.NewBudget(32 << 20)
 	proofs, more, err := store.FeedToolEvents(ctx, budget, j.id, []string{"toolu_0", "toolu_1", "toolu_2", "toolu_3", "toolu_4"}, 0, j.seq, 8)
 	if err != nil || more || len(proofs) != 5 || 32<<20-budget.Left() > 4<<10 {
 		t.Fatalf("proofs: %d events, %v, spent %d", len(proofs), err, 32<<20-budget.Left())
@@ -637,13 +670,13 @@ func TestFeedReadsSpendTheAnswersBudget(t *testing.T) {
 	if err != nil || len(bodies) != 2 || bodies[0].Seq != 2 || bodies[1].Data["input"] != large {
 		t.Fatalf("bodies: %d, %v", len(bodies), err)
 	}
-	if bodies, err := store.FeedEventsAt(ctx, NewFeedBudget(1<<20), j.id, []uint64{1, 2}); !errors.Is(err, ErrFeedBudget) || bodies != nil {
+	if bodies, err := store.FeedEventsAt(ctx, mobilefeed.NewBudget(1<<20), j.id, []uint64{1, 2}); !errors.Is(err, mobilefeed.ErrBudget) || bodies != nil {
 		t.Fatalf("bodies over the budget: %d, %v", len(bodies), err)
 	}
 
 	var queries []feedQuery
 	store.feedTrace = func(query feedQuery) { queries = append(queries, query) }
-	_, err = store.FeedWindow(ctx, NewFeedBudget(32<<20), j.id, 0, j.seq, 0, true)
+	_, err = store.FeedWindow(ctx, mobilefeed.NewBudget(32<<20), j.id, 0, j.seq, 0, true)
 	store.feedTrace = nil
 	if err == nil || len(queries) != 0 {
 		t.Fatalf("a read of limit 0: %v, %d queries", err, len(queries))
@@ -656,8 +689,8 @@ func TestFeedToolNeighbourKeepsBothBounds(t *testing.T) {
 	store := readyFeedStore(t)
 	ctx := t.Context()
 	j := &feedJournal{t: t, store: store, id: "feed-bounds", at: time.Now().UTC().Truncate(time.Millisecond)}
-	turn := FeedTurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: "turn-1"}
-	tool := FeedToolSeries{ToolID: "toolu_1", Role: turn.Role, Generation: 1, ExecutionID: "exec-1"}
+	turn := mobilefeed.TurnScope{Role: conversation.Primary, Generation: 1, ExecutionID: "exec-1", TurnID: "turn-1"}
+	tool := mobilefeed.ToolSeries{ToolID: "toolu_1", Role: turn.Role, Generation: 1, ExecutionID: "exec-1"}
 	first := j.add(participant(conversation.EventAgentTool, turn, map[string]any{"tool_id": "toolu_1", "phase": "started"}))
 	second := j.add(participant(conversation.EventAgentTool, turn, map[string]any{"tool_id": "toolu_1", "phase": "completed"}))
 	third := j.add(participant(conversation.EventAgentTool, turn, map[string]any{"tool_id": "toolu_1", "phase": "completed"}))
@@ -676,7 +709,7 @@ func TestFeedToolNeighbourKeepsBothBounds(t *testing.T) {
 		{"backward above everything", second, first, third, 0, true},
 		{"backward from zero", 0, 0, third, 0, true},
 	} {
-		event, err := store.FeedToolNeighbour(ctx, NewFeedBudget(1<<20), j.id, tool, c.seq, c.above, c.through, c.before)
+		event, err := store.FeedToolNeighbour(ctx, mobilefeed.NewBudget(1<<20), j.id, tool, c.seq, c.above, c.through, c.before)
 		if err != nil || c.want == 0 && event != nil || c.want != 0 && (event == nil || event.Seq != c.want) {
 			t.Errorf("%s: %+v %v, want %d", c.name, event, err, c.want)
 		}

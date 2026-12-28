@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/execution"
 )
 
 // conversationFixture is an active pair: a Codex primary running a turn a
@@ -131,6 +132,31 @@ func TestMessageTextIsTheUsers(t *testing.T) {
 		encoded, _ := json.Marshal(view)
 		if strings.Contains(string(encoded), `"path"`) || strings.Contains(string(encoded), secret) {
 			t.Errorf("%s: the view carries a path or a foreign identifier: %s", tc.name, encoded)
+		}
+	}
+}
+
+func TestConversationContextMeasurement(t *testing.T) {
+	window, threshold, limit, zero := int64(200000), int64(160000), int64(120000), int64(0)
+	for _, tc := range []struct {
+		name        string
+		measurement *execution.ClaudeContext
+		want        string
+	}{
+		{"absent", nil, "null"},
+		{"unknown", &execution.ClaudeContext{Used: -1}, "null"},
+		{"measured zero", &execution.ClaudeContext{Used: 0}, `{"used":0}`},
+		{"above limit", &execution.ClaudeContext{Used: 180000, Limit: &limit, PercentageBase: "threshold", Threshold: &threshold, Window: &window}, `{"used":180000,"limit":120000}`},
+		{"threshold", &execution.ClaudeContext{Used: 1, PercentageBase: "threshold", Threshold: &threshold, Window: &window}, `{"used":1,"limit":160000}`},
+		{"missing threshold", &execution.ClaudeContext{Used: 1, PercentageBase: "threshold", Window: &window}, `{"used":1}`},
+		{"window", &execution.ClaudeContext{Used: 1, Threshold: &threshold, Window: &window}, `{"used":1,"limit":200000}`},
+		{"nonpositive", &execution.ClaudeContext{Used: 1, Limit: &zero, Window: &window}, `{"used":1}`},
+	} {
+		c := conversationFixture()
+		c.Participants[0].Context = tc.measurement
+		got, err := json.Marshal(FromConversation(c, "").Participants[0].Context)
+		if err != nil || string(got) != tc.want {
+			t.Errorf("%s: %s %v", tc.name, got, err)
 		}
 	}
 }

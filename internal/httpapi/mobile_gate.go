@@ -51,6 +51,8 @@ func (g mobileGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		g.next.ServeHTTP(w, r)
 		return
 	}
+	// Device responses are private even when authentication fails.
+	w.Header().Set("Cache-Control", "no-store")
 	_, pattern := g.mux.Handler(r)
 	access := mobileRouteAccess(pattern)
 	// Config reads no credential and answers any method ServeMux maps to it,
@@ -104,8 +106,6 @@ func (g mobileGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx = context.WithValue(context.WithValue(ctx, mobilePrincipalKey{}, principal), requestAuthKindKey{}, authMobile)
-	// Every answer to a device is private; a handler may only narrow this.
-	w.Header().Set("Cache-Control", "no-store")
 	g.next.ServeHTTP(w, r.WithContext(ctx))
 }
 

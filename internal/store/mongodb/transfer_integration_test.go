@@ -8,10 +8,12 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/event"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
@@ -388,14 +390,64 @@ func TestTransferSettlesValidatorsAndIndexesInItsBudget(t *testing.T) {
 func TestStartReadsOnlyACollectionWhoseSchemaChanged(t *testing.T) {
 	store := pairMongoStore(t)
 	ctx := t.Context()
+	var changes atomic.Int32
+	start := storeWith(t, store, "validator-restart", &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+		if e.CommandName == "collMod" {
+			if name := e.Command.Lookup("collMod").StringValue(); name != ConversationEventsCollection {
+				t.Errorf("unexpected collMod on %s", name)
+			}
+			changes.Add(1)
+		}
+	}})
+	target := conversationEventValidator()
+	withMinimum := func(n any) bson.M {
+		v := conversationEventValidator()
+		v["$jsonSchema"].(bson.M)["properties"].(bson.M)["seq"].(bson.M)["minimum"] = n
+		return v
+	}
+	for _, tc := range []struct {
+		name   string
+		option bson.E
+		want   int32
+	}{
+		{"changed minimum", bson.E{Key: "validator", Value: withMinimum(0)}, 1},
+		{"disabled validation", bson.E{Key: "validationLevel", Value: "off"}, 1},
+		{"warnings only", bson.E{Key: "validationAction", Value: "warn"}, 1},
+		{"equivalent double", bson.E{Key: "validator", Value: withMinimum(1.0)}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := store.database.RunCommand(ctx, bson.D{{Key: "collMod", Value: ConversationEventsCollection}, tc.option}).Err(); err != nil {
+				t.Fatal(err)
+			}
+			if err := start.Initialize(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if got := changes.Swap(0); got != tc.want {
+				t.Fatalf("collMod count = %d, want %d", got, tc.want)
+			}
+			current, err := store.currentValidators(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !current[ConversationEventsCollection].enforces(target) {
+				t.Fatal("event validation was not restored")
+			}
+		})
+	}
 	// A document no validator would accept, written past validation: a
 	// start with the schema unchanged does not read the collection for it.
 	if err := store.database.RunCommand(ctx, bson.D{{Key: "insert", Value: ConversationEventsCollection},
 		{Key: "documents", Value: bson.A{bson.M{"_id": "foreign", "note": "not an event"}}}, {Key: "bypassDocumentValidation", Value: true}}).Err(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Initialize(ctx); err != nil {
-		t.Fatalf("a start with the schema unchanged read the history: %v", err)
+	// Rebuild the target maps repeatedly to vary BSON key order.
+	for i := range 20 {
+		if err := start.Initialize(ctx); err != nil {
+			t.Fatalf("unchanged start %d read the history: %v", i+1, err)
+		}
+		if got := changes.Swap(0); got != 0 {
+			t.Fatalf("unchanged start %d: %d collMod commands", i+1, got)
+		}
 	}
 	// Another schema stored (as a release before or after would): read once.
 	if err := store.setValidator(ctx, ConversationEventsCollection, legacyEventValidator()); err != nil {

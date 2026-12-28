@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +17,43 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/execution"
 )
+
+// canonicalValidator ignores document key order and normalizes integral
+// doubles. Revisit those rules before introducing order-sensitive literals
+// or numbers outside the exact integer range of a double.
+func TestCollectionValidatorsFitCanonicalComparison(t *testing.T) {
+	var check func(string, any, bool)
+	check = func(path string, value any, literal bool) {
+		switch v := value.(type) {
+		case bson.D:
+			if literal {
+				t.Errorf("%s contains a document literal", path)
+			}
+			for _, field := range v {
+				check(path+"."+field.Key, field.Value, field.Key == "enum" || field.Key == "$eq")
+			}
+		case bson.A:
+			for i, item := range v {
+				check(fmt.Sprintf("%s[%d]", path, i), item, literal)
+			}
+		case float64:
+			if math.Trunc(v) != v || math.Abs(v) >= 1<<53 {
+				t.Errorf("%s contains double %v", path, v)
+			}
+		}
+	}
+	for name, validator := range collectionValidators() {
+		raw, err := bson.Marshal(validator)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc bson.D
+		if err := bson.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		check(name, doc, false)
+	}
+}
 
 func TestOpenValidatesConfigurationBeforeConnecting(t *testing.T) {
 	tests := []struct {

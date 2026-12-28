@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,110 @@ func TestFeedExamplesMatchTheContract(t *testing.T) {
 		if page, ok := value.(FeedPage); ok && (page.Changes == "") == strings.Contains(name, "tail") {
 			t.Errorf("%s: a tail always continues to changes, an older page never does (changes %q)", name, page.Changes)
 		}
+	}
+}
+
+// One journal, two opening times. The first client sees updates in place.
+// The second reads the answer before the page that owns the question.
+func TestFeedQuestionExamples(t *testing.T) {
+	const question = "Keep the CSV export?"
+	const merge = "!4 Add the export button"
+	asked := primary(FeedItem{
+		ID: "q:6", OriginSeq: 4502, Rev: 4502, At: at(20, 2), UpdatedAt: at(20, 2),
+		Kind: FeedQuestion, State: "asked", Visibility: show(FeedShowPrimary),
+		Data:         FeedQuestionData{Number: 6, CardKind: FeedCardQuestion, Text: question},
+		FallbackText: "Question #6 asked",
+	}, "turn-19")
+	open := peer(FeedItem{
+		ID: "q:7", OriginSeq: 4510, Rev: 4515, At: at(20, 10), UpdatedAt: at(20, 15),
+		Kind: FeedQuestion, State: "open", Visibility: show(FeedShowPeer),
+		Data:         FeedQuestionData{Number: 7, CardKind: FeedCardMergeRequest, Text: merge},
+		FallbackText: "Merge request #7 open for review",
+	}, "turn-6")
+	tail := FeedPage{Schema: FeedSchema, Floor: 4500, Through: 4515, Range: FeedRange{FromSeq: 4501, ThroughSeq: 4515},
+		Items: []FeedItem{asked, open}, Changes: feedCursor("changes", 4515)}
+	Golden(t, "testdata", "feed_questions.json", tail)
+
+	answered := asked
+	answered.Rev, answered.UpdatedAt, answered.State = 4521, at(20, 21), "answered"
+	answered.Data = FeedQuestionData{Number: 6, CardKind: FeedCardQuestion, Text: question, Choice: 1, ChoiceLabel: "yes", Answer: "Keep CSV."}
+	answered.FallbackText = "Question #6 answered"
+	merged := open
+	merged.Rev, merged.UpdatedAt, merged.State = 4534, at(20, 34), "merged"
+	merged.FallbackText = "Merge request #7 merged"
+	input := func(seq uint64, number int64, text, source, fallback string) FeedItem {
+		when := at(20, int(seq-4500))
+		message := FeedMessageData{ID: fmt.Sprintf("msg-%d", seq), To: "primary", State: "accepted", Delivery: "steer",
+			Revision: 1, Text: text, Attachments: []Attachment{}, AcceptedAt: when, QuestionNumber: number}
+		return FeedItem{ID: "m:" + message.ID, OriginSeq: seq, Rev: seq, Kind: FeedUserMessage,
+			At: when, UpdatedAt: when, State: message.State, Visibility: show(source), Data: message, FallbackText: fallback}
+	}
+	reply := input(4522, 6, "Answer from the Questions page:\n#6 Keep the CSV export? → yes. Keep CSV.", FeedShowInput, "Your response to card #6")
+	report := input(4535, 7, "Update from Pandbox, not from the user:\n#7 MR !4 → merged into main on GitLab.\nThe result of the pipeline of main arrives later. Do not poll.", FeedShowSystem, "Pandbox update for merge request #7")
+	changes := FeedChanges{Schema: FeedSchema, Floor: 4500, Through: 4540, Items: []FeedItem{answered, merged, reply, report},
+		Liveness: []FeedLivenessUpdate{}, Next: feedCursor("changes", 4540)}
+	Golden(t, "testdata", "feed_questions_changes.json", changes)
+	newer := FeedPage{Schema: FeedSchema, Floor: 4500, Through: 4540, Range: FeedRange{FromSeq: 4520, ThroughSeq: 4540},
+		Items: []FeedItem{reply, report}, Before: feedCursor("before", 4520), Changes: changes.Next}
+	older := FeedPage{Schema: FeedSchema, Floor: 4500, Through: 4540, Range: FeedRange{FromSeq: 4501, ThroughSeq: 4519},
+		Items: []FeedItem{answered, merged}}
+	Golden(t, "testdata", "feed_questions_tail.json", newer)
+	Golden(t, "testdata", "feed_questions_before.json", older)
+
+	// Jump to question 6. The next page closes the gap to the newer tail.
+	around := FeedPage{Schema: FeedSchema, Floor: 4500, Through: 4540, Range: FeedRange{FromSeq: 4501, ThroughSeq: 4509},
+		Items: []FeedItem{answered}, After: feedCursor("after", 4509)}
+	bridge := FeedPage{Schema: FeedSchema, Floor: 4500, Through: 4540, Range: FeedRange{FromSeq: 4510, ThroughSeq: 4519},
+		Items: []FeedItem{merged}, Before: feedCursor("before", 4510), After: feedCursor("after", 4519)}
+	Golden(t, "testdata", "feed_questions_around.json", around)
+	Golden(t, "testdata", "feed_questions_after.json", bridge)
+
+	for name, pages := range map[string][]FeedPage{"before": {newer, older}, "around": {newer, around, bridge}} {
+		client := &feedClient{items: map[string]FeedItem{}}
+		for _, page := range pages {
+			client.page(page)
+		}
+		live := &feedClient{items: map[string]FeedItem{}}
+		live.page(tail)
+		live.changes(changes)
+		if len(client.items) != 4 || !reflect.DeepEqual(client.items, live.items) {
+			t.Errorf("%s and live changes disagree on the four rows", name)
+		}
+	}
+}
+
+func TestFeedToolDetailExamples(t *testing.T) {
+	data := goTest(FeedToolCompleted)
+	shortened := false
+	detail := FeedToolDetail{Schema: FeedSchema, ID: "t:4240", OriginSeq: 4240, Rev: 4241,
+		Input: &data.InputPreview, Output: &data.OutputPreview, OutputShortenedInStorage: &shortened}
+	Golden(t, "testdata", "feed_tool_detail.json", detail)
+
+	// Deliberately small chunks illustrate a split inside the input.
+	first, last, empty := "café ", "☕", ""
+	part := FeedToolDetail{Schema: FeedSchema, ID: "t:4580", OriginSeq: 4580, Rev: 4590,
+		Input: &first, Next: feedCursor("tool", 4580)}
+	Golden(t, "testdata", "feed_tool_detail_more.json", part)
+	part.Input, part.Output, part.Next = &last, &empty, ""
+	part.OutputShortenedInStorage = &shortened
+	Golden(t, "testdata", "feed_tool_detail_last.json", part)
+	shortened = true
+	part.ID, part.OriginSeq, part.Rev = "e:4591", 4591, 4591
+	part.Input, part.Output, part.InputRecovered = &data.InputPreview, &first, true
+	Golden(t, "testdata", "feed_tool_detail_shortened.json", part)
+	part.OutputShortenedInStorage, part.ID, part.OriginSeq, part.Rev = nil, "e:80", 80, 80
+	Golden(t, "testdata", "feed_tool_detail_legacy.json", part)
+}
+
+func TestFeedErrorExamples(t *testing.T) {
+	for code, message := range map[string]string{
+		"tool_detail_stale": "The tool is still open or has changed. Reload its details after the feed updates.",
+		"not_found":         "Not found",
+		"feed_unavailable":  "The conversation feed is temporarily unavailable.",
+		"invalid_cursor":    "Invalid feed cursor",
+		"invalid_request":   "Invalid feed request",
+	} {
+		Golden(t, "testdata", "feed_error_"+code+".json", map[string]any{"error": map[string]string{"code": code, "message": message}})
 	}
 }
 
@@ -113,7 +218,7 @@ func live(state string, through uint64) *FeedLiveness {
 }
 
 func goTest(state string) FeedToolData {
-	data := FeedToolData{Name: "Bash", InputPreview: `{"command":"go test ./..."}`, StartedAt: atRef(11, 0)}
+	data := FeedToolData{Name: "Bash", Summary: "go test ./...", InputPreview: `{"command":"go test ./..."}`, StartedAt: atRef(11, 0)}
 	switch state {
 	case FeedToolCompleted:
 		data.OutputPreview, data.ExitCode, data.DurationMS, data.CompletedAt = "ok  \texample.com/app\t1.204s", intRef(0), int64Ref(1204), atRef(11, 1)
@@ -125,11 +230,11 @@ func goTest(state string) FeedToolData {
 }
 
 func raceTests() FeedToolData {
-	return FeedToolData{Name: "Bash", InputPreview: `{"command":"go test -race ./..."}`, StartedAt: atRef(13, 0)}
+	return FeedToolData{Name: "Bash", Summary: "go test -race ./...", InputPreview: `{"command":"go test -race ./..."}`, StartedAt: atRef(13, 0)}
 }
 
 func readBuild() FeedToolData {
-	return FeedToolData{Name: "Read", InputPreview: `{"file_path":"internal/app/build.go"}`, StartedAt: atRef(13, 0)}
+	return FeedToolData{Name: "Read", Summary: "internal/app/build.go", InputPreview: `{"file_path":"internal/app/build.go"}`, StartedAt: atRef(13, 0)}
 }
 
 func plan(rev uint64, updated time.Time, steps ...FeedPlanStep) FeedItem {
@@ -155,7 +260,7 @@ func fileExport() FeedItem {
 }
 
 func peerTool() FeedItem {
-	data := FeedToolData{Name: "shell", InputPreview: `{"command":["git","diff","--stat"]}`, OutputPreview: " internal/app/build.go | 4 ++--",
+	data := FeedToolData{Name: "shell", Summary: "git diff --stat", InputPreview: `{"command":["git","diff","--stat"]}`, OutputPreview: " internal/app/build.go | 4 ++--",
 		ExitCode: intRef(0), DurationMS: int64Ref(85), StartedAt: atRef(15, 20), CompletedAt: atRef(15, 20)}
 	return peer(FeedItem{ID: "t:4302", OriginSeq: 4302, Rev: 4304, Kind: FeedTool, At: at(15, 20), UpdatedAt: at(15, 20),
 		Visibility: show(FeedShowPeer, FeedShowTools), State: FeedToolCompleted, Data: data, FallbackText: "Tool call"}, "turn-5")
@@ -200,11 +305,11 @@ func exampleFeedOlder() FeedPage {
 	degraded.ID, degraded.OriginSeq, degraded.At, degraded.TurnID = "e:3810", 3810, at(1, 30), "turn-13"
 	degraded.Data = FeedPlanData{PlanKey: FeedPlanKey{Role: "primary", Generation: 1, TurnID: "turn-13"}, Items: degraded.Data.(FeedPlanData).Items}
 	degraded.Incomplete = &Incomplete{ReasonCode: IncompleteTurnStartMissing}
-	background := tool("t:4120", 4120, FeedToolOpen, 4120, at(7, 0), FeedToolData{Name: "Bash", InputPreview: `{"command":"npm run dev","run_in_background":true}`,
+	background := tool("t:4120", 4120, FeedToolOpen, 4120, at(7, 0), FeedToolData{Name: "Bash", Summary: "npm run dev", InputPreview: `{"command":"npm run dev","run_in_background":true}`,
 		StartedAt: atRef(7, 0)})
 	background.TurnID = "turn-15"
 	background.Liveness = &FeedLiveness{State: FeedLiveUnknown, ReasonCode: FeedLiveNotListed, CheckedThrough: 4310}
-	ended := tool("t:4150", 4150, FeedToolEnded, 4199, at(9, 0), FeedToolData{Name: "Bash", InputPreview: `{"command":"make lint"}`, StartedAt: atRef(8, 0),
+	ended := tool("t:4150", 4150, FeedToolEnded, 4199, at(9, 0), FeedToolData{Name: "Bash", Summary: "make lint", InputPreview: `{"command":"make lint"}`, StartedAt: atRef(8, 0),
 		EndedReason: FeedToolEndedTurn})
 	ended.TurnID = "turn-16"
 	outcome := turnOutcome("e:3950", 3950, at(2, 0), at(3, 0), 60000)
@@ -312,9 +417,13 @@ func exampleFeedItems() map[string]FeedItem {
 	degraded.Incomplete = &Incomplete{ReasonCode: IncompleteTurnStartMissing}
 	composed := userMessage("delivered", "", 4230, at(10, 2))
 	message := composed.Data.(FeedMessageData)
-	// A text stored before its block of files was the server's: sent whole.
-	message.Text, message.Incomplete = "Run the tests (log attached below)", &Incomplete{ReasonCode: IncompleteTextComposed}
+	// Only the part of the old message known to be user text survives.
+	message.Text, message.Incomplete = "Run the tests", &Incomplete{ReasonCode: IncompleteTextComposed}
 	composed.Data = message
+	hidden := composed
+	message.Text = ""
+	hidden.Data = message
+	hidden.FallbackText = "Message text unavailable. See the attached file."
 	failedOutcome := peer(FeedItem{ID: "e:4199", OriginSeq: 4199, Rev: 4199, Kind: FeedTurnOutcome, At: at(9, 0), UpdatedAt: at(9, 0),
 		Visibility: show(FeedShowPeer), State: "failed", Data: FeedTurnOutcomeData{Status: "failed", ReasonCode: "rate_limited",
 			DurationMS: int64Ref(4200), Model: "gpt-6.1-sol", Effort: "high", OutputGap: true}, FallbackText: "Turn failed"}, "turn-3")
@@ -353,6 +462,7 @@ func exampleFeedItems() map[string]FeedItem {
 		"user_message_failed":        userMessage("failed", "delivery_failed", 4231, at(10, 5)),
 		"user_message_canceled":      userMessage("canceled", "canceled", 4229, at(10, 1)),
 		"user_message_text_composed": composed,
+		"user_message_text_hidden":   hidden,
 		"agent_message":              agentMessage("delivered", 4320, at(14, 3)),
 		"sandbox_message_sent": primary(FeedItem{ID: "m:msg-4305", OriginSeq: 4305, Rev: 4305, Kind: FeedSandboxMessage, At: at(15, 10), UpdatedAt: at(15, 10),
 			Visibility: show(FeedShowPeers), State: "admitted", Data: FeedSandboxMessageData{Direction: FeedSandboxSent, Sandbox: "Indigo",
@@ -361,7 +471,7 @@ func exampleFeedItems() map[string]FeedItem {
 			Visibility: show(FeedShowPrimary), Data: FeedTextData{Text: "The log points at the build step", ShortenedInStorage: true},
 			FallbackText: "Thinking"}, "turn-17"),
 		"agent_text_truncated": primary(FeedItem{ID: "e:4236", OriginSeq: 4236, Rev: 4236, Kind: FeedAgentText, At: at(10, 4), UpdatedAt: at(10, 4),
-			Visibility: show(FeedShowPrimary), Data: FeedTextData{Text: "The first 4 MiB of a reply too large for any answer…", Truncated: true},
+			Visibility: show(FeedShowPrimary), Data: FeedTextData{Text: "The beginning of a reply too large for one element…", Truncated: true},
 			FallbackText: "Agent reply"}, "turn-17"),
 		"tool_open_running":         running,
 		"tool_open_reconnecting":    reconnecting,
@@ -378,6 +488,8 @@ func exampleFeedItems() map[string]FeedItem {
 		"plan_cleared":              plan(4262, at(12, 5)),
 		"plan_turn_start_missing":   degraded,
 		"turn_outcome_completed":    turnOutcome("e:4340", 4340, at(10, 2), at(16, 30), 388000),
+		"turn_outcome_local_command": primary(FeedItem{ID: "e:4341", OriginSeq: 4341, Rev: 4341, Kind: FeedTurnOutcome, At: at(16, 31), UpdatedAt: at(16, 31),
+			Visibility: show(FeedShowPrimary), State: "completed", Data: FeedTurnOutcomeData{Status: "completed", LocalCommandResult: new("Working tree clean.")}, FallbackText: "Turn done"}, "turn-18"),
 		"turn_outcome_failed":       failedOutcome,
 		"file_export":               fileExport(),
 		"notice_conversation_ready": notice("e:5", 5, FeedNoticeData{Code: FeedNoticeConversationReady}, show(FeedShowSystem), "Conversation ready"),

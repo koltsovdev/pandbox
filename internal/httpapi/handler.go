@@ -23,6 +23,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/execution"
 	"github.com/koltsovdev/pandbox/internal/integrationicons"
 	"github.com/koltsovdev/pandbox/internal/integrations"
+	"github.com/koltsovdev/pandbox/internal/mobilefeed"
 	"github.com/koltsovdev/pandbox/internal/observability"
 	"github.com/koltsovdev/pandbox/internal/observability/feedopen"
 	"github.com/koltsovdev/pandbox/internal/openai"
@@ -78,6 +79,7 @@ type HandlerConfig struct {
 	Storage                StorageService
 	// Conversations is optional; nil disables conversations and pair mode.
 	Conversations  ConversationService
+	MobileFeed     mobilefeed.Reader
 	Mattermost     *mattermost.Service
 	Telegram       *telegram.Service
 	Resources      *resources.Service
@@ -159,6 +161,7 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 		authEndpoints := authAPI{service: cfg.Auth, cookieSecure: cfg.CookieSecure, publicOrigin: cfg.PublicOrigin, limiter: newAttemptLimiter(), feedOpens: cfg.FeedOpens}
 		authEndpoints.register(mux)
 		mobileAPI{auth: authEndpoints, available: mobileAccessAvailable(cfg.PublicOrigin)}.register(mux)
+		registerMobileFeed(mux, cfg.MobileFeed)
 		if cfg.Mattermost != nil {
 			mattermostAPI{service: cfg.Mattermost, auth: authEndpoints}.register(mux)
 		}
