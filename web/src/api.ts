@@ -693,33 +693,89 @@ export interface QuestionOption {
   effort_hours: number;
 }
 export interface QuestionForm {
-  number: number;
-  question: string;
   context: string;
   problem: string;
   options: QuestionOption[];
   recommended: number;
   reason: string;
-  blocks_task: boolean;
   details?: string;
 }
-export interface Question extends QuestionForm {
-  state: "open" | "answered" | "withdrawn" | (string & {});
+/** The place of a card on the Questions page and what it is about. */
+interface CardPlace {
+  /** Counts the questions and the merge requests of a conversation together. */
+  number: number;
+  question: string;
   asked_at: string;
+  blocks_task: boolean;
+  conversation_id: string;
+  session_id: string;
+  sandbox?: Session["display_identity"];
+  repository?: string;
+}
+/** An open question. */
+export interface Question extends CardPlace, QuestionForm {
+  state: "open" | (string & {});
+}
+/** V1 keeps the wording of a closed question and what became of it, not its form. */
+export interface ClosedQuestion extends CardPlace, Partial<QuestionForm> {
+  state: "answered" | "withdrawn" | (string & {});
   closed_at?: string;
   choice?: number;
   choice_label?: string;
   answer?: string;
   close_reason?: string;
   message_state?: "accepted" | "sending" | "delivered" | "unknown" | "failed" | "canceled" | (string & {});
-  conversation_id: string;
-  session_id: string;
-  sandbox?: Session["display_identity"];
-  repository?: string;
+}
+/** A merge request that waits for the user: its checks have passed. */
+export interface MergeQuestion extends CardPlace {
+  merge: {
+    iid: number;
+    url: string;
+    done: string;
+    checked: string;
+    attention: string;
+    source_branch: string;
+    target_branch: string;
+    /** The commit the user decides about. */
+    sha: string;
+    files: number;
+    additions: number;
+    deletions: number;
+    /** The connected GitLab token may merge and close it. */
+    can_decide: boolean;
+    /** Absent when the project has no pipeline for it. */
+    pipeline?: { id: number; url: string; status: string; seconds: number; finished_at?: string; optional_failed?: number };
+  };
+}
+export type MergeAction = "merge" | "merge_delete_branch" | "close" | "return";
+export interface Finding {
+  severity: "blocker" | "critical" | "major" | "minor" | "info" | (string & {});
+  description: string;
+  path: string;
+  line?: number;
+  url?: string;
+}
+export interface PipelineJob {
+  name: string;
+  stage: string;
+  status: string;
+  url: string;
+  optional: boolean;
+  seconds: number;
+  runs: number;
+  /** The Code Quality report of a failed job; `more` counts findings beyond these. */
+  code_quality?: { unreadable: boolean; findings: Finding[]; more: number };
+}
+export interface PipelineJobs {
+  jobs: PipelineJob[];
+  /** GitLab has more jobs than these. */
+  more: boolean;
 }
 export interface QuestionList {
   open: Question[];
-  closed: Question[];
+  /** Absent in the answer of an older V1. */
+  merges?: MergeQuestion[];
+  closed: ClosedQuestion[];
 }
 /** How many sandboxes the owner has and may have. Used can exceed a lowered maximum. */
 export interface SandboxCount {
@@ -1613,6 +1669,12 @@ export const api = {
       // The user may close the tab right after answering.
       keepalive: true,
     }),
+  decideMergeRequest: (conversation: string, number: number, decision: { action: MergeAction; sha: string; text: string }, key: string) =>
+    request<void>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/decision`, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(decision), keepalive: true,
+    }),
+  mergeRequestPipeline: (conversation: string, number: number, signal?: AbortSignal) =>
+    request<PipelineJobs>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/pipeline`, { signal, cache: "no-store" }),
   sandboxCount: (signal?: AbortSignal) =>
     request<SandboxCount>("/v1/settings/sandbox-count", { signal, cache: "no-store" }),
   saveSandboxMaximum: (expected_revision: number, maximum: number) =>

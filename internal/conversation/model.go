@@ -397,6 +397,9 @@ type Conversation struct {
 	// newest closed ones (questions.go). The history limit removes them with
 	// the message set.
 	Questions []Question `bson:"questions,omitempty" json:"-"`
+	// MergeRequests are those the primary asked the user to accept and V1
+	// still watches (merge_requests.go).
+	MergeRequests []MergeRequest `bson:"merge_requests,omitempty" json:"-"`
 	// OutsideRate holds, per outside source (the sending sandbox's session
 	// ID), the times its messages were handed to a process within the rate
 	// window: messages_per_minute counts each source on its own.
@@ -513,7 +516,7 @@ const (
 	EventSandboxMessage        = "sandbox.message"         // data: message_id, direction (sent|received), from, to, text; sent: admission (admitted|unconfirmed)
 	EventSandboxMessageRefused = "sandbox.message.refused" // data: sandbox, code, reason, message_id; to once the destination was bound
 	// a question of the primary to the user (questions.go).
-	EventUserQuestion = "user.question" // data: question_id, phase (asked|answered|withdrawn|room_closed), question; asked: the form; answered: choice, choice_label, answer, message_id; withdrawn: close_reason
+	EventUserQuestion = "user.question" // data: question_id, phase (asked|answered|withdrawn|room_closed), question; asked: the form; answered: choice, choice_label, answer, message_id; withdrawn: close_reason; of a merge request: phase (checks|open|merged|closed|returned|failed|draft|lost|withdrawn|room_closed), merge_url; open: done, checked, attention; a decision: answer
 )
 
 var (
@@ -747,6 +750,7 @@ func (c Conversation) Clone() Conversation {
 	c.Configuration, c.SucceededAt = c.Configuration.clone(), cloneTime(c.SucceededAt)
 	c.OutsideSends = slices.Clone(c.OutsideSends)
 	c.Questions = slices.Clone(c.Questions)
+	c.MergeRequests = slices.Clone(c.MergeRequests) // their pipelines are replaced, never changed
 	if c.OutsideRate != nil {
 		rate := make(map[string][]time.Time, len(c.OutsideRate))
 		for source, times := range c.OutsideRate {

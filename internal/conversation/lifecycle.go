@@ -322,6 +322,7 @@ func (r *runner) nextGeneration(role Role, key string, resume bool) {
 	tools := processTools{}
 	if !r.conv.ServiceControlled {
 		tools.Messenger, tools.ChatFiles, tools.Questions = r.messengerTools(role), r.chatFileTools(role), r.questionTools(role)
+		tools.Merges = r.mergeTools(role)
 	}
 	r.rememberCodexTold(a, resume, tools)
 	a.StartTools = &tools

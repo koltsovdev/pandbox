@@ -2,10 +2,12 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 
 // A card is as narrow as its text allows. The wide one takes what does not fit.
 const narrowWidths = ["30rem", "37.5rem"];
-const wideWidth = "70rem";
+export const wideWidth = "70rem";
 const widthProperty = "--deck-width";
 /** Cards fill a window of this size, so their width is not chosen. */
 const smallWindow = "(max-width: 760px)";
+
+export const isSmallWindow = () => window.matchMedia(smallWindow).matches;
 
 const isCut = (card: Element) =>
   Array.from(card.querySelectorAll(".deck-clip")).some(text => text.scrollHeight > text.clientHeight + 1);
@@ -21,7 +23,7 @@ function still<Result>(card: HTMLElement, change: () => Result) {
 }
 
 function chooseWidth(card: HTMLElement, body: HTMLElement) {
-  if (window.matchMedia(smallWindow).matches) return wideWidth;
+  if (isSmallWindow()) return wideWidth;
   const current = card.style.getPropertyValue(widthProperty);
   return still(card, () => {
     const width = narrowWidths.find(width => {
@@ -35,16 +37,18 @@ function chooseWidth(card: HTMLElement, body: HTMLElement) {
 
 /** Chooses the narrowest width at which the whole card is seen, and applies
  * the one the deck gives it: a card behind takes the width of the front one. */
-export function useCardWidth(card: RefObject<HTMLElement | null>, body: RefObject<HTMLElement | null>, { width, details, unfolded, error, room, onChoose }: {
-  width?: string; details: boolean; unfolded: boolean; error?: string;
+export function useCardWidth(card: RefObject<HTMLElement | null>, body: RefObject<HTMLElement | null>, { width, wide, unfolded, content, room, onChoose }: {
+  width?: string; wide?: boolean; unfolded: boolean;
+  /** Changes with what the folded card shows. */
+  content?: string;
   /** Changes with the space for the deck. */
   room: number;
   onChoose: (width: string) => void;
 }) {
   useLayoutEffect(() => {
     // An unfolded card keeps the width it had.
-    if (card.current && body.current && !unfolded) onChoose(details ? wideWidth : chooseWidth(card.current, body.current));
-  }, [card, body, details, unfolded, error, room]);
+    if (card.current && body.current && !unfolded) onChoose(wide ? wideWidth : chooseWidth(card.current, body.current));
+  }, [card, body, wide, unfolded, content, room]);
 
   const placed = useRef(false);
   useLayoutEffect(() => {
@@ -60,7 +64,7 @@ export function useCardWidth(card: RefObject<HTMLElement | null>, body: RefObjec
 
 /** Follows the layout of the card. Returns whether a text is cut, so there is
  * something to unfold, and marks a body that goes on below its lower edge. */
-export function useCut(card: RefObject<HTMLElement | null>, body: RefObject<HTMLElement | null>, unfolded: boolean) {
+export function useCut(card: RefObject<HTMLElement | null>, body: RefObject<HTMLElement | null>, unfolded: boolean, content?: string) {
   const [cut, setCut] = useState(false);
   useLayoutEffect(() => {
     const element = body.current;
@@ -80,6 +84,6 @@ export function useCut(card: RefObject<HTMLElement | null>, body: RefObject<HTML
       element.removeEventListener("scroll", mark);
       observer?.disconnect();
     };
-  }, [card, body, unfolded]);
+  }, [card, body, unfolded, content]);
   return cut;
 }

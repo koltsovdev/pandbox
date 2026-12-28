@@ -74,6 +74,9 @@ func startInstructions(self, other *Participant, tools processTools) string {
 	if tools.Questions {
 		text += questionInstructions
 	}
+	if tools.Merges {
+		text += mergeInstructions
+	}
 	return text
 }
 

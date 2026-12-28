@@ -278,8 +278,11 @@ it("leads from an open question to its card and shows the decision afterwards", 
   expect(card().getByText("Sending your answer…")).toBeVisible();
   expect(card().queryByRole("button", { name: "Answer" })).toBeNull();
   cleanup();
-  renderRow(open, false, state({ errors: new Map([["pair:17", "x"]]) }));
+  renderRow(open, false, state({ errors: new Map([["pair:17", { message: "x", unconfirmed: true }]]) }));
   expect(card().getByText("Your answer may not have been sent")).toBeVisible();
+  cleanup();
+  renderRow(open, false, state({ errors: new Map([["pair:17", { message: "x", unconfirmed: false }]]) }));
+  expect(card().getByText("Your answer was not sent")).toBeVisible();
   cleanup();
   renderRow(projectFeed([asked, closed])[0], false, state({}));
   expect(card().getByText("2. Slow")).toBeVisible();
@@ -299,4 +302,38 @@ it("names the answer of the Questions page in the byline only", () => {
   const row = within(screen.getByRole("article", { name: "Your answer from Questions event" }));
   expect(row.getByText("#17")).toBeVisible();
   expect(row.queryByText(/Answer from the Questions page/)).toBeNull();
+});
+
+it("follows a merge request from its checks to the decision", () => {
+  const phase = (seq: number, phase: string, more = {}): HistoryEvent => ({ ...room, seq, type: "user.question",
+    data: { question_id: 18, phase, question: seq === 1 ? "!12 in team/api" : "!12 Retry once", merge_url: "https://gitlab.example/mr/12", ...more } });
+  const show = vi.fn();
+  const row = (events: HistoryEvent[], value: Partial<Questions> = {}) => {
+    cleanup();
+    renderRow(projectFeed(events)[0], false, { wrapper: ({ children }: { children: ReactNode }) =>
+      <QuestionsContext.Provider value={{ ...emptyQuestions, show, ...value }}>{children}</QuestionsContext.Provider> });
+    return within(screen.getByRole("article", { name: "Claude Code event" }));
+  };
+  const checks = phase(1, "checks"), open = phase(2, "open");
+  expect(row([checks]).getByText("Checks are running")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Decide" })).toBeNull();
+  const card = row([checks, open]);
+  expect(card.getByText("Ready to merge")).toBeVisible();
+  expect(card.getByRole("link", { name: "!12 Retry once" })).toHaveAttribute("href", "https://gitlab.example/mr/12");
+  fireEvent.click(card.getByRole("button", { name: "Decide" }));
+  expect(show).toHaveBeenCalledWith(18);
+  expect(row([checks, open], { away: new Set(["pair:18"]) }).getByText("Sending your decision…")).toBeVisible();
+  const merged = row([checks, open, phase(3, "merged", { answer: "Thanks!" })]);
+  expect(merged.getByText(/^Merged/)).toBeVisible();
+  expect(merged.getByText("Thanks!")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Decide" })).toBeNull();
+});
+
+it("does not show a message of Pandbox about a merge request as the user's", () => {
+  renderRow(projectFeed([{ conversation_id: "pair", seq: 3, at: peer.at, type: "user.input", data: {
+    message_id: "m", to: "primary", question_id: 18, from_web: false, text: "Update from Pandbox, not from the user:\n#18 MR !7 → merged into main on GitLab.",
+  } }])[0]);
+  const row = within(screen.getByRole("article", { name: "Pandbox event" }));
+  expect(row.getByText("#18")).toBeVisible();
+  expect(row.queryByText(/not from the user/)).toBeNull();
 });

@@ -141,8 +141,9 @@ func TestClassifyFailureTrustsOnlyExitedPayloads(t *testing.T) {
 	if message := ClassifyFailure(payloadExited, code(branchMissing)).Message; !strings.Contains(message, "default branch") || strings.Contains(message, "selected") {
 		t.Errorf("missing branch message: %q", message)
 	}
-	// An unknown reason must not send the owner to check the access.
-	if message := ClassifyFailure(payloadExited, code(cloneFailed)).Message; strings.Contains(message, "access") || strings.Contains(message, "branch") {
+	// An unknown reason must not send the owner to check the access at once.
+	message := ClassifyFailure(payloadExited, code(cloneFailed)).Message
+	if again, check := strings.Index(message, "Create the sandbox again."), strings.Index(message, "If it fails again, check access"); again < 0 || check < again {
 		t.Errorf("clone failure message: %q", message)
 	}
 }
@@ -156,7 +157,8 @@ func TestCloneExitCodeRecognizesGitMessages(t *testing.T) {
 		unable + "Recv failure: Connection reset by peer":                                           serverUnreachable,
 		unable + "Empty reply from server":                                                          serverUnreachable,
 		unable + "gnutls_handshake() failed: The TLS connection was non-properly terminated.":       serverUnreachable,
-		unable + "The requested URL returned error: 502":                                            downloadInterrupted,
+		unable + "The requested URL returned error: 502":                                            serverUnreachable,
+		"error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502":                 downloadInterrupted,
 		"error: RPC failed; curl 56 GnuTLS recv error (-54): Error in the pull function.":           downloadInterrupted,
 		"error: RPC failed; curl 28 Failed to connect to git.example port 443":                      downloadInterrupted,
 		"error: 4183 bytes of body are still expected\nfetch-pack: unexpected disconnect while reading sideband packet\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output": downloadInterrupted,
@@ -180,7 +182,16 @@ func TestCloneExitCodeRecognizesGitMessages(t *testing.T) {
 
 func TestInitializerFailureExitCodes(t *testing.T) {
 	url := serveTestRepo(t)
-	bad := Request{Workspace: t.TempDir(), OperationID: "bad-checkout", SpecFingerprint: strings.Repeat("b", 64), CloneURL: url, Branch: "missing"}
+	refusing := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer refusing.Close()
+	closed := httptest.NewTLSServer(http.NotFoundHandler())
+	closed.Close()
+	clone := func(url, branch string) error {
+		return Run(t.Context(), Request{Workspace: t.TempDir(), OperationID: "bad-checkout", SpecFingerprint: strings.Repeat("b", 64), CloneURL: url, Branch: branch})
+	}
 	blocked := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(blocked, []byte("occupied"), 0o600); err != nil {
 		t.Fatal(err)
@@ -190,7 +201,9 @@ func TestInitializerFailureExitCodes(t *testing.T) {
 		code int
 		err  error
 	}{
-		{"missing branch", 47, Run(t.Context(), bad)},
+		{"closed port", 44, clone(closed.URL+"/repo.git", "main")},
+		{"unauthorized", 46, clone(refusing.URL+"/repo.git", "main")},
+		{"missing branch", 47, clone(url, "missing")},
 		{"checkout", 41, validateCheckout(t.Context(), t.TempDir(), Receipt{Commit: "missing"})},
 		{"receipt", 42, saveAndPublish(blocked, t.TempDir(), Receipt{})},
 		{"publish", 43, saveAndPublish(t.TempDir(), blocked, Receipt{})},

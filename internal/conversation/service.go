@@ -119,6 +119,9 @@ type Service struct {
 	chatFileTarget ChatFileTarget
 	chatFileSlots  chan struct{}
 	questions      QuestionStore // nil: no questions
+	mergeRequests  MergeRequests // nil: no merge requests
+	mergeWake      chan struct{} // one read before the next is due
+	mergeDecisions runningDecisions
 	logger         *slog.Logger
 	now            func() time.Time
 	audit          *messengerAudit
@@ -160,7 +163,7 @@ func NewService(repository Repository, sandboxes Sandboxes, executions Execution
 		logger = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{repository: repository, sandboxes: sandboxes, executions: executions, chatFileSlots: make(chan struct{}, chatFileReadSlots), logger: logger, now: time.Now, recoveryRetry: recoveryRetryMin,
+	return &Service{repository: repository, sandboxes: sandboxes, executions: executions, chatFileSlots: make(chan struct{}, chatFileReadSlots), mergeWake: make(chan struct{}, 1), logger: logger, now: time.Now, recoveryRetry: recoveryRetryMin,
 		outboxLimit: outboxLimit, documentLimit: documentLimit, stopReserve: stopReserve, links: newLinkCache(linkCacheSize), ctx: ctx, cancel: cancel, runners: map[string]*runner{}, finished: map[string]struct{}{}, waiters: map[string]map[chan struct{}]struct{}{}}
 }
 

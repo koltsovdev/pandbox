@@ -3,10 +3,12 @@
 package mongodb
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"go.mongodb.org/mongo-driver/v2/bson"
 )
@@ -63,15 +65,23 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	seedProviderSandbox(t, store, "asked", now)
+	seedProviderSandbox(t, store, "merging", now)
 	if _, err := store.database.Collection(SessionsCollection).UpdateOne(ctx, bson.M{"_id": "asked"},
 		bson.M{"$set": bson.M{"repository_path": "team/api"}}); err != nil {
 		t.Fatal(err)
 	}
-	for id, owner := range map[string]string{"room": "owner", "foreign": "other", "silent": "owner"} {
+	for id, owner := range map[string]string{"room": "owner", "foreign": "other", "silent": "owner", "merging": "owner"} {
 		room := conversation.Conversation{ID: id, SessionID: "asked", OwnerID: owner, IdempotencyKey: id, Fingerprint: strings.Repeat("f", 64),
 			Status: conversation.StatusStopped, Revision: 1, CreatedAt: now, UpdatedAt: now, ActivityAt: now,
 			Participants: []conversation.Participant{{Role: conversation.Primary, Spec: conversation.AgentSpec{Kind: "codex"}}}}
-		if id != "silent" {
+		if id == "merging" {
+			room.SessionID, room.Status = "merging", conversation.StatusActive
+			room.MergeRequests = []conversation.MergeRequest{
+				{Number: 4, Stage: conversation.MergeChecks, Since: now}, {Number: 5, Stage: conversation.MergeMerged, MergeSHA: "merge", Since: now},
+				{Number: 6, Project: "team/api", IID: 12, Stage: conversation.MergeOpen, Since: now, Title: "Retry once", SHA: "head", CanDecide: true,
+					MergeForm: conversation.MergeForm{URL: "https://gitlab.example/12", Done: "Cards are retried."},
+					Pipeline:  &conversation.MergePipeline{ID: 324, Status: "success", FinishedAt: &now}}}
+		} else if id != "silent" {
 			room.Questions = []conversation.Question{
 				{Number: 1, State: conversation.QuestionAnswered, AskedAt: now, ClosedAt: &now, MessageID: "finished"},
 				{Number: 2, State: conversation.QuestionAnswered, AskedAt: now, ClosedAt: &now, MessageID: "waiting"},
@@ -93,8 +103,17 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 	defer engine.Close()
 	engine.SetQuestionStore(store)
 	list, err := engine.Questions(ctx, "owner")
-	if err != nil || len(list.Open) != 1 || len(list.Closed) != 2 {
+	if err != nil || len(list.Merges) != 1 || len(list.Open) != 1 || len(list.Closed) != 2 {
 		t.Fatalf("list = %+v, %v", list, err)
+	}
+	if card := list.Merges[0]; card.Number != 6 || card.ConversationID != "merging" || card.Question.Question != "Retry once" || card.Merge == nil ||
+		card.Merge.SHA != "head" || card.Merge.Done != "Cards are retried." || card.Merge.Pipeline == nil || card.Merge.Pipeline.ID != 324 || !card.Merge.Pipeline.FinishedAt.Equal(now) {
+		t.Fatalf("merge request = %+v", card)
+	}
+	// The sidebar counts only the cards the user has.
+	sidebar, err := store.SessionConversations(ctx, "owner", []string{"merging"}, chatintegrations.ConversationLinks{})
+	if err != nil || !slices.Equal(sidebar["merging"].OpenQuestions, []int64{6}) {
+		t.Fatalf("sidebar = %+v, %v", sidebar, err)
 	}
 	if open := list.Open[0]; open.Question.Question != "Which one?" || open.ConversationID != "room" || open.SessionID != "asked" ||
 		open.Repository != "team/api" || open.Sandbox == nil || open.Sandbox.Name == "" || open.Sandbox.Background == "" {

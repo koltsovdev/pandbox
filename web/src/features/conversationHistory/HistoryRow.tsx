@@ -20,7 +20,11 @@ import { QuestionRow } from "./QuestionRow";
 import type { FeedPost } from "./projectFeed";
 
 function author(event: HistoryEvent, pair: boolean, agents: ReadonlyMap<string, string>) {
-  if (event.type === "user.input") return questionNumber(event.data) === undefined ? historyInputAuthor : "Your answer from Questions";
+  if (event.type === "user.input") {
+    if (questionNumber(event.data) === undefined) return historyInputAuthor;
+    // Pandbox itself writes what became of a merge request.
+    return event.data?.from_web === false ? "Pandbox" : "Your answer from Questions";
+  }
   if (event.type.startsWith("sandbox.message")) return "Pandbox";
   const name = isAgentKind(event.agent) ? AGENTS[event.agent].label : undefined;
   return event.role === "primary" || event.role === "peer"
@@ -210,9 +214,9 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
   const body = event.type === "user.input" && !row.local && Array.isArray(data?.attachments) &&
     files.length === data.attachments.length
     ? attachmentMessageBody(text, files.map(file => file.storageName))
-    // The byline already tells where the answer came from.
+    // The byline already tells where the message came from.
     : event.type === "user.input" && questionNumber(event.data) !== undefined
-      ? text?.replace(/^Answer from the Questions page:\n(#\d+) /, "**$1** ") : text;
+      ? text?.replace(/^(?:Answer from the Questions page|Update from Pandbox, not from the user):\n(#\d+) /, "**$1** ") : text;
   const sender = textField(event.data, "from");
   const recipient = textField(event.data, "to");
   const from = routingLabel(sender, pair, agents, textField(event.data, "from_agent"));
@@ -397,10 +401,10 @@ function AnchorStatus({ row, expansion }: { row: FeedPost; expansion: Expansion 
 export const HistoryRowContent = memo(function HistoryRowContent(props: PostProps) {
   const { row, expansion } = props;
   const { event } = row;
-  const input = event.type === "user.input";
+  const input = event.type === "user.input" && event.data?.from_web !== false;
   const name = author(event, props.pair, props.agents);
   const agent = isAgentKind(event.agent) ? agentBadgeURL(event.agent) : undefined;
-  const icon = input ? props.ownerAvatar : agent;
+  const icon = input ? props.ownerAvatar : event.type === "user.input" ? undefined : agent;
   const outcome = row.outcome ?? (event.type === "agent.turn" ? event : undefined);
   const done = outcome?.data?.status === "completed" ? outcome : undefined;
   const showDoneLabel = done && row.hideBody && !row.thinking.length && !row.tools.length && !row.replies.length;

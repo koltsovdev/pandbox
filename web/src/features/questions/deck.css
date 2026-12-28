@@ -88,8 +88,9 @@ button.deck-origin:hover { color: var(--color-text); text-decoration: underline;
 .deck-origin .sandbox-badge { flex: none; margin-top: 0; }
 .deck-place { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .deck-card-header > .question-age { margin: 0; font-size: inherit; }
-.deck-urgency { flex: none; margin-inline-start: auto; padding: .1rem .65rem; border: 1px solid var(--deck-line); border-radius: 1rem; font-size: .8rem; white-space: nowrap; }
-.deck-urgency[data-blocks] { border-color: var(--color-warning); color: var(--color-warning); }
+.deck-mark { flex: none; margin-inline-start: auto; padding: .1rem .65rem; border: 1px solid var(--deck-line); border-radius: 1rem; font-size: .8rem; white-space: nowrap; }
+.deck-mark[data-tone="warning"] { border-color: var(--color-warning); color: var(--color-warning); }
+.deck-mark[data-tone="success"] { border-color: var(--color-success); color: var(--color-success); }
 
 .deck-body {
   display: flex;

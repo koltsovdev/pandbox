@@ -2,7 +2,8 @@ import { MantineProvider } from "@mantine/core";
 import { act, render, screen, within } from "@testing-library/react";
 import { useMemo, useState } from "react";
 import { vi } from "vitest";
-import { api, APIError, type Question, type QuestionList, type Session } from "../../api";
+import { api, APIError, type ClosedQuestion, type MergeQuestion, type PipelineJob, type Question, type QuestionList, type Session } from "../../api";
+import { isMerge, type OpenCard } from "./mergeDecision";
 import type { AnswerVoice } from "./AnswerField";
 import { QuestionsPage } from "./QuestionsPage";
 import { QuestionsContext, type QuestionState } from "./questionsContext";
@@ -26,23 +27,42 @@ export const drafts: Question = {
   ],
   recommended: 2, reason: "A draft appears once it is ready.", blocks_task: true,
 };
+const { state: _, ...place } = asked;
+export const ready: MergeQuestion = {
+  ...place, number: 20, question: "Retry a declined card once a day", blocks_task: true,
+  sandbox: { name: "umbriel" } as MergeQuestion["sandbox"],
+  merge: {
+    iid: 12, url: "https://gitlab.example/mr/12", done: "A declined card is charged again.", checked: "Tests of the charges.", attention: "The letter goes out last.",
+    source_branch: "feat/retry", target_branch: "main", sha: "head", files: 11, additions: 390, deletions: 42, can_decide: true,
+    pipeline: { id: 324, url: "https://gitlab.example/p/324", status: "success", seconds: 1560, finished_at: "2026-12-25T10:00:00Z", optional_failed: 1 },
+  },
+};
+export const jobOf = (job: Partial<PipelineJob>): PipelineJob =>
+  ({ name: "unit", stage: "test", status: "success", url: "https://gitlab.example/jobs/1", optional: false, seconds: 374, runs: 1, ...job });
 export const later: Question = { ...limit, number: 19, question: "Rename the export?", blocks_task: false };
 
+/** A closed question as V1 serves it: without its form. */
+export const closedOf = ({ context: _context, problem: _problem, options: _options, recommended: _recommended, reason: _reason, details: _details, ...rest }: Question,
+  outcome: Pick<ClosedQuestion, "state"> & Partial<ClosedQuestion>): ClosedQuestion => ({ ...rest, closed_at: "2026-12-25T10:03:00Z", ...outcome });
+
 export const session = { id: "s1", asks_questions: true, display_identity: { name: "umbriel" } } as unknown as Session;
-export const listOf = (open: Question[], closed: Question[] = []): QuestionList => ({ open, closed });
-export const refusal = (status: number, code: string) =>
-  new APIError({ status, code, message: code, body: {}, retryAfterMs: 0 } as ConstructorParameters<typeof APIError>[0]);
+export const listOf = (open: OpenCard[], closed: ClosedQuestion[] = []): QuestionList =>
+  ({ open: open.filter((card): card is Question => !isMerge(card)), merges: open.filter(isMerge), closed });
+export const refusal = (status: number, code: string, message = code) =>
+  new APIError({ status, code, message, body: {}, retryAfterMs: 0 } as ConstructorParameters<typeof APIError>[0]);
 
 export const wait = (milliseconds = 0) => act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 
 /** The page inside the app: the answers live above it and outlive it. */
-export function renderQuestions({ open = [limit, drafts, later], closed = [] as Question[], voice, wanted }: {
-  open?: Question[]; closed?: Question[]; voice?: AnswerVoice; wanted?: number;
+export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], closed = [] as ClosedQuestion[], voice, wanted, reducedMotion = false, phone = false }: {
+  open?: OpenCard[]; closed?: ClosedQuestion[]; voice?: AnswerVoice; wanted?: number; reducedMotion?: boolean; phone?: boolean;
 } = {}) {
   vi.useFakeTimers({ now: new Date("2026-12-25T10:04:00Z") });
-  vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion") ? reducedMotion : phone && query.includes("max-width"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const questions = vi.spyOn(api, "questions").mockResolvedValue(listOf(open, closed));
   const answer = vi.spyOn(api, "answerQuestion").mockResolvedValue({ message: { id: "m", state: "accepted" } });
+  const decide = vi.spyOn(api, "decideMergeRequest").mockResolvedValue();
+  const pipeline = vi.spyOn(api, "mergeRequestPipeline").mockResolvedValue({ jobs: [], more: false });
   const onOpen = vi.fn();
   const app = {} as { state: QuestionState; showSessions: (sessions: Session[]) => void; showPage: (shown: boolean) => void };
   function App() {
@@ -57,7 +77,7 @@ export function renderQuestions({ open = [limit, drafts, later], closed = [] as 
   }
   const view = render(<MantineProvider env="test"><App /></MantineProvider>);
   return {
-    view, questions, answer, onOpen, app,
+    view, questions, answer, decide, pipeline, onOpen, app,
     ready: () => wait(),
     /** The list as V1 serves it from now on, read as after an event of the stream. */
     serve: async (next: QuestionList) => {

@@ -1029,7 +1029,7 @@ func TestIdleStopRetriesAFailedCancel(t *testing.T) {
 		h.clock.Add(61 * time.Minute)
 		h.onRunner(func(r *runner) { r.housekeeping() })
 		synctest.Wait() // the idle stop begins once Codex lists no background terminals
-		if tried := len(h.executions.cancelReasons); tried != 2 {
+		if tried := len(h.cancelReasons()); tried != 2 {
 			t.Fatalf("%d cancels tried, want both refused", tried)
 		}
 		if p := h.snapshot(); p.View(Primary).State != AgentReady || p.View(Peer).State != AgentReady || h.ended(primary) || h.ended(peer) {

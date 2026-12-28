@@ -16,8 +16,9 @@ import (
 const (
 	askUserTool       = "ask_user"
 	closeQuestionTool = "close_question"
+	requestMergeTool  = "request_merge"
 
-	// questionToolsVariable carries the two tool definitions as JSON.
+	// questionToolsVariable carries the tool definitions as JSON.
 	questionToolsVariable = "PANDBOX_QUESTION_TOOLS"
 
 	questionLineLimit    = 200
@@ -28,6 +29,8 @@ const (
 	questionReasonLimit  = 400
 	questionDetailsLimit = 6000
 	closeReasonLimit     = 400
+	mergeLinkLimit       = 500
+	mergeTextLimit       = 600
 	minQuestionOptions   = 2
 	maxQuestionOptions   = 5
 	maxEffortHours       = 1000
@@ -57,6 +60,13 @@ const questionInstructions = `Questions to the user:
 - If the question is no longer needed or the user answered it in the chat, call close_question.
 `
 
+// mergeInstructions follow questionInstructions when the agent has
+// request_merge.
+const mergeInstructions = `- When a merge request is ready for the user, call request_merge instead of asking in the chat or with ask_user.
+- Do not merge it yourself and do not poll its pipeline: Pandbox reports both.
+- After a failed pipeline or a return, fix it, push and call request_merge again.
+`
+
 // QuestionOption is one offered decision.
 type QuestionOption struct {
 	Label string `bson:"label" json:"label"`
@@ -82,9 +92,11 @@ type QuestionForm struct {
 // yesNo tells a question that is answered yes or no from a choice.
 func (f QuestionForm) yesNo() bool { return len(f.Options) == 2 }
 
-// questionToolDefinitions is the JSON of the two tools as the MCP server
-// shows them.
-var questionToolDefinitions = func() string {
+// The JSON of the tools as the MCP server shows them, without and with
+// request_merge.
+var questionToolDefinitions, mergeToolDefinitions = toolDefinitions(false), toolDefinitions(true)
+
+func toolDefinitions(merges bool) string {
 	text := func(limit int, description string) map[string]any {
 		return map[string]any{"type": "string", "minLength": 1, "maxLength": limit, "description": description}
 	}
@@ -97,7 +109,7 @@ var questionToolDefinitions = func() string {
 		"cons":         text(optionTextLimit, "What is bad about it, in one sentence."),
 		"effort_hours": map[string]any{"type": "number", "minimum": 0, "maximum": maxEffortHours, "description": "Very rough hours of work for an ordinary developer; 0 means no work."},
 	}, "label", "pros", "cons", "effort_hours")
-	encoded, err := json.Marshal([]map[string]any{
+	tools := []map[string]any{
 		{
 			"name": askUserTool,
 			"description": "Put one decision to the user as a card with options. Returns the question's number at once; the answer arrives later as a user message. " +
@@ -107,7 +119,7 @@ var questionToolDefinitions = func() string {
 				"context":  text(questionContextLimit, "1-2 sentences: what is going on and why, for someone who remembers nothing."),
 				"problem":  text(questionProblemLimit, "What has to be decided, why, and what happens without a decision."),
 				"options": map[string]any{"type": "array", "minItems": minQuestionOptions, "maxItems": maxQuestionOptions, "items": option,
-					"description": "3-5 different decisions, or exactly 2 for a yes/no question: the first labeled yes, the second labeled no, in English in any language. Pros, cons and hours are required in both cases."},
+					"description": "3-5 different decisions, or exactly 2 for a yes/no question: the first with the label `yes`, the second with the label `no`, exactly these lowercase words whatever language the user writes in. Pros, cons and hours are required in both cases."},
 				"recommended": map[string]any{"type": "integer", "minimum": 1, "maximum": maxQuestionOptions, "description": "The number of the option you recommend, starting at 1."},
 				"reason":      text(questionReasonLimit, "Why you recommend it."),
 				"blocks_task": map[string]any{"type": "boolean", "description": "true if the task cannot be finished without the decision."},
@@ -122,12 +134,26 @@ var questionToolDefinitions = func() string {
 				"reason": text(closeReasonLimit, "Why the question is closed, in one sentence for the user."),
 			}, "id", "reason"),
 		},
-	})
+	}
+	if merges {
+		tools = append(tools, map[string]any{
+			"name": requestMergeTool,
+			"description": "Ask the user to accept one GitLab merge request. Once its pipeline has passed, Pandbox shows them a card to merge it, close it or return it to you. " +
+				"Returns its number at once; the outcome arrives as a message, and after a merge so does the result of the target branch's pipeline. Withdraw it with " + closeQuestionTool + ".",
+			"inputSchema": object(map[string]any{
+				"url":       text(mergeLinkLimit, "The link of the merge request."),
+				"done":      text(mergeTextLimit, "What changes for the user, in 1-3 sentences, without jargon."),
+				"checked":   text(mergeTextLimit, "How it was tested, and what was not."),
+				"attention": text(mergeTextLimit, "What to look at or what can go wrong; say so if there is nothing."),
+			}, "url", "done", "checked", "attention"),
+		})
+	}
+	encoded, err := json.Marshal(tools)
 	if err != nil {
 		panic(err)
 	}
 	return string(encoded)
-}()
+}
 
 // formReader reads the arguments of a tool call and collects every problem
 // by the name of its field, so one refusal is enough to correct the call.
@@ -306,4 +332,15 @@ func readQuestionClose(arguments json.RawMessage) (number int64, reason, refusal
 	number = int64(object.number("id", 1, maxQuestionNumber, true))
 	reason = object.line("reason", closeReasonLimit)
 	return number, reason, reader.refusal()
+}
+
+// readMergeForm checks the arguments of request_merge.
+func readMergeForm(arguments json.RawMessage) (form MergeForm, refusal string) {
+	var reader formReader
+	object := reader.object(arguments, "", "url", "done", "checked", "attention")
+	form.URL = object.text("url", mergeLinkLimit, true)
+	form.Done = object.text("done", mergeTextLimit, true)
+	form.Checked = object.text("checked", mergeTextLimit, true)
+	form.Attention = object.text("attention", mergeTextLimit, true)
+	return form, reader.refusal()
 }

@@ -42,3 +42,19 @@ func TestQuestionTextOfALiveAndAStoredEvent(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeRequestTextOnlyWhenItWaitsForTheUser(t *testing.T) {
+	data := map[string]any{"question_id": int64(18), "phase": conversation.MergeOpen, "question": "!12 Retry once", "merge_url": "https://gitlab.example/12",
+		"done": "Cards are retried.", "checked": "All tests.", "attention": "Nothing."}
+	const want = "**Merge request #18 waits for you: !12 Retry once**\nhttps://gitlab.example/12\n\nWhat changes: Cards are retried.\n\nHow it was tested: All tests.\n\n" +
+		"What to look at: Nothing.\n\nDecide on the Questions page or in GitLab."
+	if got := QuestionText(conversation.Event{Type: conversation.EventUserQuestion, Data: data}).Data["text"]; got != want {
+		t.Errorf("text = %q", got)
+	}
+	for _, phase := range []string{conversation.MergeChecks, conversation.MergeMerged} {
+		data["phase"] = phase
+		if text, found := QuestionText(conversation.Event{Type: conversation.EventUserQuestion, Data: data}).Data["text"]; found {
+			t.Errorf("%s has the text %q", phase, text)
+		}
+	}
+}

@@ -28,6 +28,7 @@ type processTools struct {
 	Messenger bool `bson:"messenger,omitempty"`
 	ChatFiles bool `bson:"chat_files,omitempty"`
 	Questions bool `bson:"questions,omitempty"`
+	Merges    bool `bson:"merges,omitempty"` // only with Questions
 }
 
 func (t processTools) channel(paired bool) bool {

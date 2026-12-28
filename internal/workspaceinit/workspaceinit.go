@@ -65,20 +65,8 @@ func Run(ctx context.Context, request Request) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	// Every branch is fetched with the standard refspec, so other branches
-	// can be checked out and fetched in a handed-over workspace.
-	command := exec.CommandContext(ctx, "git", "clone", "--branch", request.Branch, "--", request.CloneURL, staging)
-	command.Env = append(os.Environ(), "LC_ALL=C")
-	// Output keeps a bounded part of stderr. It stays in the sandbox: the
-	// manager gets only the exit code.
-	if _, err := command.Output(); err != nil {
-		code := cloneFailed
-		var exit *exec.ExitError
-		if errors.As(err, &exit) {
-			_, _ = os.Stderr.Write(exit.Stderr)
-			code = cloneExitCode(exit.Stderr)
-		}
-		return &initError{code, fmt.Errorf("clone repository: %w", err)}
+	if err := cloneRepository(ctx, request, staging); err != nil {
+		return err
 	}
 	commitBytes, err := exec.CommandContext(ctx, "git", "-C", staging, "rev-parse", "HEAD").Output()
 	if err != nil {
@@ -90,6 +78,26 @@ func Run(ctx context.Context, request Request) error {
 	}
 	receipt := Receipt{Version: 1, OperationID: request.OperationID, SpecFingerprint: request.SpecFingerprint, CloneURL: request.CloneURL, Branch: request.Branch, Commit: strings.TrimSpace(string(commitBytes))}
 	return saveAndPublish(staging, final, receipt)
+}
+
+// cloneRepository fetches every branch with the standard refspec, so other
+// branches can be checked out and fetched in a handed-over workspace.
+func cloneRepository(ctx context.Context, request Request, directory string) error {
+	command := exec.CommandContext(ctx, "git", "clone", "--branch", request.Branch, "--", request.CloneURL, directory)
+	command.Env = append(os.Environ(), "LC_ALL=C")
+	// Output keeps a bounded part of stderr. It stays in the sandbox: the
+	// manager gets only the exit code.
+	_, err := command.Output()
+	if err == nil {
+		return nil
+	}
+	code := cloneFailed
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		_, _ = os.Stderr.Write(exit.Stderr)
+		code = cloneExitCode(exit.Stderr)
+	}
+	return &initError{code, fmt.Errorf("clone repository: %w", err)}
 }
 
 func saveAndPublish(staging, final string, receipt Receipt) error {

@@ -36,14 +36,19 @@ export function effort(hours: number) {
 // The answer may have arrived although its reply did not.
 const unconfirmed = "Pandbox could not confirm the answer. Send the same answer again to check.";
 
-export function answerProblem(reason: unknown) {
+/** Whether V1 may have taken the answer: only its own refusal says that it did not. */
+export function isUnconfirmed(reason: unknown) {
+  return !isAuthInterruption(reason) && !(reason instanceof APIError && reason.status < 500);
+}
+
+export function answerProblem(reason: unknown, fallback = "The answer could not be sent.") {
   if (isAuthInterruption(reason)) return "Your answer was not sent.";
   if (reason instanceof APIError) switch (reason.code) {
     case "question_closed": return "This question is already closed. Your answer was not sent.";
     case "conversation_unconfirmed": return unconfirmed;
-    case "inbox_full": return "Too many messages wait for this agent. Try again in a moment.";
+    case "inbox_full": return "Too many messages are waiting for this agent. Try again in a moment.";
     case "conversation_not_active": return "This chat does not take messages now. The question stays open.";
   }
-  if (reason instanceof TypeError) return unconfirmed;
-  return resourceError(reason, "The answer could not be sent.");
+  if (isUnconfirmed(reason)) return unconfirmed;
+  return resourceError(reason, fallback);
 }

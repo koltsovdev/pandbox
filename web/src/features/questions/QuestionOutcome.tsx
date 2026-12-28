@@ -11,6 +11,11 @@ function chosen(choice: number, label: string) {
   return name === label ? `${choice}. ${label}` : name;
 }
 
+export function chosenOption(options: readonly { label: string }[], choice: number) {
+  const label = options[choice - 1]?.label;
+  return label && chosen(choice, label);
+}
+
 /** What became of a question. Only an answer is the user's decision. */
 export function QuestionOutcome({ outcome }: { outcome: Outcome }) {
   switch (outcome.state) {
@@ -25,15 +30,15 @@ export function QuestionOutcome({ outcome }: { outcome: Outcome }) {
   }
 }
 
-/** The answer the user prepared for a question that closed before it was sent. */
-export function UnsentAnswer({ target, options }: { target: QuestionRef; options: readonly { label: string }[] }) {
+/** The answer the user prepared for a card that left before it was sent. */
+export function UnsentAnswer({ target, name }: { target: QuestionRef; name: (choice: number) => string | undefined }) {
   const [{ choice, text }] = useDraft(target);
   const { dismiss } = useQuestions();
   if (!choice && !text.trim()) return null;
-  const label = options[choice - 1]?.label;
+  const label = name(choice);
   return <div className="question-unsent">
     <p className="question-note">Your answer was not sent:</p>
-    {label && <p className="question-comment" dir="auto">{chosen(choice, label)}</p>}
+    {label && <p className="question-comment" dir="auto">{label}</p>}
     {text.trim() && <p className="question-comment" dir="auto">{text.trim()}</p>}
     <Button variant="link" className="question-link" onClick={() => dismiss(target)}>Dismiss</Button>
   </div>;

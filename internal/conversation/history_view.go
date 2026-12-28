@@ -72,12 +72,16 @@ func (e Event) historyWire() WireEvent {
 	case EventSandboxMessageRefused:
 		fields = "message_id sandbox code reason"
 	case EventUserQuestion:
-		fields = "question_id phase question context problem recommended reason blocks_task details choice choice_label answer message_id close_reason"
+		fields = "question_id phase question context problem recommended reason blocks_task details choice choice_label answer message_id close_reason merge_url done checked attention"
 	}
 
 	data := historyFields(e.Data, fields)
 	if selection := historyFields(historyObject(e.Data["author_selection"]), "model effort"); len(selection) != 0 {
 		data["author_selection"] = selection
+	}
+	if _, answers := data["question_id"]; answers && e.Type == EventUserInput {
+		// Pandbox itself writes about a merge request.
+		data["from_web"] = e.Data["from_web"] == true
 	}
 	if e.Type == EventUserInput || e.Type == EventMessageEdited {
 		if files := historyAttachments(e.Data["attachments"]); len(files) != 0 {

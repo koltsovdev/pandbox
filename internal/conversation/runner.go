@@ -29,6 +29,9 @@ type runner struct {
 	// handing names the bound sends to other sandboxes whose hand-over
 	// runs now (messenger.go): one at a time per request.
 	handing map[string]bool
+	// mergeReadsFailed counts the reads of a merge request that failed in a
+	// row, by its number. A restart begins anew.
+	mergeReadsFailed map[int64]int
 	// The projection may lag the sandbox after a failed switch or rollback.
 	// A read or messenger admission repairs it without a new timer.
 	messengerNeedsSync bool
