@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/artifact"
@@ -108,12 +109,18 @@ func runReconcile(t *testing.T, store *defaultWaitStore, args ...string) (string
 	t.Cleanup(func() { openToolStore = previous })
 	openToolStore = func(context.Context, config.Getenv) (toolControlStore, error) { return store, nil }
 	var stdout, stderr bytes.Buffer
-	started := time.Now()
 	if len(args) == 0 || args[0] != "wait" {
 		args = append([]string{"reconcile"}, args...)
 	}
-	handled, err := runToolsCommand(context.Background(), args, func(string) string { return "" }, &stdout, &stderr)
-	elapsed := time.Since(started)
+	var handled bool
+	var elapsed time.Duration
+	var err error
+	// The command waits out its timeout on the clock of the bubble.
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		handled, err = runToolsCommand(context.Background(), args, func(string) string { return "" }, &stdout, &stderr)
+		elapsed = time.Since(started)
+	})
 	if !handled || !store.closed {
 		t.Fatalf("handled %v, store closed %v", handled, store.closed)
 	}
