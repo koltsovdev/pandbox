@@ -9,16 +9,16 @@ import (
 
 // The sender label is added by V1, never by an agent, and is identical for
 // both providers. The recipient can distinguish the sender and its role, e.g.
-// "Сообщение от Codex (напарник, только чтение):".
+// "Message from Codex (partner, read-only):".
 func senderLabel(kind string, role Role) string {
-	return fmt.Sprintf("Сообщение от %s (%s):", agentLabel(kind), roleLabel(role))
+	return fmt.Sprintf("Message from %s (%s):", agentLabel(kind), roleLabel(role))
 }
 
 func roleLabel(role Role) string {
 	if role == Peer {
-		return "напарник, только чтение"
+		return "partner, read-only"
 	}
-	return "основной"
+	return "primary"
 }
 
 func agentLabel(kind string) string {

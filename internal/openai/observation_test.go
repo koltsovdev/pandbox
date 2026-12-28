@@ -11,7 +11,7 @@ import (
 func TestHasSpeechNeedsAVisibleCharacter(t *testing.T) {
 	for text, want := range map[string]bool{
 		"": false, " \n\t": false, "\u00a0\u2003": false, "\u200b\ufeff": false, "\x7f": false,
-		"ok": true, "  да ": true, "🚀": true,
+		"ok": true, "  ø ": true, "🚀": true,
 	} {
 		if HasSpeech(text) != want {
 			t.Errorf("HasSpeech(%q) = %v", text, !want)

@@ -76,6 +76,6 @@ it("offers to load the list again after a failure", async () => {
 it("tells the room that is left only near the limit, by the size V1 stores", () => {
   expect(answerRoom("a".repeat(1000))).toBeUndefined();
   expect(answerRoom("a".repeat(4096))).toBe(0);
-  expect(answerRoom("я".repeat(2000))).toBe(48);
-  expect(answerRoom("я".repeat(2049))).toBeLessThan(0);
+  expect(answerRoom("ø".repeat(2000))).toBe(48);
+  expect(answerRoom("ø".repeat(2049))).toBeLessThan(0);
 });

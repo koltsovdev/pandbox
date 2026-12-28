@@ -183,7 +183,7 @@ func TestMattermostConnectPickerConnectedHere(t *testing.T) {
 
 func TestMattermostConnectDescriptionUsesCurrentWindow(t *testing.T) {
 	now := time.Unix(1234567, 0)
-	sandbox := session.Record{DisplayIdentity: &session.DisplayIdentity{Name: "himalia"}, Title: "Check\n@channel [title](https://example.org) www.example.org", TaskDescription: "hidden-task", RepositoryPath: "team/" + strings.Repeat("я", 120) + "/project", CreatedAt: now.Add(-5 * time.Hour)}
+	sandbox := session.Record{DisplayIdentity: &session.DisplayIdentity{Name: "himalia"}, Title: "Check\n@channel [title](https://example.org) www.example.org", TaskDescription: "hidden-task", RepositoryPath: "team/" + strings.Repeat("ø", 120) + "/project", CreatedAt: now.Add(-5 * time.Hour)}
 	model, effort := "gpt-6.1-sol", "high"
 	window, pct := int64(200), int64(75)
 	room := conversation.Conversation{Participants: []conversation.Participant{
@@ -226,7 +226,7 @@ func TestMattermostConnectPickerLongNames(t *testing.T) {
 	for i := range store.sandboxes {
 		sandbox := &store.sandboxes[i]
 		sandbox.Title = "Title " + sandbox.DisplayIdentity.Name + " " + strings.Repeat("界", 180)
-		sandbox.RepositoryPath = "team/" + strings.Repeat("я", 300) + "/project"
+		sandbox.RepositoryPath = "team/" + strings.Repeat("ø", 300) + "/project"
 	}
 	pressRoomButton(t, w, r, "Next")
 	checkPickerPage(t, f, 11, 10, "Previous", "Next")

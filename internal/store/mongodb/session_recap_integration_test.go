@@ -28,7 +28,7 @@ func TestSessionRecapFencesAndTerminalRebinding(t *testing.T) {
 		t.Fatal(outcome, err)
 	}
 	sandbox = saved
-	value := &recap.Record{Summary: "Исправляем вход.", ThreadID: "private-thread", SourceExecutionID: "private-execution",
+	value := &recap.Record{Summary: "Fixing login.", ThreadID: "private-thread", SourceExecutionID: "private-execution",
 		UpdatedAt: now, CadenceBucket: 1, IdleEvent: "private-event", Cadence: &recap.Cadence{LastCompleted: "private-marker", Count: 4}}
 	if ok, err := store.SaveSessionRecap(ctx, sandbox, nil, value); !ok || err != nil {
 		t.Fatal(ok, err)

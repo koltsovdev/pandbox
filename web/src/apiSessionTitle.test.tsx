@@ -32,8 +32,8 @@ it.each([
   "Rebuild the index · group/nested/repository · batch 102",
   "Import records · pending",
   "Rebuild the search index",
-  "Проверка подключения Claude",
-  "مراجعة واجهة المستخدم",
+  "Claude connection check",
+  "ا".repeat(12) + " RTL title",
   "Audit links\nProduce a report",
   "Audit links @ project",
 ])("uses the full task label %j for any repository", (task_description) => {
@@ -88,7 +88,7 @@ it("keeps the complete repository suffix in the visual fallback title", () => {
   expect(agent.querySelector(".session-row-title strong")).toHaveTextContent(/^Codex @ project$/);
 });
 
-it.each(["مراجعة واجهة المستخدم", "Audit links\nProduce a report"])(
+it.each(["ا".repeat(12) + " RTL title", "Audit links\nProduce a report"])(
   "keeps %j available in both views",
   (task_description) => {
     const sandbox = { ...apiSandbox, task_description };

@@ -278,7 +278,7 @@ it("sends the text of the field as an answer, or as a comment on an option", asy
 it("does not send an answer that is too long", async () => {
   const { ready } = renderQuestions();
   await ready();
-  fireEvent.change(field(), { target: { value: "я".repeat(2049) } });
+  fireEvent.change(field(), { target: { value: "ø".repeat(2049) } });
   expect(card().getByText(/Too long by about/)).toBeVisible();
   key("1");
   expect(front()).toHaveAccessibleName(limit.question);

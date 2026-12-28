@@ -2555,9 +2555,9 @@ test('snapshot replay follows the pinned xterm parser for split controls', { tim
     },
     {
       name: 'unicode continuation',
-      prefix: 'Привет 👩‍💻 e\u0301\r\n' + '\x1b[31m\x1b[0m'.repeat(20_000),
-      prefixCode: `"Привет 👩‍💻 e\\u0301\\r\\n"+"\\x1b[31m\\x1b[0m".repeat(20_000)`,
-      tail: '世界 🌍\r\n',
+      prefix: 'øøøøøø 👩‍💻 e\u0301\r\n' + '\x1b[31m\x1b[0m'.repeat(20_000),
+      prefixCode: `"øøøøøø 👩‍💻 e\\u0301\\r\\n"+"\\x1b[31m\\x1b[0m".repeat(20_000)`,
+      tail: '界界 🌍\r\n',
     },
   ];
   for (const scenario of scenarios) await t.test(scenario.name, async t => {

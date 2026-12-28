@@ -42,7 +42,7 @@ func TestBotAPIConfirmsDestinationAndDoesNotExposeToken(t *testing.T) {
 					t.Error("unexpected API method or path")
 				}
 				var request sendMessage
-				if json.NewDecoder(r.Body).Decode(&request) != nil || request.ChatID != -1099511627790 || request.Text != "Привет 👋" {
+				if json.NewDecoder(r.Body).Decode(&request) != nil || request.ChatID != -1099511627790 || request.Text != "Hello ø 👋" {
 					t.Errorf("wire request = %+v", request)
 				}
 				w.WriteHeader(tc.status)
@@ -51,7 +51,7 @@ func TestBotAPIConfirmsDestinationAndDoesNotExposeToken(t *testing.T) {
 			defer remote.Close()
 			api := newClient(botToken)
 			api.origin = remote.URL
-			_, err := api.send(t.Context(), sendMessage{ChatID: -1099511627790, Text: "Привет 👋"})
+			_, err := api.send(t.Context(), sendMessage{ChatID: -1099511627790, Text: "Hello ø 👋"})
 			if !errors.Is(err, tc.want) || err != nil && strings.Contains(err.Error(), botToken) {
 				t.Errorf("send returned wrong error or exposed token for %s", tc.name)
 			}
@@ -215,7 +215,7 @@ func TestPollAcceptsLowerUpdateIDAfterLongSilence(t *testing.T) {
 }
 
 func TestSplitKeepsAllUnicodeTextWithinTelegramLimit(t *testing.T) {
-	text := strings.Repeat("я👋", 5000) + "end"
+	text := strings.Repeat("ø👋", 5000) + "end"
 	limit := textLimit - textWidth("Primary · Codex\n\n")
 	parts := splitText(text, limit)
 	if len(parts) < 2 || strings.Join(parts, "") != text {

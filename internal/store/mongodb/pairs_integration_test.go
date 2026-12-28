@@ -55,7 +55,7 @@ func TestPairSessionsAndEventsPersist(t *testing.T) {
 		t.Fatalf("open = %+v %v", open, err)
 	}
 	for seq := uint64(1); seq <= 3; seq++ {
-		if err := store.InsertConversationEvent(ctx, conversation.Event{ConversationID: "pair-1", Seq: seq, Type: conversation.EventMessage, Role: conversation.Primary, At: now, Data: map[string]any{"text": "Сообщение", "n": int(seq)}}); err != nil {
+		if err := store.InsertConversationEvent(ctx, conversation.Event{ConversationID: "pair-1", Seq: seq, Type: conversation.EventMessage, Role: conversation.Primary, At: now, Data: map[string]any{"text": "Message ø", "n": int(seq)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -63,7 +63,7 @@ func TestPairSessionsAndEventsPersist(t *testing.T) {
 		t.Fatal("event sequence must be unique per pair")
 	}
 	events, err := store.ConversationEventsAfter(ctx, "pair-1", 1, 10)
-	if err != nil || len(events) != 2 || events[0].Seq != 2 || events[1].Data["text"] != "Сообщение" {
+	if err != nil || len(events) != 2 || events[0].Seq != 2 || events[1].Data["text"] != "Message ø" {
 		t.Fatalf("events = %+v %v", events, err)
 	}
 	if _, err := store.ConversationByID(ctx, "missing"); !errors.Is(err, conversation.ErrNotFound) {
@@ -229,7 +229,7 @@ func TestConversationMessagesPersist(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC().Truncate(time.Millisecond)
 	payload := conversation.MessagePayload{ConversationID: "c1", MessageID: "m1", Ref: "r1", To: conversation.Primary, Delivery: conversation.DeliverySteer,
-		Text: "Посмотри тест", IdempotencyKey: "post-1", Fingerprint: strings.Repeat("a", 64), CreatedAt: now}
+		Text: "Review the ø test", IdempotencyKey: "post-1", Fingerprint: strings.Repeat("a", 64), CreatedAt: now}
 	if inserted, err := store.InsertMessagePayload(ctx, payload); err != nil || !inserted {
 		t.Fatalf("insert = %v %v", inserted, err)
 	}
@@ -254,7 +254,7 @@ func TestConversationMessagesPersist(t *testing.T) {
 	}
 	// A payload with attachments keeps the composed text and its
 	// files, in order with repeats, through the store; one without has none.
-	files := []conversation.FileAttachment{{File: "screen.png", Path: "/workspace/attachments/screen.png"}, {File: "имя.txt", Path: "/workspace/attachments/имя.txt"},
+	files := []conversation.FileAttachment{{File: "screen.png", Path: "/workspace/attachments/screen.png"}, {File: "résumé.txt", Path: "/workspace/attachments/résumé.txt"},
 		{File: "screen.png", Path: "/workspace/attachments/screen.png"}}
 	withFiles := conversation.MessagePayload{ConversationID: "c9", MessageID: "m5", Ref: "r5", To: conversation.Primary, Delivery: conversation.DeliverySteer,
 		Text: "look\n\n[Attached files — read them to see the content]\n- /workspace/attachments/screen.png\n", Files: files, IdempotencyKey: "post-5",

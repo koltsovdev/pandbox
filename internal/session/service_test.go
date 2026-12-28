@@ -118,7 +118,7 @@ func TestInitialTerminalTitleUsesUnicodeCodePointLimit(t *testing.T) {
 	request := CreateRequest{ProfileID: environment.DefaultProfileID, ProfileRevision: 1, OwnerID: "owner", IdempotencyKey: "unicode-title", InitialTerminal: &InitialTerminalIntent{
 		OperationID: "initial-title", LaunchKind: "terminal", Argv: []string{"/bin/bash"}, WorkingDir: "/workspace/repo", Columns: 120, Rows: 32,
 	}}
-	for _, unit := range []string{"a", "я", "界", "🚀"} {
+	for _, unit := range []string{"a", "ø", "界", "🚀"} {
 		request.InitialTerminal.Title = strings.Repeat(unit, 80)
 		if err := validateCreate(request); err != nil {
 			t.Fatalf("80 %q code points rejected: %v", unit, err)
@@ -816,7 +816,7 @@ func TestUploadFileIsBoundedAndConfinedToAttachmentDirectory(t *testing.T) {
 // uploaded file share one rule: spaces around the name are dropped, and
 // the name is one path element inside the attachment directory.
 func TestAttachmentNameIsOneElementOfTheAttachmentDirectory(t *testing.T) {
-	for name, want := range map[string]string{"screen.png": "screen.png", "  log.txt ": "log.txt", "имя файла.pdf": "имя файла.pdf",
+	for name, want := range map[string]string{"screen.png": "screen.png", "  log.txt ": "log.txt", "file résumé.pdf": "file résumé.pdf",
 		"a..b": "a..b", ".hidden": ".hidden", strings.Repeat("n", 255): strings.Repeat("n", 255)} {
 		normalized, valid := AttachmentName(name)
 		if !valid || normalized != want || AttachmentPath(normalized) != "/workspace/attachments/"+want {
