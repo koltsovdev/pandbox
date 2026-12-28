@@ -249,6 +249,11 @@ func TestCreateDistinguishesPreWriteFailureFromLostIntentAcknowledgement(t *test
 	if _, err := service.Create(t.Context(), request); errors.As(err, &preWrite) || !errors.Is(err, transport) || len(repository.records) != 1 {
 		t.Fatalf("lost intent acknowledgement was misclassified: %v, %d records", err, len(repository.records))
 	}
+	request.IdempotencyKey, repository.err = "create-over-limit", &SandboxLimitError{Limit: 3}
+	var full *SandboxLimitError
+	if _, err := service.Create(t.Context(), request); !errors.As(err, &preWrite) || !errors.As(err, &full) {
+		t.Fatalf("a full installation was not classified before the write: %v", err)
+	}
 }
 
 func TestCreateGatesNewCodexLaunchButAllowsAcceptedRetry(t *testing.T) {

@@ -69,6 +69,8 @@ type HandlerConfig struct {
 	GitIdentitySettings    GitIdentitySettingsStore
 	WorkspaceLimits        WorkspaceLimitsService
 	RecapDefaults          RecapDefaultsStore
+	SandboxCount           SandboxCountStore
+	SandboxNames           SandboxNamesStore
 	ThemeSettings          ThemeSettingsStore
 	OwnerViewSettings      OwnerViewSettingsStore
 	ReleaseUpdates         ReleaseUpdates
@@ -172,6 +174,12 @@ func NewHandler(cfg HandlerConfig) (http.Handler, error) {
 		}
 		if cfg.RecapDefaults != nil {
 			registerRecapDefaults(mux, authEndpoints, cfg.RecapDefaults)
+		}
+		if cfg.SandboxCount != nil {
+			registerSandboxCount(mux, authEndpoints, cfg.SandboxCount)
+		}
+		if cfg.SandboxNames != nil {
+			registerSandboxNames(mux, authEndpoints, cfg.SandboxNames)
 		}
 		if cfg.OwnerViewSettings != nil {
 			registerOwnerView(mux, authEndpoints, cfg.OwnerViewSettings)

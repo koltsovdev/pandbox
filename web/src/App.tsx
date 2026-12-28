@@ -117,7 +117,7 @@ import {
 import { WorkspaceConnectionStatus, useWorkspaceConnectionBadge } from "./WorkspaceConnectionBadge";
 import { VoiceDock } from "./features/voice/VoicePanel";
 import { VoiceController, browserVoiceDependencies } from "./features/voice/voiceController";
-import { acceptCreation, advanceAcceptedCreation, observedCreation, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
+import { acceptCreation, advanceAcceptedCreation, observedCreation, refusedSandboxLimit, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
 import type { ConversationOutbox } from "./features/conversationHistory/outbox";
 import { interruptFeedOpen } from "./features/conversationHistory/feedOpenTiming";
 import { openFromResources, openFromSidebar } from "./sandboxOpening";
@@ -2121,6 +2121,7 @@ function WorkspaceContent({
                 : creation),
               state: "failed" as const,
               error: message(reason),
+              sandboxLimit: refusedSandboxLimit(reason),
             };
             publishCreation(failed);
             return;
@@ -2608,6 +2609,7 @@ function WorkspaceContent({
         ) : showingCreation && creation ? (
           <CreationWorkspace
             creation={creation}
+            onOpenResources={() => selectSettings("statistics")}
             session={creationSession}
             terminal={creationTab}
             voice={voiceFor(creationTab)}
@@ -2629,6 +2631,7 @@ function WorkspaceContent({
         ) : recoveredCreation && recoveredSession ? (
           <CreationWorkspace
             creation={recoveredCreation}
+            onOpenResources={() => selectSettings("statistics")}
             session={recoveredSession}
             terminal={recoveredTab}
             voice={voiceFor(recoveredTab)}

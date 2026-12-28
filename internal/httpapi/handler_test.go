@@ -331,11 +331,11 @@ func (*sandboxLimitRepository) SessionByIdempotencyKey(context.Context, string) 
 }
 
 func (*sandboxLimitRepository) InsertSessionIntent(context.Context, session.Record, int) (session.LifecycleWriteOutcome, error) {
-	return "", &session.SandboxLimitError{Limit: session.SandboxLimit}
+	return "", &session.SandboxLimitError{Limit: session.DefaultSandboxLimit}
 }
 
 func (*sandboxLimitRepository) InsertSessionIntentRecord(context.Context, session.Record, int) (session.Record, session.LifecycleWriteOutcome, error) {
-	return session.Record{}, "", &session.SandboxLimitError{Limit: session.SandboxLimit}
+	return session.Record{}, "", &session.SandboxLimitError{Limit: session.DefaultSandboxLimit}
 }
 
 type unusedProvisioner struct{}

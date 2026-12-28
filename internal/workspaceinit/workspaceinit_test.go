@@ -123,6 +123,10 @@ func TestClassifyFailureTrustsOnlyExitedPayloads(t *testing.T) {
 		{payloadExited, code(checkoutFailed), "repository_checkout_failed"},
 		{payloadExited, code(receiptFailed), "repository_receipt_failed"},
 		{payloadExited, code(publishFailed), "repository_publish_failed"},
+		{payloadExited, code(serverUnreachable), "repository_server_unreachable"},
+		{payloadExited, code(downloadInterrupted), "repository_download_interrupted"},
+		{payloadExited, code(accessDenied), "repository_access_denied"},
+		{payloadExited, code(branchMissing), "repository_branch_missing"},
 		{payloadExited, code(1), "repository_initialization_failed"},
 		{payloadExited, nil, "repository_initialization_failed"},
 		{"supervisor_lost", code(cloneFailed), "repository_initialization_failed"},
@@ -134,8 +138,43 @@ func TestClassifyFailureTrustsOnlyExitedPayloads(t *testing.T) {
 		}
 	}
 	// The clone always uses the repository's default branch.
-	if message := ClassifyFailure(payloadExited, code(cloneFailed)).Message; !strings.Contains(message, "default branch") || strings.Contains(message, "selected") {
+	if message := ClassifyFailure(payloadExited, code(branchMissing)).Message; !strings.Contains(message, "default branch") || strings.Contains(message, "selected") {
+		t.Errorf("missing branch message: %q", message)
+	}
+	// An unknown reason must not send the owner to check the access.
+	if message := ClassifyFailure(payloadExited, code(cloneFailed)).Message; strings.Contains(message, "access") || strings.Contains(message, "branch") {
 		t.Errorf("clone failure message: %q", message)
+	}
+}
+
+func TestCloneExitCodeRecognizesGitMessages(t *testing.T) {
+	const unable = "fatal: unable to access 'https://git.example/team/repo.git/': "
+	for message, want := range map[string]int{
+		unable + "Could not resolve host: git.example":                                              serverUnreachable,
+		unable + "Failed to connect to git.example port 443 after 7 ms: Couldn't connect to server": serverUnreachable,
+		unable + "Operation timed out after 300000 milliseconds with 0 bytes received":              serverUnreachable,
+		unable + "Recv failure: Connection reset by peer":                                           serverUnreachable,
+		unable + "Empty reply from server":                                                          serverUnreachable,
+		unable + "gnutls_handshake() failed: The TLS connection was non-properly terminated.":       serverUnreachable,
+		unable + "The requested URL returned error: 502":                                            downloadInterrupted,
+		"error: RPC failed; curl 56 GnuTLS recv error (-54): Error in the pull function.":           downloadInterrupted,
+		"error: RPC failed; curl 28 Failed to connect to git.example port 443":                      downloadInterrupted,
+		"error: 4183 bytes of body are still expected\nfetch-pack: unexpected disconnect while reading sideband packet\nfatal: early EOF\nfatal: fetch-pack: invalid index-pack output": downloadInterrupted,
+		"fatal: the remote end hung up unexpectedly":                                                        downloadInterrupted,
+		unable + "The requested URL returned error: 403":                                                    accessDenied,
+		"error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403":                         accessDenied,
+		"remote: HTTP Basic: Access denied.\nfatal: Authentication failed for 'https://git.example/r.git/'": accessDenied,
+		"fatal: could not read Username for 'https://git.example': terminal prompts disabled":               accessDenied,
+		"fatal: repository 'https://git.example/team/repo.git/' not found":                                  accessDenied,
+		"fatal: Remote branch main not found in upstream origin":                                            branchMissing,
+		"error: unable to write file large.bin\nfatal: unable to checkout working tree":                     cloneFailed,
+		unable + "The requested URL returned error: 429":                                                    cloneFailed,
+		unable + "server certificate verification failed. CAfile: none CRLfile: none":                       cloneFailed,
+		"": cloneFailed,
+	} {
+		if got := cloneExitCode([]byte("Cloning into '/workspace/repo'...\n" + message + "\n")); got != want {
+			t.Errorf("%q: got %d, want %d", message, got, want)
+		}
 	}
 }
 
@@ -151,7 +190,7 @@ func TestInitializerFailureExitCodes(t *testing.T) {
 		code int
 		err  error
 	}{
-		{"clone", 40, Run(t.Context(), bad)},
+		{"missing branch", 47, Run(t.Context(), bad)},
 		{"checkout", 41, validateCheckout(t.Context(), t.TempDir(), Receipt{Commit: "missing"})},
 		{"receipt", 42, saveAndPublish(blocked, t.TempDir(), Receipt{})},
 		{"publish", 43, saveAndPublish(t.TempDir(), blocked, Receipt{})},

@@ -608,12 +608,17 @@ type fakeSandboxes struct {
 	// recovery is the sandbox's automatic recovery, when one runs or stopped.
 	recovery *session.RecoveryLifecycle
 	// records are what a create stored of each sandbox by ID: its owner,
-	// its one-word name (the free names in order, as the store assigns
-	// them), its repository and its messenger option. listErr fails every
+	// its one-word name (fakeSandboxNames in order), its repository and its messenger option. listErr fails every
 	// List.
 	records           map[string]session.Record
 	listErr           error
 	readWorkspaceFile func(string, string, string, int64) ([]byte, error)
+}
+
+// fakeSandboxNames are the names created sandboxes get, in order.
+var fakeSandboxNames = []string{
+	"io", "europa", "ganymede", "callisto", "amalthea", "thebe", "adrastea", "metis",
+	"himalia", "elara", "lysithea", "leda", "ananke", "carme", "pasiphae", "sinope",
 }
 
 func (f *fakeSandboxes) ReadWorkspaceFile(_ context.Context, _ string, sessionID, incarnation, path string, limit int64) ([]byte, error) {
@@ -642,7 +647,7 @@ func (f *fakeSandboxes) Create(_ context.Context, request session.CreateRequest)
 		f.records[id] = session.Record{ID: id, OwnerID: request.OwnerID, RepositoryID: request.RepositoryID, Messenger: request.Messenger,
 			MessengerScope: request.MessengerScope,
 			LaunchMode:     request.LaunchMode, Capabilities: slices.Clone(request.Capabilities),
-			DisplayIdentity: &session.DisplayIdentity{Name: session.DisplayNames()[slot]}, NamespaceSlot: &slot}
+			DisplayIdentity: &session.DisplayIdentity{Name: fakeSandboxNames[slot]}, NamespaceSlot: &slot}
 	}
 	return session.Record{ID: id, OwnerID: request.OwnerID, Status: session.StateProvisioning}, nil
 }

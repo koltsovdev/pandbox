@@ -56,3 +56,13 @@
   .pool-readings, .sandbox-resources dl { grid-template-columns: minmax(0, 1fr); }
   .sandbox-resources dd { margin-block-end: .2rem; }
 }
+.sandbox-count { display: grid; gap: .45rem; }
+.sandbox-count p { font-size: .83rem; }
+.sandbox-count > p:not(.pool-waiting, .sandbox-count-error) { color: var(--color-secondary); }
+.sandbox-resources .sandbox-count-error { color: var(--color-danger); }
+.sandbox-count-value { display: inline-flex; align-items: center; gap: .4rem; }
+.sandbox-count .account-number-input { width: 3.4rem; min-height: 1.9rem; padding: .2rem .5rem; text-align: center; font-size: .875rem; }
+.sandbox-count .ui-button { min-height: 1.9rem; padding-block: .2rem; }
+.sandbox-count meter { --bar: var(--color-chart-selection); }
+.sandbox-count .pool-percent { flex: none; }
+.sandbox-count + * { border-top: 1px solid var(--color-divider); padding-top: .9rem; }

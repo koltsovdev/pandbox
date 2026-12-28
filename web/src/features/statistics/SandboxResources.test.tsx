@@ -11,10 +11,11 @@ beforeEach(() => { invalidateIdentity(); setAccessPhase("ready"); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 it("shows saved limits instead of an error when the Manager reports no pool", async () => {
+  vi.spyOn(api, "sandboxCount").mockResolvedValue({ used: 3, maximum: 32, ceiling: 100, revision: 0 });
   vi.spyOn(api, "sandboxLimits").mockResolvedValue({ settings: { revision: 0 }, capacity: null });
   render(<SandboxResources />);
   const region = screen.getByRole("region", { name: "Sandbox resources" });
-  await waitFor(() => expect(region).toHaveTextContent("No sandbox limits are set."));
+  await waitFor(() => expect(region).toHaveTextContent("No CPU or memory limits are set."));
   expect(region).not.toHaveTextContent("Resource limits are unavailable");
   expect(region).not.toHaveTextContent("Shared limit active");
 });
@@ -100,6 +101,6 @@ it("shows the saved limits of new sandboxes without a pool, with or without the 
   const unavailable = summary({ settings: { revision: 0 }, capacity: null,
     pool: { state: "unavailable", outcome: "unavailable", reason: "cgroup_v1" } });
   expect(unavailable).toHaveTextContent("No shared limit. Docker needs cgroup v2.");
-  expect(unavailable).toHaveTextContent("No sandbox limits are set. New sandboxes can use all of Docker’s CPU and memory.");
+  expect(unavailable).toHaveTextContent("No CPU or memory limits are set. New sandboxes can use all of Docker’s CPU and memory.");
   expect(unavailable).not.toHaveTextContent("API");
 });

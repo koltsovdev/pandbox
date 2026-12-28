@@ -33,6 +33,12 @@ export function observedCreation(pending: PendingCreation, reason: unknown): Cre
   if (session?.id) return { sessionId: session.id, session };
 }
 
+/** The maximum number of sandboxes, when it refused the creation. */
+export function refusedSandboxLimit(reason: APIError): number | undefined {
+  if (reason.code !== "sandbox_limit_reached") return;
+  return (reason.body.error as { limit?: number }).limit;
+}
+
 export function acceptCreation(pending: PendingCreation, sessionId: string): PendingCreation {
   return { ...pending, state: "accepted", sessionId };
 }

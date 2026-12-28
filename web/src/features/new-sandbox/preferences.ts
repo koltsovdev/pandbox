@@ -4,7 +4,7 @@ export type LaunchMode = LaunchKind
 export type SandboxDraft = { repository: string; launch: LaunchMode; profile: { id: string; revision: number }; agentFullAccess: boolean }
 // repositorySource is the selected repository's source, fixed at submission so
 // every idempotent retry sends the same capability.
-export type PendingCreation = { owner: string; key: string; initialOperation: string; initialTitle?: string; draft: SandboxDraft; headless?: AgentSelection; peer?: AgentSelection; classic?: AgentSelection; messenger?: MessengerMode; repositorySource?: 'gitlab'|'github'; state: 'submitting'|'checking'|'accepted'|'ready'|'failed'; sessionId?: string; displayedTerminalId?: string; error?: string; requestDispatched?: boolean; cancelRequested?: boolean }
+export type PendingCreation = { owner: string; key: string; initialOperation: string; initialTitle?: string; draft: SandboxDraft; headless?: AgentSelection; peer?: AgentSelection; classic?: AgentSelection; messenger?: MessengerMode; repositorySource?: 'gitlab'|'github'; state: 'submitting'|'checking'|'accepted'|'ready'|'failed'; sessionId?: string; displayedTerminalId?: string; error?: string; /** The maximum that refused this creation. */ sandboxLimit?: number; requestDispatched?: boolean; cancelRequested?: boolean }
 
 const revision = 3
 const prefix = () => `pandbox.new-sandbox.${location.origin}`

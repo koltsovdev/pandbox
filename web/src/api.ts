@@ -683,6 +683,18 @@ export interface Session {
   created_at: string;
 }
 
+/** How many sandboxes the owner has and may have. Used can exceed a lowered maximum. */
+export interface SandboxCount {
+  used: number;
+  maximum: number;
+  ceiling: number;
+  revision: number;
+}
+export interface SandboxNames {
+  set: string;
+  revision: number;
+  sets: { key: string; label: string; examples: string[] }[];
+}
 export interface RecapDefaults {
   recap_enabled: boolean;
   revision: number;
@@ -1556,6 +1568,20 @@ export const api = {
     }),
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),
+  sandboxCount: (signal?: AbortSignal) =>
+    request<SandboxCount>("/v1/settings/sandbox-count", { signal, cache: "no-store" }),
+  saveSandboxMaximum: (expected_revision: number, maximum: number) =>
+    request<SandboxCount>("/v1/settings/sandbox-count", {
+      method: "PUT",
+      body: JSON.stringify({ expected_revision, maximum }),
+    }),
+  sandboxNames: (signal?: AbortSignal) =>
+    request<SandboxNames>("/v1/settings/sandbox-names", { signal, cache: "no-store" }),
+  saveSandboxNames: (expected_revision: number, set: string) =>
+    request<SandboxNames>("/v1/settings/sandbox-names", {
+      method: "PUT",
+      body: JSON.stringify({ expected_revision, set }),
+    }),
   recapDefaults: (signal?: AbortSignal) =>
     request<RecapDefaults>("/v1/settings/session-recap", { signal, cache: "no-store" }),
   saveRecapDefaults: (expected_revision: number, recap_enabled: boolean) =>

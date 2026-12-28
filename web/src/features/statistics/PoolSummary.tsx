@@ -112,7 +112,7 @@ function PoolAllocation({ pool, limit }: { pool: SandboxPool; limit: SandboxPool
 function SavedLimits({ settings, capacity }: { settings: SandboxLimitSettings; capacity: SandboxEngineCapacity | null }) {
   const { revision, cpu_percent: percent, memory_gb: memoryGB } = settings;
   if (!revision || (percent === undefined && memoryGB === undefined)) {
-    return <p>No sandbox limits are set. New sandboxes can use all of Docker’s CPU and memory.</p>;
+    return <p>No CPU or memory limits are set. New sandboxes can use all of Docker’s CPU and memory.</p>;
   }
   return <>
     <dl aria-label="Limits for each new sandbox">

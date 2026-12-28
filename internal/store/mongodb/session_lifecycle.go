@@ -3,6 +3,7 @@ package mongodb
 import (
 	"context"
 	"errors"
+	"math/rand/v2"
 	"reflect"
 	"time"
 
@@ -50,7 +51,7 @@ func (s *Store) InsertSessionIntentRecord(ctx context.Context, record session.Re
 		return session.Record{}, "", err
 	}
 	var err error
-	for attempt := 0; attempt <= session.SandboxLimit; attempt++ {
+	for attempt := 0; attempt <= session.MaxSandboxLimit; attempt++ {
 		_, err = s.lifecycleCollection().InsertOne(ctx, record)
 		if err == nil {
 			break
@@ -76,10 +77,15 @@ func (s *Store) InsertSessionIntentRecord(ctx context.Context, record session.Re
 }
 
 func (s *Store) assignSessionDisplayIdentity(ctx context.Context, record *session.Record) error {
-	cursor, err := s.lifecycleCollection().Find(ctx, bson.M{
-		"owner_id":       record.OwnerID,
-		"namespace_slot": bson.M{"$exists": true},
-	}, options.Find().SetProjection(bson.M{"display_identity": 1, "namespace_slot": 1}))
+	saved, err := s.sandboxMaximum(ctx)
+	if err != nil {
+		return err
+	}
+	names, err := s.LoadSandboxNames(ctx, record.OwnerID)
+	if err != nil {
+		return err
+	}
+	cursor, err := s.lifecycleCollection().Find(ctx, occupiedSandboxes(record.OwnerID), options.Find().SetProjection(bson.M{"display_identity": 1, "namespace_slot": 1}))
 	if err != nil {
 		return err
 	}
@@ -104,7 +110,7 @@ func (s *Store) assignSessionDisplayIdentity(ctx context.Context, record *sessio
 	if err := cursor.Err(); err != nil {
 		return err
 	}
-	identity, slot, err := session.AssignDisplayIdentity(occupied, slots)
+	identity, slot, err := session.AssignDisplayIdentity(occupied, slots, saved.Maximum, names.Set, rand.IntN)
 	if err != nil {
 		return err
 	}

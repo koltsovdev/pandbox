@@ -706,6 +706,8 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (_ Record, 
 		outcome, err = s.lifecycle.InsertSessionIntent(ctx, record, 0)
 	}
 	if err != nil {
+		var full *SandboxLimitError
+		beforeIntent = errors.As(err, &full) // refused instead of written
 		return Record{}, fmt.Errorf("persist provisioning session: %w", err)
 	}
 	if outcome != LifecycleApplied {

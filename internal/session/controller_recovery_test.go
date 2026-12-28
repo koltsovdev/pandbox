@@ -255,7 +255,7 @@ func readyRecoveryRecord(now time.Time) Record {
 	l.ResourcesRecoveredGeneration = 1
 	first := now.Add(-time.Hour)
 	// The fields a stored session document has (the store's validator).
-	identity, slot, _ := AssignDisplayIdentity(nil, nil)
+	identity, slot, _ := AssignDisplayIdentity(nil, nil, DefaultSandboxLimit, DefaultNameSet, firstName)
 	return Record{DisplayIdentity: &identity, NamespaceSlot: &slot, ID: recoverySession, OwnerID: "owner", Capabilities: []string{}, IdempotencyKey: recoverySession, RequestFingerprint: strings.Repeat("a", 64), SandboxImage: "image-id",
 		CreatedAt: now.Add(-time.Hour).Truncate(time.Millisecond), UpdatedAt: now.Add(-time.Hour).Truncate(time.Millisecond),
 		ContainerID: "workspace", Status: StateReady, RuntimeReachable: true, FirstReadyAt: &first,

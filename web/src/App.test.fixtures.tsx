@@ -274,6 +274,10 @@ export function authenticatedFetch(
     if (path === "/v1/settings/time-zone" && !init?.method) return jsonResponse({ time_zone: "UTC", revision: 0 });
     if (path === "/v1/settings/git-identity" && !init?.method) return jsonResponse({ name: "", email: "", revision: 0, default: { name: "Pandbox Agent", email: "agent@pandbox.invalid" } });
     if (path === "/v1/settings/sandbox-limits" && !init?.method) return jsonResponse(protectedSandboxLimits);
+    if (path === "/v1/settings/sandbox-count" && !init?.method) return jsonResponse({ used: 1, maximum: 32, ceiling: 100, revision: 0 });
+    if (path === "/v1/settings/sandbox-names" && !init?.method) return jsonResponse({
+      set: "space", revision: 0, sets: [{ key: "space", label: "Space", examples: ["mars", "jupiter", "saturn"] }],
+    });
     if (path === "/v1/settings/execution-output") return jsonResponse({
       policy: { revision: 0, execution_output_storage_limit_bytes: 2 ** 30, effective_limit_bytes: 2 ** 30, usage_known: true, retained_bytes: 0, status: "applied" },
     });

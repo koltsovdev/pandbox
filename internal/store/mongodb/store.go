@@ -454,7 +454,7 @@ func collectionValidators() map[string]bson.M {
 					bson.M{"required": bson.A{"display_identity", "namespace_slot"}},
 				},
 				"properties": bson.M{
-					"namespace_slot": bson.M{"bsonType": bson.A{"int", "long"}, "minimum": 0, "maximum": session.SandboxLimit - 1},
+					"namespace_slot": bson.M{"bsonType": bson.A{"int", "long"}, "minimum": 0, "maximum": session.MaxSandboxLimit - 1},
 					"display_identity": bson.M{"bsonType": "object", "required": bson.A{"name", "color_key", "palette_version"}, "properties": bson.M{
 						"name": bson.M{"bsonType": "string", "minLength": 1}, "color_key": bson.M{"bsonType": "string", "minLength": 1}, "palette_version": bson.M{"enum": bson.A{session.DisplayPaletteVersion}},
 					}},
@@ -941,6 +941,10 @@ func isNamespaceExists(err error) bool {
 }
 
 func (s *Store) ensureIndexes(ctx context.Context) error {
+	// Sandboxes share colors once there are more of them than colors.
+	if err := s.dropIndexIfExists(ctx, SessionsCollection, "owner_display_color_unique"); err != nil {
+		return err
+	}
 	return s.ensureIndexesOf(ctx, collectionNames[:])
 }
 
@@ -967,7 +971,6 @@ func indexDefinitions() map[string][]mongo.IndexModel {
 			{Keys: bson.D{{Key: "idempotency_key", Value: 1}}, Options: options.Index().SetName("idempotency_key_unique").SetUnique(true)},
 			{Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "namespace_slot", Value: 1}}, Options: options.Index().SetName("owner_namespace_slot_unique").SetUnique(true).SetPartialFilterExpression(bson.M{"namespace_slot": bson.M{"$exists": true}})},
 			{Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "display_identity.name", Value: 1}}, Options: options.Index().SetName("owner_display_name_unique").SetUnique(true).SetPartialFilterExpression(bson.M{"namespace_slot": bson.M{"$exists": true}})},
-			{Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "display_identity.color_key", Value: 1}}, Options: options.Index().SetName("owner_display_color_unique").SetUnique(true).SetPartialFilterExpression(bson.M{"namespace_slot": bson.M{"$exists": true}})},
 			{Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "status", Value: 1}, {Key: "created_at", Value: -1}}, Options: options.Index().SetName("owner_status_created_at")},
 			{Keys: bson.D{{Key: "lifecycle.next_attempt_at", Value: 1}, {Key: "_id", Value: 1}}, Options: options.Index().SetName("lifecycle_due")},
 			{Keys: bson.D{{Key: "owner_id", Value: 1}, {Key: "first_ready_at", Value: -1}, {Key: "tools.name", Value: 1}, {Key: "tools.version", Value: 1}}, Options: options.Index().SetName("owner_tool_history")},

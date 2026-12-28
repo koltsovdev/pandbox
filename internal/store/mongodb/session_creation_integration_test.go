@@ -149,7 +149,7 @@ func TestCreationReservationDoesNotEnterSessionInventories(t *testing.T) {
 	if count, err := s.lifecycleCollection().CountDocuments(ctx, bson.M{"status": bson.M{"$ne": "deleted"}}); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
-	for i := range session.SandboxLimit {
+	for i := range session.DefaultSandboxLimit {
 		other := creationIntent(fmt.Sprint(i))
 		if result, applied, err := s.InsertSessionIntentRecord(ctx, other, 0); err != nil || applied != session.LifecycleApplied || result.NamespaceSlot == nil {
 			t.Fatal("lost slot", i, applied, err)
