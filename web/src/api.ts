@@ -723,8 +723,11 @@ export interface QuestionAction {
   action_id?: string;
   conversation_id: string;
   number: number;
-  kind: "answer";
-  state: "pending" | "cancelled" | "executed" | "failed";
+  kind: "answer" | "merge_decision";
+  action?: MergeAction;
+  sha?: string;
+  target_branch?: string;
+  state: "pending" | "executing" | "checking" | "cancelled" | "executed" | "failed";
   undo_until?: string;
   can_undo: boolean;
   choice?: number;
@@ -734,7 +737,9 @@ export interface QuestionAction {
   reason?: string;
 }
 export type QuestionActionResponse = { action: QuestionAction; server_time: string };
-export type PendingQuestion = Question & { action: QuestionAction & { state: "pending"; action_id: string; undo_until: string } };
+export type PendingQuestion = (Question | MergeQuestion) & {
+  action: QuestionAction & { state: "pending" | "executing" | "checking"; action_id: string; undo_until: string };
+};
 /** An open question. */
 export interface Question extends CardPlace, QuestionForm {
   images?: QuestionImage[];
@@ -755,6 +760,7 @@ export interface ClosedQuestion extends CardPlace, Partial<QuestionForm> {
 }
 /** A merge request that waits for the user: its checks have passed. */
 export interface MergeQuestion extends CardPlace {
+  last_action?: QuestionAction;
   merge: {
     iid: number;
     url: string;
@@ -1708,9 +1714,13 @@ export const api = {
     request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/question-actions/${encodeURIComponent(action)}/undo`, {
       method: "POST", keepalive: true,
     }),
-  decideMergeRequest: (conversation: string, number: number, decision: { action: MergeAction; sha: string; text: string }, key: string) =>
-    request<void>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/decision`, {
-      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(decision), keepalive: true,
+  decideMergeRequest: (conversation: string, number: number, decision: { action: MergeAction; sha: string; target_branch: string; text: string }, key: string) =>
+    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/decision`, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ ...decision, undo: true }), keepalive: true,
+    }),
+  undoMergeDecision: (conversation: string, number: number, key: string) =>
+    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/undo`, {
+      method: "POST", headers: { "Idempotency-Key": key }, keepalive: true,
     }),
   mergeRequestPipeline: (conversation: string, number: number, signal?: AbortSignal) =>
     request<PipelineJobs>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/pipeline`, { signal, cache: "no-store" }),

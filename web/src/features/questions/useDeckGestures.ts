@@ -170,6 +170,7 @@ export function useDeckGestures(stage: RefObject<HTMLElement | null>, deck: Deck
     const click = (event: MouseEvent) => {
       if (!touchSelection) return;
       touchSelection = false;
+      if (event.detail === 0) return;
       event.preventDefault();
       event.stopPropagation();
     };

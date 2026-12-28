@@ -28,6 +28,7 @@ const mobileFrameLimit = 64 << 10
 // ever named in a mobile frame.
 const (
 	mobileKindLimits           = "subscription_limits"
+	mobileKindVoice            = "voice"
 	mobileSourceIntegrations   = "integrations"
 	mobileKindSession          = "session"
 	mobileKindProfile          = "environment_profile"
@@ -65,6 +66,7 @@ const (
 type mobileData interface{ mobileData() }
 
 type mobileLimitsData struct{ mobileview.SubscriptionLimits }
+type mobileVoiceData struct{ mobileview.VoiceStatus }
 type mobileSessionData struct{ mobileview.SessionCard }
 type mobileProfileData struct{ mobileview.ProfileCard }
 type mobileHealthData struct {
@@ -88,6 +90,7 @@ type mobileSourceState struct {
 }
 
 func (mobileLimitsData) mobileData()  {}
+func (mobileVoiceData) mobileData()   {}
 func (mobileSessionData) mobileData() {}
 func (mobileProfileData) mobileData() {}
 func (mobileHealthData) mobileData()  {}
@@ -160,6 +163,12 @@ func limitsResource(status IntegrationStatus) mobileResource {
 	}}
 	payload, _ := json.Marshal(data)
 	return mobileResource{kind: mobileKindLimits, id: "owner", data: data, hash: sha256.Sum256(payload)}
+}
+
+func voiceResource(available bool) mobileResource {
+	data := mobileVoiceData{mobileview.VoiceStatus{Available: available}}
+	payload, _ := json.Marshal(data)
+	return mobileResource{kind: mobileKindVoice, id: "owner", data: data, hash: sha256.Sum256(payload)}
 }
 
 // conversationListSignal names a session whose conversation list changed.

@@ -21,9 +21,19 @@ const (
 // observeMergeRequest applies what GitLab showed for the query of asked, nil
 // when it gives V1 no access.
 // A nil permission keeps this request's last answer, false before the first.
-func (r *runner) observeMergeRequest(asked MergeRequest, answer *gitlab.MergeRequestAnswer, permission *bool) {
+func (r *runner) observeMergeRequest(asked MergeRequest, answer *gitlab.MergeRequestAnswer, permission *bool, started time.Time) {
 	r.settleMergeRequest(asked, func(request MergeRequest) error {
+		if asked.Action != request.Action {
+			return nil
+		}
 		delete(r.mergeReadsFailed, request.Number)
+		if request.Action.Active() {
+			var seen *gitlab.MergeRequest
+			if answer != nil {
+				seen = answer.MergeRequest
+			}
+			return r.observeDecision(request, seen, permission, started)
+		}
 		switch {
 		case answer == nil:
 			return r.endMergeRequest(request, mergeLost, "GitLab is not connected to Pandbox or rejects its token. Pandbox stopped watching it.")
@@ -63,7 +73,7 @@ func (r *runner) observeWaiting(request MergeRequest, seen *gitlab.MergeRequest,
 	request.SourceBranch, request.TargetBranch, request.SHA = seen.SourceBranch, seen.TargetBranch, seen.SHA
 	request.Files, request.Additions, request.Deletions = seen.Files, seen.Additions, seen.Deletions
 	request.CanDecide = allowed && seen.CanMerge
-	if request.SHA != previous.SHA {
+	if request.SHA != previous.SHA || request.TargetBranch != previous.TargetBranch {
 		request.Choice = nil
 	}
 	switch seen.State {
@@ -104,6 +114,11 @@ func (r *runner) observeOpenPipeline(request, previous MergeRequest, pipeline *g
 	case pipeline == nil && previous.Stage != MergeOpen && now.Sub(request.Since) < pipelineWait:
 		stage = MergeChecks // it may not exist yet
 	}
+	if stage == MergeOpen {
+		// A successful observation now exposes last_action. A missed read,
+		// transitional state or failed admission cannot establish that.
+		request.UnseenFailure = false
+	}
 	request.Stage, request.Pipeline = stage, nil
 	if stage == MergeOpen && pipeline != nil && pipeline.Status != gitlab.StatusSkipped {
 		request.Pipeline = &MergePipeline{ID: pipeline.ID, URL: pipeline.URL, Status: pipeline.Status, Seconds: int(pipeline.Duration / time.Second),
@@ -133,6 +148,7 @@ func (r *runner) settleMerged(request MergeRequest, seen *gitlab.MergeRequest) e
 		outcome: outcome,
 		settle: func() {
 			r.recordMergeRequest(Primary, request, MergeMerged, choice.data())
+			request.Action, request.UnseenFailure = nil, false
 			request.Stage, request.Since, request.Pipeline, request.Choice = MergeMerged, r.now(), nil, nil
 			// A merge without a commit of its own leaves the head of the changes.
 			request.MergeSHA = cmp.Or(seen.MergeSHA, seen.SHA)

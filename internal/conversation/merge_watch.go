@@ -95,20 +95,30 @@ func (s *Service) watchedByOwner(ctx context.Context) map[string][]watchedMerge 
 }
 
 func (s *Service) readOwnerMergeRequests(ctx context.Context, owner string, watched []watchedMerge) {
+	started := s.now().UTC()
 	queries := make([]gitlab.MergeRequestQuery, 0, len(watched))
-	unknown := false
+	unknown, preflight := false, false
 	for _, one := range watched {
 		queries = append(queries, one.request.query())
 		unknown = unknown || one.request.Stage != MergeMerged && !one.request.CanDecide
+		if a := one.request.Action; a != nil && a.State == AnswerPending && a.Decision != MergeReturn && !started.Before(a.Deadline) {
+			preflight = true
+		}
+	}
+	// Check the scope first for a change. Especially for Close, keep the
+	// fresh head/target read as close as possible to the unguarded write.
+	var permission *bool
+	if preflight {
+		permission = s.readMergePermission(ctx, owner)
+		started = s.now().UTC()
 	}
 	answers, err := s.mergeRequests.ReadMergeRequests(ctx, owner, queries)
 	lost := errors.Is(err, credentials.ErrNotFound) || errors.Is(err, gitlab.ErrAuthorizationRejected)
 	if err != nil && !lost {
-		s.missOwnerMergeRequests(watched, err)
+		s.missOwnerMergeRequests(watched, err, started)
 		return
 	}
-	var permission *bool
-	if !lost && unknown {
+	if !lost && unknown && !preflight {
 		permission = s.readMergePermission(ctx, owner)
 	}
 	for index, one := range watched {
@@ -117,7 +127,7 @@ func (s *Service) readOwnerMergeRequests(ctx context.Context, owner string, watc
 			answer = &answers[index]
 		}
 		// The scope lookup may have used up the pass after GitLab answered.
-		one.runner.postWait(s.ctx, func() { one.runner.observeMergeRequest(one.request, answer, permission) })
+		one.runner.postWait(s.ctx, func() { one.runner.observeMergeRequest(one.request, answer, permission, started) })
 	}
 }
 
@@ -133,14 +143,34 @@ func (s *Service) readMergePermission(ctx context.Context, owner string) *bool {
 	return &allowed
 }
 
-func (s *Service) missOwnerMergeRequests(watched []watchedMerge, err error) {
+func (s *Service) missOwnerMergeRequests(watched []watchedMerge, err error, started time.Time) {
 	s.logger.Warn("merge requests could not be read; retrying", "count", len(watched), "error", err)
-	if errors.Is(err, gitlab.ErrRateLimited) {
-		return
-	}
+	limited := errors.Is(err, gitlab.ErrRateLimited)
 	for _, one := range watched {
-		// The time of this pass may be up: GitLab did not answer.
-		one.runner.postWait(s.ctx, func() { one.runner.missMergeRequest(one.request) })
+		a := one.request.Action
+		if a.Active() {
+			// No write has started. A later watch must not silently apply a
+			// destructive decision long after a failed preflight. A read-only
+			// return can wait, and checking always needs a successful read.
+			if a.State == AnswerPending && a.Decision != MergeReturn && !started.Before(a.Deadline) {
+				reason := "gitlab_unavailable"
+				if limited {
+					reason = "gitlab_limited"
+				}
+				one.runner.postWait(s.ctx, func() {
+					one.runner.settleMergeRequest(one.request, func(m MergeRequest) error {
+						if m.Action == a {
+							one.runner.rejectDecision(&m, reason)
+						}
+						return nil
+					})
+				})
+			}
+			continue
+		}
+		if !limited {
+			one.runner.postWait(s.ctx, func() { one.runner.missMergeRequest(one.request) })
+		}
 	}
 }
 
@@ -148,6 +178,9 @@ func (s *Service) missOwnerMergeRequests(watched []watchedMerge, err error) {
 // many did: the agent must not wait for news that never come.
 func (r *runner) missMergeRequest(asked MergeRequest) {
 	r.settleMergeRequest(asked, func(request MergeRequest) error {
+		if request.Action.Active() {
+			return nil
+		}
 		if r.mergeReadsFailed == nil {
 			r.mergeReadsFailed = map[int64]int{}
 		}

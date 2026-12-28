@@ -54,10 +54,10 @@ func webViewersLocked(owner *ownerProjection) bool {
 
 // mobileResources builds the mobile resources of a projection: one
 // session card per session, one profile card per visible profile, and
-// owner limits after the first successful integration read. Mode and
+// limits and voice status after the first successful integration read. Mode and
 // activity come from the projected session at this publication.
 func mobileResources(snapshot Snapshot) []mobileResource {
-	result := make([]mobileResource, 0, len(snapshot.Sessions)+len(snapshot.EnvironmentProfiles)+1)
+	result := make([]mobileResource, 0, len(snapshot.Sessions)+len(snapshot.EnvironmentProfiles)+2)
 	for _, value := range snapshot.Sessions {
 		if resource, ok := sessionResource(value); ok {
 			result = append(result, resource)
@@ -68,8 +68,8 @@ func mobileResources(snapshot Snapshot) []mobileResource {
 			result = append(result, resource)
 		}
 	}
-	if snapshot.Integrations != nil {
-		result = append(result, limitsResource(*snapshot.Integrations))
+	if status := snapshot.Integrations; status != nil {
+		result = append(result, limitsResource(*status), voiceResource(status.OpenAI))
 	}
 	return result
 }

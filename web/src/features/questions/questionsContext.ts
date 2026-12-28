@@ -5,7 +5,11 @@ import type { OpenCard } from "./mergeDecision";
 export type QuestionRef = { conversation: string; number: number };
 export type QuestionAnswer = { choice: number; text: string };
 /** `unconfirmed`: the answer may have arrived. Otherwise it was refused. */
-export type AnswerError = { message: string; unconfirmed: boolean };
+export type AnswerError = {
+  message: string;
+  unconfirmed: boolean;
+  check?: { sha: string; target_branch: string; answer: QuestionAnswer; retry: () => void };
+};
 /** The action shown in the Undo bar. The countdown starts once the server supplies its deadline. */
 export type HeldAnswer = { question: OpenCard; answer: QuestionAnswer; until?: number; undoing?: boolean; remote?: boolean; more?: number };
 
@@ -16,6 +20,9 @@ export const keyOf = (question: Pick<OpenCard, "conversation_id" | "number">) =>
 
 const noDraft: QuestionAnswer = { choice: 0, text: "" };
 export const isAnswer = ({ choice, text }: QuestionAnswer) => choice > 0 || Boolean(text.trim());
+
+export const matchesAnswer = (draft: QuestionAnswer, answer?: QuestionAnswer) =>
+  draft.choice === answer?.choice && draft.text.trim() === answer.text;
 
 /** The unsent answers, by question. They outlive the card that shows them:
  * a card that was left and a refused answer both keep what was chosen and typed. */
@@ -54,12 +61,12 @@ export type QuestionState = {
   missed: OpenCard[];
   dismiss: (question: QuestionRef) => void;
   reload: () => void;
-  /** Answers go to the server immediately. Only merge decisions wait locally. */
+  /** Answers and decisions go to the server immediately. */
   answer: (question: OpenCard, answer: QuestionAnswer) => void;
   held?: HeldAnswer;
   undoProblem?: string;
-  /** Restore the card only after cancellation is confirmed. Merge decisions are local. */
-  undo: () => OpenCard | undefined | Promise<OpenCard | undefined>;
+  /** Restore the card only after cancellation is confirmed. */
+  undo: () => Promise<OpenCard | undefined> | undefined;
   /** The questions whose answer is held or on its way. */
   away: ReadonlySet<string>;
   /** What went wrong with the last answer to a question. */

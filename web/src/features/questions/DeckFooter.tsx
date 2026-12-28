@@ -36,7 +36,9 @@ export function DeckFooter({ cards, currentKey, dictating, onUndo, onShow, child
   // What the user must know about another card: its answer is not accepted.
   const unsent = cards.find(item => item.key !== currentKey && (item.missed || errors.has(item.key)));
   return <div className="deck-bottom">
-    <VisuallyHidden role="status">{held?.remote ? "Answered on another device. You can undo it for a few seconds." : held ? `${isMerge(held.question) ? "Decision" : "Answer"} taken. You can undo it for a few seconds.` : ""}</VisuallyHidden>
+    <VisuallyHidden role="status">{held?.remote
+      ? `${isMerge(held.question) ? "Decision made" : "Answered"} on another device. You can undo it for a few seconds.`
+      : held ? `${isMerge(held.question) ? "Decision" : "Answer"} taken. You can undo it for a few seconds.` : ""}</VisuallyHidden>
     {held && <UndoBar key={`${keyOf(held.question)}:${held.until}`} held={held} onUndo={onUndo} />}
     {undoProblem && <p className="deck-unsent" role="alert">{undoProblem}</p>}
     {unsent && <p className="deck-unsent" role="alert">

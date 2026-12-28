@@ -3,6 +3,7 @@ package workspace
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 	"testing"
@@ -122,17 +123,26 @@ func TestLargeMobileSnapshotStaysWithinTheLimit(t *testing.T) {
 		s.mustSubscribe("first")
 		device := s.mustSubscribe("device")
 		frames := available(t, device)
-		chunks := 0
+		chunks := make(map[string]int)
 		for _, frame := range frames {
 			if len(frame.Payload) > mobileFrameLimit {
 				t.Fatalf("snapshot frame of %d bytes", len(frame.Payload))
 			}
 			if frame.Type == "snapshot.chunk" {
-				chunks++
+				chunks[frame.Kind]++
 			}
 		}
-		if chunks != len(source.sessions)+len(source.profiles)+1 || frames[len(frames)-1].Type != "snapshot.end" {
-			t.Fatalf("%d chunks, last %s", chunks, frames[len(frames)-1].Type)
+		want := map[string]int{
+			mobileKindSession: len(source.sessions),
+			mobileKindProfile: len(source.profiles),
+			mobileKindLimits:  1,
+			mobileKindVoice:   1,
+		}
+		if !maps.Equal(chunks, want) {
+			t.Fatalf("snapshot chunks by kind: got %v, want %v", chunks, want)
+		}
+		if last := frames[len(frames)-1].Type; last != "snapshot.end" {
+			t.Fatalf("last frame: got %s, want snapshot.end", last)
 		}
 	})
 }

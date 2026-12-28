@@ -46,6 +46,7 @@ func viewMobileDevice(device auth.MobileDevice) mobileDeviceView {
 }
 
 type mobileAccessState struct {
+	MergeUndo         bool   `json:"merge_undo"`
 	QuestionUndo      bool   `json:"question_undo"`
 	TwoStepLogin      bool   `json:"two_step_login"`
 	Available         bool   `json:"available"`
@@ -56,7 +57,7 @@ type mobileAccessState struct {
 // versions answer and whether mobile access works here; nothing about the
 // owner or their second factor.
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
-	state := mobileAccessState{Available: api.available, QuestionUndo: true, TwoStepLogin: true}
+	state := mobileAccessState{Available: api.available, MergeUndo: true, QuestionUndo: true, TwoStepLogin: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason
 	}

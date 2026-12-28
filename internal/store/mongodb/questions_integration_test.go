@@ -73,6 +73,7 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 	}
 	pending := conversation.QuestionAction{ConversationID: "merging", Number: 7, ID: "answer-id", Kind: "answer", State: conversation.AnswerPending, Deadline: now.Add(time.Minute), Text: "One"}
 	pending.Access.DeviceID = "phone"
+	decision := conversation.QuestionAction{ConversationID: "merging", Number: 8, ID: "decision-id", Kind: "merge_decision", Decision: conversation.MergeClose, SHA: "head", TargetBranch: "main", State: conversation.DecisionChecking, Deadline: now.Add(-time.Second), StartedAt: now}
 	for id, owner := range map[string]string{"room": "owner", "foreign": "other", "silent": "owner", "merging": "owner"} {
 		room := conversation.Conversation{ID: id, SessionID: "asked", OwnerID: owner, IdempotencyKey: id, Fingerprint: strings.Repeat("f", 64),
 			Status: conversation.StatusStopped, Revision: 1, CreatedAt: now, UpdatedAt: now, ActivityAt: now,
@@ -81,6 +82,7 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 			room.SessionID, room.Status = "merging", conversation.StatusActive
 			room.Questions = []conversation.Question{{Number: pending.Number, State: conversation.QuestionOpen, AskedAt: now, Action: &pending}}
 			room.MergeRequests = []conversation.MergeRequest{
+				{Number: 8, Stage: conversation.MergeOpen, Since: now, IID: 13, SHA: "head", TargetBranch: "main", Action: &decision},
 				{Number: 4, Stage: conversation.MergeChecks, Since: now}, {Number: 5, Stage: conversation.MergeMerged, MergeSHA: "merge", Since: now},
 				{Number: 6, Project: "team/api", IID: 12, Stage: conversation.MergeOpen, Since: now, Title: "Retry once", SHA: "head", CanDecide: true,
 					MergeForm: conversation.MergeForm{URL: "https://gitlab.example/12", Done: "Cards are retried."},
@@ -127,12 +129,15 @@ func TestQuestionRoomsReadTheirSandboxesAndOutcomes(t *testing.T) {
 		t.Fatalf("message states = %q, %q", list.Closed[0].MessageState, list.Closed[1].MessageState)
 	}
 	t.Run("deferred answer", func(t *testing.T) {
-		if len(list.Pending) != 1 || list.Pending[0].Action == nil || list.Pending[0].Action.ID != pending.ID || list.Pending[0].Action.Access.DeviceID != "" {
+		if len(list.Pending) != 2 || list.Pending[0].Action == nil || list.Pending[0].Action.ID != decision.ID || list.Pending[0].Action.CanUndo || list.Pending[0].Merge == nil || list.Pending[1].Action == nil || list.Pending[1].Action.ID != pending.ID || list.Pending[1].Action.Access.DeviceID != "" {
 			t.Fatalf("pending cards = %+v", list.Pending)
 		}
 		room, err := store.ConversationByID(ctx, pending.ConversationID)
 		if err != nil || len(room.Questions) != 1 || room.Questions[0].Action == nil || *room.Questions[0].Action != pending {
 			t.Fatalf("read action: %+v %v", room.Questions, err)
+		}
+		if m := room.MergeRequests[0]; m.Action == nil || *m.Action != decision {
+			t.Fatalf("stored decision: %+v", m.Action)
 		}
 		a := pending
 		cmd := conversation.OperationCommand{ConversationID: room.ID, QuestionNumber: a.Number, OperationID: a.ID, IdempotencyKey: "key", Kind: "question_answer", Role: conversation.Primary, Fingerprint: strings.Repeat("f", 64), CreatedAt: now}

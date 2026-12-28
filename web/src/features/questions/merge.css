@@ -65,6 +65,8 @@
 .merge-decisions > :is(button, a) { --merge-tone: var(--color-success); display: inline-flex; box-sizing: border-box; height: 3rem; align-items: center; justify-content: center; padding: 0 1.1rem; border: 2px solid var(--merge-tone); border-radius: .875rem; background: color-mix(in srgb, var(--merge-tone) 13%, var(--deck-card)); color: var(--merge-tone); font: inherit; font-weight: 600; text-decoration: none; white-space: nowrap; cursor: pointer; transition: background-color .15s, transform .1s; }
 .merge-decisions > :is(button:not(:disabled), a):hover { background: color-mix(in srgb, var(--merge-tone) 24%, var(--deck-card)); }
 .merge-decisions > :is(button:not(:disabled), a):active { transform: scale(.985); }
+.merge-decisions .deck-option-number { margin-inline-end: .4rem; background: color-mix(in srgb, currentColor 13%, transparent); }
+@media (hover: none), (max-width: 760px) { .merge-decisions .deck-option-number { display: none; } }
 .merge-decisions > button:disabled { cursor: default; opacity: .6; }
 .merge-decisions > [data-choice="1"] { --merge-tone: var(--color-danger); margin-inline-end: auto; border-color: color-mix(in srgb, var(--merge-tone) 60%, var(--deck-card)); background: transparent; }
 .merge-decisions > [data-choice="3"], .merge-decisions > a { background: var(--merge-tone); color: var(--color-on-accent); }
@@ -83,6 +85,11 @@
 @container deck-card (max-width: 760px) {
   .merge-decisions { gap: .5rem; padding: .5rem 1rem 0; }
   .merge-decisions > :is(button, a) { height: 2.75rem; padding-inline: .875rem; font-size: .94rem; }
+}
+@media (hover: hover) and (min-width: 761px) {
+  @container deck-card (max-width: 760px) {
+    .merge-decisions > button[aria-keyshortcuts] { padding-inline: .6rem; }
+  }
 }
 @container deck-card (min-width: 420px) and (max-width: 760px) { .merge-decisions { padding-inline: 1.25rem; } }
 @media (prefers-reduced-motion: reduce) { .merge-decisions > :is(button, a) { transition: none; } }

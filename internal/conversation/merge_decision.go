@@ -128,6 +128,12 @@ type runningDecision struct {
 	count  int // the page may repeat it
 }
 
+func (d *runningDecisions) active(conversationID string, number int64) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.running[decidedMerge{conversationID, number}] != nil
+}
+
 // begin refuses a decision that differs from the running one. end is called
 // when its result is known, or known to be unknown.
 func (d *runningDecisions) begin(decision MergeDecision) (end func(), err error) {

@@ -35,6 +35,11 @@ const (
 	_                 uint = CardOpenQuestions - conversation.MaxOpenCards
 )
 
+// VoiceStatus reports whether the owner has saved an OpenAI key.
+type VoiceStatus struct {
+	Available bool `json:"available"`
+}
+
 // SessionCard is the form in which a session reaches a device in the
 // workspace stream: the session list row. It is its own allowlist, smaller
 // than Session; the details are read with GET /v1/sessions/{id}.

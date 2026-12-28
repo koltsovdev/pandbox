@@ -1,6 +1,7 @@
 import type { QuestionAction } from "../../api";
 import { Button } from "../../ui/Button";
 import { optionName } from "./answers";
+import { actionAnswer, decisionName } from "./mergeDecision";
 import { useDraft, useQuestions, type QuestionRef } from "./questionsContext";
 import "./questions.css";
 
@@ -19,6 +20,16 @@ export function chosenOption(options: readonly { label: string }[], choice: numb
 
 /** What became of a question. Only an answer is the user's decision. */
 export function QuestionOutcome({ outcome }: { outcome: Outcome }) {
+  const decision = outcome.last_action;
+  if (decision?.kind === "merge_decision") {
+    const name = decisionName(actionAnswer(decision).choice) ?? "Decision";
+    const status = decision.reason_code === "outcome_unconfirmed" ? "outcome unknown"
+      : decision.state === "executed" ? "completed" : decision.state === "cancelled" ? "cancelled" : "not carried out";
+    return <>
+      <p className="question-comment" dir="auto">{name}: {status}. {decision.reason || outcome.close_reason}</p>
+      {decision.text && <p className="question-comment" dir="auto">{decision.text}</p>}
+    </>;
+  }
   switch (outcome.state) {
     case "answered": return <>
       {outcome.choice && outcome.choice_label

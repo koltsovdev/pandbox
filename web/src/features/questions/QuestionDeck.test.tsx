@@ -360,6 +360,10 @@ it("only scrolls an unfolded card until it is folded or answered", async () => {
   expect(card().queryByText("Mobile")).toBeNull();
   fireEvent.click(card().getByRole("button", { name: "Expand" }));
   expect(card().getByText("Mobile")).toBeVisible();
+  act(() => field().focus());
+  expect(key("ArrowDown", field())).toBe(true);
+  expect(field()).toHaveFocus();
+  act(() => field().blur());
   const scrollBy = vi.fn();
   front().querySelector(".deck-body")!.scrollBy = scrollBy;
   key("ArrowDown");
@@ -384,6 +388,72 @@ it("offers to unfold a card only when a text is cut", async () => {
   expect(card().getByRole("button", { name: "Expand" })).toBeVisible();
 });
 
+it("pages from a single line, keeps the draft and gives the next card its number keys", async () => {
+  const { ready, answer } = renderQuestions({ open: [limit, later] });
+  await ready();
+  const first = field() as HTMLTextAreaElement;
+  act(() => first.focus());
+  fireEvent.change(first, { target: { value: "My note" } });
+  first.setSelectionRange(3, 3);
+  expect(key("ArrowDown", first)).toBe(false);
+  expect(front()).toHaveAccessibleName(later.question);
+  expect(front().querySelector(".deck-body")).toHaveFocus();
+  act(() => field().focus());
+  expect(key("ArrowUp", field())).toBe(false);
+  expect(field()).toHaveValue("My note");
+  key("1", document.activeElement!);
+  expect(answer).toHaveBeenCalledWith("c1", limit.number, { choice: 1, text: "My note" }, expect.any(String));
+  await wait();
+});
+
+it.each(["ArrowUp", "ArrowDown"])("leaves %s inside multiple lines until the very edge", async arrow => {
+  const { ready } = renderQuestions();
+  await ready();
+  key("ArrowDown");
+  const input = field() as HTMLTextAreaElement;
+  act(() => input.focus());
+  const value = "First\nLast";
+  fireEvent.change(input, { target: { value } });
+  const edge = arrow === "ArrowUp" ? 0 : value.length;
+  for (const index of [1, value.length - 1, value.length - edge]) {
+    input.setSelectionRange(index, index);
+    expect(key(arrow, input)).toBe(true);
+    expect(input).toHaveFocus();
+  }
+  input.setSelectionRange(edge, edge);
+  expect(key(arrow, input)).toBe(false);
+  expect(front()).toHaveAccessibleName(arrow === "ArrowUp" ? limit.question : later.question);
+});
+
+it("keeps native field arrows at the end of the deck, with modifiers, IME or a selection", async () => {
+  const { ready } = renderQuestions();
+  await ready();
+  const input = field() as HTMLTextAreaElement;
+  act(() => input.focus());
+  expect(key("ArrowUp", input)).toBe(true);
+  for (const extra of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true }, { metaKey: true }, { isComposing: true }, { repeat: true }])
+    expect(fireEvent.keyDown(input, { key: "ArrowDown", ...extra })).toBe(true);
+  fireEvent.change(input, { target: { value: "Note" } });
+  input.select();
+  expect(key("ArrowDown", input)).toBe(true);
+  expect(input).toHaveFocus();
+  expect(front()).toHaveAccessibleName(limit.question);
+});
+
+it("pages only once while the arrow that left the field is held", async () => {
+  const { ready } = renderQuestions();
+  await ready();
+  act(() => field().focus());
+  key("ArrowDown", field());
+  fireEvent.keyDown(document.activeElement!, { key: "ArrowDown", repeat: true });
+  expect(front()).toHaveAccessibleName(drafts.question);
+  key("ArrowDown");
+  expect(front()).toHaveAccessibleName(later.question);
+  act(() => field().focus());
+  expect(key("ArrowDown", field())).toBe(true);
+  expect(field()).toHaveFocus();
+});
+
 it("sends the text of the field as an answer, or as a comment on an option", async () => {
   const { ready, answer } = renderQuestions();
   await ready();
@@ -396,8 +466,7 @@ it("sends the text of the field as an answer, or as a comment on an option", asy
   fireEvent.keyDown(field(), { key: "Enter" });
   expect(front()).toHaveAccessibleName(drafts.question);
   fireEvent.change(field(), { target: { value: "Not this week" } });
-  await wait(600);
-  fireEvent.click(card().getByRole("button", { name: /^No/ }));
+  fireEvent.click(card().getByRole("button", { name: /^No/ }), { detail: 1 });
   await wait(5000);
   expect(answer.mock.calls.map(call => call.slice(1, 3))).toEqual([[17, { choice: 0, text: "Neither" }], [18, { choice: 2, text: "Not this week" }]]);
 });
@@ -693,6 +762,37 @@ it("settles a matching answer on another device once it is closed", async () => 
   expect(front()).toHaveAccessibleName(drafts.question);
 });
 
+it("keeps a late link target behind the card being edited", async () => {
+  const { ready, serve } = renderQuestions({ open: [later], wanted: limit.number });
+  await ready();
+  const input = field();
+  act(() => input.focus());
+  key("A", input);
+  fireEvent.change(input, { target: { value: "A" } });
+  await serve(listOf([limit, later]));
+  expect(front()).toHaveAccessibleName(later.question);
+  expect(input).toHaveFocus();
+});
+
+it.each([drafts, later])("guards the shortcuts of $question after an unexpected blur", async next => {
+  const { ready, answer, serve } = renderQuestions({ open: [limit, next] });
+  await ready();
+  const input = field();
+  act(() => input.focus());
+  key("A", input);
+  fireEvent.change(input, { target: { value: "A" } });
+  await serve(listOf([next], [closedOf(limit, { state: "answered", answer: "A" })]));
+  await wait(700);
+  expect(front()).toHaveAccessibleName(next.question);
+  const shortcut = next === drafts ? "ArrowRight" : "1";
+  key(shortcut);
+  expect(answer).not.toHaveBeenCalled();
+  key("Escape");
+  key(shortcut);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
 it("does not refocus a linked question when it returns while another answer is being typed", async () => {
   const { ready, serve } = renderQuestions({ wanted: limit.number });
   await ready();
@@ -918,10 +1018,20 @@ it("ignores even a one-character drag, then accepts a click on that same text", 
 it("does not let a double click answer the next question, but still accepts a swipe", async () => {
   const { ready, answer } = renderQuestions();
   await ready();
-  fireEvent.click(card().getByText("Slow down"));
-  fireEvent.click(card().getByText("Yes"));
+  fireEvent.click(card().getByText("Slow down"), { detail: 1 });
+  fireEvent.click(card().getByText("Yes"), { detail: 2 });
   expect(answer).toHaveBeenCalledOnce();
   drag(170, 0);
+  expect(answer).toHaveBeenCalledTimes(2);
+  await wait();
+});
+
+it.each(["swipe", "key"])("accepts a click immediately after a %s", async input => {
+  const { ready, answer } = renderQuestions({ open: [drafts, limit] });
+  await ready();
+  if (input === "swipe") drag(170, 0);
+  else key("ArrowRight");
+  fireEvent.click(card().getByText("Slow down"), { detail: 1 });
   expect(answer).toHaveBeenCalledTimes(2);
   await wait();
 });
@@ -929,7 +1039,7 @@ it("does not let a double click answer the next question, but still accepts a sw
 it("accepts a keyboard submission immediately after a click", async () => {
   const { ready, answer } = renderQuestions();
   await ready();
-  fireEvent.click(card().getByText("Slow down"));
+  fireEvent.click(card().getByText("Slow down"), { detail: 1 });
   fireEvent.change(field(), { target: { value: "Later" } });
   fireEvent.keyDown(field(), { key: "Enter" });
   expect(answer).toHaveBeenCalledTimes(2);
@@ -951,11 +1061,24 @@ it("cancels a touch swipe when a long press selects text and ignores the click f
   expect(selection.isCollapsed).toBe(true);
   fireEvent.touchMove(text, { touches: [touch(200)] });
   fireEvent.touchEnd(text, { changedTouches: [touch(200)] });
-  fireEvent.click(text);
+  fireEvent.click(text, { detail: 1 });
   expect(answer).not.toHaveBeenCalled();
   fireEvent.touchStart(text, { touches: [touch(10)] });
   fireEvent.touchEnd(text, { changedTouches: [touch(10)] });
   fireEvent.click(text);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it("accepts keyboard or screen reader activation after a long press selects text", async () => {
+  const { ready, answer } = renderQuestions({ open: [drafts] });
+  await ready();
+  const text = card().getByText("Yes");
+  const point = { clientX: 20, clientY: 30 };
+  fireEvent.touchStart(text, { touches: [point] });
+  selectText(text);
+  fireEvent.touchEnd(text, { changedTouches: [point] });
+  fireEvent.click(text, { detail: 0 });
   expect(answer).toHaveBeenCalledOnce();
   await wait();
 });
@@ -1008,15 +1131,19 @@ it.each(["  echo demo  ", "  echo demo  \n", "echo two\n\n"])("copies and manual
   await ready();
   fireEvent.click(card().getByRole("button", { name: "Expand" }));
   const button = card().getByRole("button", { name: "Copy code" });
+  const status = card().getByRole("status");
+  expect(status).toBeEmptyDOMElement();
   drag(180, 0, button);
   clickWithMovement(button);
   await wait();
   expect(writeText).toHaveBeenCalledWith(code);
   expect(button).toHaveAccessibleName("Copied");
+  expect(status).toHaveTextContent("Copied");
   await wait(2000);
   expect(button).toHaveAccessibleName("Copy code");
   fireEvent.click(button);
   await wait();
+  expect(status).toHaveTextContent("Select the text to copy it.");
   expect(window.getSelection()?.toString()).toBe(code);
   expect(answer).not.toHaveBeenCalled();
 });

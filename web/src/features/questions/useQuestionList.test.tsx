@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api, type QuestionActionResponse, type QuestionList } from "../../api";
 import type { OpenCard } from "./mergeDecision";
 import { keyOf } from "./questionsContext";
-import { closedOf, drafts, front, later, limit, listOf, pendingOf, serverTime, ready as merge, refusal, renderQuestions, session, wait } from "./questions.test.fixtures";
+import { closedOf, drafts, front, later, limit, listOf, pendingMerge, pendingOf, serverTime, ready as merge, refusal, renderQuestions, session, wait } from "./questions.test.fixtures";
 
 afterEach(() => {
   cleanup();
@@ -214,14 +214,22 @@ it("requests server Undo with keepalive and sends both kinds of cancellation wit
   await api.answerQuestion("c1", 17, { choice: 1, text: "" }, "key");
   await api.undoQuestion("c1", 17, "key");
   await api.undoQuestionAction("c1", "a/b");
-  const [post, byKey, byId] = fetch.mock.calls;
+  const decision = { action: "merge" as const, sha: "head", target_branch: "main", text: "" };
+  await api.decideMergeRequest("c1", 20, decision, "decision-key");
+  await api.undoMergeDecision("c1", 20, "decision-key");
+  const [post, byKey, byId, mergePost, mergeUndo] = fetch.mock.calls;
+  expect(mergePost[0]).toBe("/v1/conversations/c1/merge-requests/20/decision");
+  expect(mergePost[1]).toMatchObject({ method: "POST", keepalive: true });
+  expect(JSON.parse(String(mergePost[1].body))).toEqual({ ...decision, undo: true });
+  expect(mergeUndo[0]).toBe("/v1/conversations/c1/merge-requests/20/undo");
+  for (const request of [mergePost, mergeUndo]) expect(new Headers(request[1].headers).get("Idempotency-Key")).toBe("decision-key");
   expect(post[1]).toMatchObject({ method: "POST", keepalive: true });
   expect(JSON.parse(String(post[1].body))).toEqual({ choice: 1, text: "", undo: true });
   expect(new Headers(post[1].headers).get("Idempotency-Key")).toBe("key");
   expect(byKey[0]).toBe("/v1/conversations/c1/questions/17/undo");
   expect(new Headers(byKey[1].headers).get("Idempotency-Key")).toBe("key");
   expect(byId[0]).toBe("/v1/conversations/c1/question-actions/a%2Fb/undo");
-  for (const [, init] of [byKey, byId]) {
+  for (const [, init] of [byKey, byId, mergeUndo]) {
     expect(init.method).toBe("POST");
     expect(init.body).toBeUndefined();
   }
@@ -261,21 +269,37 @@ it("brings a refused answer back and repeats the same answer with the same key",
 const next = { ...merge, merge: { ...merge.merge, sha: "next" } };
 const mergeKey = keyOf(merge);
 
-it("sends the decision about a merge request with the commit the user saw", async () => {
-  const { decide, answer, state, take, questions, serve } = await open({ open: [merge] });
+it("sends the decision immediately with the commit and branch on screen and never resends on pagehide", async () => {
+  const { decide, answer, take } = await open({ open: [merge] });
   take(merge, 3, " Thanks ");
-  // Its new commit arrives while the decision is held.
-  await serve(listOf([next]));
-  await wait(4999);
-  expect(decide).not.toHaveBeenCalled();
-  questions.mockResolvedValue(listOf([]));
-  await wait(1);
-  expect(decide.mock.calls).toEqual([["c1", 20, { action: "merge_delete_branch", sha: "head", text: "Thanks" }, expect.any(String)]]);
+  expect(decide.mock.calls).toEqual([["c1", 20, {
+    action: "merge_delete_branch", sha: "head", target_branch: "main", text: "Thanks",
+  }, expect.any(String)]]);
+  hide();
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  await wait();
+  expect(decide).toHaveBeenCalledOnce();
   expect(answer).not.toHaveBeenCalled();
-  expect(state().list?.open).toEqual([]);
 });
 
-it("holds the next decision after a refusal, and repeats an unconfirmed one at once", async () => {
+it("cancels an in-flight decision by key before its acknowledgement and ignores a late POST", async () => {
+  const { decide, undoMerge, state, take } = await open({ open: [merge] });
+  const post = deferred<QuestionActionResponse>();
+  decide.mockReturnValueOnce(post.promise);
+  take(merge, 0, "Please revise");
+  const key = decide.mock.calls[0][3];
+  undoMerge.mockResolvedValueOnce({ action: { ...cancelled.action, number: 20, kind: "merge_decision" }, server_time: serverTime });
+  await act(async () => { await state().undo(); });
+  expect(undoMerge).toHaveBeenCalledWith("c1", 20, key);
+  await act(async () => post.resolve({ action: pendingMerge().action, server_time: serverTime }));
+  expect(state().held).toBeUndefined();
+  expect(state().drafts.get(mergeKey)).toEqual({ choice: 0, text: "Please revise" });
+  take(merge, 0, "Please revise");
+  expect(decide.mock.calls[1][3]).not.toBe(key);
+  await wait();
+});
+
+it("uses a new key after a refusal and the same one to check a lost reply", async () => {
   const { decide, state, take } = await open({ open: [merge] });
   decide.mockRejectedValue(refusal(409, "merge_refused", "GitLab did not merge it: not approved"));
   take(merge, 2);
@@ -294,18 +318,49 @@ it("holds the next decision after a refusal, and repeats an unconfirmed one at o
   expect(keys[2]).toBe(keys[1]);
 });
 
+it.each([0, 1, 2, 3])("clears the submitted draft when acknowledged decision %i leaves the list", async choice => {
+  const { state, take, serve } = await open({ open: [merge] });
+  take(merge, choice, " Thanks ");
+  await wait();
+  await serve(listOf([]));
+  expect(state().drafts.get(mergeKey)).toEqual({ choice: 0, text: "" });
+  expect(state().missed).toEqual([]);
+});
+
+it("keeps a new draft when the submitted decision leaves the list", async () => {
+  const { state, take, serve } = await open({ open: [merge] });
+  take(merge, 0, "Original");
+  await wait();
+  act(() => state().drafts.set(mergeKey, { choice: 0, text: "New comment" }));
+  await serve(listOf([]));
+  expect(state().drafts.get(mergeKey).text).toBe("New comment");
+});
+
+it.each(["device_revoked", "outcome_unconfirmed"])("keeps the comment when a closed decision reports %s", async reason_code => {
+  const { state, take, serve, decide } = await open({ open: [merge] });
+  take(merge, 2, "My review");
+  await wait();
+  const last_action = { ...pendingMerge().action, action_id: decide.mock.calls[0][3], text: "My review",
+    state: "failed" as const, can_undo: false, reason_code };
+  await serve(listOf([], [closedOf(limit, { number: merge.number, state: "withdrawn", last_action })]));
+  expect(state().drafts.get(mergeKey).text).toBe("My review");
+  expect(state().missed).toEqual([]);
+});
+
 it("keeps a comment while a new commit is checked", async () => {
   const { decide, state, take, serve } = await open({ open: [merge] });
   take(merge, 2, "Mind the letter");
   await serve(listOf([]));
   expect(state().held).toBeUndefined();
-  expect(state().missed).toEqual([merge]);
-  await serve(listOf([next]));
-  // The new commit was not seen yet, so only the comment is left.
+  expect(state().missed).toEqual([]);
+  // After checks the server returns the failed action on the new head.
+  const last_action = { ...pendingMerge().action, action_id: decide.mock.calls[0][3], text: "Mind the letter",
+    state: "failed" as const, can_undo: false, reason_code: "merge_request_changed" };
+  await serve(listOf([{ ...next, last_action }]));
   expect(state().missed).toEqual([]);
   expect(state().drafts.get(mergeKey)).toEqual({ choice: 0, text: "Mind the letter" });
   await wait(10_000);
-  expect(decide).not.toHaveBeenCalled();
+  expect(decide).toHaveBeenCalledOnce();
 });
 
 it("does not say that an unconfirmed decision was missed", async () => {
@@ -576,7 +631,7 @@ it("does not discard a newer action when an older Undo arrives", async () => {
   expect(state().held?.remote).toBe(true);
 });
 
-it.each(["pending", "executed"] as const)("only reports a sent answer for executed actions after an expired %s Undo", async outcome => {
+it.each(["pending", "executed"] as const)("reports an expired Undo for a %s answer until the action fails", async outcome => {
   const { take, state, answer, undo, serve, questions } = await open();
   answer.mockResolvedValueOnce(accepted);
   take();
@@ -587,7 +642,8 @@ it.each(["pending", "executed"] as const)("only reports a sent answer for execut
   questions.mockResolvedValue(listOf([], [closedOf(limit, { state: "answered", last_action: action })]));
   undo.mockRejectedValueOnce(error);
   await act(async () => { await state().undo(); });
-  expect(Boolean(state().undoProblem)).toBe(outcome === "executed");
+  expect(state().undoProblem).toBe("Too late to undo. Your answer was already sent.");
+  expect(state().held).toBeUndefined();
   await serve(listOf([{ ...limit, last_action: { ...action, state: "failed", reason: "Inbox full" } }]));
   expect(state().undoProblem).toBeUndefined();
   expect(state().errors.get(keyOf(limit))?.message).toBe("Inbox full");
@@ -624,7 +680,7 @@ it("does not offer Undo for a matching action that can no longer be cancelled", 
   expect(answer).toHaveBeenCalledOnce();
 });
 
-it("ranks unscheduled local answers and held merge decisions before server deadlines", async () => {
+it("ranks local answers and decisions awaiting acknowledgement before server deadlines", async () => {
   const { take, serve, state, answer } = await open({ open: [limit, drafts, merge] });
   const post = deferred<QuestionActionResponse>();
   answer.mockReturnValueOnce(post.promise);
@@ -639,7 +695,7 @@ it("ranks unscheduled local answers and held merge decisions before server deadl
   take(merge, 2);
   expect(state().held?.question).toBe(merge);
   expect(state().held?.more).toBe(2);
-  act(() => { state().undo(); });
+  await act(async () => { await state().undo(); });
   expect(state().held?.question.number).toBe(drafts.number);
 });
 
@@ -698,4 +754,66 @@ it("clears an expired Undo notice when a new answer can be undone", async () => 
   await serve({ ...listOf([], [closed]), pending: [pendingOf(drafts, "new")] });
   expect(state().held?.question.number).toBe(drafts.number);
   expect(state().undoProblem).toBeUndefined();
+});
+
+it("never brings Undo back when checking arrives before the decision acknowledgement", async () => {
+  const { take, state, serve, decide } = await open({ open: [merge] });
+  const delayed = deferred<QuestionActionResponse>();
+  decide.mockReturnValueOnce(delayed.promise);
+  take(merge, 2);
+  await serve({ ...listOf([]), pending: [pendingMerge("checking")] });
+  expect(state().held).toBeUndefined();
+  await act(async () => delayed.resolve({ action: pendingMerge().action, server_time: serverTime }));
+  expect(state().held).toBeUndefined();
+  expect(state().list?.pending[0].action.state).toBe("checking");
+});
+
+it("uses server time for a remote decision, then takes the checking action from an expired Undo", async () => {
+  const { state, serve } = await open({ open: [merge] });
+  await serve({ ...listOf([]), pending: [pendingMerge()], server_time: "2026-12-25T11:00:04.000Z" });
+  expect(state().held?.until).toBe(performance.now() + 1000);
+  const expired = refusal(409, "undo_expired");
+  Object.assign(expired.body, { action: pendingMerge("checking").action, server_time: serverTime });
+  vi.spyOn(api, "undoQuestionAction").mockRejectedValueOnce(expired);
+  await act(async () => { await state().undo(); });
+  expect(state().held).toBeUndefined();
+  expect(state().undoProblem).toBe("Too late to undo. The decision was already sent.");
+  expect(state().list?.pending[0].action.state).toBe("checking");
+});
+
+it.each(["cancelled", "failed"] as const)("restores a remote Return comment once after a %s decision", async outcome => {
+  const { state, serve } = await open({ open: [merge] });
+  const last_action = { ...pendingMerge().action, action: "return" as const, state: outcome, text: "Fix the totals", can_undo: false };
+  await serve(listOf([{ ...merge, last_action }]));
+  expect(state().drafts.get(mergeKey)).toEqual({ choice: 0, text: "Fix the totals" });
+  act(() => state().drafts.clear(mergeKey));
+  await serve(listOf([{ ...merge, last_action }]));
+  expect(state().drafts.get(mergeKey).text).toBe("");
+});
+
+it("never reuses a lost decision key for another target branch", async () => {
+  const { decide, take, serve } = await open({ open: [merge] });
+  decide.mockRejectedValueOnce(refusal(503, "conversation_unconfirmed"));
+  take(merge, 2);
+  await wait();
+  const other = { ...merge, merge: { ...merge.merge, target_branch: "release" } };
+  await serve(listOf([other]));
+  take(other, 2);
+  expect(decide.mock.calls[1][3]).not.toBe(decide.mock.calls[0][3]);
+  await wait();
+});
+
+it("reports late Undo when the list shows execution before the Undo response arrives", async () => {
+  const { state, serve } = await open({ open: [merge] });
+  await serve({ ...listOf([]), pending: [pendingMerge()] });
+  let reject!: (reason: unknown) => void;
+  vi.spyOn(api, "undoQuestionAction").mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+  act(() => { void state().undo(); });
+  const executing = pendingMerge("executing");
+  await serve({ ...listOf([]), pending: [executing] });
+  expect(state().held).toBeUndefined();
+  const expired = refusal(409, "undo_expired");
+  Object.assign(expired.body, { action: executing.action, server_time: serverTime });
+  await act(async () => reject(expired));
+  expect(state().undoProblem).toBe("Too late to undo. The decision was already sent.");
 });

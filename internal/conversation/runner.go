@@ -328,6 +328,7 @@ func (r *runner) run(recovered bool) {
 	r.eventsAligned = !recovered
 	if recovered {
 		r.recover()
+		r.recoverDecisions()
 	}
 	poll := time.NewTicker(provisioningPoll)
 	defer poll.Stop()

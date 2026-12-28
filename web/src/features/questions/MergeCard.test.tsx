@@ -2,8 +2,8 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import type { MergeQuestion } from "../../api";
-import { card, drafts, front, jobOf, later, limit, listOf, ready as merge, refusal, renderQuestions, wait } from "./questions.test.fixtures";
+import { api, type MergeQuestion } from "../../api";
+import { card, closedOf, drafts, front, jobOf, later, limit, listOf, pendingMerge, ready as merge, refusal, renderQuestions, serverTime, wait } from "./questions.test.fixtures";
 
 const press = (name: string | RegExp) => fireEvent.click(card().getByRole("button", { name }));
 const field = () => card().getByLabelText("Return to agent with a comment");
@@ -44,17 +44,18 @@ it.each([
   ["Merge & delete branch", 3, "Merging !12 and deleting the branch", "merge_delete_branch"],
   ["Close", 1, "Closing !12", "close"],
 ])("%s can be undone, then goes with the comment", async (name, _, label, action) => {
-  const { decide } = await open();
+  const { decide, undoMerge } = await open();
   fireEvent.change(field(), { target: { value: "Thanks" } });
   press(name);
   expect(screen.getByText(label)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
   await wait(10_000);
-  expect(decide).not.toHaveBeenCalled();
+  expect(decide).toHaveBeenCalledOnce();
+  expect(undoMerge).toHaveBeenCalledWith("c1", 20, decide.mock.calls[0][3]);
   expect(field()).toHaveValue("Thanks");
   press(name);
   await wait(5000);
-  expect(decide).toHaveBeenCalledWith("c1", 20, { action, sha: "head", text: "Thanks" }, expect.any(String));
+  expect(decide).toHaveBeenCalledWith("c1", 20, { action, sha: "head", target_branch: "main", text: "Thanks" }, expect.any(String));
 });
 
 it("returns the merge request with a comment", async () => {
@@ -63,22 +64,96 @@ it("returns the merge request with a comment", async () => {
   fireEvent.keyDown(field(), { key: "Enter" });
   expect(screen.getByText("Returning !12 to umbriel: Rename it")).toBeVisible();
   await wait(5000);
-  expect(decide).toHaveBeenCalledWith("c1", 20, { action: "return", sha: "head", text: "Rename it" }, expect.any(String));
+  expect(decide).toHaveBeenCalledWith("c1", 20, { action: "return", sha: "head", target_branch: "main", text: "Rename it" }, expect.any(String));
 });
 
-it("is not decided by the keys of a question", async () => {
-  const { decide } = await open();
-  for (const key of ["1", "2", "3", "ArrowLeft", "ArrowRight"]) fireEvent.keyDown(window, { key });
-  await wait(10_000);
+it.each([
+  ["1", "Close", "close"], ["2", "Merge", "merge"], ["3", "Merge & delete branch", "merge_delete_branch"],
+])("decides with %s and cancels with Escape", async (key, name, action) => {
+  const { decide, undoMerge } = await open();
+  const button = card().getByRole("button", { name });
+  expect(button).toHaveAttribute("aria-keyshortcuts", key);
+  expect(within(button).getByText(key)).toHaveAttribute("aria-hidden", "true");
+  expect(screen.getByText(/choose/, { selector: ".deck-keys" })).toHaveTextContent("1–3 choose");
+  await wait(600);
+  fireEvent.keyDown(window, { key });
+  expect(decide).toHaveBeenCalledWith("c1", 20, { action, sha: "head", target_branch: "main", text: "" }, expect.any(String));
+  await wait();
+  fireEvent.keyDown(window, { key: "Escape" });
+  await wait();
+  expect(undoMerge).toHaveBeenCalledWith("c1", 20, decide.mock.calls[0][3]);
+});
+
+it("pages through Return comments and guards the newly shown decision", async () => {
+  const { ready, decide } = renderQuestions({ open: [limit, merge] });
+  await ready();
+  await wait(600);
+  const input = card().getByLabelText("Your own answer");
+  act(() => input.focus());
+  fireEvent.keyDown(input, { key: "ArrowDown" });
+  fireEvent.keyDown(window, { key: "1" });
   expect(decide).not.toHaveBeenCalled();
+  act(() => field().focus());
+  fireEvent.change(field(), { target: { value: "Review this" } });
+  fireEvent.keyDown(field(), { key: "ArrowUp" });
+  expect(front()).toHaveAccessibleName(limit.question);
+  fireEvent.keyDown(window, { key: "ArrowDown" });
+  expect(field()).toHaveValue("Review this");
+  await wait(600);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide.mock.calls[0][2]).toMatchObject({ action: "merge", text: "Review this" });
+  await wait();
+});
+
+it("keeps a run of answers from closing the next merge request", async () => {
+  const { ready, answer, decide } = renderQuestions({ open: [limit, { ...later, blocks_task: true }, merge] });
+  await ready();
+  await wait(1000);
+  for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: "1" });
+  expect(answer).toHaveBeenCalledTimes(2);
   expect(front()).toHaveAccessibleName(merge.question);
+  await wait(599);
+  fireEvent.keyDown(window, { key: "1" });
+  expect(decide).not.toHaveBeenCalled();
+  await wait(1);
+  fireEvent.keyDown(window, { key: "1" });
+  expect(decide).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it.each([{ sha: "new" }, { target_branch: "release" }])("guards the revised decision after %o", async change => {
+  const { serve, decide } = await open();
+  await wait(600);
+  await serve(listOf([withMerge(change)]));
+  await wait(599);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide).not.toHaveBeenCalled();
+  await wait(1);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide.mock.calls[0][2]).toMatchObject(change);
+  await wait();
+});
+
+it("ignores repeated or modified digits, arrows and digits in a Return comment", async () => {
+  const { decide } = await open();
+  await wait(600);
+  for (const extra of [{ repeat: true }, { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { isComposing: true }])
+    fireEvent.keyDown(window, { key: "2", ...extra });
+  for (const key of ["0", "4", "ArrowLeft", "ArrowRight"]) fireEvent.keyDown(window, { key });
+  act(() => field().focus());
+  expect(fireEvent.keyDown(field(), { key: "1" })).toBe(true);
+  expect(decide).not.toHaveBeenCalled();
 });
 
 it("leaves the decision to GitLab when the token only reads", async () => {
-  await open(withMerge({ can_decide: false }));
+  const { decide } = await open(withMerge({ can_decide: false }));
   expect(card().getByRole("link", { name: "Open in GitLab" })).toHaveAttribute("href", merge.merge.url);
   expect(card().queryByRole("button", { name: "Merge" })).toBeNull();
   expect(field()).toBeVisible();
+  await wait(600);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide).not.toHaveBeenCalled();
+  expect(screen.queryByText(/choose/, { selector: ".deck-keys" })).toBeNull();
 });
 
 it("opens the pipeline by stages", async () => {
@@ -151,16 +226,17 @@ it.each([{ phone: true, open: [false, true], shown: 2 }, { phone: false, open: [
   });
 
 it.each([
+  { reason: refusal(409, "decision_in_progress"), bar: "A decision was not carried out.", text: "Another decision about this merge request is being carried out. Nothing more was done." },
   { reason: refusal(409, "merge_refused", "GitLab did not close it"), bar: "A decision was not carried out.", text: "GitLab did not close it." },
-  { reason: refusal(409, "decision_in_progress"), bar: "A decision was not carried out.", text: /Another decision about this merge request/ },
   { reason: new TypeError("Failed to fetch"), bar: "A decision may not have been carried out.", text: /could not confirm/ },
 ])("says beside another card: $bar", async ({ reason, bar, text }) => {
-  const { decide, ready } = renderQuestions({ open: [merge, later] });
+  const { decide, ready, questions } = renderQuestions({ open: [merge, later] });
   decide.mockRejectedValue(reason);
   await ready();
   press("Close");
   expect(screen.getByRole("status")).toHaveTextContent("Decision taken.");
   await wait(5000);
+  expect(questions.mock.calls.length).toBeGreaterThan(1);
   expect(screen.getByText(bar)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Show" }));
   expect(card().getByRole("alert")).toHaveTextContent(text);
@@ -226,13 +302,13 @@ it.each([
 ])("a double click on $first.question does not decide $next.question, reduced motion: $reducedMotion", async ({ first, next, reducedMotion }) => {
   const { decide, answer, ready } = renderQuestions({ open: [first, next], reducedMotion });
   await ready();
-  const click = () => press(/^Merge$|Refuse at once/);
+  const click = () => fireEvent.click(card().getByRole("button", { name: /^Merge$|Refuse at once/ }), { detail: 1 });
   click();
   await wait(500);
   expect(front()).toHaveAccessibleName(next.question);
   click();
   expect(front()).toHaveAccessibleName(next.question);
-  expect(decide).not.toHaveBeenCalled();
+  expect(decide).toHaveBeenCalledTimes(first === limit ? 0 : 1);
   expect(answer).toHaveBeenCalledTimes(first === limit ? 1 : 0);
   expect(screen.getByRole("button", { name: /^Undo/ })).toBeVisible();
   await wait(100);
@@ -268,6 +344,7 @@ it.each([
     press("Merge");
     await wait(1000);
     fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+    await wait();
   }
   expect(front()).toHaveAccessibleName(merge.question);
   expect(front()).not.toHaveAttribute("data-unfolded");
@@ -288,23 +365,197 @@ it.each([
   expect(front()).not.toHaveAttribute("data-unfolded");
 });
 
-it.each(["executing", "checking", "unknown"])("keeps a pending merge decision read-only in state %s", async state => {
-  const { ready, serve, decide } = renderQuestions({ open: [merge] });
+it("keeps a refused Return comment after the conflicting decision succeeds", async () => {
+  const { decide, serve } = await open();
+  const conflict = refusal(409, "decision_in_progress");
+  Object.assign(conflict.body, { action: pendingMerge().action, server_time: serverTime });
+  decide.mockRejectedValueOnce(conflict);
+  fireEvent.change(field(), { target: { value: "My review" } });
+  press("Send");
+  await wait(600);
+  expect(decide.mock.calls[0][2].action).toBe("return");
+  await serve(listOf([]));
+  expect(card().getByText("My review")).toBeVisible();
+  expect(card().getByRole("button", { name: "Dismiss" })).toBeVisible();
+});
+
+it("does not interrupt typing on another card when a delayed Undo returns a merge request", async () => {
+  const { ready, serve, questions, decide, answer } = renderQuestions({ open: [later] });
   await ready();
-  // An older tab can receive new kinds of actions after a server upgrade.
-  const item = { ...merge, action: { kind: "merge_decision", state, action_id: "m1", can_undo: false } };
-  const pending = { ...listOf([]), pending: [item] } as unknown as ReturnType<typeof listOf>;
+  const remote = pendingMerge();
+  await serve({ ...listOf([later]), pending: [remote] });
+  let finish!: () => void;
+  vi.spyOn(api, "undoQuestionAction").mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ action: { ...remote.action, state: "cancelled", can_undo: false }, server_time: serverTime });
+  }));
+  fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+  const input = card().getByLabelText("Your own answer");
+  act(() => input.focus());
+  fireEvent.keyDown(input, { key: "A" });
+  fireEvent.change(input, { target: { value: "A" } });
+  questions.mockResolvedValue(listOf([merge, later]));
+  await act(async () => finish());
+  await wait(700);
+  expect(input).toHaveFocus();
+  for (const key of ["2", "3"]) fireEvent.keyDown(document.activeElement!, { key });
+  fireEvent.change(input, { target: { value: "A23" } });
+  expect(front()).toHaveAccessibleName(later.question);
+  expect(input).toHaveValue("A23");
+  expect(decide).not.toHaveBeenCalled();
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "ArrowUp" });
+  expect(front()).toHaveAccessibleName(merge.question);
+});
+
+it.each(["Escape", "Tab", "pointer"])("blocks decisions after the edited card disappears until %s", async exit => {
+  const { ready, serve, decide } = renderQuestions({ open: [limit, merge] });
+  await ready();
+  const input = card().getByLabelText("Your own answer");
+  act(() => input.focus());
+  fireEvent.keyDown(input, { key: "A" });
+  fireEvent.change(input, { target: { value: "A" } });
+  fireEvent.pointerDown(input);
+  await serve(listOf([merge], [closedOf(limit, { state: "answered", answer: "A" })]));
+  expect(front()).toHaveAccessibleName(merge.question);
+  await wait(700);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide).not.toHaveBeenCalled();
+  if (exit === "pointer") fireEvent.pointerDown(front());
+  else fireEvent.keyDown(window, { key: exit });
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it("protects an empty focused field until a pointer press outside it", async () => {
+  const { ready, serve, decide } = renderQuestions({ open: [limit, merge] });
+  await ready();
+  act(() => card().getByLabelText("Your own answer").focus());
+  await serve(listOf([merge], [closedOf(limit, { state: "withdrawn" })]));
+  await wait(700);
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide).not.toHaveBeenCalled();
+  fireEvent.pointerDown(front());
+  fireEvent.keyDown(window, { key: "2" });
+  expect(decide).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it.each([later, merge])("releases the answer keys after submitting with Enter before $question", async next => {
+  const { ready, answer, decide } = renderQuestions({ open: [limit, next] });
+  await ready();
+  const input = card().getByLabelText("Your own answer");
+  act(() => input.focus());
+  fireEvent.change(input, { target: { value: "A" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(answer).toHaveBeenCalledOnce();
+  fireEvent.keyDown(window, { key: "2" });
+  if (next === merge) {
+    expect(decide).not.toHaveBeenCalled();
+    await wait(600);
+    fireEvent.keyDown(window, { key: "2" });
+    expect(decide).toHaveBeenCalledOnce();
+  } else expect(answer).toHaveBeenCalledTimes(2);
+  await wait();
+});
+
+it("keeps a different local comment as missed after another device finishes merging", async () => {
+  const { serve } = await open();
+  fireEvent.change(field(), { target: { value: "Please review my note" } });
+  for (const state of ["pending", "executing"] as const) {
+    await serve({ ...listOf([]), pending: [pendingMerge(state)] });
+    expect(field()).toBeEnabled();
+    fireEvent.change(field(), { target: { value: "Please review my note " + state } });
+  }
+  await serve(listOf([]));
+  expect(card().getByText("Please review my note executing")).toBeVisible();
+  expect(card().getByRole("button", { name: "Dismiss" })).toBeVisible();
+});
+
+it("does not bring back a submitted decision during execution or mark its comment as missed", async () => {
+  const { serve, decide } = await open();
+  fireEvent.change(field(), { target: { value: "Ready" } });
+  press("Merge");
+  await wait(600);
+  const pending = pendingMerge("executing");
+  pending.action.action_id = decide.mock.calls[0][3];
+  pending.action.text = "Ready";
+  await serve({ ...listOf([]), pending: [pending] });
+  expect(screen.queryByRole("article")).toBeNull();
+  await serve(listOf([]));
+  expect(screen.queryByRole("article")).toBeNull();
+});
+
+it("keeps the late Undo notice while a pending decision executes and leaves the list", async () => {
+  const { serve } = await open();
+  const pending = pendingMerge();
+  await serve({ ...listOf([]), pending: [pending] });
+  const expired = refusal(409, "undo_expired");
+  Object.assign(expired.body, { action: { ...pending.action, can_undo: false }, server_time: pending.action.undo_until });
+  vi.spyOn(api, "undoQuestionAction").mockRejectedValueOnce(expired);
+  fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+  await wait();
+  const expectNotice = () => {
+    expect(screen.getByRole("alert")).toHaveTextContent("Too late to undo. The decision was already sent.");
+    expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  };
+  expectNotice();
+  await serve({ ...listOf([]), pending: [pendingMerge("executing")] });
+  expectNotice();
+  await serve(listOf([]));
+  expectNotice();
+});
+
+it("shows the conflicting decision and cancels it by action ID, leaving the local comment", async () => {
+  const { decide, undoMerge } = await open();
+  const conflict = refusal(409, "decision_in_progress");
+  const action = pendingMerge().action;
+  Object.assign(conflict.body, { action, server_time: serverTime });
+  decide.mockRejectedValueOnce(conflict);
+  const byId = vi.spyOn(api, "undoQuestionAction").mockResolvedValue({
+    action: { ...action, state: "cancelled", can_undo: false }, server_time: serverTime,
+  });
+  fireEvent.change(field(), { target: { value: "My comment" } });
+  press("Close");
+  await wait(500);
+  expect(screen.getByText(/On another device:/)).toHaveTextContent("Merging !12 and keeping the branch");
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(byId).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+  await wait();
+  expect(byId).toHaveBeenCalledWith("c1", "decision");
+  expect(undoMerge).not.toHaveBeenCalled();
+  expect(field()).toHaveValue("My comment");
+});
+
+it.each(["pending", "executing", "checking"] as const)("allows inspection and editing but no decision while %s", async state => {
+  const { serve, decide } = await open();
+  const pending = { ...listOf([]), pending: [pendingMerge(state)] };
   await serve(pending);
-  expect(screen.getByText("All decided")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  if (state === "checking") expect(card().getByText("Checking with GitLab")).toBeVisible();
+  else expect(screen.queryByRole("article")).toBeNull();
   await serve(listOf([merge]));
   fireEvent.change(field(), { target: { value: "Please check this" } });
   await serve(pending);
   expect(front()).toHaveAccessibleName(merge.question);
   expect(field()).toHaveValue("Please check this");
-  expect(card().getByRole("button", { name: "Send" })).toBeDisabled();
-  for (const button of card().getAllByRole("button")) expect(button).toBeDisabled();
-  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  expect(field()).toBeEnabled();
+  fireEvent.keyDown(field(), { key: "Enter" });
+  press(/Tests passed/);
+  press(/lint/);
+  press(/Leak/);
+  expect(card().getByText("It is never closed. Really.")).toBeVisible();
+  expect(card().getByTitle("Open chat")).toBeEnabled();
+  expect(card().getByRole("link", { name: /!12 in GitLab/ })).toHaveAttribute("href", merge.merge.url);
+  expect(front().querySelector(".deck-option-number, [aria-keyshortcuts]")).toBeNull();
+  await wait(600);
+  fireEvent.pointerDown(front());
+  expect(fireEvent.keyDown(window, { key: "2" })).toBe(true);
+  for (const name of ["Close", "Merge", "Merge & delete branch", "Send"]) {
+    expect(card().getByRole("button", { name })).toBeDisabled();
+  }
+  if (state !== "pending") expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
   expect(decide).not.toHaveBeenCalled();
 });
 
@@ -349,4 +600,57 @@ it("ignores the click ending a finding selection but accepts the next Merge pres
   expect(selection.isCollapsed).toBe(true);
   await wait(5000);
   expect(decide).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["outcome_unconfirmed", "GitLab did not confirm the decision. Check the merge request in GitLab before deciding again."],
+  ["decision_expired", "The decision expired before it could be sent to GitLab. Check the merge request and decide again."],
+  ["merge_request_changed", "The merge request changed or was decided in GitLab. Check its current state."],
+])("returns a failed decision for a fresh choice after %s", async (code, reason) => {
+  const { serve, decide } = await open();
+  fireEvent.change(field(), { target: { value: "My review" } });
+  press("Merge");
+  await wait(600);
+  const key = decide.mock.calls[0][3];
+  const last_action = { ...pendingMerge().action, action_id: key, state: "failed" as const, can_undo: false,
+    reason_code: code, reason, text: "My review" };
+  await serve(listOf([{ ...merge, last_action }]));
+  expect(card().getByRole("alert").textContent).toBe(reason);
+  if (code === "outcome_unconfirmed") expect(front()).not.toHaveTextContent(/not carried out|not sent/i);
+  expect(field()).toHaveValue("My review");
+  expect(card().queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(decide).toHaveBeenCalledOnce();
+  press("Merge");
+  expect(decide.mock.calls[1][3]).not.toBe(key);
+  await wait();
+});
+
+it.each([{ target_branch: "release" }, { sha: "next" }])("requires a fresh decision after an in-place change to %o", async change => {
+  const { decide, serve } = await open();
+  decide.mockRejectedValueOnce(new TypeError("Lost response"));
+  press("Merge");
+  await wait(600);
+  expect(card().getByRole("button", { name: "Try again" })).toBeVisible();
+  await serve(listOf([withMerge(change)]));
+  expect(card().queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(card().getByRole("alert")).toHaveTextContent(/changed.*decide again/i);
+  expect(decide).toHaveBeenCalledOnce();
+  press("Merge");
+  expect(decide.mock.calls[1][2]).toMatchObject(change);
+  expect(decide.mock.calls[1][3]).not.toBe(decide.mock.calls[0][3]);
+  await wait();
+});
+
+it("checks a lost decision with its original key and payload even after editing the comment", async () => {
+  const { decide } = await open();
+  decide.mockRejectedValueOnce(new TypeError("Lost response"));
+  fireEvent.change(field(), { target: { value: "Original comment" } });
+  press("Send");
+  await wait(600);
+  fireEvent.change(field(), { target: { value: "Updated comment" } });
+  expect(card().getByRole("alert")).toHaveTextContent("Original comment");
+  press("Try again");
+  expect(decide).toHaveBeenCalledTimes(2);
+  expect(decide.mock.calls[1]).toEqual(decide.mock.calls[0]);
+  await wait();
 });

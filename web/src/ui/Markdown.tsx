@@ -43,7 +43,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
   const label = copied ? "Copied" : "Copy code";
   return <div className="ui-markdown-block">
     <div className="ui-markdown-copy" data-own-gestures>
-      {copied && <span role="status">{label}</span>}
+      <span role="status">{copied ? label : copyStatus === "manual" && "Select the text to copy it."}</span>
       <Button appearance="icon" variant="secondary" aria-label={label} title={label} onClick={copy}>
         {copied ? <IconCheck size={18} /> : <IconCopy size={18} />}
       </Button>

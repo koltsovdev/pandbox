@@ -46,6 +46,9 @@ type Question struct {
 }
 
 type QuestionAction struct {
+	Decision       string `json:"action,omitempty"`
+	SHA            string `json:"sha,omitempty"`
+	TargetBranch   string `json:"target_branch,omitempty"`
 	ID             string `json:"action_id,omitempty"`
 	Kind           string `json:"kind"`
 	ConversationID string `json:"conversation_id"`
@@ -64,7 +67,7 @@ func FromQuestionAction(a *conversation.QuestionAction) *QuestionAction {
 	if a == nil {
 		return nil
 	}
-	return &QuestionAction{ID: a.ID, Kind: a.Kind, ConversationID: a.ConversationID, Number: a.Number, State: a.State,
+	return &QuestionAction{Decision: a.Decision, SHA: a.SHA, TargetBranch: a.TargetBranch, ID: a.ID, Kind: a.Kind, ConversationID: a.ConversationID, Number: a.Number, State: a.State,
 		Choice: a.Choice, ChoiceLabel: a.ChoiceLabel, Text: a.Text, ReasonCode: a.ReasonCode, Reason: a.Reason, UndoUntil: a.UndoUntil, CanUndo: a.CanUndo}
 }
 

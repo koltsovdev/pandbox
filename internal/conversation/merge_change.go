@@ -67,6 +67,9 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 		return nil, err
 	}
 	request := r.conv.mergeRequest(decision.Number)
+	if request != nil && request.Action.Active() {
+		return nil, &AnswerConflict{Action: *request.Action}
+	}
 	key, fingerprint := decision.message()
 	if request == nil || request.Stage == MergeMerged {
 		ctx, cancel := context.WithTimeout(r.ctx, saveTimeout)
@@ -91,6 +94,7 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 		return nil, ErrMergeRequestChanged
 	}
 	// Whoever reads the result, also after a restart, knows whose it is.
+	request.Action, request.UnseenFailure = nil, false
 	request.Choice = &decision.MergeChoice
 	r.replaceMergeRequest(*request)
 	return request, r.confirmMemory()
@@ -123,7 +127,7 @@ func (s *Service) changeMergeRequest(ctx context.Context, r *runner, request Mer
 			s.wakeMergeWatch()
 		} else {
 			allowed := !errors.Is(err, gitlab.ErrAuthorizationRejected)
-			r.postWait(ctx, func() { r.observeMergeRequest(request, &answers[0], &allowed) })
+			r.postWait(ctx, func() { r.observeMergeRequest(request, &answers[0], &allowed, time.Time{}) })
 			if seen := answers[0].MergeRequest; seen != nil {
 				if seen.State == wanted {
 					return nil

@@ -211,6 +211,10 @@ func (r *runner) withdrawQuestion(from Role, arguments json.RawMessage) executio
 		return execution.PeerDecision{Code: "invalid_request", Message: refusal}
 	}
 	if request := r.conv.mergeRequest(number); request != nil {
+		if request.Action.Active() && request.Action.State != AnswerPending {
+			return execution.PeerDecision{Code: "decision_in_progress", Message: "A decision is already being checked in GitLab."}
+		}
+		r.closeDecision(*request, QuestionWithdrawn, "question_withdrawn")
 		r.recordMergeRequest(from, *request, QuestionWithdrawn, map[string]any{"close_reason": reason})
 		r.dropMergeRequest(number)
 		return execution.PeerDecision{OK: true, Message: fmt.Sprintf("Merge request #%d is not watched any more. Nothing changed in GitLab.", number)}
@@ -263,6 +267,10 @@ func (r *runner) closeQuestion(role Role, number int64, state string, finish fun
 	// In the order of their end, so the oldest ones leave first.
 	last := questions[index]
 	questions = append(slices.Delete(questions, index, index+1), last)
+	r.keepRecentQuestions(questions)
+}
+
+func (r *runner) keepRecentQuestions(questions []Question) {
 	excess := -closedQuestionLimit
 	for _, question := range questions {
 		if question.State != QuestionOpen {

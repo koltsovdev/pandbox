@@ -328,3 +328,65 @@ func TestMobileQuestionUndo(t *testing.T) {
 		t.Fatal("revoked device reached the runner")
 	}
 }
+
+type delayedDecisionService struct {
+	mobileQuestionService
+	pending conversation.QuestionAction
+}
+
+func (s *delayedDecisionService) Questions(context.Context, string) (conversation.QuestionList, error) {
+	now := time.Now()
+	return conversation.QuestionList{ServerTime: conversation.QuestionTime(now), Open: []conversation.QuestionView{}, Closed: []conversation.QuestionView{}, Merges: []conversation.QuestionView{},
+		Pending: []conversation.QuestionView{{Question: conversation.Question{Number: 18, State: conversation.QuestionOpen}, ConversationID: "room", SessionID: "sandbox",
+			Merge: &conversation.MergeRequest{IID: 71, SHA: "head", TargetBranch: "main"}, Action: s.pending.View(now)}}}, nil
+}
+
+func TestMobileMergeActionCompatibility(t *testing.T) {
+	s := &delayedDecisionService{}
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.Conversations = s })
+	token := f.signIn()
+	a := conversation.QuestionAction{Kind: "merge_decision", Decision: "merge", ID: "decision", Number: 18, ConversationID: "room", State: conversation.AnswerPending,
+		SHA: "head", TargetBranch: "main", Text: "Ship", Deadline: time.Now().Add(time.Minute), Access: auth.DeferredAccess{DeviceID: mobileSecret}}
+	s.action = a
+	const body = `{"action":"merge","undo":true,"target_branch":"main","sha":"head","text":"Ship"}`
+	result := f.serve(mobileQuestionRequest(token, mobileDecisionPath, body))
+	if result.Code != 202 || s.request.Merge == nil || s.request.Merge.Action != "merge" || s.request.TargetBranch != "main" || s.request.Access.DeviceID != deviceID(token) || !strings.Contains(result.Body.String(), `"can_undo":true`) {
+		t.Fatal(result.Code, result.Body, s.request)
+	}
+	s.action.State = conversation.AnswerCancelled
+	result = f.serve(mobileQuestionRequest(token, "/v1/conversations/room/merge-requests/18/undo", ""))
+	if result.Code != 200 || !s.request.Cancel || s.request.Merge == nil || s.request.IdempotencyKey != "choice-1" {
+		t.Fatal(result.Code, result.Body, s.request)
+	}
+	for _, state := range []string{conversation.AnswerPending, conversation.DecisionExecuting, conversation.DecisionChecking} {
+		a.State = state
+		s.pending = a
+		s.err = &conversation.AnswerConflict{Action: a}
+		for _, device := range []bool{true, false} {
+			send := func(method, url, body string) *httptest.ResponseRecorder {
+				r := httptest.NewRequest(method, url, strings.NewReader(body))
+				if method == "POST" {
+					r.Header.Set("Idempotency-Key", "legacy")
+					r.Header.Set("Content-Type", "application/json")
+				}
+				if device {
+					return f.serve(withBearer(r, token))
+				}
+				return f.serve(withBrowser(r, f.browser, true))
+			}
+			list := send("GET", "/v1/questions", "")
+			if list.Code != 200 || !strings.Contains(list.Body.String(), `"pending":[{`) || !strings.Contains(list.Body.String(), `"merges":[]`) {
+				t.Fatal(list.Code, list.Body)
+			}
+			old := send("POST", mobileDecisionPath, `{"action":"merge","sha":"head"}`)
+			wantError(t, old, 409, "decision_in_progress")
+			for _, r := range []*httptest.ResponseRecorder{list, old} {
+				for _, field := range []string{`"kind":"merge_decision"`, `"state":"` + state + `"`, `"action":"merge"`, `"target_branch":"main"`, `"sha":"head"`, fmt.Sprintf(`"can_undo":%t`, state == conversation.AnswerPending)} {
+					if !strings.Contains(r.Body.String(), field) || strings.Contains(r.Body.String(), mobileSecret) {
+						t.Fatal(field, r.Body)
+					}
+				}
+			}
+		}
+	}
+}
