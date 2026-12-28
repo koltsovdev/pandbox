@@ -16,6 +16,7 @@ const roomCommandUsage = "Send the command on its own as a new message in the ch
 
 type roomCommand struct {
 	kind     string
+	sandbox  string
 	role     conversation.Role
 	explicit bool
 	ignore   bool
@@ -62,6 +63,10 @@ func parseRoomCommand(m message, username string) roomCommand {
 	}
 	if role == conversation.Primary && (name == "cancel" || name == "model") && strings.EqualFold(rest, "peer") {
 		role, rest = conversation.Peer, ""
+	}
+	if name == "connect" && rest != "" && !strings.ContainsFunc(rest, unicode.IsSpace) &&
+		!m.IsTopic && m.ReplyTo == nil && !m.hasFile() && m.MediaGroup == "" && m.Text != "" {
+		return roomCommand{kind: name, sandbox: rest, explicit: slash}
 	}
 	if name != "peer" && rest != "" {
 		if slash {

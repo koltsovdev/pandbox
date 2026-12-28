@@ -14,8 +14,26 @@ import (
 	"github.com/koltsovdev/pandbox/internal/terminal"
 )
 
+type roomCommand struct {
+	word, sandbox string
+	slash         bool
+}
+
+func parseRoomCommand(p post) roomCommand {
+	text := strings.TrimSpace(p.Message)
+	slash := strings.HasPrefix(text, "/")
+	text = strings.TrimPrefix(text, "/")
+	word := strings.ToLower(text)
+	if p.RootID == "" && (slash || len(p.FileIDs) == 0) && strings.HasPrefix(word, "connect") {
+		if parts := strings.Fields(text); len(parts) == 2 && strings.EqualFold(parts[0], "connect") {
+			return roomCommand{word: "connect", sandbox: parts[1], slash: slash}
+		}
+	}
+	return roomCommand{word: word}
+}
+
 func commandWord(p post) string {
-	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Message), "/"))
+	return parseRoomCommand(p).word
 }
 
 func (w *worker) handleRoomCommand(ctx context.Context, r *room, link Link, p post, command string) bool {

@@ -43,12 +43,14 @@ func TestTelegramRoomCommandGrammar(t *testing.T) {
 			}
 		}
 	}
-	for _, m := range []message{{Text: "Can we /close?"}, {Text: "/resume"}, {Text: "resume"}, {Text: "status today"}} {
+	for _, m := range []message{{Text: "Can we /close?"}, {Text: "/resume"}, {Text: "resume"}, {Text: "status today"},
+		{Text: "connect foo bar"}, {Text: "connect london", ReplyTo: &repliedMessage{ID: 1}}, {Text: "connect london", IsTopic: true},
+		{Text: "connect london", Document: &document{}}, {Caption: "connect london", MediaGroup: "album"}, {Caption: "connect london", Photo: []photo{{}}}} {
 		if got := parseRoomCommand(m, "pandbox_bot"); got != (roomCommand{}) {
 			t.Errorf("non-command %+v dispatched as %+v", m, got)
 		}
 	}
-	for _, m := range []message{{Text: "/status please"},
+	for _, m := range []message{{Text: "/status please"}, {Text: "/connect foo bar"},
 		{Text: "/close", ReplyTo: &repliedMessage{ID: 900}}, {Text: "/close", IsTopic: true}} {
 		if got := parseRoomCommand(m, "pandbox_bot"); got.kind != "refuse" {
 			t.Errorf("command %+v was sent to the agent: %+v", m, got)

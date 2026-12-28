@@ -15,6 +15,7 @@ import (
 )
 
 type pickerStore struct {
+	listErr error
 	mattermostConnections
 	sandboxes                      []session.Record
 	rooms                          []conversation.Conversation
@@ -23,7 +24,7 @@ type pickerStore struct {
 
 func (s *pickerStore) List(context.Context, string) ([]session.Record, error) {
 	s.lists++
-	return slices.Clone(s.sandboxes), nil
+	return slices.Clone(s.sandboxes), s.listErr
 }
 
 func (s *pickerStore) OpenChatConversations(_ context.Context, _ string, ids []string) ([]conversation.Conversation, error) {
@@ -304,4 +305,110 @@ func TestMattermostConnectPickerList(t *testing.T) {
 		t.Fatalf("unexpected picker list: %+v", groups)
 	}
 	t.Logf("%s\n%s\n[%s] [%s]", groups[0].Title, groups[0].Text, groups[0].Actions[0].Name, groups[0].Actions[1].Name)
+}
+
+func TestMattermostConnectByName(t *testing.T) {
+	const missing = "No sandbox with that name is available to connect."
+	for _, tc := range []struct {
+		name, text string
+		linked     bool
+		want       string
+	}{
+		{"unlinked", " Connect ROOM-02 ", false, "Connected to room-02."},
+		{"switch", "connect room-02", true, "This chat will disconnect from room-01."},
+		{"here", "/connect room-01", true, "This chat is already connected to room-01."},
+		{"takeover", "connect room-02", false, "connected to another chat in Telegram"},
+		{"unlinked missing", "connect redis", false, missing},
+		{"unlinked slash", "/connect redis", false, missing},
+		{"linked slash", "/connect redis", true, missing},
+		{"ordinary input", "connect redis", true, ""},
+		{"partial name", "connect room-0", true, ""},
+		{"two words", "connect room-02 please", true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, w, r, store := pickerFixture(t, 2)
+			// The fixture lists sandboxes in reverse order.
+			store.sandbox, store.accepted = store.sandboxes[0], store.rooms[1]
+			store.previousSandbox, store.previous = store.sandboxes[1], store.rooms[0]
+			if tc.name == "takeover" {
+				store.remote = chatintegrations.ChatLink{Provider: chatintegrations.IntegrationTelegram, Instance: "bot", ChatID: "other", ConversationID: store.accepted.ID, Generation: "remote"}
+			}
+			w.service.deps.Conversations = mattermostSwitchSource{Conversations: f, rooms: store.mattermostConnections, wake: make(chan struct{})}
+			p := post{ID: "named", ChannelID: r.id, UserID: w.boundUser(), Message: tc.text, CreateAt: 11}
+			if tc.linked {
+				if err := store.InsertMattermostLinkAt(t.Context(), Link{w.server, r.id, store.previous.ID}, 0); err != nil {
+					t.Fatal(err)
+				}
+				store.input = &InputPosition{CreateAt: 10, PostID: "creation-boundary"}
+				f.channelInput = p
+				postRoomCommand(w, r, "menu", "", "connect")
+			}
+			before, menu := store.link, r.interaction
+			w.readChannelInput(r, p, store)
+			if tc.want == "" {
+				if len(f.sent) != 1 || f.sent[0].Text != tc.text || menu == nil || menu != r.interaction || store.link != before {
+					t.Fatalf("ordinary input changed controls or was not delivered: %+v", f.sent)
+				}
+				return
+			}
+			messages := f.messages()
+			last := messages[len(messages)-1]
+			if len(f.sent) != 0 || !slices.ContainsFunc(messages, func(text string) bool { return strings.Contains(text, tc.want) }) {
+				t.Fatalf("sent=%+v posts=%q", f.sent, messages)
+			}
+			if tc.name == "unlinked" {
+				if link, err := w.link(t.Context(), r); err != nil || link.ConversationID != store.accepted.ID {
+					t.Fatalf("link=%+v err=%v", link, err)
+				}
+				return
+			}
+			if store.link != before {
+				t.Fatal("changed link without confirmation")
+			}
+			switch tc.name {
+			case "switch", "takeover":
+				roomButton(t, w, r, "Continue")
+				roomButton(t, w, r, "Cancel")
+			case "unlinked missing", "unlinked slash", "linked slash":
+				if !strings.HasPrefix(last, missing+"\n\nChoose a running sandbox") || strings.Contains(last, "redis") {
+					t.Fatal(last)
+				}
+				roomButton(t, w, r, "room-02")
+			}
+		})
+	}
+}
+
+func TestMattermostNamedConnectRetryKeepsPositionAndMenu(t *testing.T) {
+	f, w, r, store := pickerFixture(t, 2)
+	store.sandbox, store.accepted = store.sandboxes[0], store.rooms[1]
+	link := Link{w.server, r.id, store.accepted.ID}
+	if err := store.InsertMattermostLinkAt(t.Context(), link, 0); err != nil {
+		t.Fatal(err)
+	}
+	store.input = &InputPosition{CreateAt: 10, PostID: "creation-boundary"}
+	postRoomCommand(w, r, "menu", "", "connect")
+	menu := r.interaction
+	f.channelInput = post{ID: "retry", CreateAt: 11, ChannelID: r.id, UserID: w.boundUser(), Message: "connect redis"}
+	target := commandTarget{f.channelInput, link, store.cursor.Generation}
+	store.listErr = fmt.Errorf("picker unavailable")
+	if err := w.catchUpChannelInput(t.Context(), r, store, target); err != store.listErr || store.input.PostID != "creation-boundary" || len(f.sent) != 0 || menu == nil || r.interaction != menu {
+		t.Fatalf("failed read consumed input or controls: %v", err)
+	}
+	postRoomCommand(w, r, "explicit", "", "/connect redis")
+	if !slices.Contains(f.messages(), chatintegrations.ConnectFailure(store.listErr)) {
+		t.Fatal(f.messages())
+	}
+	store.listErr = nil
+	if err := w.catchUpChannelInput(t.Context(), r, store, target); err != nil || len(f.sent) != 1 || f.sent[0].Text != "connect redis" || store.input.PostID != "retry" {
+		t.Fatalf("retry: %v, sent=%+v", err, f.sent)
+	}
+}
+
+func TestMattermostNamedConnectTopLevelOnly(t *testing.T) {
+	for _, p := range []post{{Message: "connect london", RootID: "thread"}, {Message: "/connect london", RootID: "thread"}, {Message: "connect london", FileIDs: []string{"file"}}} {
+		if commandWord(p) == "connect" {
+			t.Fatalf("unexpected command: %+v", p)
+		}
+	}
 }

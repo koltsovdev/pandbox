@@ -24,9 +24,13 @@ type telegramConnections struct {
 	previousSandbox session.Record
 	remote          *chatintegrations.ChatLink
 	afterInsert     func() error
+	listErr         error
 }
 
 func (s telegramConnections) List(context.Context, string) ([]session.Record, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
 	if s.previous.ID != "" {
 		return []session.Record{s.previousSandbox, s.sandbox}, nil
 	}
@@ -201,7 +205,10 @@ func TestTelegramConnectStreamsOnlyTheCurrentTurnTailAndCanDetach(t *testing.T) 
 }
 
 func TestTelegramUnlinkedConnectCommandMenu(t *testing.T) {
-	if names := unlinkedOwnerCommands; !slices.Equal(names, []botCommand{{"new", "Set up a room"}, {"connect", "Connect to a running sandbox"}}) {
+	if !slices.Contains(telegramRoomCommands(false), botCommand{"connect", "Switch to a running sandbox, by name or from a list"}) {
+		t.Fatal("missing switch command")
+	}
+	if names := unlinkedOwnerCommands; !slices.Equal(names, []botCommand{{"new", "Set up a room"}, {"connect", "Connect to a running sandbox, by name or from a list"}}) {
 		t.Fatalf("unlinked commands = %+v", names)
 	}
 }
@@ -449,5 +456,128 @@ func TestTelegramCommandsExplainUnfinishedClose(t *testing.T) {
 				t.Fatalf("refusal: link=%+v posts=%+v", f.links.link, f.posted)
 			}
 		})
+	}
+}
+
+func namedConnectFixture(t *testing.T, linked bool) (*chatFixture, *telegramConnections) {
+	t.Helper()
+	f := setupChatFixture(t)
+	w := f.worker
+	w.botPacer = delivery.NewPacer(0, nil)
+	w.room(testGroup).pacer = delivery.NewPacer(0, nil)
+	w.config.Username = "Pandbox_Bot"
+	w.startedAt = time.Unix(20, 0)
+	previous := f.source.current.Clone()
+	previous.OwnerID, previous.SessionID, previous.Status = w.owner, "prior", conversation.StatusActive
+	next := previous.Clone()
+	next.ID, next.SessionID = "target", "next"
+	sandbox := func(id, name string) session.Record {
+		return session.Record{ID: id, OwnerID: w.owner, LaunchMode: session.LaunchHeadless, Status: session.StateReady, RuntimeReachable: true, DisplayIdentity: &session.DisplayIdentity{Name: name}}
+	}
+	store := &telegramConnections{testLinks: f.links, current: next, previous: previous, sandbox: sandbox(next.SessionID, "london"), previousSandbox: sandbox(previous.SessionID, "paris")}
+	if !linked {
+		f.links.link = Link{}
+		f.links.generation.Store(nil)
+	}
+	w.service.deps.Links = store
+	w.service.deps.Conversations = telegramSwitchSource{Conversations: f.source, rooms: *store}
+	w.service.deps.Connections = &chatintegrations.RoomConnections{Store: store, Sandboxes: store, Fence: store}
+	return f, store
+}
+
+func TestTelegramConnectByName(t *testing.T) {
+	const missing = "No sandbox with that name is available to connect."
+	for _, tc := range []struct {
+		name, text string
+		linked     bool
+		date       int64
+		want       string
+	}{
+		{"unlinked", " Connect LoNDoN ", false, 21, "Connected to london."},
+		{"addressed", "/connect@pandbox_bot London", false, 21, "Connected to london."},
+		{"switch", "connect london", true, 21, "This chat will disconnect from paris."},
+		{"here", "connect PARIS", true, 21, "This chat is already connected to paris."},
+		{"takeover", "connect london", false, 21, "connected to another chat in Mattermost"},
+		{"unlinked missing", "connect redis", false, 21, missing},
+		{"unlinked slash", "/connect redis", false, 21, missing},
+		{"linked slash", "/connect redis", true, 21, missing},
+		{"ordinary input", "connect redis", true, 21, ""},
+		{"partial name", "connect lond", true, 21, ""},
+		{"two words", "connect london please", true, 21, ""},
+		{"replayed after disconnect", "connect london", false, 20, "Choose a running sandbox"},
+		{"replayed switch", "/connect london", true, 19, "Choose a running sandbox"},
+		{"replayed input", "connect redis", true, 20, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, store := namedConnectFixture(t, tc.linked)
+			w, r := f.worker, f.worker.room(testGroup)
+			if tc.name == "takeover" {
+				store.remote = &chatintegrations.ChatLink{Provider: chatintegrations.IntegrationMattermost, Instance: "server", ChatID: "other", ConversationID: store.current.ID, Generation: "remote"}
+			}
+			before := store.link
+			m := telegramCommand(1, time.Unix(tc.date, 0), tc.text)
+			if err := w.handleMessage(m, &roomInput{}); err != nil {
+				t.Fatal(err)
+			}
+			if tc.want == "" {
+				if len(f.source.inputs) != 1 || f.source.inputs[0].Text != tc.text || store.link != before {
+					t.Fatalf("ordinary input: %+v", f.source.inputs)
+				}
+				return
+			}
+			if f.count(tc.want, r.id) != 1 || len(f.source.inputs) != 0 {
+				t.Fatalf("expected %q, got %q", tc.want, r.form.card.text)
+			}
+			if tc.want == "Connected to london." {
+				if store.link.ConversationID != store.current.ID {
+					t.Fatal(store.link)
+				}
+				return
+			}
+			if store.link != before {
+				t.Fatal("changed link without confirmation")
+			}
+			switch tc.want {
+			case missing:
+				if !strings.HasPrefix(r.form.card.text, missing+"\n\nChoose a running sandbox") || strings.Contains(r.form.card.text, "redis") {
+					t.Fatal(r.form.card.text)
+				}
+				fallthrough
+			case "Choose a running sandbox":
+				telegramConnectTap(t, r, m.Chat, "Connect to london")
+			default:
+				if tc.name == "switch" || tc.name == "takeover" {
+					telegramConnectTap(t, r, m.Chat, "Continue")
+					telegramConnectTap(t, r, m.Chat, "Cancel")
+				}
+			}
+		})
+	}
+}
+
+func TestTelegramNamedConnectRetryKeepsInputAndMenu(t *testing.T) {
+	f, store := namedConnectFixture(t, true)
+	w, r := f.worker, f.worker.room(testGroup)
+	w.openConnect(t.Context(), r, testOwner)
+	menu := r.form.menu
+	store.listErr = errors.New("picker unavailable")
+	m := telegramCommand(1, time.Unix(21, 0), "connect redis")
+	input := &roomInput{}
+	if err := w.handleMessage(m, input); err != store.listErr || menu == nil || r.form.menu != menu || input.link != (Link{}) || len(f.source.inputs) != 0 {
+		t.Fatalf("failed read consumed input or controls: %v", err)
+	}
+	store.listErr = nil
+	if err := w.handleMessage(m, input); err != nil || len(f.source.inputs) != 1 || f.source.inputs[0].Text != m.Text || r.form.menu != menu {
+		t.Fatalf("retry: %v, sent=%+v", err, f.source.inputs)
+	}
+}
+
+func TestTelegramNamedConnectExplicitFailure(t *testing.T) {
+	f, store := namedConnectFixture(t, true)
+	w, r := f.worker, f.worker.room(testGroup)
+	store.listErr = errors.New("picker unavailable")
+	m := telegramCommand(1, time.Unix(21, 0), "/connect redis")
+	if err := w.handleMessage(m, &roomInput{}); err != nil || f.count(chatintegrations.ConnectFailure(store.listErr), r.id) != 1 {
+		t.Fatalf("explicit failure: %v", err)
 	}
 }
