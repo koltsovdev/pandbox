@@ -346,22 +346,27 @@ export function TerminalHeader({ tab, sandbox, workspace, repository, now, renam
 
 export function SessionHeader({ title, repository, metadata, actions, error, description, descriptionBelow, headless }: {
   description?: string; descriptionBelow?: boolean; title: ReactNode; repository: string;
-  metadata: ReactNode; actions?: ReactNode; error?: string; headless?: { integration: ReactNode; context?: ReactNode };
+  metadata: ReactNode; actions?: ReactNode; error?: string; headless?: { integration: ReactNode; agents: ReactNode; state?: string };
 }) {
   const repositoryLabel = <small className="header-repository">{repository || "Repository unavailable"}</small>;
   return <header>
     <div className="terminal-header">
       <div className="terminal-heading">
-        {title}{headless
-          ? <div className="headless-header-origin">{repositoryLabel}{typeof headless.integration === "string" ? <small className="header-repository">{headless.integration}</small> : headless.integration}</div>
-          : repositoryLabel}
-        <div className="terminal-metadata">{metadata}</div>
+        {title}
+        {!headless && <>{repositoryLabel}<div className="terminal-metadata">{metadata}</div></>}
         {!headless && !descriptionBelow && description ? <p className="session-recap">{description}</p> : null}
         {error ? <small className="rename-error" role="alert">{error}</small> : null}
       </div>
       {actions && <div className="terminal-header-actions">{actions}</div>}
     </div>
-    {headless && <div className="headless-header-context">{headless.context}</div>}
+    {headless && <div className="headless-header-context">
+      <div className="terminal-metadata headless-header-origin" data-state={headless.state}>
+        {metadata}{repositoryLabel}
+        {typeof headless.integration === "string" ? <small className="header-repository">{headless.integration}</small> : headless.integration}
+        {headless.state && <span>{headless.state}</span>}
+      </div>
+      {headless.agents}
+    </div>}
     {(headless || descriptionBelow) && description ? <div className="session-summary-row">
       <p className="session-recap">{description}</p>
     </div> : null}

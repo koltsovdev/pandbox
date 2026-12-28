@@ -1,9 +1,8 @@
 import { useAPIConnectionList } from "../api-connections/useAPIConnectionList";
 import {preparationFailed, PreparationHelp, preparationReason, PreparationStatus, releaseLabel, ReleaseStatus} from "./PreparationStatus";
-import { IconPencil } from "@tabler/icons-react";
-import { useId, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { useLayoutEffect, useRef, useState, type Ref } from "react";
 import type { EnvironmentProfile, PreparationQueue } from "../../api";
-import { technicalText } from "../../ui/Input";
+import { Select } from "../../ui/Select";
 import { composition } from "./components";
 import {
   ProfileEditor,
@@ -13,28 +12,31 @@ import {
 import { useEnvironmentProfiles } from "./useEnvironmentProfiles";
 import { profileListOrder } from "./profileOrdering";
 
-export function useProfileCardEditor(selected?: EnvironmentProfile) {
+// A longer list gets a search field.
+const unsearchedProfiles = 6;
+
+export function useProfileEditor(selected?: EnvironmentProfile) {
   const [editor, setEditor] = useState<Editor | null>(null);
-  const opener = useRef<HTMLButtonElement>(null);
-  const createRef = useRef<HTMLButtonElement>(null);
-  const open = (button: HTMLButtonElement, profile?: EnvironmentProfile) => {
-    opener.current = button;
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const returning = useRef(false);
+  const open = (profile?: EnvironmentProfile) => {
+    returning.current = true;
     setEditor(profile ? startEditor(profile, true) : startEditor(selected));
   };
+  // The list closes when the editor opens, so focus returns to its trigger.
   const restoreFocus = () => {
-    if (editor || !opener.current) return;
-    const target = opener.current.isConnected ? opener.current : createRef.current;
-    opener.current = null;
-    target?.focus();
+    if (editor || !returning.current) return;
+    returning.current = false;
+    triggerRef.current?.focus();
   };
-  return { editor, setEditor, restoreFocus, cardActions: { createRef, onCreate: open, onEdit: open } };
+  return { editor, setEditor, restoreFocus, listActions: { triggerRef, onCreate: () => open(), onEdit: open } };
 }
 
-export function ProfileCards({
+export function EnvironmentSelect({
   profiles,
   selected,
   onSelect,
-  createRef,
+  triggerRef,
   onCreate,
   onEdit,
   onRetry,
@@ -44,30 +46,29 @@ export function ProfileCards({
   profiles: EnvironmentProfile[];
   selected?: EnvironmentProfile;
   onSelect: (profile: EnvironmentProfile) => void;
-  createRef?: Ref<HTMLButtonElement>;
-  onCreate: (button: HTMLButtonElement) => void;
-  onEdit: (button: HTMLButtonElement, profile: EnvironmentProfile) => void;
+  triggerRef?: Ref<HTMLButtonElement>;
+  onCreate: () => void;
+  onEdit: (profile: EnvironmentProfile) => void;
   onRetry: () => void;
   queue?: PreparationQueue;
   statusID?: string;
 }) {
-  // The card's aria-label names the profile, so the mark is its description.
-  const systemMark = useId();
-  const [all, setAll] = useState(false),
-    [query, setQuery] = useState("");
   const normalize = (text: string) => text.trim().toLowerCase();
-  const ordered = profileListOrder(profiles);
-  let items = all
-    ? ordered.filter((item) =>
-        normalize(item.name + " " + composition(item.definition)).includes(
-          normalize(query),
-        ),
-      )
-    : ordered.slice(0, 2);
-  if (!all && selected && !items.some((item) => item.id === selected.id))
-    items = [items[0], selected].filter(Boolean);
-  const selectionVisible = items.some(item => item.id === selected?.id);
-  const collapsedPair = !all && items.length === 2;
+  const withProfile = (action: (profile: EnvironmentProfile) => void) => (id: string) => {
+    const profile = profiles.find(item => item.id === id);
+    if (profile) action(profile);
+  };
+  const getOptions = (query: string) => {
+    const found = profileListOrder(profiles).filter(item =>
+      normalize(item.name + " " + composition(item.definition)).includes(normalize(query)));
+    return {
+      groups: [{ options: found.map(item => ({
+        value: item.id, title: item.name, description: composition(item.definition),
+        meta: item.status === "ready" ? undefined : "Not ready",
+      })) }],
+      message: found.length ? undefined : "No matching profiles.",
+    };
+  };
   // A failed check of a ready profile shows its reason, also while Retry cools
   // down or a requested Retry is pending.
   const failedCheck = preparationFailed(selected?.preparation);
@@ -80,87 +81,13 @@ export function ProfileCards({
   ) : null;
   return (
     <section className="design-section" data-testid="environment-profiles">
-      <div className="design-section-heading">
-        <h2>Environment</h2>
-        <button
-          type="button"
-          className="design-link"
-          hidden={profiles.length <= 2}
-          onClick={() => setAll(!all)}
-        >
-          {all ? "Show fewer" : `All profiles (${profiles.length})`}
-        </button>
-      </div>
-      <div className="design-profile-search" hidden={!all}>
-        <input
-          {...technicalText}
-          type="search"
-          aria-label="Search profiles"
-          placeholder="Search profiles…"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
-      </div>
-      <div
-        className="design-profile-grid"
-        data-layout={collapsedPair ? "pair" : undefined}
-        role="radiogroup"
-        aria-label="Environment profile"
-      >
-        {items.map((item, i) => (
-          <div
-            key={item.id}
-            className={item.id === "default" ? "design-profile-card design-profile-system" : "design-profile-card"}
-          >
-            <div className="design-card-top">
-              <span className="design-profile-name">
-                <button
-                  type="button"
-                  className="design-profile-select"
-                  role="radio"
-                  aria-checked={item.id === selected?.id}
-                  aria-label={item.name}
-                  aria-describedby={item.id === "default" ? systemMark : undefined}
-                  tabIndex={item.id === selected?.id || (!selectionVisible && i === 0) ? 0 : -1}
-                  onClick={() => onSelect(item)}
-                  onKeyDown={(event) => {
-                    const forward = event.key === "ArrowRight" || event.key === "ArrowDown";
-                    if (!forward && event.key !== "ArrowLeft" && event.key !== "ArrowUp") return;
-                    event.preventDefault();
-                    onSelect(items[(i + (forward ? 1 : -1) + items.length) % items.length]);
-                    const group = event.currentTarget.closest('[role="radiogroup"]');
-                    requestAnimationFrame(() => group?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus());
-                  }}
-                >
-                  <strong>{item.name}</strong>
-                </button>
-                <button
-                  type="button"
-                  className="design-profile-edit"
-                  aria-label={`Edit profile ${item.name}`}
-                  onClick={(event) => onEdit(event.currentTarget, item)}
-                >
-                  <IconPencil size={16} aria-hidden="true" />
-                </button>
-              </span>
-              {item.id === "default" && <span id={systemMark} className="profile-system-mark">System</span>}
-              <span className="design-card-check" aria-hidden="true">
-                ✓
-              </span>
-            </div>
-            <span className="design-card-composition">
-              {composition(item.definition)}
-            </span>
-            {item.status !== "ready" && <span className="design-card-status">Not ready</span>}
-          </div>
-        ))}
-        {!items.length && <p className="design-hint">No matching profiles.</p>}
-      </div>
-      <div className="design-profile-actions">
-        <button type="button" ref={createRef} className="design-link" onClick={event => onCreate(event.currentTarget)}>
-          + Create profile
-        </button>
-      </div>
+      <h2>Environment</h2>
+      <Select label="Environment" optionsLabel="Environment profiles" triggerRef={triggerRef}
+        searchLabel={profiles.length > unsearchedProfiles ? "Search profiles" : undefined}
+        value={selected?.id ?? null} display={selected?.name ?? "Choose an environment"}
+        getOptions={getOptions} onChange={withProfile(onSelect)}
+        optionAction={{ label: "Edit", name: option => `Edit profile ${option.title}`, onAction: withProfile(onEdit) }}
+        footerAction={{ label: "+ Create profile", onAction: onCreate }} />
       {selected?.status === "ready" && (releaseLabel(selected) || retry || failedCheck) && (
         <div className="design-profile-release">
           {releaseLabel(selected) ? <ReleaseStatus profile={selected} /> : <div>
@@ -173,7 +100,6 @@ export function ProfileCards({
       <div
         className="design-profile-status"
         data-status={selected?.status}
-
         hidden={!selected || selected.status === "ready"}
       >
         {selected&&<PreparationStatus profile={selected} queue={queue} id={statusID}/>}
@@ -194,7 +120,7 @@ export function EnvironmentProfiles({
   const connectionList = useAPIConnectionList(opened);
   const data = useEnvironmentProfiles(opened, selectedID, onSelect);
   const [saving, setSaving] = useState(false);
-  const { editor, setEditor, restoreFocus, cardActions } = useProfileCardEditor(data.selected);
+  const { editor, setEditor, restoreFocus, listActions } = useProfileEditor(data.selected);
   useLayoutEffect(() => {
     if (opened && !editor) restoreFocus();
   }, [opened, editor]);
@@ -237,12 +163,12 @@ export function EnvironmentProfiles({
         </>
       )}
       <div hidden={!!editor}>
-        <ProfileCards
+        <EnvironmentSelect
           profiles={data.profiles}
           queue={data.queue}
           selected={data.selected}
           onSelect={data.select}
-          {...cardActions}
+          {...listActions}
           onRetry={() => void data.retry()}
         />
       </div>

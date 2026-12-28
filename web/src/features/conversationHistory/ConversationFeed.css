@@ -10,38 +10,83 @@
   .app-shell .headless-overview > header > .terminal-header:has(.terminal-header-actions) {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* The menu button beside the title sets its height, so the rows below start at the edge. */
+  .app-shell .headless-overview > header .header-title-line { min-height: 2.5rem; }
+  .app-shell .headless-overview > header > .terminal-header { padding-bottom: 0; }
+  .app-shell .headless-overview > header > .terminal-header:has(.terminal-header-actions) { padding-bottom: .6rem; }
 }
-.headless-header-origin { display: flex; flex-wrap: wrap; gap: .14rem .6rem; min-width: 0; }
-.headless-header-context { padding-bottom: .6rem; border-bottom: 1px solid var(--color-divider); }
-.headless-context-meters {
+.headless-header-context {
   display: grid;
-  grid-auto-columns: minmax(0, 1fr);
+  gap: .75rem;
+  padding-bottom: .8rem;
+  border-bottom: 1px solid var(--color-divider);
+  container-type: inline-size;
+}
+/* A long repository gives way to its neighbours, and wraps only to make room for a state. */
+.app-shell .headless-header-context > .headless-header-origin { gap: .3rem .6rem; min-width: 0; }
+.app-shell .headless-header-context > .headless-header-origin:not([data-state]) { flex-wrap: nowrap; }
+.headless-header-origin > :not(.header-repository) { flex: none; }
+.app-shell .headless-header-origin[data-state] > .header-repository { flex: 1 1 6rem; max-width: max-content; }
+.app-shell .headless-header-context > .headless-header-origin > span:not(.header-sandbox-badge) { padding-block: .1rem; }
+.headless-agents {
+  position: relative;
+  display: grid;
+  grid-auto-columns: minmax(0, 20.6rem);
   grid-auto-flow: column;
-  gap: .6rem;
-  width: min(100%, 32rem);
+  gap: 1.75rem;
+  width: fit-content;
+  max-width: 100%;
 }
-.headless-context-meter {
-  display: grid;
-  gap: .18rem;
+.headless-agent { display: grid; width: 20.6rem; max-width: 100%; align-content: start; gap: .45rem; }
+.headless-agent-line {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  min-width: 0;
+  height: 1.1rem;
   color: var(--color-secondary);
-  font-size: .68rem;
-  font-variant-numeric: tabular-nums;
+  font-size: .8rem;
+  line-height: 1.1rem;
+  white-space: nowrap;
 }
-.headless-context-meter > span { overflow-wrap: anywhere; line-height: 1.2; }
-.headless-context-meter { grid-template-rows: 1fr auto; }
-.headless-context-meter progress {
+.headless-agent-line > * { flex: none; }
+.headless-agent-line img { border-radius: .25rem; }
+.headless-agent-line .headless-agent-model { overflow: hidden; flex: 0 1 auto; min-width: 0; color: var(--color-text); text-overflow: ellipsis; }
+.headless-agent-line .headless-agent-effort { margin-inline-start: -.15rem; }
+.headless-agent-usage { margin-inline-start: auto; padding-inline-start: .5rem; font-variant-numeric: tabular-nums; }
+.headless-agent-usage > span { color: var(--color-text); }
+.headless-agent progress {
   appearance: none;
   display: block;
   width: 100%;
-  height: .25rem;
+  height: .1875rem;
   border: 0;
   border-radius: 999px;
   background: var(--color-subtle);
   accent-color: var(--color-accent);
 }
-.headless-context-meter progress::-webkit-progress-bar { border-radius: 999px; background: var(--color-subtle); }
-.headless-context-meter progress::-webkit-progress-value { border-radius: 999px; background: var(--color-accent); }
-.headless-context-meter progress::-moz-progress-bar { border-radius: 999px; background: var(--color-accent); }
+.headless-agent progress::-webkit-progress-bar { border-radius: 999px; background: var(--color-subtle); }
+.headless-agent progress::-webkit-progress-value { border-radius: 999px; background: var(--color-accent); }
+.headless-agent progress::-moz-progress-bar { border-radius: 999px; background: var(--color-accent); }
+.headless-agents .headless-agents-details {
+  position: absolute;
+  inset: -.35rem -.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: .5rem;
+  background: transparent;
+}
+.headless-agents .headless-agents-details:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -1px; }
+@media (max-width: 760px) {
+  .headless-header-context { gap: .6rem; padding-bottom: .65rem; }
+}
+/* A narrow header gives a pair two equal columns with only the role and the model. */
+@container (max-width: 40rem) {
+  .headless-agents { grid-auto-columns: minmax(0, 1fr); gap: .875rem; width: auto; }
+  .headless-agent { width: auto; }
+  .headless-agents[data-pair] :is(img, .headless-agent-effort, .headless-agent-usage) { display: none; }
+  .headless-agents[data-pair] .headless-agent-line { font-size: .75rem; }
+}
 .headless-overview .headless-workspace {
   --conversation-font-size: .9rem;
   --conversation-line-ratio: 1.55;
@@ -376,7 +421,7 @@
   font-weight: 500;
 }
 .headless-header-origin .headless-integration-trigger.ui-button:is(:hover, [aria-expanded="true"]) { color: var(--color-accent); }
-.headless-integration-status {
+.headless-status-popover {
   display: grid;
   max-width: calc(100vw - 2rem);
   gap: .4rem;
@@ -385,11 +430,13 @@
   border-radius: .55rem;
   background: var(--color-raised);
   color: var(--color-text);
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
   font-size: .8rem;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
-.headless-integration-status p { margin: 0; color: var(--color-secondary); font-size: .78rem; }
+.headless-status-popover strong { font-weight: 500; }
+.headless-status-popover p { margin: 0; color: var(--color-secondary); font-size: .78rem; }
 
 .history-event-notice { padding-inline-start: .55rem; border-inline-start: 2px solid var(--color-warning); }
 .history-event-notice[data-tone="danger"] { border-inline-start-color: var(--color-danger); }

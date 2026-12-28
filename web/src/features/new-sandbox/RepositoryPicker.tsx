@@ -686,13 +686,11 @@ export function RepositoryPicker({
             </button>
           )}
         </div>
-        <p className="design-hint" data-repository-hint>
+        {!(value && selected) && <p className="design-hint" data-repository-hint>
           {value
-            ? selected
-              ? "A copy of this repository will be added to your workspace."
-              : `Repository ${value} is unavailable`
+            ? `Repository ${value} is unavailable`
             : "Optional. Leave empty for a blank workspace."}
-        </p>
+        </p>}
         {selectedLookupFailed && (
           <button type="button" className="design-link" onClick={retrySelected}>
             Retry lookup

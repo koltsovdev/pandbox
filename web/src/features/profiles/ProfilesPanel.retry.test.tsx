@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type EnvironmentProfile, type Preparation } from "../../api";
 import { DateTimeProvider } from "../../ui/DateTime";
-import { ProfileCards } from "../new-sandbox/EnvironmentProfiles";
+import { EnvironmentSelect } from "../new-sandbox/EnvironmentProfiles";
 import { ProfilesPanel } from "./ProfilesPanel";
 
 // The published release keeps admitting sandboxes while a Latest version
@@ -143,7 +143,7 @@ it("does not promise a working release when none is admitted", async () => {
 
 it("shows the same reason beside Retry in the New sandbox picker", () => {
   const retry = vi.fn();
-  render(wrap(<ProfileCards profiles={[backend]} selected={backend} onSelect={() => {}} onCreate={() => {}} onEdit={() => {}} onRetry={retry} />));
+  render(wrap(<EnvironmentSelect profiles={[backend]} selected={backend} onSelect={() => {}} onCreate={() => {}} onEdit={() => {}} onRetry={retry} />));
   expect(screen.getByRole("status")).toHaveTextContent("PostgreSQL: The version provider rejected the request.");
   expect(paragraph(document.body, "Sandboxes")).toHaveTextContent(
     /^Sandboxes still start from the current release\. Pin a PostgreSQL version to skip this check\. Failed 2026-12-10 18:14 UTC\.$/);

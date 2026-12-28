@@ -28,7 +28,7 @@
 .sandbox-design input[type="search"]::-webkit-search-cancel-button { display: none; }
 .design-repository { position: relative; }
 .design-repository input { padding-left: 40px !important; padding-right: 42px !important; }
-.design-search-icon { position: absolute; left: 15px; top: 8px; color: var(--color-muted); font-size: 24px; pointer-events: none; }
+.design-search-icon { position: absolute; left: 15px; top: 0; display: flex; align-items: center; height: 46px; color: var(--color-muted); font-size: 24px; pointer-events: none; }
 .design-clear { background: transparent; border: 0; color: var(--color-muted); font-size: 22px !important; width: 32px; height: 32px; flex: 0 0 32px; border-radius: 6px; }
 .design-clear:hover { background: var(--color-hover); color: var(--color-text); }
 .design-repository .design-clear { position: absolute; right: 7px; top: 7px; }
@@ -36,39 +36,31 @@
 .design-repo-results button { display: block; text-align: left; background: transparent; border: 0; color: var(--color-text); width: 100%; padding: 10px; border-radius: 6px; }
 /* The repository's source (GitLab or GitHub) as a small icon before its path. */
 .repository-source { display: inline-flex; align-items: center; color: var(--color-muted); margin-right: 6px; vertical-align: -2px; }
-.design-search-icon .repository-source { font-size: 14px; margin-top: 7px; }
+.design-search-icon .repository-source { font-size: 14px; }
 .design-repo-results button:hover, .design-repo-results [aria-selected="true"] { background: var(--color-hover); }
-.design-profile-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
-.design-profile-card { position: relative; isolation: isolate; min-width: 0; display: flex; flex-direction: column; gap: 12px; text-align: left; border: 1px solid var(--color-divider); border-radius: 14px; background: var(--color-surface); color: var(--color-text); padding: 20px; min-height: 120px; }
-.design-profile-card:hover { border-color: var(--color-control); }
-/* Default gets its own row in the full list and when it is the only profile. */
-.design-profile-grid:not([data-layout="pair"]) > .design-profile-system { grid-column: 1 / -1; min-height: 0; margin-bottom: 14px; }
-.design-profile-card:has([aria-checked="true"]) { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); background: var(--color-accent-tint); }
-.design-card-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-/* The radio covers the card except for the separate edit button. */
-.design-profile-name { display: flex; align-items: start; gap: 4px; min-width: 0; }
-.design-profile-select { min-width: 0; padding: 0; border: 0; background: transparent; color: inherit; text-align: left; }
-.design-profile-select::after { content: ""; position: absolute; inset: 0; border-radius: 14px; }
-.sandbox-design .design-profile-select:focus-visible { outline: none; }
-.design-profile-select:focus-visible::after { outline: 2px solid var(--color-accent); outline-offset: 4px; }
-.design-profile-edit { position: relative; z-index: 1; display: grid; place-items: center; flex: none; width: 28px; height: 28px; margin-block: -2px; padding: 0; border: 0; border-radius: 6px; color: var(--color-secondary); background: transparent; }
-.design-profile-edit:hover, .design-profile-edit:focus-visible { color: var(--color-accent); background: var(--color-hover); }
-.design-card-top strong { font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
-.design-card-check { color: var(--color-accent); visibility: hidden; }
-.design-profile-card:has([aria-checked="true"]) .design-card-check { visibility: visible; }
-.design-card-composition { color: var(--color-secondary); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
-.design-card-status { font-size: 11px; color: var(--color-danger); }
-.design-profile-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .design-link { color: var(--color-accent); background: transparent; border: 0; padding: 0; text-align: left; font-size: 12px !important; min-height: 30px; }
 .design-link:hover { color: var(--color-accent-hover); }
 .design-profile-status { display: flex; align-items: center; gap: 12px; color: var(--color-secondary); font-size: 12px; }
 .design-profile-release { display: flex; align-items: center; gap: 12px; color: var(--color-secondary); font-size: 12px; }
 .design-profile-release p { margin: 0; }
 .design-profile-status[data-status="failed"] { color: var(--color-danger); }
-.design-agent-settings { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+/* The status dot of a preparing environment. */
+.design-profile-status[data-status="preparing"]::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--color-accent); }
+/* The wizard's lists share the look of its text fields. */
+.new-sandbox-form .ui-select button.ui-select-trigger { width: 100%; min-height: 46px; padding: 10px 14px; border-color: var(--color-divider); border-radius: 10px; background: var(--color-surface); font-size: 14px; }
+.new-sandbox-form .ui-select button.ui-select-trigger:is(:hover:not(:disabled), :focus) { border-color: var(--color-control); }
+.new-sandbox-form .ui-select-value { font-size: 14px; }
+/* The effort names set the width in every font; a long model name gives way. */
+.design-agent-settings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(clamp(156px, 33%, 210px), max-content); gap: 8px; }
+.design-agent-settings .ui-select-value { white-space: nowrap; }
+.design-agent-model { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.design-agent-model > :last-child { overflow: hidden; text-overflow: ellipsis; }
+.design-agent-model img { flex: none; border-radius: 4px; }
+.design-agents .design-section-heading .design-link { min-height: 0; font-size: 13px !important; }
+.design-agents .design-link:disabled { color: var(--color-muted); cursor: default; }
+.design-participant { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.design-participant-role { color: var(--color-secondary); font-size: 12px; }
 .design-agent-catalog-error { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.design-permissions { border: 0; padding: 4px 0 0; margin: 0; min-width: 0; }
-.design-permissions legend { padding: 0; margin-bottom: 12px; color: var(--color-secondary); font-size: 12px; }
 .design-permission-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .design-permission-option { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid var(--color-divider); border-radius: 10px; background: var(--color-surface); cursor: pointer; }
 .design-permission-option:hover { border-color: var(--color-control); }
@@ -82,29 +74,21 @@
 .design-permission-option strong { display: block; font-size: 13px; font-weight: 600; }
 .design-permission-option small { display: block; margin-top: 4px; color: var(--color-muted); font-size: 12px; line-height: 1.5; }
 @media (max-width: 480px) { .design-permission-options { grid-template-columns: 1fr; } }
-/* Messenger. On a phone it is a row of its own with the hint under it. At
-   desktop it shares the mode line, the hint right-aligned under it. */
-.design-mode-row { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.design-messenger { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 4px; }
-.design-messenger > span { flex: none; color: var(--color-secondary); font-size: 12px; }
-.design-messenger .ui-radio-choices[data-appearance="segments"] { flex: 1 1 0; width: auto; padding: 2px; }
-/* Each position keeps its words on one line; the row shares what is left. */
-.design-messenger .ui-radio-choices[data-appearance="segments"] > button { flex: 1 0 auto; padding-block: 3px; font-size: 13px; white-space: nowrap; }
-.design-messenger > .design-hint { flex-basis: 100%; }
-@media(min-width: 601px) {
-  .design-mode-row { display: grid; grid-template-columns: 1fr auto auto; column-gap: 8px; row-gap: 2px; align-items: center; }
-  .design-mode-row > .design-hint { grid-row: 1; grid-column: 1; }
-  .design-messenger { display: contents; }
-  .design-messenger > span { grid-row: 1; grid-column: 2; }
-  .design-messenger .ui-radio-choices[data-appearance="segments"] { grid-row: 1; grid-column: 3; padding: 1px; }
-  .design-messenger .ui-radio-choices[data-appearance="segments"] > button { min-inline-size: 4rem; padding: 1px 10px; font-size: 12px; }
-  .design-messenger > .design-hint { grid-row: 2; grid-column: 1 / 4; text-align: right; }
-}
+/* Quiet settings: one line each, split by hairlines instead of boxes. */
+.design-settings { border-top: 1px solid var(--color-divider); }
+.design-setting { border-bottom: 1px solid var(--color-divider); }
+.new-sandbox-form .design-setting.ui-select button.ui-select-trigger { position: relative; padding-inline: 0; border: 0; border-radius: 0; outline: 0; background: transparent; }
+/* The focus ring stands clear of the text, which stays in line with the form. */
+.design-setting .ui-select-trigger:focus-visible::after { content: ""; position: absolute; inset: 3px -10px; border-radius: 10px; outline: 2px solid var(--color-accent); }
+/* The shared rule for disabled buttons fills them with !important. */
+.new-sandbox-form .design-setting.ui-select button.ui-select-trigger:disabled { background-color: transparent !important; }
+.design-setting .ui-select-value { display: flex; justify-content: space-between; gap: 16px; }
+.design-setting .ui-select-value > span:first-child { color: var(--color-secondary); }
 .design-codex-guidance { color: var(--color-secondary); font-size: 12px; }
 .design-codex-guidance button { display: block; margin-top: 6px; }
 .sandbox-design .design-footer { display: flex; align-items: center; justify-content: flex-end; gap: 24px; margin: 0; padding: 10px 0 0; border: 0; background: transparent; position: static; min-height: 48px; }
 /* Create sandbox stays in view: the form scrolls above its pinned footer. */
-.sandbox-design .new-sandbox-footer { position: sticky; bottom: 0; z-index: 1; padding: 14px 0 16px; border-top: 1px solid var(--color-divider); background: var(--color-page); }
+.sandbox-design .new-sandbox-footer { position: sticky; bottom: 0; z-index: 1; padding: 14px 0 16px; background: var(--color-page); }
 .design-footer > p { margin-right: auto; max-width: 350px; }
 .design-primary { border: 0; background: var(--color-accent); color: var(--color-on-accent); border-radius: 10px; padding: 12px 20px; font-weight: 600 !important; min-height: 46px; flex: 0 0 auto; }
 .design-primary:hover:not(:disabled) { background: var(--color-accent-hover); }
@@ -143,19 +127,15 @@
   .design-header h1 { font-size: 28px; }
   .design-close { top: 18px; }
   .design-form { gap: 28px; }
-  .design-profile-grid { gap: 10px; }
-  .design-profile-card { padding: 16px 12px; min-height: 120px; }
-  .design-card-top strong { font-size: 14px; }
-  .design-profile-grid[data-layout="pair"] .design-card-top { align-items: start; gap: 6px; }
-  .design-profile-grid[data-layout="pair"] .design-profile-system .design-card-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; width: 100%; }
-  .design-profile-grid[data-layout="pair"] .profile-system-mark { grid-row: 2; grid-column: 1 / -1; justify-self: start; }
-  .design-card-composition { font-size: 11px; }
+  .new-sandbox-form { gap: 24px; }
+  /* Both agents of a pair and Create sandbox fit a phone without scrolling. */
+  .design-content { padding-bottom: 16px; }
   .sandbox-design .design-footer { flex-direction: column; align-items: stretch; gap: 14px; }
   .design-footer > p { max-width: none; margin: 0; }
+  .new-sandbox-footer > p:empty { margin-bottom: -14px; }
   .design-primary { width: 100%; }
   .design-component-main { gap: 4px; padding-left: 10px; }
   .design-component-main .design-component-name { gap: 8px; }
   .design-component-symbol { flex-basis: 28px; height: 28px; }
   .design-component-settings { padding-left: 46px; }
 }
-@media(prefers-reduced-motion:no-preference) { .design-profile-card { transition: background .15s, border-color .15s; } }

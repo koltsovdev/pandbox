@@ -17,7 +17,7 @@ const environment = {
   services: [{ id: "mongo", version: "8.0.4", image: "mongo", mongo_mode: "replica_set" }],
 };
 const solo = {
-  id: "sandbox-solo", title: "Release verification", status: "ready", ready_for_work: true, runtime_reachable: true, capabilities: [],
+  id: "sandbox-solo", launch_mode: "headless", title: "Release verification", status: "ready", ready_for_work: true, runtime_reachable: true, capabilities: [],
   display_identity: { name: "Atlas", color_key: "g04", palette_version: 1, background: "#05acc6", foreground: "#111" },
   created_at: "2026-12-08T21:40:00Z", profile_id: "orbit", profile_revision: 3, environment,
   services: [{ id: "mongo", version: "8.0.4", image: "mongo", connection: "mongodb://mongo", state: "ready" }],
@@ -100,6 +100,11 @@ it("shows a ready sandbox's status, recorded environment, agent, permission and 
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
 });
 
+it("says that an agent in a terminal asks for approval", async () => {
+  const dialog = await open({ ...solo, launch_mode: "interactive", session_integration: undefined });
+  await expectRow(dialog, "Agent", "Codex · GPT-6.1 Sol · High effortAsk for approval");
+});
+
 it("explains an outdated profile and opens New sandbox with it, or the profile itself", async () => {
   vi.mocked(api.environmentProfiles).mockResolvedValue({ profiles: [profile({ ready: { environment_fingerprint: "fingerprint-2",
     tools: [{ id: "codex", version: "0.161.0" }, { id: "python", version: "3.15.0" }], services: [] } })], server_time: new Date().toISOString() });
@@ -109,7 +114,7 @@ it("explains an outdated profile and opens New sandbox with it, or the profile i
     .toEqual(["Codex 0.160.0 → 0.161.0", "+ Python 3.15.0", "− Go 1.26.2", "− MongoDB 8.0.4"]);
   expect(within(dialog).getByRole("heading", { name: "Agent pair" })).toBeInTheDocument();
   await waitFor(async () => await expectRow(dialog, "Primary", "Codex · GPT-6.1 Sol · High effortFull access"));
-  await expectRow(dialog, "Peer", "Claude Code · Opus 5.5 · Max effortStandard");
+  await expectRow(dialog, "Peer", "Claude Code · Opus 5.5 · Max effortFull access");
   fireEvent.click(within(dialog).getByRole("button", { name: "New sandbox with the current profile" }));
   expect(actions.newSandboxWithProfile).toHaveBeenCalledWith("orbit");
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());

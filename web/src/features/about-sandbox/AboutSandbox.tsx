@@ -153,10 +153,13 @@ export function AboutSandbox({ onClose, sandbox, workspace, agents, messenger }:
       })}
     </dl>;
 
-  const permission = (kind: AgentKind) => record.state === "loading" ? <Skeleton width="5.5rem" />
-    : !full ? <Muted>Permissions unavailable</Muted>
-    : full.tools?.find(tool => tool.name === kind)?.full_access
-      ? <span className="about-sandbox-tag" data-tone="accent">Full access</span> : <span className="about-sandbox-tag">Standard</span>;
+  // The record keeps the chosen access of the primary only: a peer always works without approvals.
+  const permission = (kind: AgentKind, role?: string) => role !== "peer" && record.state === "loading" ? <Skeleton width="5.5rem" />
+    : role !== "peer" && !full ? <Muted>Permissions unavailable</Muted>
+    : role === "peer" || full?.tools?.find(tool => tool.name === kind)?.full_access
+      ? <span className="about-sandbox-tag" data-tone="accent">Full access</span>
+      // An agent in a chat never asks, whatever access it has.
+      : <span className="about-sandbox-tag">{sandbox.launch_mode === "headless" ? "Standard" : "Ask for approval"}</span>;
 
   const metric = (value: ReactNode, chart: Metric) => <div className="about-sandbox-metric">
     <span>{value}</span><Chart metric={chart} trace={series[chart]} period={period} />
@@ -209,7 +212,7 @@ export function AboutSandbox({ onClose, sandbox, workspace, agents, messenger }:
           return <Row key={label} label={label}>
             <span className="about-sandbox-agent">
               <span>{[AGENTS[agent.kind]?.label ?? agent.kind, labels.model, labels.effort && `${labels.effort} effort`].filter(Boolean).join(" · ")}</span>
-              {permission(agent.kind)}
+              {permission(agent.kind, agent.role)}
             </span>
           </Row>;
         })}

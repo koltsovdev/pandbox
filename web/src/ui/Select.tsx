@@ -1,5 +1,5 @@
 import { Combobox, useCombobox } from "@mantine/core";
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
 import { technicalText } from "./Input";
 import { ListboxOption } from "./ListboxOption";
 import "./Input.css";
@@ -33,7 +33,10 @@ type SelectProps = {
   onSearchChange?: (query: string) => void;
   disabled?: boolean;
   loading?: boolean;
-  footer?: ReactNode;
+  /** A button below the options. */
+  footerAction?: { label: string; onAction: () => void };
+  /** A button beside each option of an ungrouped list. */
+  optionAction?: { label: string; name: (option: SelectOption) => string; onAction: (value: string) => void };
   className?: string;
   triggerRef?: Ref<HTMLButtonElement>;
   dropdownWidth?: string;
@@ -42,7 +45,7 @@ type SelectProps = {
 
 export function Select({
   id, label, describedBy, searchLabel, optionsLabel = label, value, display, getOptions, onChange, onSearchChange,
-  disabled, loading, footer, className, triggerRef, dropdownWidth = "target", fitViewport = false,
+  disabled, loading, footerAction, optionAction, className, triggerRef, dropdownWidth = "target", fitViewport = false,
 }: SelectProps) {
   const listID = useId();
   const valueID = useId();
@@ -137,12 +140,28 @@ export function Select({
     </Combobox.Option>
   );
 
+  const list = <Combobox.Options ref={optionsRef} id={listID} className="ui-select-options" aria-label={optionsLabel} aria-busy={loading}
+    data-expandable-groups={groups.some(group => group.visibleCount !== undefined) || undefined}>
+    {groups.map(({ label: title, options, more, visibleCount }, index) => title
+      ? <Combobox.Group key={title} label={title} classNames={visibleCount === undefined ? undefined : {groupLabel: "ui-select-group-divider"}}>
+        {options.map(renderOption)}
+        {more && <Combobox.Option value={more.value} className="ui-select-option ui-select-more" aria-label={`More ${title} options`}>
+          <ListboxOption as="span" title="More" />
+        </Combobox.Option>}
+      </Combobox.Group>
+      : <Fragment key={index}>{options.map(renderOption)}</Fragment>)}
+  </Combobox.Options>;
+  const actionOptions = optionAction ? groups.flatMap(group => group.options) : [];
+
   return (
     <div className={["ui-select", className].filter(Boolean).join(" ")}
       onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) store.closeDropdown(); }}
-      onKeyDown={event => {
-        if (event.key !== "Escape" || !dropdownOpened) return;
+      // The popover closes the list on the way down, so on the way up the key
+      // would look unused and close the dialog around the list as well.
+      onKeyDownCapture={event => {
+        if (event.key !== "Escape" || !dropdownOpened || event.nativeEvent.isComposing) return;
         event.stopPropagation();
+        store.closeDropdown("keyboard");
       }}>
       <span id={currentOptionDescriptionID} hidden>Current selection</span>
       <Combobox store={searchableStore} withinPortal={false} position="bottom-start" width={dropdownWidth}
@@ -187,19 +206,18 @@ export function Select({
                 store.searchRef.current?.focus();
                 changeQuery("");
               }} />} />}
-          <Combobox.Options ref={optionsRef} id={listID} className="ui-select-options" aria-label={optionsLabel} aria-busy={loading}
-            data-expandable-groups={groups.some(group => group.visibleCount !== undefined) || undefined}>
-            {groups.map(({ label: title, options, more, visibleCount }, index) => title
-              ? <Combobox.Group key={title} label={title} classNames={visibleCount === undefined ? undefined : {groupLabel: "ui-select-group-divider"}}>
-                {options.map(renderOption)}
-                {more && <Combobox.Option value={more.value} className="ui-select-option ui-select-more" aria-label={`More ${title} options`}>
-                  <ListboxOption as="span" title="More" />
-                </Combobox.Option>}
-              </Combobox.Group>
-              : <Fragment key={index}>{options.map(renderOption)}</Fragment>)}
-          </Combobox.Options>
+          {/* An option cannot hold a button, so the actions follow the listbox and share its rows. */}
+          {optionAction ? <div className="ui-select-rows" style={{ "--ui-select-row-count": Math.max(1, actionOptions.length) } as CSSProperties}>
+            {list}
+            <div className="ui-select-actions" onMouseDown={event => event.preventDefault()}>
+              {actionOptions.map(option => <button key={option.value} type="button" aria-label={optionAction.name(option)}
+                onClick={() => { store.closeDropdown(); optionAction.onAction(option.value); }}>{optionAction.label}</button>)}
+            </div>
+          </div> : list}
           {message && <p className="ui-select-message" role="status">{message}</p>}
-          {footer}
+          {footerAction && <div className="ui-select-footer" onMouseDown={event => event.preventDefault()}>
+            <button type="button" onClick={() => { store.closeDropdown(); footerAction.onAction(); }}>{footerAction.label}</button>
+          </div>}
         </Combobox.Dropdown>
       </Combobox>
     </div>

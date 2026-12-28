@@ -1589,13 +1589,13 @@ export const api = {
     request<{ configurations: RecentConversationConfiguration[]; models?: RecentAgentModel[] }>("/v1/conversations/recent-configurations", { signal }),
   createConversation: (
     repository: string, profile: { id: string; revision: number }, primary: AgentSelection,
-    agentFullAccess: boolean, key: string, signal?: AbortSignal, messenger: MessengerMode = "off",
+    agentFullAccess: boolean, key: string, signal?: AbortSignal, messenger: MessengerMode = "off", peer?: AgentSelection,
   ) =>
     request<{ conversation: ConversationSnapshot }>("/v1/conversations", {
       method: "POST", headers: { "Idempotency-Key": key },
       body: JSON.stringify({
         profile_id: profile.id, profile_revision: profile.revision, repository_id: repository,
-        agent_full_access: agentFullAccess, participants: [{ role: "primary", agent: primary }],
+        agent_full_access: agentFullAccess, participants: [{ role: "primary", agent: primary }, ...(peer ? [{ role: "peer", agent: peer }] : [])],
         ...(messenger === "all" ? { messenger: true } : messenger === "project" ? { messenger_scope: "project" } : {}),
       }),
       signal,

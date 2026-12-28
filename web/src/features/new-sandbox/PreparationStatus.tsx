@@ -53,7 +53,9 @@ export function PreparationStatus({ profile, queue, id }: { profile: Environment
   const { timeZone } = useDateTime();
   const label = preparationLabel(profile, timeZone);
   const terminal = ["failed", "blocked", "unknown", "retry_wait"].includes(profile.preparation?.state ?? "") || profile.status === "failed";
-  const text = terminal || !queue ? label : queue.worker_state === "ready" ? `${label} · ${queueLabel(queue)}` : queueLabel(queue);
+  // A running queue only explains the wait when other jobs are ahead.
+  const text = terminal || !queue || (queue.worker_state === "ready" && !queue.queued_count) ? label
+    : queue.worker_state === "ready" ? `${label} · ${queueLabel(queue)}` : queueLabel(queue);
   return <span id={id} role="status" aria-live="polite" aria-atomic="true">{text}</span>;
 }
 function componentVersions(resolution?: EnvironmentResolution): string {

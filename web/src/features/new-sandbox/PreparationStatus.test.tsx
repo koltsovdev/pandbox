@@ -20,6 +20,16 @@ describe("profile editor preparation status", () => {
     expect(screen.getByRole("status").textContent).toBe(label);
   });
 
+  it.each([
+    [0, "Installing tools"],
+    [1, "Installing tools · 2/2 builders busy · 1 job waiting"],
+  ])("names a running queue only while jobs wait (%i waiting)", (queued_count, label) => {
+    const profile = { status: "preparing", preparation: { state: "running", stage: "installing" } } as EnvironmentProfile;
+    const queue = { worker_state: "ready", active_count: 2, configured_concurrency: 2, queued_count } as PreparationQueue;
+    render(<PreparationStatus profile={profile} queue={queue} />);
+    expect(screen.getByRole("status").textContent).toBe(label);
+  });
+
   it("distinguishes an explicitly unavailable worker from an omitted queue", () => {
     const profile = { status: "ready" } as EnvironmentProfile;
     const queue = { worker_state: "unavailable", reason: "Worker disconnected" } as PreparationQueue;

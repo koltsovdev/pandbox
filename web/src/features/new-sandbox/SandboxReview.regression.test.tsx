@@ -7,6 +7,7 @@ import { MantineProvider } from "@mantine/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, type Component, type EnvironmentProfile } from "../../api";
 import { NewSandboxDialog } from "./NewSandboxDialog";
+import { openAs, pick, setting } from "./wizard.test-utils";
 import { ProfileEditor, startEditor } from "./ProfileEditor";
 import { saveAccepted } from "./preferences";
 
@@ -74,18 +75,20 @@ it.each([false, true])("restores the accepted Codex draft after cancelling a non
     onCancel: vi.fn(), onCreate: vi.fn(),
   };
   const view = render(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>);
-  await screen.findByRole("radio", { name: "Plain Go" });
-  expect(screen.getByRole("radio", { name: "Harness" })).toBeChecked();
-  fireEvent.click(screen.getByRole("radio", { name: "Plain Go" }));
-  expect(screen.getByRole("radio", { name: "Terminal" })).not.toBeChecked();
+  await waitFor(() => expect(setting("Environment")).toHaveTextContent("Default"));
+  expect(setting("Open as")).toHaveTextContent("Chat");
+  pick("Environment", "Plain Go");
+  expect(setting("Environment")).toHaveTextContent("Plain Go");
+  expect(setting("Open as")).toHaveTextContent("Chat");
   view.rerender(<MantineProvider><NewSandboxDialog {...props} opened={false} /></MantineProvider>);
   view.rerender(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>);
-  await waitFor(() => expect(screen.getByRole("radio", { name: "Default" })).toBeChecked());
-  expect(screen.getByRole("radio", { name: "Harness" })).toBeChecked();
-  expect(screen.getByRole("radio", { name: fullAccess ? "Full access" : "Standard" })).toBeChecked();
+  await waitFor(() => expect(setting("Environment")).toHaveTextContent("Default"));
+  expect(setting("Open as")).toHaveTextContent("Chat");
+  openAs("Agent in terminal");
+  expect(setting("Permissions")).toHaveTextContent("Ask for approval");
 });
 
-it.each([false, true])("reopening a saved profile that lost Codex requires an explicit Terminal choice (full access: %s)", async (fullAccess) => {
+it.each([false, true])("reopening a saved profile that lost Codex requires an explicit Shell only choice (full access: %s)", async (fullAccess) => {
   saveAccepted("reviewer", {
     repository: "", launch: "codex", profile: { id: "custom", revision: 1 }, agentFullAccess: fullAccess,
   });
@@ -103,17 +106,16 @@ it.each([false, true])("reopening a saved profile that lost Codex requires an ex
     onCancel: vi.fn(), onCreate: vi.fn(),
   };
   const view = render(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>);
-  await waitFor(() => expect(screen.getByRole("radio", { name: "Plain Go" })).toBeChecked());
+  await waitFor(() => expect(setting("Environment")).toHaveTextContent("Plain Go"));
   expect(screen.getByRole("button", { name: "Create sandbox" })).toBeDisabled();
   for (let reopen = 0; reopen < 2; reopen++) {
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened={false} /></MantineProvider>);
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>);
     await waitFor(() => expect(api.environmentProfiles).toHaveBeenCalledTimes(reopen + 2));
-    expect(screen.getByRole("radio", { name: "Plain Go" })).toBeChecked();
+    expect(setting("Environment")).toHaveTextContent("Plain Go");
     expect(screen.getByRole("button", { name: "Create sandbox" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("radio", { name: "Terminal" }));
-    expect(screen.getByRole("radio", { name: "Harness" })).not.toBeChecked();
-    expect(screen.getByRole("radio", { name: "Terminal" })).toBeChecked();
+    openAs("Shell only");
+    expect(setting("Open as")).toHaveTextContent("Shell only");
     expect(screen.getByRole("button", { name: "Create sandbox" })).toBeEnabled();
   }
   fireEvent.click(screen.getByRole("button", { name: "Create sandbox" }));

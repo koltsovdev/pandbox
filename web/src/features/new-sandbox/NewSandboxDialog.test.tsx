@@ -7,24 +7,27 @@ import { api } from '../../api'
 import { loadDraft, saveAccepted, warningAcknowledged } from './preferences'
 import { NewSandboxDialog } from './NewSandboxDialog'
 import { publishProfile } from './profileSource'
+import { createButton, environmentAction, openAs, pick, setting } from './wizard.test-utils'
 
 const codexLeaseMS = 5_000;
-const chooseClassicTerminal = () => fireEvent.click(screen.getByRole('button', {name: 'Switch to classic terminal'}));
+const enableFullAccess = async () => {
+  pick('Permissions', 'Full access');
+  await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+};
 
 async function renderUntouchedCodexDefault() {
   const integrations = {gitlab: false, codex_connection: {can_launch: true, state: 'connected' as const, generation: 'g', revision: 1, fresh_for_ms: codexLeaseMS, client_observed_at: performance.now()}};
   const props = {ownerID: 'owner', opened: true, integrations, onCancel: vi.fn(), onCreate: vi.fn(), onCodexAction: vi.fn()};
   const view = render(<MantineProvider><NewSandboxDialog {...props}/></MantineProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(screen.getByRole('radio', {name: 'Harness'})).toBeChecked();
-  expect(screen.getByRole('button', {name: 'Create sandbox'})).toBeEnabled();
+  expect(setting('Open as')).toHaveTextContent('Chat');
+  expect(createButton()).toBeEnabled();
   return {view, props};
 }
 
 function expectCodexSelectionBlocked(onCreate: ReturnType<typeof vi.fn>) {
-  expect(screen.getByRole('radio', {name: 'Harness'})).toBeChecked();
-  expect(screen.getByRole('radio', {name: 'Terminal'})).not.toBeChecked();
-  const create = screen.getByRole('button', {name: 'Create sandbox'});
+  expect(setting('Open as')).toHaveTextContent('Chat');
+  const create = createButton();
   expect(create).toBeDisabled();
   fireEvent.click(create);
   expect(onCreate).not.toHaveBeenCalled();
@@ -53,19 +56,19 @@ describe('NewSandboxDialog repository validity', () => {
         generation: 'g', revision: 1, fresh_for_ms: 120_000, client_observed_at: performance.now()}}};
     const view = render(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByRole('radio', {name:'Harness'})).toBeChecked();
-    expect(screen.getByRole('button', {name:'Switch to classic terminal'})).toBeVisible();
-    fireEvent.click(screen.getByRole('button', {name: 'Create sandbox'}));
-    expect(props.onCreate).toHaveBeenCalledWith(expect.objectContaining({headless: {kind: 'codex', model: 'model', effort: 'medium'}}));
-    chooseClassicTerminal();
+    expect(setting('Open as')).toHaveTextContent('Chat');
+    fireEvent.click(createButton());
+    expect(props.onCreate).toHaveBeenCalledWith(expect.objectContaining({headless: {kind: 'codex', model: 'model', effort: 'medium'},
+      draft: expect.objectContaining({agentFullAccess: true})}));
+    openAs('Agent in terminal');
     expect(screen.getByRole('combobox', {name:'Model'})).toHaveTextContent('Model');
-    expect(screen.getByRole('button', {name:'Switch to default mode'})).toBeVisible();
-    fireEvent.click(screen.getByRole('button', {name:'Create sandbox'}));
+    expect(setting('Permissions')).toHaveTextContent('Ask for approval');
+    fireEvent.click(createButton());
     expect(props.onCreate).toHaveBeenLastCalledWith({draft: {repository:'',launch:'codex',profile:{id:'default',revision:1},agentFullAccess:false}, classic:{kind:'codex',model:'model',effort:'medium'}});
-    expect(screen.getByRole('radio', {name: 'Harness'})).toBeChecked();
+    expect(setting('Open as')).toHaveTextContent('Agent in terminal');
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened={false} /></MantineProvider>);
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>);
-    expect(screen.getByRole('button', {name:'Switch to classic terminal'})).toBeVisible();
+    expect(setting('Open as')).toHaveTextContent('Chat');
   });
 
   it('distinguishes loading, catalog failure and a successful catalog with no eligible agent', async () => {
@@ -85,7 +88,7 @@ describe('NewSandboxDialog repository validity', () => {
     fireEvent.click(screen.getByRole('button', {name: 'Retry catalog'}));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.getByText(/Choose a model from a connected agent/)).toBeVisible();
-    expect(screen.getByRole('button', {name: 'Create sandbox'})).toBeDisabled();
+    expect(createButton()).toBeDisabled();
   });
 
   it.each(['catalog', 'ready', 'preparing'] as const)('chooses an eligible API agent after %s changes', async (scenario) => {
@@ -110,19 +113,23 @@ describe('NewSandboxDialog repository validity', () => {
         claude_connection:{can_launch:true,state:'configured',revision:1,published:true}}} /></MantineProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     if (scenario !== 'catalog') {
-      expect(screen.getByRole('radio', {name:'Harness'})).toBeChecked();
-      fireEvent.click(screen.getByRole('radio', {name:/Claude work/}));
+      pick('Environment', 'Claude work');
     }
-    expect(screen.getByRole('radio', {name:'Harness'})).toBeChecked();
+    expect(setting('Open as')).toHaveTextContent('Chat');
     if (scenario === 'preparing') {
-      expect(screen.getByRole('button', {name:'Create sandbox'})).toBeDisabled();
-      fireEvent.click(screen.getByRole('radio', {name:/Default/}));
-      expect(screen.getByRole('radio', {name:'Harness'})).toBeChecked();
-      expect(screen.getByRole('button', {name:'Create sandbox'})).toBeEnabled();
+      expect(createButton()).toBeDisabled();
+      expect(setting('Model')).toHaveTextContent('Opus');
+      expect(setting('Reasoning effort')).toBeEnabled();
+      openAs('Agent in terminal');
+      expect(setting('Permissions')).toBeEnabled();
+      openAs('Chat');
+      pick('Environment', 'Default');
+      expect(setting('Open as')).toHaveTextContent('Chat');
+      expect(createButton()).toBeEnabled();
       return;
     }
     expect(screen.getByRole('combobox', {name:'Model'})).toHaveTextContent('Opus');
-    expect(screen.getByRole('button', {name:'Create sandbox'})).toBeEnabled();
+    expect(createButton()).toBeEnabled();
   });
 
   it('submits the newest configuration for the selected agent with an offered effort', async () => {
@@ -142,11 +149,11 @@ describe('NewSandboxDialog repository validity', () => {
     expect(screen.getByRole('combobox', {name: 'Model'})).toHaveTextContent('Recent model');
     expect(screen.getByRole('combobox', {name: 'Reasoning effort'})).toHaveTextContent('Medium');
     vi.mocked(api.recentConversationConfigurations).mockClear();
-    chooseClassicTerminal();
-    fireEvent.click(screen.getByRole('button', {name:'Switch to default mode'}));
+    openAs('Agent in terminal');
+    openAs('Chat');
     expect(api.recentConversationConfigurations).not.toHaveBeenCalled();
     expect(screen.getByRole('combobox', {name:'Model'})).toHaveTextContent('Recent model');
-    fireEvent.click(screen.getByRole('button', {name: 'Create sandbox'}));
+    fireEvent.click(createButton());
     expect(onCreate).toHaveBeenCalledWith(expect.objectContaining({headless: {kind:'codex', model:'recent', effort:'medium'}}));
   });
 
@@ -167,33 +174,29 @@ describe('NewSandboxDialog repository validity', () => {
     expect(screen.getByRole('combobox', {name:'Reasoning effort'})).toHaveTextContent('High');
   });
 
-  it.each([false, true])('keeps confirmed API settings or returns to a changed profile (profile changed: %s)', async (profileChanged) => {
+  it.each([false, true])('keeps the settings of the full-access dialog when recents and the profile change (profile changed: %s)', async (profileChanged) => {
     const {agents} = await api.agents();
     agents.codex!.models.push({id:'recent',label:'Recent model',supports_effort:true});
     const {profiles} = await api.environmentProfiles();
     let resolveRecents!: (value: Awaited<ReturnType<typeof api.recentConversationConfigurations>>) => void;
     vi.mocked(api.recentConversationConfigurations).mockReturnValue(new Promise(resolve => { resolveRecents = resolve; }));
-    saveAccepted('owner', {repository:'', launch:'codex', profile:{id:'default',revision:1}, agentFullAccess:true});
-    const onCreate = vi.fn();
-    render(<MantineProvider><NewSandboxDialog ownerID="owner" opened onCancel={vi.fn()} onCreate={onCreate}
-      integrations={{gitlab:false,codex_connection:{can_launch:true,state:'connected',generation:'g',revision:1,
-        fresh_for_ms:120_000,client_observed_at:performance.now()}}} /></MantineProvider>);
-    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByRole('combobox', {name:'Model'})).toHaveTextContent('Model');
-    fireEvent.click(screen.getByRole('button', {name:'Create sandbox'}));
-    if (profileChanged) await act(async () => publishProfile({...profiles[0], revision: profiles[0].revision + 1}));
+    const {props} = await renderUntouchedCodexDefault();
+    openAs('Agent in terminal');
+    await enableFullAccess();
+    // Without Codex in the environment there is no agent left to give access to.
+    if (profileChanged) await act(async () => publishProfile({...profiles[0], revision: 2, definition: {tools: [], services: []}}));
     await act(async () => resolveRecents({configurations:[{participants:[{role:'primary',
       agent:{kind:'codex',model:'recent',effort:'low'}}]}]}));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(screen.getByText('Model · Low')).toBeVisible();
     fireEvent.click(screen.getByRole('button', {name:'Enable full access'}));
+    expect(setting('Model')).toHaveTextContent('Model');
+    fireEvent.click(createButton());
     if (profileChanged) {
-      expect(onCreate).not.toHaveBeenCalled();
-      expect(screen.getByText('Review the updated environment and agent settings before creating.')).toBeVisible();
+      expect(props.onCreate).not.toHaveBeenCalled();
+      expect(screen.getByText('Choose a model from a connected agent in this environment.')).toBeVisible();
       return;
     }
-    expect(onCreate).toHaveBeenCalledExactlyOnceWith({draft:{repository:'',launch:'codex',profile:{id:'default',revision:1},agentFullAccess:true},
-      headless:{kind:'codex',model:'model',effort:'low'}, messenger:'off'});
+    expect(props.onCreate).toHaveBeenCalledExactlyOnceWith({draft:{repository:'',launch:'codex',profile:{id:'default',revision:1},agentFullAccess:true},
+      classic:{kind:'codex',model:'model',effort:'low'}});
   });
 
   it('keeps an untouched Codex selection blocked while its connection is checking', async () => {
@@ -211,7 +214,7 @@ describe('NewSandboxDialog repository validity', () => {
     const {view, props} = await renderUntouchedCodexDefault();
     const onCodexAction = vi.fn();
     view.rerender(<MantineProvider><NewSandboxDialog {...props} onCodexAction={onCodexAction}/></MantineProvider>);
-    chooseClassicTerminal();
+    openAs('Agent in terminal');
     const integrations = {gitlab:false, codex_connection:{can_launch:false, state:'reconnect_required' as const}};
     view.rerender(<MantineProvider><NewSandboxDialog {...props} integrations={integrations} onCodexAction={onCodexAction}/></MantineProvider>);
     fireEvent.click(screen.getByRole('button', {name:'Reconnect Codex'}));
@@ -224,13 +227,13 @@ describe('NewSandboxDialog repository validity', () => {
     const integrations = {gitlab:false, codex_connection:{can_launch:false, state:'reconnect_required' as const}};
     const view = render(<MantineProvider><NewSandboxDialog {...props} integrations={integrations}/></MantineProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    chooseClassicTerminal();
+    openAs('Agent in terminal');
     fireEvent.click(screen.getByRole('button', {name:'Reconnect Codex'}));
     expect(onCodexAction).toHaveBeenCalledWith('reconnect', {mode:'classic',agent:undefined});
     const retryLaunch = onCodexAction.mock.lastCall?.[1];
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened={false} integrations={integrations} retryLaunch={retryLaunch}/></MantineProvider>);
     view.rerender(<MantineProvider><NewSandboxDialog {...props} integrations={integrations} retryLaunch={retryLaunch}/></MantineProvider>);
-    expect(screen.getByRole('button', {name:'Switch to default mode'})).toBeVisible();
+    expect(setting('Open as')).toHaveTextContent('Agent in terminal');
   });
 
   it('uses current connection readiness when the catalog still reflects a disconnected Claude account', async () => {
@@ -246,11 +249,11 @@ describe('NewSandboxDialog repository validity', () => {
     const view = render(<MantineProvider><NewSandboxDialog {...props} integrations={integrations} /></MantineProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
     expect(screen.getByText(/Connect Claude Code in Settings/)).toBeVisible();
-    expect(screen.getByRole('button', {name:'Create sandbox'})).toBeDisabled();
+    expect(createButton()).toBeDisabled();
     view.rerender(<MantineProvider><NewSandboxDialog {...props} integrations={{...integrations,
       claude_connection:{can_launch:true, state:'configured', revision:1, published:true}}} /></MantineProvider>);
     expect(screen.getByRole('combobox', {name:'Model'})).toHaveTextContent('Opus');
-    expect(screen.getByRole('button', {name:'Create sandbox'})).toBeEnabled();
+    expect(createButton()).toBeEnabled();
     expect(screen.queryByText(/Connect Claude Code in Settings/)).toBeNull();
   });
 
@@ -267,21 +270,21 @@ describe('NewSandboxDialog repository validity', () => {
     render(<MantineProvider><NewSandboxDialog ownerID="owner" opened onCancel={vi.fn()} onCreate={onCreate}
       integrations={{gitlab:false, codex_connection:{can_launch:false,state:'not_connected'},
         claude_connection:{can_launch:true,state:'configured',revision:1,published:true}}}/></MantineProvider>);
-    expect(screen.getByRole('radio', {name:'Harness'})).toBeChecked();
-    expect(screen.getByRole('button', {name:'Create sandbox'})).toBeDisabled();
+    expect(setting('Open as')).toHaveTextContent('Chat');
+    expect(createButton()).toBeDisabled();
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByRole('button', {name:'Create sandbox'})).toBeEnabled();
+    expect(createButton()).toBeEnabled();
     expect(screen.getByRole('combobox', {name:'Model'})).toHaveTextContent('Opus');
-    expect(screen.getByRole('radio', {name:'Standard'})).toBeChecked();
-    fireEvent.click(screen.getByRole('radio', {name:'Full access'}));
-    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    openAs('Agent in terminal');
+    expect(setting('Permissions')).toHaveTextContent('Ask for approval');
+    await enableFullAccess();
     const title = screen.getByText('Enable Claude Code Full access?');
     expect(title).toBeVisible();
     fireEvent.click(screen.getByRole('button', {name:'Enable full access'}));
     expect(title).toHaveTextContent('Enable Claude Code Full access?');
-    fireEvent.click(screen.getByRole('button', {name:'Create sandbox'}));
+    fireEvent.click(createButton());
     expect(onCreate).toHaveBeenCalledExactlyOnceWith({draft:{repository:'',launch:'claude',profile:{id:'default',revision:1},agentFullAccess:true},
-      headless:{kind:'claude',model:'opus',effort:'medium'}, messenger:'off'});
+      classic:{kind:'claude',model:'opus',effort:'medium'}});
   });
 
   it('keeps an untouched Codex selection blocked when its lease expires without a new status', async () => {
@@ -292,32 +295,26 @@ describe('NewSandboxDialog repository validity', () => {
     expect(screen.getByRole('button', {name: 'Check connection'})).toBeVisible();
   });
 
-  it.each(['automatic', 'click', 'keyboard', 'saved shell'] as const)('handles delayed Codex status with %s launch selection', async (selection) => {
+  it.each(['automatic', 'click', 'saved shell'] as const)('handles delayed Codex status with %s launch selection', async (selection) => {
     if (selection === 'saved shell') saveAccepted('owner', {repository: '', launch: 'terminal', profile: {id: 'default', revision: 1}, agentFullAccess: false});
     const draft = loadDraft('owner');
     const props = {ownerID: 'owner', opened: true, onCancel: vi.fn(), onCreate: vi.fn()};
     const pending = {gitlab: false, codex_connection: {can_launch: false, state: 'checking' as const}};
     const view = render(<MantineProvider><NewSandboxDialog {...props} integrations={pending}/></MantineProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    expect(screen.getByRole('radio', {name: 'Terminal'})).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByRole('radio', {name: 'Terminal'})).toHaveAttribute('tabindex', '-1');
-    expect(screen.getByRole('radio', {name: 'Harness'})).toHaveAttribute('tabindex', '0');
-    if (selection === 'click') fireEvent.click(screen.getByRole('radio', {name: 'Terminal'}));
-    if (selection === 'keyboard') {
-      fireEvent.keyDown(screen.getByRole('radio', {name: 'Terminal'}), {key: 'ArrowRight'});
-      fireEvent.keyDown(screen.getByRole('radio', {name: 'Harness'}), {key: 'ArrowLeft'});
-    }
+    expect(setting('Open as')).toHaveTextContent('Chat');
+    const shell = selection === 'click';
+    if (shell) openAs('Shell only');
     const connected = {gitlab: false, codex_connection: {can_launch: true, state: 'connected' as const, generation: 'g', revision: 1, fresh_for_ms: 120_000, client_observed_at: performance.now()}};
     view.rerender(<MantineProvider><NewSandboxDialog {...props} integrations={connected}/></MantineProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    const shell = selection === 'click' || selection === 'keyboard';
-    expect(screen.getByRole('radio', {name: shell ? 'Terminal' : 'Harness'})).toBeChecked();
+    expect(setting('Open as')).toHaveTextContent(shell ? 'Shell only' : 'Chat');
     expect(loadDraft('owner')).toEqual(draft);
-    fireEvent.click(screen.getByRole('button', {name: 'Create sandbox'}));
-    expect(props.onCreate).toHaveBeenCalledWith({draft: {repository: '', launch: shell ? 'terminal' : 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: false}, ...(!shell && {headless: {kind:'codex',model:'model',effort:'low'}, messenger: 'off'})});
+    fireEvent.click(createButton());
+    expect(props.onCreate).toHaveBeenCalledWith({draft: {repository: '', launch: shell ? 'terminal' : 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: !shell}, ...(!shell && {headless: {kind:'codex',model:'model',effort:'low'}, messenger: 'off'})});
   });
 
-  it.each([true, false])('restores Claude permissions and submits full access=%s', async (full) => {
+  it.each([true, false])('starts a terminal with Ask for approval after a full-access draft and submits full access=%s', async (full) => {
     const response = await api.environmentProfiles();
     const profile = response.profiles[0];
     profile.definition.tools.push({id:'claude', selector:{kind:'latest'}});
@@ -325,22 +322,22 @@ describe('NewSandboxDialog repository validity', () => {
     vi.mocked(api.environmentProfiles).mockResolvedValue(response);
     const {agents} = await api.agents();
     agents.claude = {can_launch:true, reason:'', label:'Claude Code', models:[{id:'opus',label:'Opus',supports_effort:true}], efforts:[{id:'medium',label:'Medium'}]};
-    saveAccepted('owner', {repository:'', launch:'claude', profile:{id:'default',revision:1}, agentFullAccess:full});
+    saveAccepted('owner', {repository:'', launch:'claude', profile:{id:'default',revision:1}, agentFullAccess:true});
     const onCreate = vi.fn();
     render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{gitlab:false,codex_connection:{can_launch: false, state:'not_connected'},claude_connection:{can_launch: true, state:'configured',revision:1,published:true}}} onCancel={vi.fn()} onCreate={onCreate}/></MantineProvider>);
     await act(async()=>{await vi.advanceTimersByTimeAsync(0)});
-    chooseClassicTerminal();
-    expect(screen.getByRole('radio',{name:full?'Full access':'Standard'})).toBeChecked();
-    fireEvent.click(screen.getByRole('button',{name:'Create sandbox'}));
+    openAs('Agent in terminal');
+    expect(setting('Permissions')).toHaveTextContent('Ask for approval');
     if (full) {
-      await act(async()=>{await vi.advanceTimersByTimeAsync(300)});
-      expect(onCreate).not.toHaveBeenCalled();
+      await enableFullAccess();
       expect(screen.getByText('Enable Claude Code Full access?')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('checkbox',{name:'Don’t show this warning again on this browser'}));
       fireEvent.click(screen.getByRole('button',{name:'Enable full access'}));
+      expect(setting('Permissions')).toHaveTextContent('Full access');
       expect(warningAcknowledged('owner',1,'claude')).toBe(true);
       expect(warningAcknowledged('owner',1,'codex')).toBe(false);
     }
+    fireEvent.click(createButton());
     expect(onCreate).toHaveBeenCalledWith({draft:{repository:'',launch:'claude',profile:{id:'default',revision:1},agentFullAccess:full}, classic:{kind:'claude',model:'opus',effort:'medium'}});
   });
 
@@ -353,8 +350,8 @@ describe('NewSandboxDialog repository validity', () => {
     const onCreate = vi.fn();
     render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: 'not_connected' } }} catalog={[]} onCancel={vi.fn()} onCreate={onCreate} /></MantineProvider>);
     await vi.advanceTimersByTimeAsync(0);
-    fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }));
-    const create = screen.getByRole('button', { name: 'Create sandbox' });
+    openAs('Shell only');
+    const create = createButton();
     expect(create).toBeEnabled();
     fireEvent.click(create);
     expect(onCreate).toHaveBeenCalledOnce();
@@ -369,10 +366,10 @@ describe('NewSandboxDialog repository validity', () => {
     const githubOnly = { gitlab: false, github: true, codex_connection: { can_launch: false, state: 'not_connected' as const } }
     const view = render(<MantineProvider><NewSandboxDialog {...props} integrations={githubOnly} opened /></MantineProvider>)
     await vi.advanceTimersByTimeAsync(0)
-    fireEvent.click(screen.getByRole('radio', { name: 'Terminal' }))
+    openAs('Shell only')
     expect(screen.getByRole('combobox', { name: 'Search repositories' })).toBeEnabled()
     expect(screen.getByRole('combobox', { name: 'Search repositories' })).toHaveValue('octo/app')
-    expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeEnabled()
+    expect(createButton()).toBeEnabled()
     // Only GitLab connected: the GitHub repository needs GitHub.
     view.rerender(<MantineProvider><NewSandboxDialog {...props} integrations={{ ...githubOnly, gitlab: true, github: false }} opened /></MantineProvider>)
     await vi.advanceTimersByTimeAsync(0)
@@ -387,14 +384,14 @@ describe('NewSandboxDialog repository validity', () => {
       generation: 'g', revision: 1, fresh_for_ms: 120_000, client_observed_at: performance.now()} }, catalog: [], onCancel: vi.fn(), onCreate: vi.fn() }
     const view = render(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>)
     await vi.advanceTimersByTimeAsync(0)
-    expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeEnabled()
+    expect(createButton()).toBeEnabled()
 
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened={false} /></MantineProvider>)
     view.rerender(<MantineProvider><NewSandboxDialog {...props} opened /></MantineProvider>)
     await vi.advanceTimersByTimeAsync(0)
 
     expect(screen.getByRole('combobox', { name: 'Search repositories' })).toHaveValue('team/project')
-    expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeEnabled()
+    expect(createButton()).toBeEnabled()
   })
 
   it('submits the selected profile revision and its exact displayed versions', async () => {
@@ -417,12 +414,11 @@ describe('NewSandboxDialog repository validity', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(0); })
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Harness' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Create sandbox' }))
+    fireEvent.click(createButton())
 
     expect(onCreate).toHaveBeenCalledOnce()
     expect(onCreate.mock.calls[0][0].draft.profile).toEqual({ id: 'default', revision: 1 })
-    fireEvent.click(screen.getByRole('button', { name: 'Edit profile Default' }))
+    environmentAction('Edit profile Default')
     await act(async () => { await vi.advanceTimersByTimeAsync(300) })
     expect(screen.getByRole('list', { name: 'Default components' })).toHaveTextContent(/Codex\s*Latest \(0\.155\.0\)/)
   })
@@ -436,10 +432,10 @@ describe('NewSandboxDialog repository validity', () => {
       .mockImplementation(() => new Promise(() => {}))
     render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: 'not_connected' } }} onCancel={vi.fn()} onCreate={vi.fn()} /></MantineProvider>)
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
-    fireEvent.click(screen.getByRole('radio', {name:'Terminal'}));
-    expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeEnabled()
+    openAs('Shell only');
+    expect(createButton()).toBeEnabled()
     await act(async () => { await vi.advanceTimersByTimeAsync(1000) })
-    expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeDisabled()
+    expect(createButton()).toBeDisabled()
   })
 
   it('preserves a Codex draft and offers reconnect without submitting', () => {
@@ -447,10 +443,53 @@ describe('NewSandboxDialog repository validity', () => {
   const onCreate = vi.fn()
   const onCodexAction = vi.fn()
   render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: 'reconnect_required', reason: 'migration_required' } }} catalog={[]} onCancel={vi.fn()} onCreate={onCreate} onCodexAction={onCodexAction} /></MantineProvider>)
-  expect(screen.getByRole('radio', { name: 'Harness' })).toBeChecked()
-  expect(screen.getByRole('button', { name: 'Create sandbox' })).toBeDisabled()
+  expect(setting('Open as')).toHaveTextContent('Chat')
+  expect(createButton()).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Reconnect Codex' }))
   expect(onCodexAction).toHaveBeenCalledWith('reconnect', {mode:'headless',agent:undefined})
   expect(onCreate).not.toHaveBeenCalled()
   })
+
+  it('does not carry the full access of a chat into the terminal of the next form', async () => {
+    const {view, props} = await renderUntouchedCodexDefault();
+    fireEvent.click(createButton());
+    const [{draft}] = props.onCreate.mock.lastCall!;
+    expect(draft).toMatchObject({agentFullAccess: true});
+    saveAccepted('owner', draft);
+    view.rerender(<MantineProvider><NewSandboxDialog {...props} opened={false}/></MantineProvider>);
+    view.rerender(<MantineProvider><NewSandboxDialog {...props}/></MantineProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    openAs('Agent in terminal');
+    expect(setting('Permissions')).toHaveTextContent('Ask for approval');
+    fireEvent.click(createButton());
+    expect(props.onCreate).toHaveBeenLastCalledWith(expect.objectContaining({draft: expect.objectContaining({agentFullAccess: false})}));
+  });
+
+  it('drops the full access of a terminal when the owner looks at a chat', async () => {
+    await renderUntouchedCodexDefault();
+    openAs('Agent in terminal');
+    await enableFullAccess();
+    fireEvent.click(screen.getByRole('button', {name: 'Enable full access'}));
+    expect(setting('Permissions')).toHaveTextContent('Full access');
+    openAs('Chat');
+    expect(screen.queryByRole('combobox', {name: 'Permissions'})).toBeNull();
+    expect(screen.getByText('Full access. Works without asking for approval.')).toBeVisible();
+    openAs('Agent in terminal');
+    expect(setting('Permissions')).toHaveTextContent('Ask for approval');
+  });
+
+  it('starts a shell while the agent catalog is unavailable', async () => {
+    vi.mocked(api.agents).mockRejectedValue(new Error('503'));
+    const props = {ownerID: 'owner', opened: true, onCancel: vi.fn(), onCreate: vi.fn(),
+      integrations: {gitlab: false, codex_connection: {can_launch: false, state: 'not_connected' as const}}};
+    render(<MantineProvider><NewSandboxDialog {...props}/></MantineProvider>);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(createButton()).toBeDisabled();
+    expect(screen.getByText('Agent catalog unavailable.')).toBeVisible();
+    openAs('Shell only');
+    expect(screen.queryByText('Agent catalog unavailable.')).toBeNull();
+    expect(screen.queryByRole('combobox', {name: 'Model'})).toBeNull();
+    fireEvent.click(createButton());
+    expect(props.onCreate).toHaveBeenCalledExactlyOnceWith({draft: {repository: '', launch: 'terminal', profile: {id: 'default', revision: 1}, agentFullAccess: false}});
+  });
 })
