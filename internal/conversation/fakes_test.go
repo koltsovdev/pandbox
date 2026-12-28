@@ -1547,9 +1547,22 @@ func (f *fakeExecutions) broadcastLocked() {
 // fakeRuntimeOutputChunk matches the execution journal's stdout chunk size.
 const fakeRuntimeOutputChunk = 128 << 10
 
+// Oversized rows contain many identical runtime chunks. Reuse their wire
+// representation while still sending every chunk through the journal.
+var paddingChunk = strings.Repeat("x", fakeRuntimeOutputChunk)
+var encodedPaddingChunk = sync.OnceValue(func() string {
+	return base64.StdEncoding.EncodeToString([]byte(paddingChunk))
+})
+
 func (f *fakeExecutions) pushLocked(p *fakeProcess, stream string, line string) {
+	var data string
+	if line == paddingChunk {
+		data = encodedPaddingChunk()
+	} else {
+		data = base64.StdEncoding.EncodeToString([]byte(line))
+	}
 	p.seq++
-	p.events = append(p.events, execution.Event{Sequence: p.seq, Stream: stream, Data: base64.StdEncoding.EncodeToString([]byte(line)), Encoding: "base64"})
+	p.events = append(p.events, execution.Event{Sequence: p.seq, Stream: stream, Data: data, Encoding: "base64"})
 }
 
 // lose makes the journal drop the next n sequences: a reader learns of them

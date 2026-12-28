@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
@@ -113,6 +114,10 @@ func TestMattermostShowsUserDeliveryNoticesAndPartnerDropReason(t *testing.T) {
 }
 
 func TestMattermostRetriesDeliveryNoticeLookupBeforeLaterOutput(t *testing.T) {
+	synctest.Test(t, checkMattermostRetriesDeliveryNoticeLookupBeforeLaterOutput)
+}
+
+func checkMattermostRetriesDeliveryNoticeLookupBeforeLaterOutput(t *testing.T) {
 	server, posts := roomInputTestServer(t)
 	source := &restartConversations{
 		wake:    make(chan struct{}),
@@ -128,9 +133,9 @@ func TestMattermostRetriesDeliveryNoticeLookupBeforeLaterOutput(t *testing.T) {
 		link:   Link{Instance: linkScope(server.URL), ChannelID: "room", ConversationID: source.current.ID},
 		cursor: delivery.Checkpoint{Generation: "link-1", Seeded: true},
 	}
-	w := connectMembershipTestWorker(t, New(Dependencies{
+	w := connectMembershipTestServer(t, New(Dependencies{
 		Links: store, Conversations: deliveryOutcomeMessages{Conversations: source, readFailures: readFailures},
-	}), server.URL)
+	}), server)
 	r := w.room(store.link.ChannelID)
 	if err := w.resumeReader(t.Context(), r, store.link); err != nil {
 		t.Fatal(err)

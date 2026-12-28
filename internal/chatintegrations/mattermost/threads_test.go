@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/delivery"
 	"github.com/koltsovdev/pandbox/internal/conversation"
@@ -301,8 +302,12 @@ func TestMattermostPairAnchorsAndThreadReplies(t *testing.T) {
 }
 
 func TestMattermostSplitTextKeepsEveryPartInTheFirstConfirmedThread(t *testing.T) {
+	synctest.Test(t, checkMattermostSplitTextKeepsEveryPartInTheFirstConfirmedThread)
+}
+
+func checkMattermostSplitTextKeepsEveryPartInTheFirstConfirmedThread(t *testing.T) {
 	var attempts []post
-	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
+	server := pipeServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 		var p post
 		_ = json.NewDecoder(req.Body).Decode(&p)
 		attempts = append(attempts, p)
@@ -321,7 +326,7 @@ func TestMattermostSplitTextKeepsEveryPartInTheFirstConfirmedThread(t *testing.T
 		}
 	}))
 	defer server.Close()
-	w := &worker{ctx: t.Context(), client: newClient(server.URL, "bot"), service: New(Dependencies{})}
+	w := &worker{ctx: t.Context(), client: pipeClient(server, "bot"), service: New(Dependencies{})}
 	sender := testEventSender(w, "room")
 	sender.postLimit = 4
 	if result := sender.SendEvent(t.Context(), conversation.Conversation{ID: "room"}, threadText(conversation.Primary, "abcdefgh")); result.Outcome != delivery.Delivered {
@@ -362,10 +367,10 @@ func TestMattermostReplacesOnlyAConfirmedDeletedAnchor(t *testing.T) {
 		{"root lookup denied", 400, 403, "", delivery.Refused, false},
 		{"lost child ACK before root error", 502, 404, missingPostError, delivery.Unconfirmed, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, withVirtualTime(func(t *testing.T) {
 			var writes []post
 			var reads int
-			server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
+			server := pipeServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 				encode := json.NewEncoder(out).Encode
 				if req.URL.Path == "/api/v4/posts/deleted-root" && req.Method == http.MethodGet {
 					reads++
@@ -393,7 +398,7 @@ func TestMattermostReplacesOnlyAConfirmedDeletedAnchor(t *testing.T) {
 				_ = encode(p)
 			}))
 			defer server.Close()
-			w := &worker{ctx: t.Context(), client: newClient(server.URL, "bot"), service: New(Dependencies{})}
+			w := &worker{ctx: t.Context(), client: pipeClient(server, "bot"), service: New(Dependencies{})}
 			sender := testEventSender(w, "room")
 			sender.setAnchor(conversation.Primary, "deleted-root")
 			result := sender.SendEvent(t.Context(), conversation.Conversation{ID: "room"}, threadTool(conversation.Primary, "new", "started"))
@@ -416,7 +421,7 @@ func TestMattermostReplacesOnlyAConfirmedDeletedAnchor(t *testing.T) {
 					t.Fatalf("unconfirmed deletion caused replacement: %+v, reads=%d", writes, reads)
 				}
 			}
-		})
+		}))
 	}
 }
 

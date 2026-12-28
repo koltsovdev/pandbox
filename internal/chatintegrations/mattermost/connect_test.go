@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/chatintegrations"
@@ -363,7 +364,10 @@ func (s *newAfterCloseLinks) DeleteMattermostLink(ctx context.Context, link Link
 
 func linkedAfterClose(t *testing.T) (*roomSettingsFixture, *worker, *room, *newAfterCloseLinks) {
 	t.Helper()
-	f, w, r := newRoomSettingsFixture(t, true)
+	return linkClosedRoom(newRoomSettingsFixture(t, true))
+}
+
+func linkClosedRoom(f *roomSettingsFixture, w *worker, r *room) (*roomSettingsFixture, *worker, *room, *newAfterCloseLinks) {
 	f.channelInput = post{ID: "new-after-close", ChannelID: r.id, UserID: w.boundUser(), Message: " /NeW ", CreateAt: 11}
 	f.snapshot.OwnerID, f.snapshot.EventSeq = w.owner, 7
 	f.snapshot.Status, f.snapshot.StatusReason = conversation.StatusStopped, conversation.ReasonSandboxClosed
@@ -456,7 +460,10 @@ func TestMattermostNewKeepsUnconfirmedOrLiveLink(t *testing.T) {
 
 func pickerAfterClose(t *testing.T) (*roomSettingsFixture, *worker, *room, *newAfterCloseLinks) {
 	t.Helper()
-	f, w, r, links := linkedAfterClose(t)
+	return prepareClosePicker(linkedAfterClose(t))
+}
+
+func prepareClosePicker(f *roomSettingsFixture, w *worker, r *room, links *newAfterCloseLinks) (*roomSettingsFixture, *worker, *room, *newAfterCloseLinks) {
 	f.channelInput.Message = "connect"
 	links.previous, links.previousSandbox = links.accepted, links.sandbox
 	links.previousSandbox.DisplayIdentity = &session.DisplayIdentity{Name: "himalia"}
@@ -631,7 +638,11 @@ func TestMattermostConnectRequiresExplicitSwitchFromEndedRoom(t *testing.T) {
 }
 
 func TestMattermostConnectDoesNotResetCloseWatcher(t *testing.T) {
-	f, w, r, links := pickerAfterClose(t)
+	synctest.Test(t, checkMattermostConnectDoesNotResetCloseWatcher)
+}
+
+func checkMattermostConnectDoesNotResetCloseWatcher(t *testing.T) {
+	f, w, r, links := prepareClosePicker(linkClosedRoom(roomSettingsWithServer(t, pipeServer, true)))
 	final := terminal.CloseOperation{ID: "close", OwnerID: w.owner, SessionID: links.previous.SessionID, State: terminal.CloseDeleted}
 	links.closes = []terminal.CloseOperation{final}
 	w.service.deps.CloseOps = &roomCloseFixture{loaded: final}

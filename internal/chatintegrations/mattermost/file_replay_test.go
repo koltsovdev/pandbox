@@ -18,7 +18,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/session"
 )
 
-func newFileReplayWorker(t *testing.T, address string, readErr error) (*worker, *roomInputConversations, *replayLinkStore) {
+func newFileReplayWorker(t *testing.T, server *httptest.Server, readErr error) (*worker, *roomInputConversations, *replayLinkStore) {
 	t.Helper()
 	source := &roomInputConversations{
 		restartConversations: &restartConversations{
@@ -28,16 +28,24 @@ func newFileReplayWorker(t *testing.T, address string, readErr error) (*worker, 
 		},
 		input: make(chan conversation.SendRequest, 1),
 	}
-	store := &replayLinkStore{link: Link{Instance: linkScope(address), ChannelID: "room", ConversationID: source.current.ID},
+	store := &replayLinkStore{link: Link{ChannelID: "room", ConversationID: source.current.ID},
 		cursor: delivery.Checkpoint{Generation: "generation", Seeded: true}}
-	w := connectMembershipTestWorker(t, New(Dependencies{Links: store, Conversations: source,
+	service := New(Dependencies{Links: store, Conversations: source,
 		Exports: exportReaderFunc(func(context.Context, string, conversation.FileExportRef, int64) ([]byte, error) {
 			if readErr != nil {
 				return nil, readErr
 			}
 			return []byte("data"), nil
 		}),
-	}), address)
+	})
+	var w *worker
+	if server == nil {
+		// The caller supplies its own RoundTripper.
+		w = connectMembershipTestWorker(t, service, "https://mattermost.invalid")
+	} else {
+		w = connectMembershipTestServer(t, service, server)
+	}
+	store.link.Instance = w.server
 	event := fileExportFixture()
 	event.Seq = 1
 	event.ConversationID = source.current.ID
@@ -52,8 +60,7 @@ func TestMattermostMalformedFileReceiptDoesNotParkDelivery(t *testing.T) {
 	for _, fileIDs := range [][]string{nil, {"first", "second"}} {
 		t.Run(fmt.Sprintf("%d file IDs", len(fileIDs)), func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				const server = "https://mattermost.invalid"
-				w, source, store := newFileReplayWorker(t, server, nil)
+				w, source, store := newFileReplayWorker(t, nil, nil)
 				w.outputPacer = delivery.NewPacer(0, nil)
 				key := deliveryWriteKey{link: store.link, generation: store.cursor.Generation, botID: w.config.BotID,
 					seq: 1, kind: "event", part: "create/"}
@@ -119,9 +126,13 @@ func TestMattermostMalformedFileReceiptDoesNotParkDelivery(t *testing.T) {
 }
 
 func TestMattermostFileWaitKeepsInboundAvailable(t *testing.T) {
+	synctest.Test(t, checkMattermostFileWaitKeepsInboundAvailable)
+}
+
+func checkMattermostFileWaitKeepsInboundAvailable(t *testing.T) {
 	ownerPost := post{ID: "owner-post", ChannelID: "room", UserID: "new-owner", Message: "Work while the file is pending"}
 	server, posts := roomInputTestServer(t, ownerPost)
-	w, source, store := newFileReplayWorker(t, server.URL, session.ErrInvalidInput)
+	w, source, store := newFileReplayWorker(t, server, session.ErrInvalidInput)
 	r := w.room(store.link.ChannelID)
 	if err := w.resumeReader(t.Context(), r, store.link); err != nil {
 		t.Fatal(err)
@@ -184,7 +195,7 @@ func TestMattermostFileReplaySettlesOnlyAcknowledgedRefusal(t *testing.T) {
 			defer server.Close()
 			// The bridge maps chmod 000 to a changed file, and the conversation
 			// service exposes that confirmed loss as ErrChatFileGone.
-			w, source, store := newFileReplayWorker(t, server.URL, conversation.ErrChatFileGone)
+			w, source, store := newFileReplayWorker(t, server, conversation.ErrChatFileGone)
 			r := w.room(store.link.ChannelID)
 			if err := w.resumeReader(t.Context(), r, store.link); err != nil {
 				t.Fatal(err)
@@ -238,12 +249,11 @@ func TestMattermostUploadStatusKeepsCursorUnlessPayloadRefusalIsConfirmed(t *tes
 		{http.StatusServiceUnavailable, "waiting to deliver a workspace file", false, 3},
 		{http.StatusRequestEntityTooLarge, "exceeds its size limit", false, 1},
 	} {
-		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
-			t.Parallel()
+		check := func(t *testing.T) {
 			posts := make(chan post, 8)
 			var uploads atomic.Int32
 			ownerPost := post{ID: "during-upload-hold", ChannelID: "room", UserID: "new-owner", Message: "Work while uploads wait"}
-			server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
+			server := pipeServer(http.HandlerFunc(func(out http.ResponseWriter, req *http.Request) {
 				reply := json.NewEncoder(out)
 				switch req.URL.Path {
 				case "/api/v4/channels/room/posts":
@@ -276,7 +286,7 @@ func TestMattermostUploadStatusKeepsCursorUnlessPayloadRefusalIsConfirmed(t *tes
 				}
 			}))
 			defer server.Close()
-			w, source, store := newFileReplayWorker(t, server.URL, nil)
+			w, source, store := newFileReplayWorker(t, server, nil)
 			r := w.room(store.link.ChannelID)
 			if err := w.resumeReader(t.Context(), r, store.link); err != nil {
 				t.Fatal(err)
@@ -319,6 +329,10 @@ func TestMattermostUploadStatusKeepsCursorUnlessPayloadRefusalIsConfirmed(t *tes
 			if err != nil || cursor.Seq != want || w.outputPaused(store.link) != tc.paused || uploads.Load() != tc.uploads || len(posts) != 0 {
 				t.Fatalf("checkpoint=%+v err=%v paused=%v uploads=%d extra posts=%d", cursor, err, w.outputPaused(store.link), uploads.Load(), len(posts))
 			}
+		}
+		t.Run(fmt.Sprint(tc.status), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, check)
 		})
 	}
 }
@@ -360,7 +374,7 @@ func TestMattermostReplayUsesRaisedFileLimit(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	w, source, store := newFileReplayWorker(t, server.URL, nil)
+	w, source, store := newFileReplayWorker(t, server, nil)
 	file := source.events[0]
 	source.current.EventSeq = 0
 	source.events = nil

@@ -71,7 +71,7 @@ func TestInputRetriesSameKeyAndBodyWithOneNotice(t *testing.T) {
 		{"inbox full", []error{conversation.ErrInboxFull, conversation.ErrUnconfirmed, nil}, "inbox of the agent is full"},
 		{"unknown covers later refusal", []error{context.DeadlineExceeded, conversation.ErrUnavailable, nil}, "has not confirmed"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(tc.name, withVirtualTime(func(t *testing.T) {
 			source := post{ID: "owner-post", ChannelID: "room", UserID: "new-owner", Message: "frozen"}
 			f := fileFixture(t, source, nil, true, false)
 			var requests []conversation.SendRequest
@@ -100,7 +100,7 @@ func TestInputRetriesSameKeyAndBodyWithOneNotice(t *testing.T) {
 			if len(f.notices) != 1 || !strings.Contains(<-f.notices, tc.want) {
 				t.Fatal("retry did not post exactly one notice")
 			}
-		})
+		}))
 	}
 }
 
@@ -110,7 +110,7 @@ func TestUnknownInputSettlesFromTerminalConversationKey(t *testing.T) {
 		if accepted {
 			name = "key accepted"
 		}
-		t.Run(name, func(t *testing.T) {
+		t.Run(name, withVirtualTime(func(t *testing.T) {
 			source := post{ID: "owner-post", ChannelID: "room", UserID: "new-owner", Message: "frozen"}
 			f := fileFixture(t, source, nil, true, false)
 			w, r := f.worker, f.worker.room("room")
@@ -161,6 +161,6 @@ func TestUnknownInputSettlesFromTerminalConversationKey(t *testing.T) {
 			if len(f.notices) != 0 {
 				t.Fatal("extra notice after the terminal key was settled")
 			}
-		})
+		}))
 	}
 }
