@@ -19,15 +19,16 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/apiconnections"
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
 var (
-	ErrAuthorizationRejected = errors.New("GitLab authorization was rejected")
-	ErrResourceNotFound      = errors.New("GitLab resource was not found")
+	ErrAuthorizationRejected = fmt.Errorf("GitLab %w", mergerequest.ErrAuthorizationRejected)
+	ErrResourceNotFound      = fmt.Errorf("GitLab %w", mergerequest.ErrResourceNotFound)
 	ErrProjectNotCloneable   = errors.New("GitLab project has no cloneable default branch")
-	ErrInvalidRequest        = errors.New("GitLab request was rejected")
+	ErrInvalidRequest        = fmt.Errorf("GitLab %w", mergerequest.ErrInvalidRequest)
 	// ErrChanged: the resource is not what the request expected.
-	ErrChanged = errors.New("GitLab resource has changed")
+	ErrChanged = fmt.Errorf("GitLab %w", mergerequest.ErrChanged)
 )
 
 const requestTimeout = 15 * time.Second

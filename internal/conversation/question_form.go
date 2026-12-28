@@ -67,9 +67,9 @@ const questionInstructions = `Questions to the user:
 
 // mergeInstructions follow questionInstructions when the agent has
 // request_merge.
-const mergeInstructions = `- When a merge request is ready for the user, call request_merge instead of asking in the chat or with ask_user.
-- Do not merge it yourself and do not poll its pipeline: Pandbox reports both.
-- After a failed pipeline or a return, fix it, push and call request_merge again.
+const mergeInstructions = `- When a merge request or pull request is ready for the user, call request_merge instead of asking in the chat or with ask_user.
+- Do not merge it yourself and do not poll its checks. Pandbox reports both.
+- After failed checks or a return, fix it, push and call request_merge again.
 `
 
 // QuestionOption is one offered decision.
@@ -150,10 +150,10 @@ func toolDefinitions(merges bool) string {
 	if merges {
 		tools = append(tools, map[string]any{
 			"name": requestMergeTool,
-			"description": "Ask the user to accept one GitLab merge request. Once its pipeline has passed, Pandbox shows them a card to merge it, close it or return it to you. " +
-				"Returns its number at once; the outcome arrives as a message, and after a merge so does the result of the target branch's pipeline. Withdraw it with " + closeQuestionTool + ".",
+			"description": "Ask the user to accept one GitLab merge request or GitHub pull request. Once its checks have passed, Pandbox shows them a card to merge it, close it or return it to you. " +
+				"Returns its number at once; the outcome arrives as a message, and after a merge so does the result of checks on the merged commit. Withdraw it with " + closeQuestionTool + ".",
 			"inputSchema": object(map[string]any{
-				"url":       text(mergeLinkLimit, "The link of the merge request."),
+				"url":       text(mergeLinkLimit, "The link to the merge request on the connected GitLab or pull request on github.com."),
 				"done":      text(mergeTextLimit, "What changes for the user, in 1-3 sentences, without jargon."),
 				"checked":   text(mergeTextLimit, "How it was tested, and what was not."),
 				"attention": text(mergeTextLimit, "What to look at or what can go wrong; say so if there is nothing."),

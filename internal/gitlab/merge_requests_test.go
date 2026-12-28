@@ -41,9 +41,9 @@ func TestMergeRequestLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for link, want := range map[string]MergeRequestRef{
-		"https://gitlab.example:8443/team/api" + mergeRequestPage + "12":                 {"team/api", 12},
-		" https://GitLab.example:8443/team/sub/api" + mergeRequestPage + "7/diffs?a=1#b": {"team/sub/api", 7},
-		"https://gitlab.example:8443/team/api/merge_requests/12":                         {"team/api", 12},
+		"https://gitlab.example:8443/team/api" + mergeRequestPage + "12":                 {Project: "team/api", IID: 12},
+		" https://GitLab.example:8443/team/sub/api" + mergeRequestPage + "7/diffs?a=1#b": {Project: "team/sub/api", IID: 7},
+		"https://gitlab.example:8443/team/api/merge_requests/12":                         {Project: "team/api", IID: 12},
 	} {
 		if got, err := client.ParseMergeRequestURL(link); err != nil || got != want {
 			t.Errorf("%s = %+v, %v", link, got, err)
@@ -89,9 +89,9 @@ func TestReadMergeRequestsAsksForAllAtOnce(t *testing.T) {
 			"q2":null}}`)
 	})
 	answers, err := client.ReadMergeRequests(t.Context(), "owner", []MergeRequestQuery{
-		{MergeRequestRef: MergeRequestRef{"team/api", 12}},
-		{MergeRequestRef: MergeRequestRef{"team/web", 5}, Branch: "main", MergeSHA: "merge"},
-		{MergeRequestRef: MergeRequestRef{"team/gone", 3}},
+		{MergeRequestRef: MergeRequestRef{Project: "team/api", IID: 12}},
+		{MergeRequestRef: MergeRequestRef{Project: "team/web", IID: 5}, Branch: "main", MergeSHA: "merge"},
+		{MergeRequestRef: MergeRequestRef{Project: "team/gone", IID: 3}},
 	})
 	if err != nil || len(answers) != 3 || calls != 1 {
 		t.Fatalf("answers = %+v, %v after %d calls", answers, err, calls)
@@ -100,7 +100,7 @@ func TestReadMergeRequestsAsksForAllAtOnce(t *testing.T) {
 	if got, want := answers[0].MergeRequest, (&MergeRequest{Title: "Retry once", URL: "https://gitlab.example/team/api" + mergeRequestPage + "12", SourceBranch: "retry", TargetBranch: "main",
 		State: "opened", Draft: true, MergeStatus: "draft_status", SHA: "head", CanMerge: true, Files: 3, Additions: 20, Deletions: 4,
 		Pipeline: &Pipeline{ID: 42, URL: client.baseURL.String() + "/team/api/-/pipelines/42", Status: "success", Duration: 90 * time.Second, FinishedAt: &finished,
-			Stages: []PipelineStage{{"test", "success"}}, OptionalFailedJobs: []string{"lint"}}}); !reflect.DeepEqual(got, want) {
+			Stages: []PipelineStage{{Name: "test", Status: "success"}}, OptionalFailedJobs: []string{"lint"}}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("merge request = %+v, pipeline %+v", got, got.Pipeline)
 	}
 	if got := answers[1]; got.MergeRequest != nil || got.Pipeline == nil || got.Pipeline.ID != 43 || !reflect.DeepEqual(got.Pipeline.FailedJobs, []string{"deploy"}) {
@@ -125,7 +125,7 @@ func TestReadMergeRequestsSplitsLongLists(t *testing.T) {
 	})
 	var queries []MergeRequestQuery
 	for iid := 1; iid <= 7; iid++ {
-		queries = append(queries, MergeRequestQuery{MergeRequestRef: MergeRequestRef{"team/api", iid}})
+		queries = append(queries, MergeRequestQuery{MergeRequestRef: MergeRequestRef{Project: "team/api", IID: iid}})
 	}
 	answers, err := client.ReadMergeRequests(t.Context(), "owner", queries)
 	if err != nil || len(answers) != 7 || !reflect.DeepEqual(sizes, []int{5, 2}) {
@@ -143,7 +143,7 @@ func TestReadMergeRequestsSplitsLongLists(t *testing.T) {
 func TestReadMergeRequestsRefusesPartialAnswers(t *testing.T) {
 	for _, answer := range []string{`{"data":{"q0":null},"errors":[{"message":"timeout"}]}`, `{"data":null}`, `{"data":{}}`} {
 		client := mergeRequestClient(t, func(w http.ResponseWriter, _ *http.Request, _ string) { _, _ = io.WriteString(w, answer) })
-		if answers, err := client.ReadMergeRequests(t.Context(), "owner", []MergeRequestQuery{{MergeRequestRef: MergeRequestRef{"team/api", 12}}}); err == nil {
+		if answers, err := client.ReadMergeRequests(t.Context(), "owner", []MergeRequestQuery{{MergeRequestRef: MergeRequestRef{Project: "team/api", IID: 12}}}); err == nil {
 			t.Errorf("%s = %+v", answer, answers)
 		}
 	}
@@ -160,7 +160,7 @@ func TestReadPipelineJobs(t *testing.T) {
 			{"name":"unit","status":"FAILED","duration":60,"allowFailure":false,"retried":true,"webPath":"/team/api/-/jobs/2","stage":{"name":"test"}},
 			{"name":"lint","status":"FAILED","duration":5,"allowFailure":true,"retried":false,"webPath":"/team/api/-/jobs/1","stage":{"name":"test"}}]}}}}}`)
 	})
-	jobs, more, err := client.ReadPipelineJobs(t.Context(), "owner", "team/api", 42)
+	jobs, more, err := client.ReadPipelineJobs(t.Context(), "owner", MergeRequestRef{Project: "team/api"}, "", 42)
 	page := client.baseURL.String() + "/team/api/-/jobs/"
 	if want := []PipelineJob{
 		{Name: "lint", Stage: "test", Status: "failed", URL: page + "1", Optional: true, Duration: 5 * time.Second, Runs: 1},
@@ -172,7 +172,7 @@ func TestReadPipelineJobs(t *testing.T) {
 	client = mergeRequestClient(t, func(w http.ResponseWriter, _ *http.Request, _ string) {
 		_, _ = io.WriteString(w, `{"data":{"project":null}}`)
 	})
-	if _, _, err := client.ReadPipelineJobs(t.Context(), "owner", "team/api", 42); !errors.Is(err, ErrResourceNotFound) {
+	if _, _, err := client.ReadPipelineJobs(t.Context(), "owner", MergeRequestRef{Project: "team/api"}, "", 42); !errors.Is(err, ErrResourceNotFound) {
 		t.Fatalf("without access = %v", err)
 	}
 }
@@ -183,7 +183,7 @@ func TestMergeAndCloseNameWhatTheUserSaw(t *testing.T) {
 		got = append(got, r.Method+" "+r.URL.EscapedPath()+" "+body)
 		_, _ = io.WriteString(w, `{"state":"merged"}`)
 	})
-	ref := MergeRequestRef{"team/sub/api", 12}
+	ref := MergeRequestRef{Project: "team/sub/api", IID: 12}
 	for _, deleteBranch := range []bool{true, false} {
 		if err := client.Merge(t.Context(), "owner", ref, "head", deleteBranch); err != nil {
 			t.Fatal(err)
@@ -210,7 +210,7 @@ func TestMergeRefusals(t *testing.T) {
 		http.StatusUnauthorized: ErrAuthorizationRejected, http.StatusForbidden: ErrAuthorizationRejected, http.StatusNotFound: ErrResourceNotFound,
 	} {
 		client := mergeRequestClient(t, func(w http.ResponseWriter, _ *http.Request, _ string) { w.WriteHeader(status) })
-		if err := client.Merge(t.Context(), "owner", MergeRequestRef{"team/api", 12}, "head", false); !errors.Is(err, want) {
+		if err := client.Merge(t.Context(), "owner", MergeRequestRef{Project: "team/api", IID: 12}, "head", false); !errors.Is(err, want) {
 			t.Errorf("status %d = %v, want %v", status, err, want)
 		}
 	}
@@ -224,7 +224,7 @@ func TestMergeRequestsKeepTheRateLimitPause(t *testing.T) {
 		w.Header().Set("Retry-After", "60")
 		w.WriteHeader(http.StatusTooManyRequests)
 	})
-	ref := MergeRequestRef{"team/api", 12}
+	ref := MergeRequestRef{Project: "team/api", IID: 12}
 	if _, err := client.ReadMergeRequests(t.Context(), "owner", []MergeRequestQuery{{MergeRequestRef: ref}}); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("read = %v", err)
 	}

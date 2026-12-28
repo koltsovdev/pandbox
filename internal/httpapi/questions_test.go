@@ -190,7 +190,6 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 		{conversation.ErrMergeDeciding, http.StatusConflict, `"decision_in_progress"`},
 		{conversation.ErrInvalidInput, http.StatusBadRequest, `Choose merge, merge_delete_branch, close or return.`},
 		{&conversation.MergeRefusedError{Action: conversation.MergeClose}, http.StatusConflict, `GitLab did not close it"`},
-		{&conversation.MergeRefusedError{Status: "not approved"}, http.StatusConflict, `GitLab did not merge it: not approved"`},
 		{&conversation.MergeRefusedError{}, http.StatusConflict, `GitLab did not merge it"`},
 		{conversation.ErrMergeForbidden, http.StatusForbidden, `"gitlab_forbidden"`},
 		{conversation.ErrMergeLimited, http.StatusTooManyRequests, `"gitlab_limited"`},
@@ -199,6 +198,18 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 	} {
 		fixture.err = tc.err
 		want(call("POST", decision, merge, nil), tc.status, tc.text)
+	}
+	for _, tc := range []struct {
+		host, status, message string
+	}{
+		{"github", "dirty", "GitHub did not merge it: it has conflicts with the target branch."},
+		{"github", "blocked", "GitHub did not merge it: the rules of the repository block it, for example a missing review or check."},
+		{"github", "clean", "GitHub refused the decision. Check the pull request before trying again."},
+		{"", "not_approved", "GitLab did not merge it: not approved"},
+	} {
+		request := conversation.MergeRequest{Host: tc.host}
+		fixture.err = request.Refusal(conversation.MergeKeepBranch, tc.status)
+		want(call("POST", decision, merge, nil), http.StatusConflict, `"code":"merge_refused","message":"`+tc.message+`"`)
 	}
 	fixture.err = gitlab.ErrResourceNotFound
 	want(call("GET", pipeline, "", nil), http.StatusNotFound, "not_found")

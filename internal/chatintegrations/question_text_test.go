@@ -58,3 +58,14 @@ func TestMergeRequestTextOnlyWhenItWaitsForTheUser(t *testing.T) {
 		}
 	}
 }
+
+func TestPullRequestQuestionText(t *testing.T) {
+	event := conversation.Event{Type: conversation.EventUserQuestion, Data: map[string]any{
+		"question_id": int64(12), "phase": conversation.MergeOpen, "question": "PR #68 Retry once", "merge_url": "https://github.com/team/api/pull/68",
+		"done": "A", "checked": "B", "attention": "C",
+	}}
+	const want = "**Question #12 waits for you: PR #68 Retry once**\nhttps://github.com/team/api/pull/68\n\nWhat changes: A\n\nHow it was tested: B\n\nWhat to look at: C\n\nDecide on the Questions page or in GitHub."
+	if got := QuestionText(event).Data["text"]; got != want {
+		t.Errorf("text = %q", got)
+	}
+}

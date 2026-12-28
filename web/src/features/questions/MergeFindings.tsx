@@ -3,7 +3,7 @@ import type { Finding, MergeQuestion, PipelineJob } from "../../api";
 import { formatCount } from "../../ui/formatNumber";
 import { ChevronDownIcon } from "../../WorkspaceIcons";
 import { isSmallWindow } from "./cardFit";
-import { readFinding } from "./mergeDecision";
+import { readFinding, type MergeLabels } from "./mergeDecision";
 import { findingCount, MergePipeline, PipelineNote } from "./MergePipeline";
 import type { PipelineRead } from "./usePipelineJobs";
 import { SelectableButton } from "./SelectableButton";
@@ -42,10 +42,10 @@ function Row({ finding, open, onToggle }: { finding: Finding; open: boolean; onT
 }
 
 /** What a failed job reports about the code. `open` is absent while nothing is opened. */
-function MergeFindings({ job, open, onOpen }: { job: PipelineJob; open?: OpenList; onOpen: (open?: OpenList) => void }) {
+function MergeFindings({ site, job, open, onOpen }: { site: string; job: PipelineJob; open?: OpenList; onOpen: (open?: OpenList) => void }) {
   const report = job.code_quality;
   if (!report) return null;
-  const link = <a href={job.url} target="_blank" rel="noreferrer">GitLab <span aria-hidden="true">↗</span></a>;
+  const link = <a href={job.url} target="_blank" rel="noreferrer">{site} <span aria-hidden="true">↗</span></a>;
   if (report.unreadable) return <section className="merge-findings" data-job={job.name}>
     <header><span>The findings of {job.name} could not be read</span>{link}</header>
   </section>;
@@ -88,8 +88,8 @@ export function useFindingTarget(body: RefObject<HTMLDivElement | null>) {
   return setWanted;
 }
 
-export function MergeReports({ pipeline, expanded, read, findings, onChange, onTarget }: {
-  pipeline: MergeQuestion["merge"]["pipeline"]; expanded: boolean; read: PipelineRead;
+export function MergeReports({ labels, pipeline, expanded, read, findings, onChange, onTarget }: {
+  labels: MergeLabels; pipeline: MergeQuestion["merge"]["pipeline"]; expanded: boolean; read: PipelineRead;
   findings: OpenFindings; onChange: (next: OpenFindings) => void; onTarget: (job: string) => void;
 }) {
   const reports = read.jobs?.jobs.filter(job => job.code_quality) ?? [];
@@ -98,10 +98,10 @@ export function MergeReports({ pipeline, expanded, read, findings, onChange, onT
     onChange(open ? { ...others, [job]: open } : others);
   };
   return <>
-    {expanded && pipeline && <MergePipeline pipeline={pipeline} read={read}
+    {expanded && pipeline && <MergePipeline labels={labels} pipeline={pipeline} read={read}
       onFindings={job => { openFindings(job, { all: true, rows: findings[job]?.rows ?? [] }); onTarget(job); }} />}
     {/* Only a failed job has findings. */}
-    {!expanded && !read.jobs && Boolean(pipeline?.optional_failed) && <PipelineNote read={read} />}
-    {reports.map(job => <MergeFindings key={job.name} job={job} open={findings[job.name]} onOpen={open => openFindings(job.name, open)} />)}
+    {!expanded && !read.jobs && Boolean(pipeline?.optional_failed) && <PipelineNote labels={labels} read={read} />}
+    {reports.map(job => <MergeFindings site={labels.site} key={job.name} job={job} open={findings[job.name]} onOpen={open => openFindings(job.name, open)} />)}
   </>;
 }

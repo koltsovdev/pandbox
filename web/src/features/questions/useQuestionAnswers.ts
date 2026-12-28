@@ -45,7 +45,8 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     setTracked([...active.current.values()]);
   }, []);
 
-  const restore = useCallback((id: string, action: QuestionAction) => {
+  const restore = useCallback((question: OpenCard, action: QuestionAction) => {
+    const id = keyOf(question);
     if (action.action_id) {
       if (applied.current.has(action.action_id)) return;
       applied.current.add(action.action_id);
@@ -57,7 +58,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     setErrors(previous => {
       const next = new Map(previous);
       if (action.kind === "merge_decision" && action.state === "failed") return next.set(id, {
-        message: decisionFailure(action), unconfirmed: action.reason_code === "outcome_unconfirmed",
+        message: decisionFailure(action, isMerge(question) ? question.merge.host : undefined), unconfirmed: action.reason_code === "outcome_unconfirmed",
       });
       if (action.state === "failed") return next.set(id, { message: action.reason || "The answer was not sent.", unconfirmed: false });
       return next.delete(id) ? next : previous;
@@ -100,7 +101,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
       const action = question.last_action;
       // The list may confirm Undo before the request returns. Allow a new answer immediately.
       if (action?.action_id && action.action_id === active.current.get(id)?.actionId) change(id);
-      if (action && (action.state === "cancelled" || action.state === "failed")) restore(id, action);
+      if (action && (action.state === "cancelled" || action.state === "failed")) restore(question, action);
     }
     for (const [id, entry] of active.current) {
       const pending = observed.current.get(id);
@@ -146,7 +147,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     else observed.current.delete(id);
     const ended = action.reason_code === "room_closed" || action.reason_code === "question_withdrawn";
     const returns = action.state === "cancelled" || (action.state === "failed" && !ended);
-    if (returns) restore(id, { ...action, text: action.text ?? answer.text });
+    if (returns) restore(question, { ...action, text: action.text ?? answer.text });
     const draft = drafts.get(id);
     if (action.state === "executed" && matchesAnswer(draft, answer)) drafts.clear(id);
     setList(previous => {
@@ -208,7 +209,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
       }
       const unconfirmed = isUnconfirmed(reason);
       if (unconfirmed) uncertain.current.set(id, current);
-      const message = isMerge(question) ? decisionProblem(reason) : answerProblem(reason);
+      const message = isMerge(question) ? decisionProblem(reason, question.merge.host) : answerProblem(reason);
       const error: AnswerError = { message, unconfirmed };
       if (unconfirmed && isMerge(question)) {
         const { sha, target_branch } = question.merge;

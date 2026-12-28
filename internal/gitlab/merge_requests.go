@@ -13,13 +13,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
 var (
 	// ErrOtherGitLab: the link leads to another server than the connected one.
 	ErrOtherGitLab = errors.New("the link leads to another GitLab")
 	// ErrNotMergeRequest: the link does not name a merge request.
-	ErrNotMergeRequest = errors.New("the link does not name a merge request")
+	ErrNotMergeRequest = mergerequest.ErrNotMergeRequest
 
 	errQueryRefused = errors.New("GitLab answered the query with errors")
 )
@@ -34,80 +36,26 @@ const (
     userPermissions { canMerge } diffStatsSummary { fileCount additions deletions } headPipeline { ` + pipelineFields + ` }`
 )
 
-// The states of a merge request. A locked one is being merged.
 const (
-	MergeRequestOpened = "opened"
-	MergeRequestMerged = "merged"
-	MergeRequestClosed = "closed"
+	MergeRequestOpened = mergerequest.MergeRequestOpened
+	MergeRequestMerged = mergerequest.MergeRequestMerged
+	MergeRequestClosed = mergerequest.MergeRequestClosed
+	StatusSuccess      = mergerequest.StatusSuccess
+	StatusFailed       = mergerequest.StatusFailed
+	StatusCanceled     = mergerequest.StatusCanceled
+	StatusSkipped      = mergerequest.StatusSkipped
+	StatusManual       = mergerequest.StatusManual
 )
 
-// The final states of a pipeline, a stage and a job.
-const (
-	StatusSuccess  = "success"
-	StatusFailed   = "failed"
-	StatusCanceled = "canceled"
-	StatusSkipped  = "skipped"
-	StatusManual   = "manual" // only manual jobs are left
+type (
+	MergeRequestRef    = mergerequest.MergeRequestRef
+	MergeRequest       = mergerequest.MergeRequest
+	Pipeline           = mergerequest.Pipeline
+	PipelineStage      = mergerequest.PipelineStage
+	PipelineJob        = mergerequest.PipelineJob
+	MergeRequestQuery  = mergerequest.MergeRequestQuery
+	MergeRequestAnswer = mergerequest.MergeRequestAnswer
 )
-
-// MergeRequestRef names a merge request of the connected GitLab.
-type MergeRequestRef struct {
-	Project string // its full path
-	IID     int
-}
-
-// MergeRequest is a merge request as GitLab shows it now.
-type MergeRequest struct {
-	Title, URL, SourceBranch, TargetBranch string
-	State                                  string
-	Draft                                  bool
-	// MergeStatus is GitLab's reason why it can or cannot be merged now,
-	// such as mergeable, conflict or not_approved.
-	MergeStatus string
-	// SHA is the head of its changes, MergeSHA the merge commit: empty
-	// before the merge, and after one that made no commit.
-	SHA, MergeSHA               string
-	CanMerge                    bool // the project allows it to the token's user
-	Files, Additions, Deletions int
-	// Pipeline is that of SHA, nil when there is none.
-	Pipeline *Pipeline
-}
-
-// Pipeline is a pipeline as GitLab shows it now.
-type Pipeline struct {
-	ID         int64
-	URL        string
-	Status     string // as in the REST API
-	Duration   time.Duration
-	FinishedAt *time.Time
-	Stages     []PipelineStage
-	// The first failed jobs. An optional one does not fail the pipeline.
-	FailedJobs, OptionalFailedJobs []string
-}
-
-type PipelineStage struct{ Name, Status string }
-
-// Finished: nothing runs or will run without a person.
-func (p Pipeline) Finished() bool {
-	return slices.Contains([]string{StatusSuccess, StatusFailed, StatusCanceled, StatusSkipped, StatusManual}, p.Status)
-}
-
-// Failed: the pipeline ended without passing.
-func (p Pipeline) Failed() bool { return p.Status == StatusFailed || p.Status == StatusCanceled }
-
-// MergeRequestQuery asks for a merge request, or with a MergeSHA for the
-// pipeline of that commit in Branch.
-type MergeRequestQuery struct {
-	MergeRequestRef
-	Branch, MergeSHA string
-}
-
-// MergeRequestAnswer has what its query asked for, nil when GitLab has none
-// or does not show it to the token's user.
-type MergeRequestAnswer struct {
-	MergeRequest *MergeRequest
-	Pipeline     *Pipeline
-}
 
 var mergeRequestPath = regexp.MustCompile(`^/([^/-][^/]*(?:/[^/-][^/]*)+)(?:/-)?/merge_requests/([1-9][0-9]{0,8})(?:/.*)?$`)
 
@@ -283,15 +231,6 @@ func (c *Client) page(path string) string {
 	return c.baseURL.ResolveReference(&url.URL{Path: path}).String()
 }
 
-// PipelineJob is the last run of a job.
-type PipelineJob struct {
-	Name, Stage, Status, URL string
-	Optional                 bool // its failure does not fail the pipeline
-	Duration                 time.Duration
-	Runs                     int
-	CodeQuality              *CodeQuality // of a failed job, nil without a report
-}
-
 // pipelineJobLimit is the size of one page: a larger pipeline is cut.
 const pipelineJobLimit = 100
 
@@ -306,7 +245,7 @@ const pipelineJobsQuery = `query($path: ID!, $id: CiPipelineID!, $first: Int!) {
 // ReadPipelineJobs reads the jobs of a pipeline in the order of its stages,
 // each stage by name, with the Code Quality reports of the failed ones.
 // more: the pipeline has jobs beyond these.
-func (c *Client) ReadPipelineJobs(ctx context.Context, ownerID, project string, id int64) (jobs []PipelineJob, more bool, err error) {
+func (c *Client) ReadPipelineJobs(ctx context.Context, ownerID string, ref MergeRequestRef, _ string, id int64) (jobs []PipelineJob, more bool, err error) {
 	var data struct {
 		Project *struct {
 			Pipeline *struct {
@@ -334,7 +273,7 @@ func (c *Client) ReadPipelineJobs(ctx context.Context, ownerID, project string, 
 		} `json:"project"`
 	}
 	err = c.graphQL(ctx, ownerID, "pipeline_jobs", graphQuery{Query: pipelineJobsQuery, Variables: map[string]any{
-		"path": project, "id": fmt.Sprintf("gid://gitlab/Ci::Pipeline/%d", id), "first": pipelineJobLimit}}, &data)
+		"path": ref.Project, "id": fmt.Sprintf("gid://gitlab/Ci::Pipeline/%d", id), "first": pipelineJobLimit}}, &data)
 	if err != nil {
 		return nil, false, err
 	}
@@ -357,7 +296,7 @@ func (c *Client) ReadPipelineJobs(ctx context.Context, ownerID, project string, 
 			jobs = append(jobs, job)
 		}
 	}
-	c.readCodeQuality(ctx, ownerID, project, pipeline.SHA, reports)
+	c.readCodeQuality(ctx, ownerID, ref.Project, pipeline.SHA, reports)
 	stages := map[string]int{}
 	for index, stage := range pipeline.Stages.Nodes {
 		stages[stage.Name] = index

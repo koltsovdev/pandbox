@@ -41,22 +41,31 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   question, missing or changed copy, or deleted sandbox returns 404. A temporary
   failure returns 503. Image responses have `Cache-Control: no-store` and
   `X-Content-Type-Options: nosniff`.
-- The same agent can ask the user to accept a merge request of the connected
-  GitLab. Pandbox watches it: the merge request joins `merges` in the answer of
-  `GET /v1/questions`, with `merge` instead of options, once its pipeline has
-  passed, and leaves the list while a new commit is checked. `POST /v1/conversations/{id}/merge-requests/{number}/decision`
-  takes `action` (`merge`, `merge_delete_branch`, `close` or `return`), the
-  `sha` the user saw, and `text`, which a return needs. It answers 204 once
-  GitLab shows the result, `409 merge_request_changed` when the merge request
-  has another commit or its pipeline runs again, `409 decision_in_progress`
-  while GitLab works on another decision, and `409 merge_refused` when GitLab
-  does not merge or close it.
-  `GET /v1/conversations/{id}/merge-requests/{number}/pipeline` reads the jobs
-  of the shown pipeline from GitLab, with the Code Quality findings of the
-  failed ones. Both accept the owner's browser session or mobile device token.
-  Every outcome reaches the agent as a message, also a decision made in GitLab.
-  After a merge the results of the target branch's pipeline follow. Merging and
-  closing need a GitLab token with the `api` scope.
+- The same agent can call `request_merge` for a merge request on the connected
+  GitLab or a pull request on github.com. Pandbox watches each site independently.
+  Once checks finish, eligible cards appear in `merges` in `GET /v1/questions`.
+  A new commit takes the card out of the list while its checks run. GitHub
+  cards have `merge.host` set to `github`. GitLab cards omit it. GitHub uses a
+  merge commit when allowed, then squash, then rebase in order of preference.
+  The latter two appear in `merge.merge_method`.
+- `POST /v1/conversations/{id}/merge-requests/{number}/decision` takes
+  `action` (`merge`, `merge_delete_branch`, `close` or `return`), the displayed
+  `sha` and an optional comment in `text` (required for a return). With
+  `undo: true`, a merge also needs the displayed `target_branch`. The decision
+  appears in `pending` and the owner can cancel it on any device for five seconds.
+  An uncertain write enters `checking`. Pandbox reads the outcome without repeating
+  the write. Without Undo, a successful immediate decision returns 204.
+  GitLab requires the `api` scope for merge and close. GitHub requires write
+  access. After a GitHub merge, branch deletion requires the same repository
+  and the original head commit. Failure to delete leaves the merge intact.
+  Both sites use the existing `gitlab_forbidden`, `gitlab_limited` and
+  `gitlab_unavailable` error codes.
+- `GET /v1/conversations/{id}/merge-requests/{number}/pipeline` reads GitLab
+  pipeline jobs with Code Quality findings or GitHub checks and statuses in
+  the same format. Both endpoints accept the owner's browser session or
+  mobile device token. Every outcome reaches the agent as a message, including
+  decisions made on the host. After a merge, Pandbox reports checks on the
+  resulting commit.
 - To send files with input, upload them to the conversation's sandbox first.
   Pass the uploaded names with `attachments`. The participant receives their
   sandbox paths. Editing a message keeps its existing attachments.
@@ -168,7 +177,7 @@ Fields may be absent when they do not apply or are unknown.
 | `message.edited` | `message_id`, `revision`, `text`, and any retained `attachments`. |
 | `sandbox.message` | `message_id`, `direction`, `from`, `to`, `text`, and `admission` for sent messages. Endpoints identify the sandbox, session and conversation. |
 | `sandbox.message.refused` | `sandbox`, `code`, `reason`, and, when the destination is known, `message_id` and `to`. |
-| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. An event with `merge_url` is about a merge request: phases `checks` (its pipeline is awaited) and `open` (the user is asked; adds `done`, `checked` and `attention`), then `merged`, `closed` or `returned` with an optional `answer`, or `failed` (its pipeline), `draft`, `lost` (Pandbox lost access or reached the limit of consecutive failed reads), `withdrawn` or `room_closed`. |
+| `user.question` | `question_id`, `phase` and `question`. Phase `asked` adds `context`, `problem`, `options` with `label`, `pros`, `cons` and `effort_hours`, `recommended` (the number of an option, from 1), `reason`, `blocks_task` and optional `details`. Phase `answered` adds `message_id` and `choice` with `choice_label`, `answer` (the user's own text or comment), or both. Phase `withdrawn` adds `close_reason`: the agent closed the question. Phase `room_closed`: the conversation ended first. Only `answered` is a decision of the user. An event with `merge_url` identifies a merge request or pull request. Phases include `checks` (waiting for checks) and `open` (the user is asked; adds `done`, `checked` and `attention`), then `merged`, `closed` or `returned` with an optional `answer`, or `failed` (checks failed), `draft`, `lost` (Pandbox lost access or reached the limit of consecutive failed reads), `withdrawn` or `room_closed`. |
 | `operation.state` | `operation_id`, `kind`, `state`, `state_reason`, `target_turn_id`, and when known `message_id`, `answer`, and `target_end`. |
 
 Codex output events can include `data.author_selection` with the model

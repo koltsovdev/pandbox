@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/auth"
+	"github.com/koltsovdev/pandbox/internal/github"
 	"github.com/koltsovdev/pandbox/internal/gitlab"
 )
 
@@ -389,12 +390,12 @@ func TestMergeActionRecovery(t *testing.T) {
 			}
 			rs.restart(func() {
 				select {
-				case <-rs.service.mergeWake:
+				case <-rs.service.mergeWatches[""].wake:
 				default:
 				}
 			})
 			select {
-			case <-rs.service.mergeWake:
+			case <-rs.service.mergeWatches[""].wake:
 			case <-time.After(3 * time.Second):
 				t.Fatal("restart did not wake the existing watch")
 			}
@@ -482,6 +483,27 @@ func TestMergeActionExpiredAtDispatch(t *testing.T) {
 }
 
 func TestMergeActionReturnLostAccessWhilePending(t *testing.T) {
+	t.Run("GitHub lost", func(t *testing.T) {
+		rs, gh := bothMergeHosts(t)
+		h := rs.running("room")
+		h.askPullRequest(12, 1)
+		rs.read()
+		in := h.decisionRequest("key", MergeReturn)
+		pending := h.action(in, AnswerPending)
+		gh.fault(func() { gh.readErr = github.ErrAuthorizationRejected })
+		rs.read()
+		h.wantTexts()
+		rs.read()
+		h.deliveredCount(1)
+		list := h.cards()
+		if len(list.Closed) != 1 || len(list.Merges) != 0 || len(list.Pending) != 0 {
+			t.Fatal(list)
+		}
+		a := list.Closed[0].LastAction
+		if a == nil || a.ID != pending.ID || a.Text != in.Merge.Text || a.ReasonCode != "gitlab_forbidden" || a.Reason != "GitHub did not allow this decision." {
+			t.Fatal(a)
+		}
+	})
 	for _, tc := range []string{"lost", "restored"} {
 		t.Run(tc, func(t *testing.T) {
 			rs, h := deferredMerge(t)

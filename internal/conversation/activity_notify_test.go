@@ -147,6 +147,8 @@ func TestQuestionListSignalsOnlyVisibleChanges(t *testing.T) {
 		}},
 		{"merge appears", true, func(c *Conversation) { c.MergeRequests[1].Stage = MergeOpen }},
 		{"merge leaves", true, func(c *Conversation) { c.MergeRequests[0].Stage = MergeChecks }},
+		{"merge host", true, func(c *Conversation) { c.MergeRequests[0].Host = githubHost }},
+		{"merge method", true, func(c *Conversation) { c.MergeRequests[0].MergeMethod = "squash" }},
 		{"new commit", true, func(c *Conversation) { c.MergeRequests[0].SHA = "new" }},
 		{"pipeline", true, func(c *Conversation) {
 			c.MergeRequests[0].Pipeline = &MergePipeline{Status: "success", OptionalFailed: 1}

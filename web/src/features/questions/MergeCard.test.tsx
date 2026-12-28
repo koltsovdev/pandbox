@@ -39,6 +39,60 @@ it("shows what was done, its facts and its checks", async () => {
   expect(card().getByRole("button", { name: /Tests passed, 1 optional failed · 26 min/ })).toBeVisible();
 });
 
+const pull = withMerge({
+  host: "github", iid: 68, url: "https://github.com/team/api/pull/68", merge_method: "squash",
+  pipeline: { ...merge.merge.pipeline!, id: 1798407913000, url: "https://github.com/team/api/pull/68/checks" },
+});
+
+it("shows GitHub checks and the merge method, and keeps the pull number on Undo", async () => {
+  const page = renderQuestions({ open: [pull] });
+  page.pipeline.mockResolvedValue({ jobs: [lint], more: true });
+  await page.ready();
+  expect(card().getByRole("link", { name: "#68 in GitHub" })).toHaveAttribute("href", pull.merge.url);
+  expect(card().getByText("Squash")).toBeVisible();
+  press(/Checks passed, 1 optional failed/);
+  const checks = within(card().getByRole("region", { name: "Checks" }));
+  expect(checks.getByRole("link", { name: "Checks" })).toHaveAttribute("href", pull.merge.pipeline!.url);
+  expect(checks.getByText("GitHub has more checks.")).toBeVisible();
+  press(/lint/);
+  expect(card().getByRole("link", { name: "GitHub" })).toHaveAttribute("href", lint.url);
+  expect(front()).not.toHaveTextContent(/GitLab|pipeline|1798407913000/i);
+  press("Merge");
+  expect(screen.getByText("Merging #68 and keeping the branch")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /^Undo/ }));
+  await wait();
+  expect(page.undoMerge).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [merge, "No pipeline", "Open in GitLab", "Checking with GitLab"],
+  [pull, "No checks", "Open in GitHub", "Checking with GitHub"],
+] as const)("names the host on a read-only card without checks: %s", async (question, empty, link, checking) => {
+  const cardData = withMerge({ ...question.merge, pipeline: undefined, can_decide: false,
+    merge_method: question.merge.host ? "rebase" : undefined });
+  const { serve } = await open(cardData, []);
+  expect(card().getByText(empty)).toBeVisible();
+  expect(card().getByRole("link", { name: link })).toHaveAttribute("href", question.merge.url);
+  expect(Boolean(card().queryByText("Rebase"))).toBe(Boolean(question.merge.host));
+  await serve({ ...listOf([]), pending: [{ ...cardData, action: pendingMerge("checking").action }] });
+  expect(card().getByText(checking)).toBeVisible();
+});
+
+it.each([
+  [merge, "The merge request changed or its pipeline runs again. Nothing was done.", "GitLab"],
+  [pull, "The pull request changed or its checks run again. Nothing was done.", "GitHub"],
+] as const)("names the request and its host when a decision fails: %s", async (question, changed, site) => {
+  const { decide } = await open(question, []);
+  decide.mockRejectedValueOnce(refusal(409, "merge_request_changed"));
+  press("Merge");
+  await wait(5000);
+  expect(card().getByRole("alert")).toHaveTextContent(changed);
+  decide.mockRejectedValueOnce(refusal(403, "gitlab_forbidden"));
+  press("Merge");
+  await wait(5000);
+  expect(card().getByRole("alert")).toHaveTextContent(`${site} does not let the connected token do this. Nothing was done.`);
+});
+
 it.each([
   ["Merge", 2, "Merging !12 and keeping the branch", "merge"],
   ["Merge & delete branch", 3, "Merging !12 and deleting the branch", "merge_delete_branch"],
@@ -206,10 +260,27 @@ it("opens one finding without the rest of the list", async () => {
   expect(card().getByRole("button", { name: "2 more" })).toHaveAttribute("aria-expanded", "false");
 });
 
-it("says that a passed pipeline waits for its manual jobs", async () => {
-  await open(withMerge({ pipeline: { ...merge.merge.pipeline!, status: "manual", optional_failed: 0 } }), []);
-  expect(card().getByRole("button", { name: /Passed, manual jobs waiting · 26 min/ })).toBeVisible();
-  expect(card().queryByText(/Tests passed/)).toBeNull();
+it.each([
+  ["Checks waiting for approval", pull, "manual", "▶"],
+  ["Passed, manual jobs waiting", merge, "passed", "✓"],
+] as const)("shows manual jobs on a phone as %s", async (label, question, kind, sign) => {
+  const data = withMerge({ ...question.merge, pipeline: { ...question.merge.pipeline!, status: "manual", optional_failed: 0 } });
+  const page = renderQuestions({ open: [data], phone: true });
+  page.pipeline.mockResolvedValue({ jobs: [
+    jobOf({ name: "publish", stage: "deploy", status: "manual" }),
+    jobOf({ name: "approve", stage: "test", status: "manual" }),
+    jobOf({ name: "lint", stage: "test", status: "failed", optional: true }),
+  ], more: false });
+  await page.ready();
+  await wait();
+  const line = card().getByRole("button", { name: `${label} · 26 min` });
+  expect(line).toHaveAttribute("data-kind", kind);
+  expect(line).toHaveTextContent(sign);
+  fireEvent.click(line);
+  const deploy = card().getByText("deploy", { selector: "summary" });
+  expect(deploy).toHaveAttribute("data-kind", kind);
+  expect(deploy).toHaveTextContent(sign);
+  expect(card().getByText("test", { selector: "summary" })).toHaveTextContent("!");
 });
 
 it.each([{ phone: true, open: [false, true], shown: 2 }, { phone: false, open: [true, true], shown: 3 }])(

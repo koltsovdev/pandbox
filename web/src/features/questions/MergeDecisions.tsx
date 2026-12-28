@@ -1,5 +1,5 @@
 import type { MergeQuestion } from "../../api";
-import { closeChoice, decisionName, mergeAndDeleteChoice, mergeChoice } from "./mergeDecision";
+import { closeChoice, decisionName, mergeAndDeleteChoice, mergeChoice, mergeLabels } from "./mergeDecision";
 
 export function MergeDecisions({ merge, disabled, onChoose }: { merge: MergeQuestion["merge"]; disabled: boolean; onChoose: (choice: number) => void }) {
   return <div className="merge-decisions">
@@ -9,7 +9,7 @@ export function MergeDecisions({ merge, disabled, onChoose }: { merge: MergeQues
         {!disabled && <span className="deck-option-number" aria-hidden="true">{choice}</span>}
         {decisionName(choice)}
       </button>)
-      // The connected token only reads, so GitLab itself takes the decision.
-      : <a href={merge.url} target="_blank" rel="noreferrer">Open in GitLab</a>}
+      // The connected token only reads, so the host itself takes the decision.
+      : <a href={merge.url} target="_blank" rel="noreferrer">Open in {mergeLabels(merge.host).site}</a>}
   </div>;
 }

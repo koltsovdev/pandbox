@@ -21,9 +21,13 @@ func QuestionText(event conversation.Event) conversation.Event {
 		return value
 	}
 	if event.Data["phase"] == conversation.MergeOpen {
-		event.Data["text"] = fmt.Sprintf("**Merge request #%d waits for you: %s**\n%s\n\nWhat changes: %s\n\nHow it was tested: %s\n\nWhat to look at: %s\n\nDecide on the Questions page or in GitLab.",
-			questionNumber(event.Data["question_id"]), field(event.Data, "question"), field(event.Data, "merge_url"),
-			field(event.Data, "done"), field(event.Data, "checked"), field(event.Data, "attention"))
+		title, site := "Merge request", "GitLab"
+		if strings.HasPrefix(field(event.Data, "merge_url"), "https://github.com/") {
+			title, site = "Question", "GitHub"
+		}
+		event.Data["text"] = fmt.Sprintf("**%s #%d waits for you: %s**\n%s\n\nWhat changes: %s\n\nHow it was tested: %s\n\nWhat to look at: %s\n\nDecide on the Questions page or in %s.",
+			title, questionNumber(event.Data["question_id"]), field(event.Data, "question"), field(event.Data, "merge_url"),
+			field(event.Data, "done"), field(event.Data, "checked"), field(event.Data, "attention"), site)
 		return event
 	}
 	if event.Data["phase"] != "asked" {

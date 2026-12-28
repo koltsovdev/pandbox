@@ -762,6 +762,8 @@ export interface ClosedQuestion extends CardPlace, Partial<QuestionForm> {
 export interface MergeQuestion extends CardPlace {
   last_action?: QuestionAction;
   merge: {
+    host?: "github";
+    merge_method?: "squash" | "rebase";
     iid: number;
     url: string;
     done: string;
@@ -774,7 +776,7 @@ export interface MergeQuestion extends CardPlace {
     files: number;
     additions: number;
     deletions: number;
-    /** The connected GitLab token may merge and close it. */
+    /** The connected token may merge and close it. */
     can_decide: boolean;
     /** Absent when the project has no pipeline for it. */
     pipeline?: { id: number; url: string; status: string; seconds: number; finished_at?: string; optional_failed?: number };
@@ -801,7 +803,7 @@ export interface PipelineJob {
 }
 export interface PipelineJobs {
   jobs: PipelineJob[];
-  /** GitLab has more jobs than these. */
+  /** The host has more jobs than these. */
   more: boolean;
 }
 export interface QuestionList {

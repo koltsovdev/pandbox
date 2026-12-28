@@ -39,7 +39,7 @@ func codeQualityOf(t *testing.T, handle http.HandlerFunc) (*CodeQuality, *Client
 	})
 	client.http.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	client.storage = client.http
-	jobs, _, err := client.ReadPipelineJobs(t.Context(), "owner", "team/api", 42)
+	jobs, _, err := client.ReadPipelineJobs(t.Context(), "owner", MergeRequestRef{Project: "team/api"}, "", 42)
 	if err != nil || len(jobs) != 1 || jobs[0].CodeQuality == nil {
 		t.Fatalf("jobs = %+v, %v", jobs, err)
 	}
@@ -145,7 +145,7 @@ func TestCodeQualityOnlyOfFailedJobs(t *testing.T) {
 		at := strings.Index(answer, `"plain"`)
 		_, _ = io.WriteString(w, answer[:at]+strings.Replace(answer[at:], "CODEQUALITY", "ARCHIVE", 1))
 	})
-	jobs, _, err := client.ReadPipelineJobs(t.Context(), "owner", "team/api", 42)
+	jobs, _, err := client.ReadPipelineJobs(t.Context(), "owner", MergeRequestRef{Project: "team/api"}, "", 42)
 	if err != nil || len(jobs) != 2 || jobs[0].CodeQuality != nil || jobs[1].CodeQuality != nil {
 		t.Fatalf("jobs = %+v, %v", jobs, err)
 	}

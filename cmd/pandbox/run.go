@@ -570,7 +570,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		if questions, ok := store.(conversation.QuestionStore); ok {
 			conversationService.SetQuestionStore(questions)
 			conversationService.SetAnswerCheck(authService.CheckDeferredAccess)
-			conversationService.SetMergeRequests(gitLabClient)
+			conversationService.SetMergeRequests(gitLabClient, gitHubClient)
 		}
 		recoveryCtx, recoveryCancel := context.WithTimeout(mutationCtx, 30*time.Second)
 		if err := conversationService.Recover(recoveryCtx); err != nil {

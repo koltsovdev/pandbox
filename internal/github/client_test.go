@@ -165,3 +165,23 @@ func TestTokenLoginNamesTheAccountOfTheGivenToken(t *testing.T) {
 		t.Fatalf("revoked token err = %v", err)
 	}
 }
+
+func TestRepositoryListIgnoresPullRequestPauses(t *testing.T) {
+	client := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/user/repos" {
+			_, _ = w.Write([]byte(`[{"id":7}]`))
+			return
+		}
+		w.WriteHeader(http.StatusTooManyRequests)
+	})
+	if err := client.Close(t.Context(), "owner", pullRef); !errors.Is(err, ErrRateLimited) {
+		t.Fatal(err)
+	}
+	if _, err := client.graphQL(t.Context(), "token", graphQuery{}); !errors.Is(err, ErrRateLimited) {
+		t.Fatal(err)
+	}
+	repos, _, err := client.ListRepositories(t.Context(), "owner", 1)
+	if err != nil || len(repos) != 1 || repos[0].ID != 7 {
+		t.Fatal(repos, err)
+	}
+}
