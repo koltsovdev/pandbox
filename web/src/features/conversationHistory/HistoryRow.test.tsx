@@ -381,7 +381,7 @@ it("adds new instructions to the restart of the agent", () => {
 it.each([
   [{}, true, null],
   [{ instructions_follow: true, asks_questions: true }, true,
-    "Ask you questions is on. Each agent gets its instructions with its first message, and they appear here."],
+    "“Ask you questions” is on. Each agent gets its instructions with its first message, and they appear here."],
   [{ instructions_follow: true }, true, "Each agent gets its instructions with its first message, and they appear here."],
   [{ instructions_follow: true }, false, "The agent gets its instructions with its first message, and they appear here."],
 ])("tells in the ready row what the agents will get: %j, pair %s", (more, pair, hint) => {

@@ -79,9 +79,10 @@ button.ui-attachment[aria-busy="true"] { cursor: progress; }
 }
 .ui-attachment-viewer-image {
   display: block;
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
+  flex: none;
+  width: 0;
+  height: auto;
+  margin: auto;
   border-radius: .25rem;
   box-shadow: 0 1rem 3rem var(--color-shadow);
 }
@@ -173,4 +174,61 @@ button.ui-attachment[aria-busy="true"] { cursor: progress; }
   .ui-attachment-viewer-step[data-direction="previous"] { left: calc(50% - 3.5rem); }
   .ui-attachment-viewer-step[data-direction="next"] { right: calc(50% - 3.5rem); }
   .ui-attachment-viewer-stage:has(.ui-attachment-viewer-step) { padding-bottom: 4.5rem; }
+}
+
+.ui-image-zoom {
+  display: flex;
+  align-items: center;
+  gap: .15rem;
+  padding: .15rem;
+  border-radius: .55rem;
+  background: var(--color-subtle);
+}
+.ui-image-zoom span { width: 3.4rem; text-align: center; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.ui-image-zoom button:last-child { margin-left: .3rem; }
+.ui-image-pane {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  user-select: none;
+  cursor: grab;
+}
+.ui-image-pane:active { cursor: grabbing; }
+.ui-image-strip {
+  display: flex;
+  flex: none;
+  gap: .5rem;
+  justify-content: safe center;
+  overflow-x: auto;
+  padding: .75rem 1rem max(.75rem, env(safe-area-inset-bottom));
+  background: color-mix(in srgb, var(--neutral-black) 97%, transparent);
+}
+.ui-image-strip button {
+  flex: none;
+  padding: .125rem;
+  border: 2px solid transparent;
+  border-radius: .55rem;
+  background: transparent;
+  cursor: pointer;
+  opacity: .65;
+}
+.ui-image-strip button:is(:hover, :focus-visible, [aria-current]) { opacity: 1; }
+.ui-image-strip button[aria-current] { border-color: var(--neutral-paper); }
+.ui-image-strip button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.ui-image-strip .ui-attachment-thumbnail { width: 4.25rem; height: 3rem; border-radius: .3rem; }
+
+/* On a phone the strip replaces the arrows, including in mixed messages. */
+@media (min-width: 761px) {
+  .ui-image-strip > :not([data-kind="image"]),
+  .ui-image-strip:not(:has([data-kind="image"] ~ [data-kind="image"])),
+  .ui-attachment-viewer-stage:not([data-kind="image"]) + .ui-image-strip { display: none; }
+}
+@media (max-width: 760px) {
+  .ui-image-zoom, .ui-attachment-viewer-stage:has(+ .ui-image-strip) > .ui-attachment-viewer-step { display: none; }
+  .ui-attachment-viewer-stage:has(+ .ui-image-strip), .ui-attachment-viewer-stage[data-kind="image"] { padding: .75rem; }
+  .ui-image-strip { gap: .25rem; padding-inline: .5rem; }
+  .ui-image-strip .ui-attachment-thumbnail { width: 3.25rem; height: 2.5rem; }
 }

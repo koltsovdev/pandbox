@@ -2097,7 +2097,28 @@ func (h *harness) waitAgents(primary, peer AgentState) {
 	})
 }
 
+// A save writes state before publishing its events. Wait only through the
+// snapshot seen here: a live conversation can keep an already published
+// outbox until its next save. Tests that refuse inserts need the partial log.
 func (h *harness) events() []Event {
+	id := h.pair.ID
+	h.repo.mu.Lock()
+	c := h.repo.pairs[id]
+	wait := len(c.Outbox) != 0 && h.repo.failEvent == nil
+	h.repo.mu.Unlock()
+	events := h.eventsNow()
+	if wait && (len(events) == 0 || events[len(events)-1].Seq < c.EventSeq) {
+		h.eventually("events of the saved conversation", func() bool {
+			end, _ := h.repo.ConversationEventsEnd(context.Background(), id)
+			return end >= c.EventSeq
+		})
+		return h.eventsNow()
+	}
+	return events
+}
+
+// eventsNow also works inside the runner and when reporting a timeout.
+func (h *harness) eventsNow() []Event {
 	events, _ := h.repo.ConversationEventsAfter(context.Background(), h.pair.ID, 0, 100000)
 	return events
 }
@@ -2114,7 +2135,7 @@ func (h *harness) eventsOf(kind string) []Event {
 
 func (h *harness) describeEvents() string {
 	var b strings.Builder
-	for _, e := range h.events() {
+	for _, e := range h.eventsNow() {
 		fmt.Fprintf(&b, "%d %s %s %v\n", e.Seq, e.Type, e.Role, e.Data)
 	}
 	return b.String()

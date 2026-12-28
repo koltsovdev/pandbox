@@ -1,16 +1,18 @@
-import { IconChevronLeft, IconChevronRight, IconDownload, IconX } from "@tabler/icons-react";
-import { useEffect, useRef } from "react";
+import { IconChevronLeft, IconChevronRight, IconDownload, IconMinus, IconPlus, IconX, IconZoomReset } from "@tabler/icons-react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { attachmentDescription, AttachmentThumbnail } from "./AttachmentThumbnail";
 import { attachmentKind, textPreviewBytes, type AttachmentFile, type Preview } from "./attachmentTypes";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { binarySize } from "./formatNumber";
+import { useImageView } from "./useImageView";
 import "./Attachments.css";
 
 type ViewerProps = {
   files: readonly AttachmentFile[];
   index: number;
   preview?: Preview;
+  thumbnails?: ReactNode;
   downloading?: "waiting" | "failed";
   onShow: (index: number) => void;
   onClose: () => void;
@@ -19,14 +21,11 @@ type ViewerProps = {
   onImageError: () => void;
 };
 
-function Stage({ file, preview, downloading, onRetry, onDownload, onImageError }: Omit<ViewerProps, "files" | "index" | "onShow" | "onClose"> & { file: AttachmentFile }) {
+function Stage({ file, preview, downloading, onRetry, onDownload }: Pick<ViewerProps, "preview" | "downloading" | "onRetry" | "onDownload"> & { file: AttachmentFile }) {
   const kind = attachmentKind(file.name);
   const missing = file.unavailable || preview?.state === "missing";
   if (kind !== "file" && !missing && !file.upload && (!preview || preview.state === "loading" || preview.state === "large")) {
     return <p className="ui-attachment-viewer-status" role="status">Loading {file.name}…</p>;
-  }
-  if (preview?.state === "image") {
-    return <img key={preview.url} className="ui-attachment-viewer-image" src={preview.url} alt={file.name} onError={onImageError} />;
   }
   if (preview?.state === "text") {
     return <div className="ui-attachment-viewer-document">
@@ -77,6 +76,11 @@ export function AttachmentViewer(props: ViewerProps) {
     return () => window.removeEventListener("keydown", step);
   }, []);
 
+  const image = preview?.state === "image" ? preview : undefined;
+  const { pane, zoom } = useImageView(direction => {
+    const target = direction < 0 ? previous : next;
+    if (target !== undefined) onShow(target);
+  }, onClose);
   const offline = file.upload || file.unavailable || preview?.state === "missing";
   return <Dialog opened onCancel={onClose} cancelOnEscape fullScreen withCloseButton={false} padding={0}
     classNames={{ content: "ui-attachment-viewer", body: "ui-attachment-viewer-body" }}
@@ -84,8 +88,18 @@ export function AttachmentViewer(props: ViewerProps) {
     <header className="ui-attachment-viewer-header">
       <div className="ui-attachment-viewer-title">
         <strong dir="auto" title={file.name}>{file.name}</strong>
-        <span>{attachmentDescription(file, preview)}{files.length > 1 && ` · ${index + 1} of ${files.length}`}</span>
+        <span>{attachmentDescription(file, preview)}{zoom && ` · ${zoom.dimensions}`}{files.length > 1 && ` · ${index + 1} of ${files.length}`}</span>
       </div>
+      {zoom && <div className="ui-image-zoom">
+        <Button appearance="icon" variant="secondary" aria-label="Zoom out" disabled={!zoom.canShrink} onClick={() => zoom.change(.8)}>
+          <IconMinus size={18} />
+        </Button>
+        <span>{zoom.percent}%</span>
+        <Button appearance="icon" variant="secondary" aria-label="Zoom in" disabled={!zoom.canGrow} onClick={() => zoom.change(1.25)}>
+          <IconPlus size={18} />
+        </Button>
+        <Button appearance="icon" variant="secondary" aria-label="Fit image" title="Fit image" onClick={zoom.fit}><IconZoomReset size={19} /></Button>
+      </div>}
       {!offline && <Button appearance="compact" variant="secondary" className="ui-attachment-viewer-download"
         onClick={onDownload} disabled={downloading === "waiting"} aria-label={`Download ${file.name}`}>
         <IconDownload aria-hidden="true" size={18} stroke={1.8} /><span>Download</span>
@@ -96,7 +110,9 @@ export function AttachmentViewer(props: ViewerProps) {
     </header>
     <div className="ui-attachment-viewer-stage" data-kind={preview?.state ?? "loading"}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <Stage {...props} file={file} />
+      {image ? <div key={file.key} className="ui-image-pane" ref={pane}>
+        <img className="ui-attachment-viewer-image" src={image.url} alt={file.name} draggable={false} onError={props.onImageError} />
+      </div> : <Stage {...props} file={file} />}
       {previous !== undefined && <Button appearance="icon" variant="secondary" touchTarget className="ui-attachment-viewer-step"
         data-direction="previous" aria-label="Previous file" onClick={() => onShow(previous)}>
         <IconChevronLeft aria-hidden="true" size={24} stroke={1.8} />
@@ -106,5 +122,6 @@ export function AttachmentViewer(props: ViewerProps) {
         <IconChevronRight aria-hidden="true" size={24} stroke={1.8} />
       </Button>}
     </div>
+    {props.thumbnails && <div className="ui-image-strip">{props.thumbnails}</div>}
   </Dialog>;
 }

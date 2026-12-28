@@ -67,31 +67,6 @@ func (r *runner) provision() {
 	}
 }
 
-// announceInstructions adds to the ready event what the chat can say before
-// any agent starts: every participant will get instructions at its start, and
-// the primary can ask the user. Without the first there is no announcement: a
-// service-controlled conversation, a single agent without Pandbox tools, or a
-// Codex thread to resume, which keeps its own.
-func (r *runner) announceInstructions(data map[string]any) {
-	if r.conv.ServiceControlled {
-		return
-	}
-	for _, role := range r.conv.Roles() {
-		a := r.conv.Participant(role)
-		if a.Spec.Kind == agents.Codex && a.ConversationID != "" && a.ConversationStarted {
-			return
-		}
-	}
-	questions := r.questionTools(Primary)
-	if !r.conv.Paired() && !questions && !r.messengerTools(Primary) && !r.chatFileTools(Primary) {
-		return
-	}
-	data["instructions_follow"] = true
-	if questions {
-		data["asks_questions"] = true
-	}
-}
-
 // activate gives a participant of a conversation that became active its
 // first state (lazy start): it waits for its first message idle,
 // with generation 0, and starts with it; a message accepted while the
@@ -154,8 +129,8 @@ func (r *runner) startAgent(role Role, resume bool, state AgentState, reason str
 		r.setAgentState(role, AgentUnavailable, "start_failed")
 		return
 	}
-	r.nextGeneration(role, key, resume)
-	a.PendingStart = pendingStart(a, r.partner(role), reason, a.ConversationStarted && resume, *a.StartTools)
+	resume = r.nextGeneration(role, key, resume)
+	a.PendingStart = pendingStart(a, r.partner(role), reason, resume, *a.StartTools)
 	r.prepareControlledStart(a)
 	live := newLiveAgent(a.Generation)
 	r.live[role.index()] = live
@@ -329,15 +304,16 @@ func (r *runner) begin(role Role) {
 }
 
 // nextGeneration prepares the start intent of a new process generation: its
-// key, the conversation it continues or opens, and its argv.
-func (r *runner) nextGeneration(role Role, key string, resume bool) {
+// key, the conversation it continues or opens, and its argv. It reports
+// whether the process will resume an existing conversation.
+func (r *runner) nextGeneration(role Role, key string, resume bool) bool {
 	a, other := r.conv.Participant(role), r.partner(role)
 	a.Generation++
 	a.ProcessKey, a.TurnID, a.Cursor, a.CursorSkip, a.MetaCursor, a.ExecutionID, a.PeerOutcomes = key, "", 0, 0, 0, "", nil
 	a.ProcessEnded, a.ResumeFailed = false, false
 	a.ReasoningItems = nil
 	a.forgetProcess()
-	resume = resume && a.ConversationID != "" && a.ConversationStarted
+	resume = resume && a.canResume()
 	// A Claude session ID that never received input is still unused and is
 	// started again with --session-id; resuming it would fail.
 	unused := a.ConversationID != "" && !a.ConversationStarted
@@ -348,21 +324,14 @@ func (r *runner) nextGeneration(role Role, key string, resume bool) {
 	case a.Spec.Kind == agents.Codex:
 		a.ConversationID, a.ConversationStarted = "", false
 	}
-	tools := r.nextTools(role)
+	tools := r.nextTools(role, false)
 	r.rememberCodexTold(a, resume, tools)
 	a.StartTools = &tools
 	a.StartArgv = codexArgv
 	if a.Spec.Kind == agents.Claude {
 		a.StartArgv = claudeArgv(a, other, key, resume, tools)
 	}
-}
-
-// nextTools are the tools the next process of role gets.
-func (r *runner) nextTools(role Role) processTools {
-	if r.conv.ServiceControlled {
-		return processTools{}
-	}
-	return processTools{Messenger: r.messengerTools(role), ChatFiles: r.chatFileTools(role), Questions: r.questionTools(role), Merges: r.mergeTools(role)}
+	return resume
 }
 
 // partner returns the other participant of a pair, nil in a one-participant

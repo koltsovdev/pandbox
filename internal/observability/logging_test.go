@@ -16,6 +16,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/config"
@@ -252,6 +253,10 @@ func (w *stoppedWriter) WriteMessage(*gelf.Message) error {
 func (w *stoppedWriter) Close() error { w.closeOnce.Do(func() { close(w.closed) }); return nil }
 
 func TestLoggingBoundsAndStopsActualSender(t *testing.T) {
+	synctest.Test(t, testLoggingBoundsAndStopsActualSender)
+}
+
+func testLoggingBoundsAndStopsActualSender(t *testing.T) {
 	writer := &stoppedWriter{started: make(chan struct{}), closed: make(chan struct{}), finished: make(chan struct{})}
 	var local bytes.Buffer
 	logger, e, err := newLogging(LoggingConfig{Address: "127.0.0.1:12201", Component: "manager"}, &local, func(context.Context, string) (messageWriter, error) { return writer, nil })
@@ -279,7 +284,11 @@ func TestLoggingBoundsAndStopsActualSender(t *testing.T) {
 	if items > logQueueItems || queued > logQueueBytes || e.dropped.Load() == 0 {
 		t.Fatal("unbounded or unobserved queue")
 	}
+	start = time.Now()
 	e.Close()
+	if elapsed := time.Since(start); elapsed > 750*time.Millisecond {
+		t.Fatalf("Close waited %v for a blocked sender", elapsed)
+	}
 	select {
 	case <-writer.finished:
 	default:
@@ -386,34 +395,52 @@ func TestLoggingDNSFailureDoesNotAffectApplication(t *testing.T) {
 type networkBlockedWriter struct {
 	net.Conn
 	started, finished chan struct{}
+	prepare           time.Duration
 }
 
 func (w *networkBlockedWriter) WriteMessage(*gelf.Message) error {
 	close(w.started)
 	defer close(w.finished)
+	time.Sleep(w.prepare)
 	_, err := w.Write([]byte("GELF fixture"))
 	return err
 }
-func TestLoggingDeadlineInterruptsOwnedSocketWrite(t *testing.T) {
-	writerConn, receiver := net.Pipe()
-	defer receiver.Close()
-	writer := &networkBlockedWriter{Conn: writerConn, started: make(chan struct{}), finished: make(chan struct{})}
-	var output bytes.Buffer
-	logger, e, err := newLogging(LoggingConfig{Address: "127.0.0.1:12201"}, &output, func(context.Context, string) (messageWriter, error) { return writer, nil })
+
+func startPipeWrite(t *testing.T, prepare time.Duration) (*Exporter, *networkBlockedWriter, net.Conn) {
+	t.Helper()
+	conn, receiver := net.Pipe()
+	t.Cleanup(func() { receiver.Close() })
+	writer := &networkBlockedWriter{Conn: conn, started: make(chan struct{}), finished: make(chan struct{}), prepare: prepare}
+	logger, e, err := newLogging(LoggingConfig{Address: "127.0.0.1:12201"}, io.Discard, func(context.Context, string) (messageWriter, error) { return writer, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	logger.Info("blocked fixture")
+	logger.Info("fixture")
 	<-writer.started
-	select {
-	case <-writer.finished:
-	case <-time.After(time.Second):
-		t.Fatal("write deadline left real socket owner blocked")
-	}
-	e.Close()
-	if e.sendErrors.Load() != 1 {
-		t.Fatal("failed write was hidden")
-	}
+	return e, writer, receiver
+}
+
+func TestLoggingSlowPreparationKeepsTheMessage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, _, receiver := startPipeWrite(t, 500*time.Millisecond)
+		defer e.Close()
+		got := make([]byte, len("GELF fixture"))
+		if _, err := io.ReadFull(receiver, got); err != nil || string(got) != "GELF fixture" {
+			t.Fatalf("after slow preparation: got %q, error %v", got, err)
+		}
+	})
+}
+
+func TestLoggingDeadlineInterruptsOwnedSocketWrite(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e, writer, _ := startPipeWrite(t, 0)
+		start := time.Now()
+		<-writer.finished
+		e.Close()
+		if elapsed := time.Since(start); elapsed != udpWriteBudget || e.sendErrors.Load() != 1 {
+			t.Fatalf("blocked write took %v, send errors = %d", elapsed, e.sendErrors.Load())
+		}
+	})
 }
 
 // Exercise real validation errors, wrapping and both production outputs. Raw
