@@ -147,7 +147,7 @@ it("offers to load the list again after a failure", async () => {
   await ready();
   // The deck that was read before stays usable.
   expect(front()).toHaveAccessibleName(limit.question);
-  expect(card().getByRole("button", { name: /Slow down/ })).toBeEnabled();
+  expect(card().getByRole("button", { name: /Slow down/ })).not.toHaveAttribute("aria-disabled");
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await ready();
   expect(screen.queryByRole("alert")).toBeNull();

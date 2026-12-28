@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { MergeQuestion } from "../../api";
 import { card, drafts, front, jobOf, later, limit, listOf, ready as merge, refusal, renderQuestions, wait } from "./questions.test.fixtures";
@@ -306,4 +306,47 @@ it.each(["executing", "checking", "unknown"])("keeps a pending merge decision re
   for (const button of card().getAllByRole("button")) expect(button).toBeDisabled();
   expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
   expect(decide).not.toHaveBeenCalled();
+});
+
+it("ignores a drag over Merge with the comment focused but accepts a fresh click", async () => {
+  const { decide } = await open();
+  const merge = card().getByRole("button", { name: "Merge" });
+  act(() => field().focus());
+  fireEvent.mouseDown(merge, { clientX: 10 });
+  fireEvent.mouseMove(merge, { clientX: 16 });
+  fireEvent.mouseUp(merge, { clientX: 16 });
+  fireEvent.click(merge);
+  expect(field()).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
+  fireEvent.mouseDown(merge, { clientX: 10 });
+  fireEvent.mouseUp(merge, { clientX: 10 });
+  fireEvent.click(merge);
+  await wait(5000);
+  expect(decide).toHaveBeenCalledOnce();
+});
+
+it("ignores the click ending a finding selection but accepts the next Merge press", async () => {
+  const { decide } = await open();
+  const title = card().getByText("Leak");
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [
+    { left: 10, right: 80, top: 20, bottom: 38 },
+  ] });
+  fireEvent.mouseDown(title, { clientX: 12, clientY: 24 });
+  Reflect.deleteProperty(Range.prototype, "getClientRects");
+  const range = document.createRange();
+  range.selectNodeContents(title);
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent.mouseUp(title, { clientX: 55, clientY: 24 });
+  fireEvent.click(title);
+  expect(selection.toString()).toBe("Leak");
+  expect(card().getByRole("button", { name: /Leak/ })).toHaveAttribute("aria-expanded", "false");
+  const merge = card().getByRole("button", { name: "Merge" });
+  fireEvent.mouseDown(merge);
+  fireEvent.mouseUp(merge);
+  fireEvent.click(merge);
+  expect(selection.isCollapsed).toBe(true);
+  await wait(5000);
+  expect(decide).toHaveBeenCalledOnce();
 });
