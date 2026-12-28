@@ -318,13 +318,13 @@ function WorkspaceContent({
   onSidebarWidth: (width: number) => void;
 }) {
   const [sandboxes, setSandboxes] = useState<Session[]>([]);
-  const questionState = useQuestionList(sandboxes);
+  const latestWorkspace = useRef<WorkspaceProjection | undefined>(undefined);
+  const questionState = useQuestionList(sandboxes, latestWorkspace.current);
   const showQuestion = useRef<(number: number) => void>(() => {});
   const questions = useMemo(() => ({ ...questionState, show: (number: number) => showQuestion.current(number) }), [questionState]);
   const sandboxTombstones = useRef(new Set<string>());
   const sandboxRemovedAt = useRef(new Map<string, number>());
   const addressSession = useRef<string | undefined>(undefined);
-  const latestWorkspace = useRef<WorkspaceProjection | undefined>(undefined);
   const [runtimeSource, setRuntimeSource] = useState<RuntimeSource>({
     connected: false,
   });

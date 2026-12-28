@@ -3,10 +3,13 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/gitlab"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
@@ -16,6 +19,7 @@ import (
 type QuestionService interface {
 	Questions(ctx context.Context, ownerID string) (conversation.QuestionList, error)
 	ReadQuestionImage(ctx context.Context, ownerID, conversationID string, number int64, index int) (string, []byte, error)
+	ApplyQuestionAction(context.Context, conversation.QuestionActionRequest) (conversation.QuestionAction, error)
 	AnswerQuestion(context.Context, conversation.AnswerRequest) (conversation.Message, error)
 	DecideMergeRequest(context.Context, conversation.MergeDecision) error
 	MergeRequestPipeline(ctx context.Context, ownerID, conversationID string, number int64) (jobs []gitlab.PipelineJob, more bool, err error)
@@ -31,11 +35,14 @@ func (api questionAPI) register(mux routes) {
 	mux.HandleFunc("GET /v1/questions", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.list))
 	mux.HandleFunc("GET /v1/conversations/{id}/questions/{number}/images/{index}", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.image))
 	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/answer", api.auth.questionMutation(api.answer))
+	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/undo", api.auth.questionMutation(api.undo))
+	mux.HandleFunc("POST /v1/conversations/{id}/question-actions/{action_id}/undo", api.auth.questionMutation(api.undo))
 	mux.HandleFunc("POST /v1/conversations/{id}/merge-requests/{number}/decision", api.auth.questionMutation(api.decide))
 	mux.HandleFunc("GET /v1/conversations/{id}/merge-requests/{number}/pipeline", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.pipeline))
 }
 
 func (api questionAPI) list(w http.ResponseWriter, r *http.Request, owner string) {
+	w.Header().Set("Cache-Control", "no-store")
 	list, err := api.service.Questions(r.Context(), owner)
 	if err != nil {
 		logRequestError(r, "list questions", err)
@@ -74,10 +81,10 @@ func (api questionAPI) image(w http.ResponseWriter, r *http.Request, owner strin
 	}
 }
 
-// answer admits the user's decision as a message to the agent: 202 with
-// that message, 409 question_closed once the question has an outcome.
-func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, owner string) {
+// Only clients explicitly opting in defer the message on the server.
+func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var input struct {
+		Undo   bool   `json:"undo"`
 		Choice int    `json:"choice"`
 		Text   string `json:"text"`
 	}
@@ -92,13 +99,71 @@ func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, owner stri
 	if !known {
 		return
 	}
-	message, err := api.service.AnswerQuestion(r.Context(), conversation.AnswerRequest{OwnerID: owner, ConversationID: r.PathValue("id"),
-		Number: number, Choice: input.Choice, Text: input.Text, IdempotencyKey: key})
+	in := conversation.AnswerRequest{OwnerID: principal.Owner.ID, ConversationID: r.PathValue("id"),
+		Number: number, Choice: input.Choice, Text: input.Text, IdempotencyKey: key}
+	if input.Undo {
+		api.applyAction(w, r, principal, conversation.QuestionActionRequest{AnswerRequest: in, Access: principal.DeferredAccess()})
+		return
+	}
+	message, err := api.service.AnswerQuestion(r.Context(), in)
 	if err == nil {
 		writeJSON(w, http.StatusAccepted, map[string]any{"message": messageForCaller(r, message)})
 		return
 	}
 	writeQuestionError(w, r, "answer question", message, err)
+}
+
+func (api questionAPI) undo(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	var first [1]byte
+	if _, err := io.ReadFull(r.Body, first[:]); err != io.EOF {
+		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Undo takes no request body")
+		return
+	}
+	in := conversation.QuestionActionRequest{Cancel: true, ActionID: r.PathValue("action_id")}
+	in.OwnerID, in.ConversationID = principal.Owner.ID, r.PathValue("id")
+	if in.ActionID == "" {
+		var ok bool
+		if in.IdempotencyKey, ok = questionKey(w, r); !ok {
+			return
+		}
+		if in.Number, ok = questionNumber(w, r); !ok {
+			return
+		}
+	}
+	api.applyAction(w, r, principal, in)
+}
+
+func (api questionAPI) applyAction(w http.ResponseWriter, r *http.Request, principal auth.Principal, in conversation.QuestionActionRequest) {
+	if principal.Device != nil {
+		if refusal := api.auth.recheckDevice(r, principal); refusal != nil {
+			refusal.write(w)
+			return
+		}
+	}
+	a, err := api.service.ApplyQuestionAction(r.Context(), in)
+	if err != nil {
+		writeQuestionError(w, r, "apply question action", conversation.Message{}, err)
+		return
+	}
+	status := http.StatusOK
+	if a.State == conversation.AnswerPending {
+		status = http.StatusAccepted
+	}
+	writeAction(w, r, status, a, "", "")
+}
+
+func writeAction(w http.ResponseWriter, r *http.Request, status int, a conversation.QuestionAction, code, message string) {
+	now := time.Now()
+	view := a.View(now)
+	result := map[string]any{"server_time": conversation.QuestionTime(now), "action": view}
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		result["action"] = mobileview.FromQuestionAction(view)
+	}
+	if code != "" {
+		result["error"] = map[string]string{"code": code, "message": message}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, status, result)
 }
 
 func questionKey(w http.ResponseWriter, r *http.Request) (string, bool) {
@@ -120,7 +185,14 @@ func questionNumber(w http.ResponseWriter, r *http.Request) (int64, bool) {
 }
 
 func writeQuestionError(w http.ResponseWriter, r *http.Request, operation string, message conversation.Message, err error) {
+	var conflict *conversation.AnswerConflict
 	switch {
+	case errors.As(err, &conflict):
+		code, text := "decision_in_progress", "An answer to this question is already pending"
+		if conflict.Expired {
+			code, text = "undo_expired", "This answer can no longer be cancelled"
+		}
+		writeAction(w, r, http.StatusConflict, conflict.Action, code, text)
 	case errors.Is(err, conversation.ErrQuestionNotFound), errors.Is(err, conversation.ErrNotFound):
 		writeAPIError(w, http.StatusNotFound, "not_found", "Question not found")
 	case errors.Is(err, conversation.ErrQuestionClosed):
@@ -139,7 +211,7 @@ func writeQuestionError(w http.ResponseWriter, r *http.Request, operation string
 
 // decide merges, closes or returns the merge request of an open card. The
 // answer comes once GitLab has shown the result.
-func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, owner string) {
+func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var input struct {
 		Action string `json:"action"`
 		SHA    string `json:"sha"`
@@ -162,7 +234,7 @@ func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, owner stri
 			return
 		}
 	}
-	err := api.service.DecideMergeRequest(r.Context(), conversation.MergeDecision{OwnerID: owner, ConversationID: r.PathValue("id"), Number: number,
+	err := api.service.DecideMergeRequest(r.Context(), conversation.MergeDecision{OwnerID: principal.Owner.ID, ConversationID: r.PathValue("id"), Number: number,
 		MergeChoice: conversation.MergeChoice{Action: input.Action, SHA: input.SHA, Text: input.Text}, IdempotencyKey: key})
 	var refused *conversation.MergeRefusedError
 	switch {

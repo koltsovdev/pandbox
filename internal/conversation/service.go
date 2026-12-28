@@ -118,6 +118,7 @@ type Service struct {
 	chatFiles      chatFileStore
 	chatFileTarget ChatFileTarget
 	chatFileSlots  chan struct{}
+	checkAnswer    AnswerCheck
 	questions      QuestionStore // nil: no questions
 	mergeRequests  MergeRequests // nil: no merge requests
 	mergeWake      chan struct{} // one read before the next is due

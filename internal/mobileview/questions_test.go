@@ -19,6 +19,7 @@ func TestQuestionListContract(t *testing.T) {
 	if err = json.Unmarshal(raw, &list); err != nil {
 		t.Fatal(err)
 	}
+	list.Pending[0].Action.Access.DeviceID = "private-device"
 	list.Open[0].Images[0].SHA256 = "private-open-digest"
 	list.Closed[0].Images[0].SHA256 = "private-closed-digest"
 	list.Closed[0].MessageID = "private-message"
@@ -26,7 +27,7 @@ func TestQuestionListContract(t *testing.T) {
 	list.Merges[0].Merge.Choice = &conversation.MergeChoice{Text: "private-decision"}
 	Golden(t, "testdata", "questions.json", FromQuestions(list))
 	empty, err := json.Marshal(FromQuestions(conversation.QuestionList{}))
-	if err != nil || string(empty) != `{"open":[],"closed":[],"merges":[]}` {
+	if err != nil || string(empty) != `{"server_time":"","pending":[],"open":[],"closed":[],"merges":[]}` {
 		t.Fatalf("empty questions: %s %v", empty, err)
 	}
 }

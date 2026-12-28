@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"strings"
+
+	"github.com/koltsovdev/pandbox/internal/auth"
 )
 
 type ownerSetting[T any] struct {
@@ -25,6 +27,10 @@ func (s ownerSetting[T]) register(mux routes, auth authAPI, update sessionHandle
 }
 
 func (a authAPI) authorizeOwnerBrowser(label string, next sessionHandler) http.HandlerFunc {
+	return a.authorizeOwnerPrincipal(label, func(w http.ResponseWriter, r *http.Request, p auth.Principal) { next(w, r, p.Owner.ID) })
+}
+
+func (a authAPI) authorizeOwnerPrincipal(label string, next principalHandler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimSpace(r.Header.Get("Authorization")) != "" {
 			writeAPIError(w, http.StatusForbidden, "browser_owner_required", label+" require an owner browser session")
@@ -35,7 +41,7 @@ func (a authAPI) authorizeOwnerBrowser(label string, next sessionHandler) http.H
 			writePrincipalError(w, err)
 			return
 		}
-		next(w, r, principal.Owner.ID)
+		next(w, r, principal)
 	}
 }
 

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,7 +14,14 @@ import (
 	"github.com/koltsovdev/pandbox/internal/gitlab"
 )
 
+func (f *questionFixture) ApplyQuestionAction(_ context.Context, in conversation.QuestionActionRequest) (conversation.QuestionAction, error) {
+	f.request = in
+	return f.action, f.err
+}
+
 type questionFixture struct {
+	request  conversation.QuestionActionRequest
+	action   conversation.QuestionAction
 	answered conversation.AnswerRequest
 	decided  conversation.MergeDecision
 	err      error
@@ -88,6 +96,28 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 	const answer = "/v1/conversations/room/questions/17/answer"
 	token := func(r *http.Request) { r.Header.Del("Cookie"); r.Header.Set("Authorization", "Bearer execution-token") }
 	const image = "/v1/conversations/room/questions/17/images/"
+	const undo = "/v1/conversations/room/questions/17/undo"
+	const byID = "/v1/conversations/room/question-actions/action/undo"
+	for _, path := range []string{undo, byID} {
+		want(call("POST", path, "", token), 400, "ambiguous_credentials")
+		want(call("POST", path, "", func(r *http.Request) { r.Header.Del("Origin") }), 403, "origin_forbidden")
+		want(call("POST", path, "{}", nil), 400, "invalid_request")
+	}
+	fixture.action = conversation.QuestionAction{Kind: "answer", ID: "action", ConversationID: "room", Number: 17, State: conversation.AnswerPending, Deadline: now.Add(time.Minute)}
+	want(call("POST", answer, `{"undo":true,"choice":1}`, nil), 202, `"can_undo":true`)
+	if fixture.request.Access.Version != 1 || fixture.request.Access.Generation != 1 || fixture.request.Access.DeviceID != "" {
+		t.Fatal(fixture.request)
+	}
+	fixture.action.State = conversation.AnswerCancelled
+	want(call("POST", byID, "", func(r *http.Request) { r.Header.Del("Idempotency-Key") }), 200, `"state":"cancelled"`)
+	if fixture.request.ActionID != "action" || !fixture.request.Cancel || fixture.request.IdempotencyKey != "" {
+		t.Fatal(fixture.request)
+	}
+	want(call("POST", undo, "", nil), 200, `"server_time"`)
+	if fixture.request.IdempotencyKey != "key" || !fixture.request.Cancel || fixture.request.Number != 17 {
+		t.Fatal(fixture.request)
+	}
+
 	want(call("GET", image+"0", "", token), http.StatusForbidden, "browser_owner_required")
 	want(call("GET", image+"0", "", func(r *http.Request) { r.Header.Del("Cookie") }), http.StatusUnauthorized, "error")
 	for _, index := range []string{"-1", "none", "1"} {
@@ -174,4 +204,45 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 	want(call("GET", pipeline, "", nil), http.StatusNotFound, "not_found")
 	fixture.err = gitlab.ErrRateLimited
 	want(call("GET", pipeline, "", nil), http.StatusServiceUnavailable, "gitlab_unavailable")
+}
+
+// A reconnect can outlive the runner. Exercise the HTTP handler and the
+// real command lookup against the same already answered question.
+type answeredQuestionStore struct{ conversation.Repository }
+
+func (answeredQuestionStore) ConversationByID(_ context.Context, id string) (conversation.Conversation, error) {
+	a := &conversation.QuestionAction{ID: "original", Kind: "answer", ConversationID: id, Number: 17, Choice: 1, Text: "Send", State: conversation.AnswerExecuted}
+	return conversation.Conversation{ID: id, OwnerID: auth.OwnerID, Status: conversation.StatusStopped,
+		Questions: []conversation.Question{{Number: 17, State: conversation.QuestionAnswered, Action: a}}}, nil
+}
+
+func (answeredQuestionStore) CommandByKey(_ context.Context, id, key string) (conversation.Command, error) {
+	if key != "accepted" {
+		return conversation.Command{}, conversation.ErrNotFound
+	}
+	// Persisted fingerprint of choice 1 and text "Send" for question 17.
+	return conversation.Command{Operation: &conversation.OperationCommand{
+		ConversationID: id, QuestionNumber: 17, OperationID: "original", Kind: "question_answer", IdempotencyKey: key,
+		Fingerprint: "c4d3161a6785169708c11f1ce0dfcbaa9f007e1da80bd2af31f551ff017ba927",
+	}}, nil
+}
+
+func TestQuestionActionReplayAfterClosure(t *testing.T) {
+	engine := conversation.NewService(answeredQuestionStore{}, nil, nil, nil)
+	defer engine.Close()
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.Conversations = engine })
+	post := func(key string) *httptest.ResponseRecorder {
+		r := withBrowser(httptest.NewRequest(http.MethodPost, mobileAnswerPath, strings.NewReader(`{"choice":1,"text":"Send","undo":true}`)), f.browser, true)
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Idempotency-Key", key)
+		return f.serve(r)
+	}
+	wantError(t, post("unknown"), http.StatusConflict, "question_closed")
+	got := post("accepted")
+	var result struct {
+		Action conversation.QuestionAction `json:"action"`
+	}
+	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &result) != nil || result.Action.ID != "original" || result.Action.State != conversation.AnswerExecuted || result.Action.CanUndo {
+		t.Fatal(got.Code, got.Body)
+	}
 }

@@ -7,14 +7,17 @@ import type { DeckItem } from "./QuestionDeck";
 import { keyOf, undoMs, useQuestions, type HeldAnswer } from "./questionsContext";
 
 function UndoBar({ held, onUndo }: { held: HeldAnswer; onUndo: () => void }) {
-  const { question, answer } = held;
+  const { question, answer, remote, more = 0 } = held;
   const label = isMerge(question) ? decisionLabel(question, answer) : answer.choice ? optionName(question.options[answer.choice - 1]?.label ?? "") : answer.text;
   // The page can open while an answer already waits.
-  const [passed] = useState(() => Date.now() - held.at);
+  const [passed] = useState(() => held.until === undefined ? 0 : undoMs - (held.until - performance.now()));
   return <div className="deck-undo">
-    <span className="deck-undo-text">{!isMerge(question) && "Answer: "}<strong dir="auto">{label}</strong></span>
-    <Button onClick={onUndo} aria-keyshortcuts="Escape">Undo <kbd aria-hidden="true">Esc</kbd></Button>
-    <span className="deck-undo-time" aria-hidden="true" style={{ animationDuration: `${undoMs}ms`, animationDelay: `${-passed}ms` }} />
+    <span className="deck-undo-text">{remote ? "On another device: " : !isMerge(question) && "Answer: "}<strong dir="auto">{label}</strong></span>
+    {more > 0 && <span className="deck-undo-more">{more} more</span>}
+    <Button disabled={held.undoing} onClick={onUndo} aria-keyshortcuts={remote ? undefined : "Escape"}>
+      Undo{!remote && <kbd aria-hidden="true">Esc</kbd>}
+    </Button>
+    <span className="deck-undo-time" aria-hidden="true" style={{ animationDuration: `${undoMs}ms`, animationDelay: `${-passed}ms`, animationPlayState: held.until === undefined ? "paused" : "running" }} />
   </div>;
 }
 
@@ -29,16 +32,17 @@ export function DeckFooter({ cards, currentKey, dictating, onUndo, onShow, child
   cards: readonly DeckItem[]; currentKey?: string; dictating: boolean;
   onUndo: () => void; onShow: (key: string) => void; children: ReactNode;
 }) {
-  const { held, errors } = useQuestions();
+  const { held, errors, undoProblem } = useQuestions();
   // What the user must know about another card: its answer is not accepted.
   const unsent = cards.find(item => item.key !== currentKey && (item.missed || errors.has(item.key)));
   return <div className="deck-bottom">
-    <VisuallyHidden role="status">{held ? `${isMerge(held.question) ? "Decision" : "Answer"} taken. You can undo it for a few seconds.` : ""}</VisuallyHidden>
-    {held && <UndoBar key={`${keyOf(held.question)}:${held.at}`} held={held} onUndo={onUndo} />}
+    <VisuallyHidden role="status">{held?.remote ? "Answered on another device. You can undo it for a few seconds." : held ? `${isMerge(held.question) ? "Decision" : "Answer"} taken. You can undo it for a few seconds.` : ""}</VisuallyHidden>
+    {held && <UndoBar key={`${keyOf(held.question)}:${held.until}`} held={held} onUndo={onUndo} />}
+    {undoProblem && <p className="deck-unsent" role="alert">{undoProblem}</p>}
     {unsent && <p className="deck-unsent" role="alert">
       <span>{unsentText(unsent, errors.get(unsent.key)?.unconfirmed)}</span>
       <Button variant="link" disabled={dictating} onClick={() => onShow(unsent.key)}>Show</Button>
     </p>}
-    {!held && !unsent && children}
+    {!held && !undoProblem && !unsent && children}
   </div>;
 }

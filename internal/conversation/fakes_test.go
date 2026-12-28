@@ -78,6 +78,8 @@ type memoryRepository struct {
 	commands              map[string]OperationCommand
 	operationOutcomes     map[string]Operation
 	failOperationOutcomes int
+	// Simulate a competing insert between a key miss and its reservation.
+	beforeOperationInsert func(OperationCommand)
 	// failPayloads fails that many payload inserts (nothing stored);
 	// lostPayloadAcks stores that many and reports an error. failOutcomes
 	// fails that many outcome inserts; failPayloadReads that many reads.
@@ -220,6 +222,10 @@ func (m *memoryRepository) CommandByKey(_ context.Context, conversationID, key s
 func (m *memoryRepository) InsertOperationCommand(_ context.Context, c OperationCommand) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if hook := m.beforeOperationInsert; hook != nil {
+		m.beforeOperationInsert = nil
+		hook(c)
+	}
 	id := c.ConversationID + "/op/" + c.OperationID
 	if _, exists := m.commands[id]; exists || m.keyTakenLocked(c.ConversationID, c.IdempotencyKey) {
 		return false, nil
@@ -1936,7 +1942,8 @@ type harness struct {
 	// logger, when set, is the log of every service the harness makes.
 	logger *slog.Logger
 	// questions, when set, is the question store of every service.
-	questions QuestionStore
+	questions   QuestionStore
+	answerCheck AnswerCheck
 	// mergeRequests, when set, is the GitLab of every service. No watch runs:
 	// tests read it themselves.
 	mergeRequests MergeRequests
@@ -2059,6 +2066,7 @@ func (h *harness) newService() *Service {
 	s.mergeRequests = h.mergeRequests
 	if h.questions != nil {
 		s.SetQuestionStore(h.questions)
+		s.SetAnswerCheck(h.answerCheck)
 	}
 	return s
 }

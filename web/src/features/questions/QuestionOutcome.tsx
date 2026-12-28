@@ -1,9 +1,10 @@
+import type { QuestionAction } from "../../api";
 import { Button } from "../../ui/Button";
 import { optionName } from "./answers";
 import { useDraft, useQuestions, type QuestionRef } from "./questionsContext";
 import "./questions.css";
 
-export type Outcome = { state: string; choice?: number; choice_label?: string; answer?: string; close_reason?: string };
+export type Outcome = { state: string; choice?: number; choice_label?: string; answer?: string; close_reason?: string; last_action?: QuestionAction };
 
 /** An option as it was chosen: the two answers of a yes/no question have no number. */
 function chosen(choice: number, label: string) {
@@ -24,8 +25,19 @@ export function QuestionOutcome({ outcome }: { outcome: Outcome }) {
         ? <p className="question-decision" dir="auto">{chosen(outcome.choice, outcome.choice_label)}</p> : null}
       {outcome.answer && <p className={outcome.choice ? "question-comment" : "question-decision"} dir="auto">{outcome.answer}</p>}
     </>;
-    case "withdrawn": return <p className="question-comment" dir="auto">Closed by the agent{outcome.close_reason ? `: ${outcome.close_reason}` : "."}</p>;
-    case "room_closed": return <p className="question-comment">Closed with its chat, without an answer.</p>;
+    case "withdrawn":
+    case "room_closed": {
+      const action = outcome.last_action;
+      const withdrawn = outcome.state === "withdrawn";
+      return <>
+        {withdrawn && <p className="question-comment" dir="auto">Closed by the agent{outcome.close_reason ? `: ${outcome.close_reason}` : "."}</p>}
+        {action?.state === "failed" ? <>
+          <p className="question-comment" dir="auto">{!withdrawn && "The chat closed. "}Your answer was not sent. {action.reason}</p>
+          {action.choice && action.choice_label && <p className="question-comment" dir="auto">{chosen(action.choice, action.choice_label)}</p>}
+          {action.text && <p className="question-comment" dir="auto">{action.text}</p>}
+        </> : !withdrawn && <p className="question-comment">Closed with its chat, without an answer.</p>}
+      </>;
+    }
     default: return null;
   }
 }
@@ -36,7 +48,7 @@ export function UnsentAnswer({ target, name }: { target: QuestionRef; name: (cho
   const { dismiss } = useQuestions();
   if (!choice && !text.trim()) return null;
   const label = name(choice);
-  return <div className="question-unsent">
+  return <div className="question-unsent" data-own-gestures>
     <p className="question-note">Your answer was not sent:</p>
     {label && <p className="question-comment" dir="auto">{label}</p>}
     {text.trim() && <p className="question-comment" dir="auto">{text.trim()}</p>}

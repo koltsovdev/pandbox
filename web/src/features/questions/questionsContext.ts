@@ -1,13 +1,13 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { ClosedQuestion } from "../../api";
+import type { ClosedQuestion, PendingQuestion } from "../../api";
 import type { OpenCard } from "./mergeDecision";
 
 export type QuestionRef = { conversation: string; number: number };
 export type QuestionAnswer = { choice: number; text: string };
 /** `unconfirmed`: the answer may have arrived. Otherwise it was refused. */
 export type AnswerError = { message: string; unconfirmed: boolean };
-/** An answer that can still be taken back: it is sent when `at` is `undoMs` ago. */
-export type HeldAnswer = { question: OpenCard; answer: QuestionAnswer; at: number };
+/** The action shown in the Undo bar. The countdown starts once the server supplies its deadline. */
+export type HeldAnswer = { question: OpenCard; answer: QuestionAnswer; until?: number; undoing?: boolean; remote?: boolean; more?: number };
 
 export const undoMs = 5000;
 export const questionKey = ({ conversation, number }: QuestionRef) => `${conversation}:${number}`;
@@ -41,7 +41,8 @@ export function createDrafts() {
 }
 
 /** The cards of the page: `open` holds the questions and the merge requests in the order they are shown. */
-export type CardList = { open: OpenCard[]; closed: ClosedQuestion[] };
+export type PendingCard = PendingQuestion & { until?: number; local?: boolean };
+export type CardList = { open: OpenCard[]; closed: ClosedQuestion[]; pending: PendingCard[] };
 
 export type QuestionState = {
   list?: CardList;
@@ -53,13 +54,12 @@ export type QuestionState = {
   missed: OpenCard[];
   dismiss: (question: QuestionRef) => void;
   reload: () => void;
-  /** Takes the user's answer. It is sent after `undoMs`, or earlier with the
-   * next answer and when the browser page is hidden or closed. An answer that
-   * was sent before without success is repeated at once, without Undo. */
+  /** Answers go to the server immediately. Only merge decisions wait locally. */
   answer: (question: OpenCard, answer: QuestionAnswer) => void;
   held?: HeldAnswer;
-  /** Takes the held answer back and returns its question. */
-  undo: () => OpenCard | undefined;
+  undoProblem?: string;
+  /** Restore the card only after cancellation is confirmed. Merge decisions are local. */
+  undo: () => OpenCard | undefined | Promise<OpenCard | undefined>;
   /** The questions whose answer is held or on its way. */
   away: ReadonlySet<string>;
   /** What went wrong with the last answer to a question. */

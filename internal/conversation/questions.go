@@ -54,7 +54,9 @@ var (
 // Question is one stored question. A closed one keeps its wording, images
 // and outcome. The feed event keeps the whole form.
 type Question struct {
-	Number       int64 `bson:"number" json:"number"`
+	// Action is immutable once assigned. A save replaces the whole value.
+	Action       *QuestionAction `bson:"action,omitempty" json:"-"`
+	Number       int64           `bson:"number" json:"number"`
 	QuestionForm `bson:",inline"`
 	Images       []QuestionImage `bson:"images,omitempty" json:"images,omitempty"`
 	State        string          `bson:"state" json:"state"`
@@ -226,12 +228,12 @@ func (r *runner) withdrawQuestion(from Role, arguments json.RawMessage) executio
 	return execution.PeerDecision{OK: true, Message: fmt.Sprintf("Question #%d is closed.", number)}
 }
 
-// question returns a copy of the conversation's question with the number,
+// question finds the current question by number. It returns
 // nil when it has none.
 func (r *runner) question(number int64) *Question {
-	for _, question := range r.conv.Questions {
-		if question.Number == number {
-			return &question
+	for i := range r.conv.Questions {
+		if r.conv.Questions[i].Number == number {
+			return &r.conv.Questions[i]
 		}
 	}
 	return nil
@@ -245,6 +247,13 @@ func (r *runner) closeQuestion(role Role, number int64, state string, finish fun
 	index := slices.IndexFunc(questions, func(q Question) bool { return q.Number == number })
 	now := r.now()
 	closed := &questions[index]
+	if closed.pending() && state != QuestionAnswered {
+		code := "question_withdrawn"
+		if state == QuestionRoomClosed {
+			code = "room_closed"
+		}
+		r.finishAnswer(closed, AnswerFailed, code)
+	}
 	closed.QuestionForm = QuestionForm{Question: closed.Question, BlocksTask: closed.BlocksTask}
 	closed.State, closed.ClosedAt = state, &now
 	if finish != nil {
@@ -344,16 +353,23 @@ func (r *runner) answerQuestion(request AnswerRequest) (Message, error) {
 	if question == nil {
 		return Message{}, ErrQuestionNotFound
 	}
-	if question.State != QuestionOpen {
+	if question.State != QuestionOpen || question.pending() {
 		ctx, cancel := context.WithTimeout(r.ctx, saveTimeout)
 		defer cancel()
 		m, replayed, err := r.replayKey(ctx, request.IdempotencyKey, request.fingerprint(),
 			func(MessagePayload) (Message, error) { return Message{}, ErrQuestionClosed })
 		if !replayed {
+			if question.pending() {
+				return Message{}, &AnswerConflict{Action: *question.Action}
+			}
 			err = ErrQuestionClosed
 		}
 		return m, err
 	}
+	return r.admitQuestionAnswer(request, question, false)
+}
+
+func (r *runner) admitQuestionAnswer(request AnswerRequest, question *Question, deferred bool) (Message, error) {
 	if request.Choice > len(question.Options) {
 		return Message{}, ErrInvalidInput
 	}
@@ -371,6 +387,11 @@ func (r *runner) answerQuestion(request AnswerRequest) (Message, error) {
 			}
 			return r.admitWith(payload, func() {
 				r.closeQuestion(Primary, request.Number, QuestionAnswered, func(q *Question) {
+					if deferred {
+						r.finishAnswer(q, AnswerExecuted, "")
+					} else {
+						q.Action = nil
+					}
 					q.Choice, q.ChoiceLabel, q.Answer, q.MessageID = request.Choice, label, request.Text, payload.MessageID
 				})
 			})

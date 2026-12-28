@@ -2,11 +2,12 @@ import { MantineProvider } from "@mantine/core";
 import { act, render, screen, within } from "@testing-library/react";
 import { useMemo, useState } from "react";
 import { vi } from "vitest";
-import { api, APIError, type ClosedQuestion, type MergeQuestion, type PipelineJob, type Question, type QuestionList, type Session } from "../../api";
+import { api, APIError, type ClosedQuestion, type MergeQuestion, type PendingQuestion, type PipelineJob, type Question, type QuestionList, type Session } from "../../api";
 import { isMerge, type OpenCard } from "./mergeDecision";
 import type { AnswerVoice } from "./AnswerField";
 import { QuestionsPage } from "./QuestionsPage";
 import { QuestionsContext, type QuestionState } from "./questionsContext";
+import type { QuestionSignals } from "./useQuestionReads";
 import { useQuestionList } from "./useQuestionList";
 
 const asked = { state: "open", asked_at: "2026-12-25T10:00:00Z", conversation_id: "c1", session_id: "s1", repository: "atlas" };
@@ -46,8 +47,16 @@ export const closedOf = ({ context: _context, problem: _problem, options: _optio
   outcome: Pick<ClosedQuestion, "state"> & Partial<ClosedQuestion>): ClosedQuestion => ({ ...rest, closed_at: "2026-12-25T10:03:00Z", ...outcome });
 
 export const session = { id: "s1", asks_questions: true, display_identity: { name: "umbriel" } } as unknown as Session;
+// Use a different clock from the browser.
+export const serverTime = "2026-12-25T11:00:00.000Z";
+export function pendingOf(question: Question, actionID = "other"): PendingQuestion {
+  return { ...question, action: {
+    action_id: actionID, kind: "answer", state: "pending", can_undo: true,
+    undo_until: "2026-12-25T11:00:05.000Z", conversation_id: question.conversation_id, number: question.number,
+  } };
+}
 export const listOf = (open: OpenCard[], closed: ClosedQuestion[] = []): QuestionList =>
-  ({ open: open.filter((card): card is Question => !isMerge(card)), merges: open.filter(isMerge), closed });
+  ({ pending: [], server_time: serverTime, open: open.filter((card): card is Question => !isMerge(card)), merges: open.filter(isMerge), closed });
 export const refusal = (status: number, code: string, message = code) =>
   new APIError({ status, code, message, body: {}, retryAfterMs: 0 } as ConstructorParameters<typeof APIError>[0]);
 
@@ -60,16 +69,22 @@ export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], c
   vi.useFakeTimers({ now: new Date("2026-12-25T10:04:00Z") });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion") ? reducedMotion : phone && query.includes("max-width"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const questions = vi.spyOn(api, "questions").mockResolvedValue(listOf(open, closed));
-  const answer = vi.spyOn(api, "answerQuestion").mockResolvedValue({ message: { id: "m", state: "accepted" } });
+  const answer = vi.spyOn(api, "answerQuestion").mockImplementation(async (conversation_id, number, value, key) => ({
+    action: { ...pendingOf(limit, key).action, conversation_id, number, ...value }, server_time: serverTime,
+  }));
+  const undo = vi.spyOn(api, "undoQuestion").mockImplementation(async (conversation_id, number, key) => ({
+    action: { kind: "answer", conversation_id, number, action_id: key, state: "cancelled", can_undo: false }, server_time: serverTime,
+  }));
   const decide = vi.spyOn(api, "decideMergeRequest").mockResolvedValue();
   const pipeline = vi.spyOn(api, "mergeRequestPipeline").mockResolvedValue({ jobs: [], more: false });
   const onOpen = vi.fn();
-  const app = {} as { state: QuestionState; showSessions: (sessions: Session[]) => void; showPage: (shown: boolean) => void };
+  const app = {} as { state: QuestionState; signal: (value: QuestionSignals) => void; showSessions: (sessions: Session[]) => void; showPage: (shown: boolean) => void };
   function App() {
     const [sessions, showSessions] = useState([session]);
     const [shown, showPage] = useState(true);
-    const state = useQuestionList(sessions);
-    Object.assign(app, { state, showSessions, showPage });
+    const [workspace, signal] = useState<QuestionSignals>();
+    const state = useQuestionList(sessions, workspace);
+    Object.assign(app, { state, signal, showSessions, showPage });
     const value = useMemo(() => ({ ...state, show: () => {} }), [state]);
     return <QuestionsContext.Provider value={value}>
       {shown ? <QuestionsPage sessions={sessions} wanted={wanted} voice={voice} onOpen={onOpen} /> : <p>Chat</p>}
@@ -77,7 +92,7 @@ export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], c
   }
   const view = render(<MantineProvider env="test"><App /></MantineProvider>);
   return {
-    view, questions, answer, decide, pipeline, onOpen, app,
+    view, questions, answer, undo, decide, pipeline, onOpen, app,
     ready: () => wait(),
     /** The list as V1 serves it from now on, read as after an event of the stream. */
     serve: async (next: QuestionList) => {

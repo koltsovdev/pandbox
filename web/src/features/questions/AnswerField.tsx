@@ -11,8 +11,8 @@ import { keyOf, questionRef, useDraft, useQuestions } from "./questionsContext";
 export type AnswerVoice = { controller: VoiceController; openai: boolean };
 
 /** The user's own answer, or a comment on the option pressed next. */
-export function AnswerField({ question, label, placeholder = label, active, voice, onSend }: {
-  question: OpenCard; label: string; placeholder?: string; active: boolean; voice?: AnswerVoice; onSend: (text: string) => void;
+export function AnswerField({ question, label, placeholder = label, active, pending, voice, onSend }: {
+  question: OpenCard; label: string; placeholder?: string; active: boolean; pending?: boolean; voice?: AnswerVoice; onSend: (text: string) => void;
 }) {
   const { drafts } = useQuestions();
   const [draft, setDraft] = useDraft(questionRef(question));
@@ -36,7 +36,7 @@ export function AnswerField({ question, label, placeholder = label, active, voic
   return <div className="deck-field" data-own-gestures>
     <ComposerField label={label} placeholder={placeholder} value={draft.text}
       onChange={text => setDraft({ ...draft, text })}
-      onSend={() => onSend(draft.text)} canSend={Boolean(draft.text.trim()) && !tooLong}
+      onSend={() => onSend(draft.text)} canSend={!pending && Boolean(draft.text.trim()) && !tooLong}
       status={room !== undefined && <small className="deck-room" data-tone={tooLong ? "danger" : undefined} role="status">
         {tooLong ? `Too long by about ${formatCount(-room, "character")}.` : `About ${formatCount(room, "character")} left.`}
       </small>}
