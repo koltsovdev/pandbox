@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import { feedOpenEpoch, reportFeedOpen } from "../../connectionDiagnostics";
 import type { Session } from "../../api";
 import type { FeedOpenSample } from "../../diagnosticBatch";
 import type { WorkspaceRoute } from "../../workspaceNavigation";
 
-// How long one opening of a conversation feed takes, from a sidebar click to
+// How long one opening of a conversation feed takes, from navigation to
 // the last saved post shown above the composer. Off unless Manager enables it.
 type Stage = "conversation_ms" | "history_request_ms" | "history_ms";
 type Attempt = {
+  entry: FeedOpenSample["entry"];
   sandbox: string;
   start: number;
   epoch: number;
@@ -30,7 +31,7 @@ function finish(target: Attempt, outcome: FeedOpenSample["outcome"], at = perfor
   window.clearTimeout(target.release);
   document.removeEventListener("visibilitychange", hide);
   const ms = (value: number) => Math.round(value - target.start);
-  const sample: FeedOpenSample = { entry: "sidebar", outcome, elapsed_ms: ms(Math.max(at, target.last)) };
+  const sample: FeedOpenSample = { entry: target.entry, outcome, elapsed_ms: ms(Math.max(at, target.last)) };
   for (const [stage, value] of Object.entries(target.stages) as [Stage, number][]) sample[stage] = ms(value);
   reportFeedOpen(sample, target.epoch);
 }
@@ -47,13 +48,20 @@ export function opensFeed(item: Pick<Session, "id" | "launch_mode" | "incompatib
     !(opened.kind === "sandbox" && opened.sandboxId === item.id && opened.historyId === undefined);
 }
 
-// A sidebar click that Manager's router accepted, taken before it navigates.
+// A fresh document starts at navigation, including the time spent loading
+// the app. A long sign-in or an idle tab is outside the measurement window.
+export function startInitialFeed(sandbox: string, from: "home" | "direct") {
+  if (feedOpenEpoch() === undefined || performance.now() >= timeoutMs) return;
+  const nav = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+  startFeedOpen(sandbox, 0, nav?.type === "reload" ? "reload" : from);
+}
+
 // A new attempt interrupts the previous one, so A→B→A never mixes two feeds.
-export function startFeedOpen(sandbox: string, start: number) {
+export function startFeedOpen(sandbox: string, start: number, entry: FeedOpenSample["entry"] = "sidebar") {
   if (attempt) finish(attempt, "interrupted", start);
   const epoch = feedOpenEpoch();
   if (epoch === undefined || document.visibilityState === "hidden") return;
-  const next: Attempt = { sandbox, start, epoch, stages: {}, last: start, claims: 0, timer: 0 };
+  const next: Attempt = { entry, sandbox, start, epoch, stages: {}, last: start, claims: 0, timer: 0 };
   next.timer = window.setTimeout(() => finish(next, "timeout"), timeoutMs);
   document.addEventListener("visibilitychange", hide);
   attempt = next;
@@ -72,8 +80,13 @@ function mark(target: Attempt, stage: Stage) {
 
 // The sandbox view holds its attempt while mounted. Leaving it interrupts the
 // attempt after the current task, so a Strict Mode remount keeps it.
-export function useFeedOpenAttempt(sandbox: string, measured: boolean, conversationID?: string, empty?: boolean) {
+export function useFeedOpenAttempt(sandbox: string, measured: boolean, conversationID?: string, empty?: boolean, initial = false) {
+  const started = useRef(false);
   useLayoutEffect(() => {
+    if (initial && measured && !started.current) {
+      started.current = true;
+      startInitialFeed(sandbox, "direct");
+    }
     const current = attempt;
     if (!measured || current?.sandbox !== sandbox) return;
     current.claims++;
@@ -81,7 +94,7 @@ export function useFeedOpenAttempt(sandbox: string, measured: boolean, conversat
     return () => {
       if (--current.claims === 0) current.release = window.setTimeout(() => finish(current, "interrupted"), 0);
     };
-  }, [sandbox, measured]);
+  }, [sandbox, measured, initial]);
   useLayoutEffect(() => {
     const current = attempt;
     if (!measured || current?.sandbox !== sandbox) return;

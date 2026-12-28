@@ -1,6 +1,7 @@
 package mongodb
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -171,6 +173,119 @@ func TestEventFloorsInMemoryAreBounded(t *testing.T) {
 	if floor, _ := floors.cached(last); floor != 7 {
 		t.Fatalf("a known floor was lowered to %d", floor)
 	}
+}
+
+type historyClockStore struct {
+	*Store
+	finished  time.Time
+	firstStep time.Time
+	steps     int
+	delays    []time.Duration
+}
+
+func (*historyClockStore) HistoryPolicy(context.Context) (HistoryPolicy, error) {
+	return HistoryPolicy{LimitBytes: 100}, nil
+}
+
+func (*historyClockStore) finishFloors(context.Context, bson.M) error { return nil }
+func (s *historyClockStore) finishMarkedSets(context.Context) error {
+	s.finished = time.Now()
+	return nil
+}
+
+func (s *historyClockStore) estimateStep(_ context.Context, name string, _ *stepPosition, _ int, _ *HistoryCollectionUsage, _ map[string]int64) (*stepPosition, bool, error) {
+	if s.steps == 0 {
+		s.firstStep = time.Now()
+	}
+	s.steps++
+	if name == ConversationEventsCollection && len(s.delays) > 0 {
+		time.Sleep(s.delays[0])
+		s.delays = s.delays[1:]
+		return nil, false, nil
+	}
+	return nil, true, nil
+}
+
+func TestHistoryFirstEstimate(t *testing.T) {
+	for _, reason := range []string{"start", "over_limit", "request", "limit_changed", "retry"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var log bytes.Buffer
+				store := &historyClockStore{}
+				k := NewHistoryKeeper(nil, slog.New(slog.NewTextHandler(&log, nil)))
+				k.store = store
+				quick := int64(1)
+				var reads []time.Duration
+				started := time.Now()
+				k.quickUse = func(context.Context) (int64, error) {
+					reads = append(reads, time.Since(started))
+					if reason == "retry" && len(reads) == 1 {
+						return 0, errors.New("unavailable")
+					}
+					return quick, nil
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				go k.Run(ctx)
+				synctest.Wait()
+				time.Sleep(15 * time.Second)
+				want := 15 * time.Second
+				switch reason {
+				case "start":
+					k.RequestRetention(true)
+					want = 3 * time.Minute
+				case "over_limit":
+					quick = 101
+					k.RequestRetention(false)
+				case "request":
+					k.Usage()
+				case "limit_changed":
+					k.LimitChanged()
+				case "retry":
+					want = time.Minute
+				}
+				time.Sleep(3 * time.Minute)
+				cancel()
+				synctest.Wait()
+				if len(reads) == 0 || reads[0] != 0 || (reason != "retry" && !store.finished.Equal(started)) {
+					t.Fatalf("startup: quick checks at %v, finished marked sets at %v", reads, store.finished.Sub(started))
+				}
+				if reason == "start" && (len(reads) < 2 || reads[1] != 15*time.Second) {
+					t.Fatalf("missing quick check on wake: %v", reads)
+				}
+				if got := store.firstStep.Sub(started); got != want {
+					t.Fatalf("first estimate at %v, want %v", got, want)
+				}
+				if store.steps != 4 || strings.Count(log.String(), "conversation history estimated") != 1 ||
+					!strings.Contains(log.String(), "reason="+reason) ||
+					!strings.Contains(log.String(), fmt.Sprintf("quick_bytes=%d limit_bytes=100 duration_ms=0 steps=4", quick)) {
+					t.Fatalf("steps=%d, log=%s", store.steps, log.String())
+				}
+			})
+		})
+	}
+}
+
+func TestHistoryEventStepPauses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		k := NewHistoryKeeper(nil, slog.Default())
+		store := &historyClockStore{delays: []time.Duration{time.Second, 8 * time.Second}}
+		k.store = store
+		start := time.Now()
+		if _, err := k.estimateUse(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(start); elapsed != 15*time.Second {
+			t.Fatalf("elapsed %v, want 9s reading plus 1s and 5s pauses", elapsed)
+		}
+		store.delays = []time.Duration{time.Second}
+		ctx, cancel := context.WithTimeout(t.Context(), 1500*time.Millisecond)
+		defer cancel()
+		before := store.steps
+		if _, err := k.estimateUse(ctx); err != context.DeadlineExceeded || store.steps != before+1 {
+			t.Fatalf("interrupted pause: %v, %d steps", err, store.steps-before)
+		}
+	})
 }
 
 // After a failed pass a request (stored events) waits for the retry; the

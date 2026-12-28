@@ -13,11 +13,16 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/gitlab"
+	"github.com/koltsovdev/pandbox/internal/observability/feedopen"
 )
 
 type loggerContextKey struct{}
 
 func requestLogging(logger *slog.Logger, next http.Handler) http.Handler {
+	return requestLoggingWithMetrics(logger, nil, next)
+}
+
+func requestLoggingWithMetrics(logger *slog.Logger, metrics feedopen.Sink, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw := make([]byte, 12)
 		_, _ = rand.Read(raw)
@@ -25,7 +30,7 @@ func requestLogging(logger *slog.Logger, next http.Handler) http.Handler {
 		requestLogger := logger.With("request_id", requestID, "method", safeHTTPMethod(r.Method), "route_category", safeHTTPRoute(r.URL.Path, r.Method))
 		w.Header().Set("X-Request-ID", requestID)
 		r = r.WithContext(diagnostics.WithRequestID(context.WithValue(r.Context(), loggerContextKey{}, requestLogger), requestID))
-		observeConnectionHTTP(requestLogger, w, r, next)
+		observeConnectionHTTP(requestLogger, w, r, next, metrics)
 	})
 }
 

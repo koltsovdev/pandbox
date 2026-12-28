@@ -768,14 +768,21 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		releaseChecker = publicrelease.NewChecker(auth.OwnerID, preferences, manager.InstallationID(), cfg.ToolPlatform)
 		releaseUpdates = releaseChecker
 	}
-	// Feed opening metrics stay off unless the operator configured InfluxDB.
+	// Web performance metrics stay off unless the operator configured InfluxDB.
 	var feedOpens feedopen.Sink
 	if influx := feedopen.OpenInflux(feedopen.InfluxConfigPath, logger); influx != nil {
 		feedOpens = influx
 		metricsCtx, stopMetrics := context.WithCancel(workCtx)
 		metricsDone := make(chan struct{})
-		go func() { defer close(metricsDone); influx.Run(metricsCtx) }()
-		defer func() { stopMetrics(); <-metricsDone }()
+		// Give the last partial minute only the time already spent shutting
+		// down the server. Cancel the write as soon as shutdown returns.
+		finalCtx, stopFinal := context.WithCancel(context.WithoutCancel(workCtx))
+		go func() {
+			defer close(metricsDone)
+			influx.Run(metricsCtx)
+			influx.FlushHTTP(finalCtx)
+		}()
+		defer func() { stopFinal(); stopMetrics(); <-metricsDone }()
 	}
 	mobileFeed, stopMobileFeed := startMobileFeed(workCtx, store, conversationService, logger)
 	defer stopMobileFeed()

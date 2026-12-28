@@ -1,8 +1,10 @@
+import { enablePerformance, hasPerformance, takePerformance } from "./browserPerformance";
 import { takeBrowserTraffic, sentHTTPRequest } from "./trafficStats";
 import { safeFields } from "./connectionDiagnosticPolicy";
 import {
   admit,
   appendFeedOpens,
+  appendPerformance,
   assembleBatch,
   feedOpenSlots,
 } from "./diagnosticBatch";
@@ -37,6 +39,7 @@ const noFeedOpens = () => ({
   dropped: 0,
 });
 let feedOpens = noFeedOpens();
+let performanceDropped = 0;
 
 export function connectionDiagnosticContext(fields: ConnectionObservation) {
   context = { ...context, ...safeFields(fields) };
@@ -152,8 +155,14 @@ export function diagnoseConnection(
   }
 }
 export function enableFeedOpens(enabled: boolean) {
-  if (enabled) feedOpens.enabled = true;
-  else feedOpens = noFeedOpens();
+  enablePerformance(enabled);
+  if (enabled) {
+    feedOpens.enabled = true;
+    scheduleFlush();
+  } else {
+    feedOpens = noFeedOpens();
+    performanceDropped = 0;
+  }
 }
 // The context a measurement starts in, or undefined while it is off.
 export const feedOpenEpoch = () =>
@@ -175,9 +184,10 @@ function scheduleFlush() {
     Math.max(0, 60000 - (performance.now() - lastFlush)),
   );
 }
-async function drain() {
-  if (active || performance.now() - lastFlush < 60000) {
-    if (queue.length || feedOpens.samples.length) scheduleFlush();
+async function drain(leaving = false) {
+  if (active) return;
+  if (!leaving && performance.now() - lastFlush < 60000) {
+    if (queue.length || feedOpens.enabled) scheduleFlush();
     return;
   }
   if (!browserID) browserID = crypto.randomUUID();
@@ -188,6 +198,11 @@ async function drain() {
     feedOpens.dropped,
   );
   const { events } = batch;
+  if (feedOpens.enabled) {
+    const metrics = takePerformance();
+    metrics.dropped += performanceDropped;
+    performanceDropped = appendPerformance(events, metrics);
+  }
   feedOpens.samples = feedOpens.samples.slice(batch.sent);
   if (batch.counted) feedOpens.completed = feedOpens.dropped = 0;
   queue = [];
@@ -202,7 +217,7 @@ async function drain() {
       credentials: "same-origin",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ events }),
-      keepalive: document.visibilityState === "hidden",
+      keepalive: leaving || document.visibilityState === "hidden",
       signal: AbortSignal.timeout(1500),
     });
     if (!response.ok && authEpoch === diagnosticGeneration) {
@@ -226,6 +241,12 @@ if (typeof document !== "undefined")
       void drain();
   });
 
+if (typeof window !== "undefined")
+  window.addEventListener("pagehide", () => {
+    if (feedOpens.enabled && (hasPerformance() || feedOpens.samples.length || performanceDropped))
+      void drain(true);
+  });
+
 // Clear telemetry from the previous authenticated context without touching auth.
 export function clearConnectionDiagnostics() {
   lastReceived = undefined;
@@ -236,6 +257,9 @@ export function clearConnectionDiagnostics() {
   diagnosticGeneration++;
   browserID = "";
   feedOpens = { ...noFeedOpens(), enabled: feedOpens.enabled };
+  enablePerformance(false);
+  enablePerformance(feedOpens.enabled);
+  performanceDropped = 0;
   takeBrowserTraffic();
   window.clearTimeout(flushTimer);
   flushTimer = 0;

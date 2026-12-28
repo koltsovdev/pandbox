@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import "./App.test.fixtures";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode, Suspense, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { App } from "./App";
-import { authenticatedFetch, jsonResponse } from "./App.test.fixtures";
+import { lazySection, SectionRecovery } from "./lazySection";
+import { createDrafts } from "./features/questions/questionsContext";
+import { ConversationOutbox } from "./features/conversationHistory/outbox";
+import type { VoiceSnapshot } from "./features/voice/voiceTypes";
+import { authenticatedFetch, jsonResponse, terminal } from "./App.test.fixtures";
 import type { Session } from "./api";
 import type { Statistics } from "./features/statistics/types";
 
@@ -76,4 +80,154 @@ it("opens a sandbox from the Resources table without a feed measurement, and fro
   expect(await screen.findByTestId("opened-sandbox", {}, loaded)).toHaveTextContent(room.id);
   expect(feed.startFeedOpen).toHaveBeenCalledTimes(1);
   expect(feed.startFeedOpen).toHaveBeenCalledWith(room.id, expect.any(Number));
+});
+
+it("protects a rename started while the terminal is loading", async () => {
+  let failImport!: () => void;
+  vi.doMock("./Terminal", () => new Promise<never>((_, reject) => {
+    failImport = () => reject(new TypeError("Module unavailable"));
+  }));
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.stubGlobal("fetch", authenticatedFetch(async path => path === "/" ? jsonResponse({}) : undefined,
+    [terminal("tab-a", "Build")]));
+  sessionStorage.clear();
+  window.history.replaceState(null, "", "/workspace/sandboxes/sandbox-1/tabs/tab-a");
+  try {
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Build" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Rename session" }));
+    fireEvent.change(screen.getByLabelText("Session name"), { target: { value: "Release build" } });
+    await waitFor(() => expect(failImport).toBeDefined());
+    await act(async () => failImport());
+    const reload = await screen.findByRole("button", { name: "Reload" });
+    // An automatic reload must first mark the section in this tab.
+    expect(sessionStorage.getItem("pandbox:section-reload:Terminal")).toBeNull();
+    expect(confirm).not.toHaveBeenCalled();
+    fireEvent.click(reload);
+    expect(confirm).toHaveBeenCalledWith("Reload and discard unsaved changes?");
+    expect(screen.getByLabelText("Session name")).toHaveValue("Release build");
+  } finally {
+    vi.doUnmock("./Terminal");
+  }
+});
+
+function sectionFixture() {
+  const outbox = new ConversationOutbox("other-chat", "sandbox");
+  const drafts = createDrafts();
+  const snapshot: VoiceSnapshot = { phase: "idle", startedAt: 0, message: "", notice: "", results: [], controls: 0, hasDraft: false };
+  const listeners = new Set<() => void>();
+  const workspace = {
+    voice: {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    },
+    outboxes: new Map([["other-chat", outbox]]),
+    hasDraft: drafts.hasDraft, blocked: false, reload: vi.fn(),
+  };
+  const probe = vi.fn().mockResolvedValue({ ok: true });
+  vi.stubGlobal("fetch", probe);
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const load = vi.fn<() => Promise<() => ReactNode>>().mockRejectedValue(new TypeError("Module unavailable"));
+  const loaded = () => <p>Section ready</p>;
+  sessionStorage.clear();
+  async function open() {
+    // A new module instance simulates navigation in the same browser tab.
+    const Section = lazySection("ResourcesTab", load);
+    let view: ReturnType<typeof render>;
+    await act(async () => {
+      view = render(<StrictMode><SectionRecovery.Provider value={workspace}>
+        <Suspense fallback="Loading"><Section /></Suspense>
+      </SectionRecovery.Provider></StrictMode>);
+    });
+    return view!.unmount;
+  }
+  return { open, outbox, drafts, snapshot, probe, load, loaded, reload: workspace.reload,
+    notify: () => act(() => { for (const listener of listeners) listener(); }) };
+}
+
+it("reloads the current address only once per failing section until a successful import", async () => {
+  const { open, load, loaded, reload } = sectionFixture();
+  const confirm = vi.spyOn(window, "confirm");
+  window.history.replaceState(null, "", "/settings/statistics?view=cpu#history");
+  const unmount = await open();
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(window.location.href).toMatch(/\/settings\/statistics\?view=cpu#history$/);
+  unmount();
+  const close = await open();
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("status")).toHaveTextContent("Pandbox may have been updated. Reload the page to open this section.");
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(reload).toHaveBeenCalledTimes(2);
+  expect(confirm).not.toHaveBeenCalled();
+  close();
+  load.mockResolvedValueOnce(loaded);
+  const leave = await open();
+  expect(screen.getByText("Section ready")).toBeVisible();
+  leave();
+  await open();
+  expect(reload).toHaveBeenCalledTimes(3);
+});
+
+it.each(["message", "attachment", "answer", "choice"])("protects an unsent %s in another section", async kind => {
+  const { open, outbox, drafts, reload } = sectionFixture();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValueOnce(true);
+  if (kind === "message") outbox.edit("Keep this message");
+  if (kind === "attachment") outbox.attach([new File(["data"], "notes.txt")]);
+  if (kind === "answer") drafts.set("question", { text: "Keep this answer", choice: 0 });
+  if (kind === "choice") drafts.set("question", { text: "", choice: 1 });
+  await open();
+  expect(reload).not.toHaveBeenCalled();
+  expect(confirm).not.toHaveBeenCalled();
+  const button = screen.getByRole("button", { name: "Reload" });
+  fireEvent.click(button);
+  expect(confirm).toHaveBeenCalledWith("Reload and discard unsaved changes?");
+  expect(reload).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it("keeps the microphone and transcription alive without a deferred reload", async () => {
+  const { open, snapshot, notify, reload } = sectionFixture();
+  snapshot.phase = "recording";
+  await open();
+  const button = screen.getByRole("button", { name: "Reload" });
+  expect(button).toBeDisabled();
+  expect(screen.getByRole("status")).toHaveTextContent("Finish voice input before reloading.");
+  fireEvent.click(button);
+  snapshot.phase = "transcribing";
+  notify();
+  expect(button).toBeDisabled();
+  snapshot.phase = "idle";
+  notify();
+  expect(button).toBeEnabled();
+  expect(reload).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it.each(["offline", "unreachable"])("retries an %s section in place after reconnecting", async kind => {
+  const { open, probe, load, loaded, reload } = sectionFixture();
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(kind !== "offline");
+  probe.mockRejectedValue(new TypeError("Network error"));
+  await open();
+  expect(probe).toHaveBeenCalledTimes(kind === "offline" ? 0 : 1);
+  expect(screen.getByRole("status")).toHaveTextContent(kind === "offline"
+    ? "You’re offline. Reconnect and try again."
+    : "Pandbox is unreachable. Try again in a moment.");
+  online.mockReturnValue(true);
+  load.mockResolvedValueOnce(loaded);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
+  expect(screen.getByText("Section ready")).toBeVisible();
+  expect(reload).not.toHaveBeenCalled();
+});
+
+it.each(["hidden", "storage blocked"])("does not reload automatically when the tab is %s", async kind => {
+  const { open, reload } = sectionFixture();
+  if (kind === "hidden") vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  else vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Blocked"); });
+  await open();
+  expect(reload).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Reload" })).toBeEnabled();
 });

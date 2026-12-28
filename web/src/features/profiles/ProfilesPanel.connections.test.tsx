@@ -55,7 +55,7 @@ it("retains the reviewed assignment revision and offers reload on an independent
  vi.spyOn(api,"updateEnvironmentProfile").mockResolvedValue({profile:updated});const assign=vi.spyOn(api,"assignAPIConnections").mockRejectedValue(new APIError({status:409,code:"api_connection_conflict",body:{},message:"Reload before saving"}));
  render(<MantineProvider><ProfilesPanel /></MantineProvider>);fireEvent.click(await edit());fireEvent.change(screen.getByRole("textbox",{name:"Profile name"}),{target:{value:"Renamed"}});
  vi.mocked(api.environmentProfiles).mockResolvedValue({profiles:[updated],server_time:new Date().toISOString()});fireEvent.click(screen.getByRole("button",{name: "Save changes"}));
- await waitFor(()=>expect(assign).toHaveBeenCalledWith("custom",2,[connection.id]));expect(await screen.findByRole("button",{name:"Reload current profile"})).toBeVisible();expect(screen.getByRole("checkbox",{name:"Private API"})).toBeChecked();
+ await waitFor(()=>expect(assign).toHaveBeenCalledWith("custom",2,[connection.id]));await waitFor(()=>expect(screen.getByRole("button",{name:"Reload current profile"})).toBeVisible());expect(screen.getByRole("checkbox",{name:"Private API"})).toBeChecked();
 });
 it("saves a definition-only edit while the connection list failed, without an assignment write",async()=>{
  vi.mocked(api.apiConnections).mockRejectedValue(new APIError({status:503,code:"api_connections_unavailable",body:{},message:"Connections unavailable"}));

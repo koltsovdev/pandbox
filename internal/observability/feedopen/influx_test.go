@@ -3,6 +3,7 @@ package feedopen
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net"
@@ -90,9 +91,9 @@ func TestInfluxLinesGiveEveryPointItsOwnTime(t *testing.T) {
 		newInfluxClient(nil), slog.New(slog.DiscardHandler))
 	sink.now = func() time.Time { return time.Unix(0, 1000) }
 	got := string(sink.lines(Batch{Completed: 3, Dropped: 1, Samples: []Sample{
-		{Outcome: "shown", ElapsedMS: 900, ConversationMS: 80, HistoryRequestMS: 81, HistoryMS: 640},
-		{Outcome: "timeout", ElapsedMS: 0, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: -1},
-		{Outcome: "timeout", ElapsedMS: 60000, ConversationMS: 70, HistoryRequestMS: 72, HistoryMS: -1},
+		{Entry: "sidebar", Outcome: "shown", ElapsedMS: 900, ConversationMS: 80, HistoryRequestMS: 81, HistoryMS: 640},
+		{Entry: "sidebar", Outcome: "timeout", ElapsedMS: 0, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: -1},
+		{Entry: "sidebar", Outcome: "timeout", ElapsedMS: 60000, ConversationMS: 70, HistoryRequestMS: 72, HistoryMS: -1},
 	}}))
 	want := "pandbox_feed_open,entry=sidebar,outcome=shown elapsed_ms=900i,shown_ms=900i,conversation_ms=80i,history_request_ms=81i," +
 		"history_ms=640i,history_wait_ms=1i,history_fetch_ms=559i,render_ms=260i 1000\n" +
@@ -131,7 +132,7 @@ func TestInfluxWritesOnceWithoutFollowingRedirects(t *testing.T) {
 	done := make(chan struct{})
 	go func() { sink.Run(ctx); close(done) }()
 	sink.Record(Batch{})
-	sample := Sample{Outcome: "error", ElapsedMS: 5, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: -1}
+	sample := Sample{Entry: "sidebar", Outcome: "error", ElapsedMS: 5, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: -1}
 	sink.Record(Batch{Completed: 1, Samples: []Sample{sample}})
 	sink.Record(Batch{Completed: 1})
 	for index := range 2 {
@@ -233,5 +234,77 @@ func TestInfluxWriteFailureNamesItsCauseOnce(t *testing.T) {
 	stopped.send(ctx, batch)
 	if logs.Len() != 0 {
 		t.Fatalf("a stopped write was logged: %s", logs.String())
+	}
+}
+
+func TestHTTPMinuteSeparatesStreamsAndKeepsExactCounts(t *testing.T) {
+	s := &Influx{now: time.Now}
+	for i, ms := range []time.Duration{3001, 250, 251, 1000, 1001, 3000, 1, 2, 3, 4} {
+		s.RecordHTTP("limits", 200, time.Duration(i+1)*time.Microsecond, ms*time.Millisecond, int64(i+1))
+	}
+	s.RecordHTTP("events", 200, time.Millisecond, 24*time.Minute, 10)
+	s.RecordHTTP("limits", 503, time.Millisecond, time.Millisecond, 0)
+	s.RecordHTTP("PRIVATE", 404, time.Millisecond, time.Millisecond, 0)
+	lines := string(s.httpLines())
+	for _, want := range []string{
+		"pandbox_http,group=limits,outcome=2xx count=10i,bytes_sum=55i,bytes_max=10i,over_250_ms=5i,over_1000_ms=3i,over_3000_ms=1i,first_ms_p50=0.005,first_ms_p90=0.009,first_ms_max=0.010,total_ms_p50=250.000,total_ms_p90=3000.000,total_ms_max=3001.000",
+		"pandbox_http,group=limits,outcome=5xx count=1i",
+		"pandbox_stream,group=events,outcome=2xx count=1i",
+		"pandbox_http,group=other,outcome=4xx count=1i",
+	} {
+		if !strings.Contains(lines, want) {
+			t.Fatalf("missing %q in %q", want, lines)
+		}
+	}
+	if strings.Contains(lines, "PRIVATE") || len(s.httpLines()) != 0 {
+		t.Fatal("leaked a label or repeated a minute")
+	}
+	for range 1024 {
+		s.RecordHTTP("tools", 200, time.Second, 4*time.Second, 10)
+	}
+	if len(s.http.groups[route{"tools", 2}].first) != percentileSamples {
+		t.Fatal("unbounded samples")
+	}
+	if lines := string(s.httpLines()); !strings.Contains(lines, "count=1024i,bytes_sum=10240i,bytes_max=10i,over_250_ms=1024i,over_1000_ms=1024i,over_3000_ms=1024i") {
+		t.Fatal(lines)
+	}
+}
+
+func TestBrowserTimingAllowsOnlyKnownGroupsAndNumbers(t *testing.T) {
+	var raw []json.RawMessage
+	if err := json.Unmarshal([]byte(`[
+ {"group":"main","outcome":"cache","first_ms":0,"total_ms":3,"bytes":0},
+ {"group":"document","outcome":"network","first_ms":6,"total_ms":5},
+ {"group":"ready","outcome":"ready","total_ms":101},
+ {"group":"workspace","outcome":"disconnect"},
+ {"group":"events","outcome":"disconnect","url":"PRIVATE"},
+ {"group":"auth","outcome":"PRIVATE","total_ms":55},
+ {"group":"PRIVATE","outcome":"2xx","total_ms":1},
+ {"group":"voice","outcome":"2xx","total_ms":-1},
+ {"group":"tools","outcome":"2xx","total_ms":1.2}
+ ]`), &raw); err != nil {
+		t.Fatal(err)
+	}
+	s := &Influx{now: time.Now}
+	lines := string(s.lines(Batch{Browser: DecodeBrowser(raw), BrowserDropped: 5}))
+	for _, want := range []string{"group=main,outcome=cache count=1i,total_ms=3i,first_ms=0i,bytes=0i", "group=ready,outcome=ready count=1i,total_ms=101i", "group=workspace,outcome=disconnect count=1i", "pandbox_browser_delivery sent=3i,dropped=5i"} {
+		if !strings.Contains(lines, want) {
+			t.Fatalf("missing %q in %q", want, lines)
+		}
+	}
+	if strings.Count(lines, "\n") != 4 || strings.Contains(lines, "PRIVATE") {
+		t.Fatal(lines)
+	}
+	for range maxBrowserSamples + 1 {
+		raw = append(raw, raw[0])
+	}
+	if got := len(DecodeBrowser(raw[9:])); got != maxBrowserSamples {
+		t.Fatal(got)
+	}
+	for _, entry := range []string{"sidebar", "home", "direct", "reload", "questions"} {
+		samples := Decode([]json.RawMessage{json.RawMessage(`{"entry":"` + entry + `","outcome":"empty","elapsed_ms":12}`)})
+		if !strings.Contains(string(s.lines(Batch{Samples: samples})), "entry="+entry+",outcome=empty") {
+			t.Fatal(entry)
+		}
 	}
 }

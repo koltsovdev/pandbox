@@ -203,6 +203,7 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .launch-card[data-checked] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
 .creation-workspace { position: relative; min-height: 100vh; }
 .creation-terminal { position: absolute; inset: 0; padding: 1rem; }
+.creation-terminal > .ui-notice { position: relative; z-index: 3; }
 .creation-overlay { position: absolute; inset: 0; z-index: 2; padding: clamp(1.5rem, 5vw, 5rem); background: radial-gradient(circle at 80% 0, var(--color-panel) 0, var(--color-page) 35rem); }
 .workspace-toasts { position: fixed; right: 1rem; bottom: 1rem; display: grid; justify-items: end; gap: .5rem; max-width: min(28rem, 100% - 2rem); }
 .toast { padding: .8rem 1rem; border: 1px solid var(--color-danger); border-radius: .6rem; background: color-mix(in srgb, var(--color-danger) 16%, var(--color-page)); }

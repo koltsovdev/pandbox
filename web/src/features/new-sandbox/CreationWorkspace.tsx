@@ -1,11 +1,12 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazySection } from '../../lazySection'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { Button, Group, Text, Title } from '@mantine/core'
 import type { Repository, Session, TerminalResource } from '../../api'
 import type { PendingCreation } from './preferences'
 import { HIGHEST_SANDBOX_LIMIT } from './creation'
 import type { TerminalVoice } from '../../Terminal'
 
-const Terminal = lazy(() => import('../../Terminal').then(module => ({ default: module.Terminal })))
+const Terminal = lazySection('Terminal', async () => (await import('../../Terminal')).Terminal)
 
 export function CreationWorkspace({ creation, session, terminal, repositories, onResource, onDisplayReady, onCancel, onOpenResources, voice }: { creation: PendingCreation; session?: Session; terminal?: TerminalResource; repositories: Repository[]; onResource: (value: TerminalResource) => void; onDisplayReady: () => void; onCancel: () => void; onOpenResources: () => void; voice?: TerminalVoice }) {
   const [displayReady, setDisplayReady] = useState(false)

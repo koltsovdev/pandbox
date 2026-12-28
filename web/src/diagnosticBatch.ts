@@ -103,7 +103,7 @@ export function assembleBatch(
 export const feedOpenOutcomes = ["shown", "empty", "error", "hidden", "interrupted", "timeout"] as const;
 // One finished opening of a conversation feed, in ms after its start.
 export type FeedOpenSample = {
-  entry: "sidebar";
+  entry: "sidebar" | "direct" | "reload" | "home" | "questions";
   outcome: (typeof feedOpenOutcomes)[number];
   elapsed_ms: number;
   conversation_ms?: number;
@@ -141,4 +141,26 @@ export function appendFeedOpens(
     result = { events: [...others, stats], sent, counted: true };
   }
   return result;
+}
+
+// Feed openings and connection events keep their existing budget. Account for
+// the samples that could not fit, including the counter's own encoded length.
+export function appendPerformance(events: Diagnostic[], batch: { samples: readonly unknown[]; dropped: number }) {
+  const { samples, dropped } = batch;
+  if (!samples.length && !dropped) return 0;
+  const stats = events[events.length - 1];
+  const size = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
+  const lost = dropped + samples.length;
+  const available = requestBytes - size({ events }) - size({ performance_dropped: lost }) + 1;
+  if (available < 0) return lost;
+  let remaining = available - size({ performance: [] }) + 1;
+  let sent = 0;
+  for (const sample of samples) {
+    remaining -= size(sample) + Number(sent > 0);
+    if (remaining < 0) break;
+    sent++;
+  }
+  if (sent) stats.performance = samples.slice(0, sent);
+  stats.performance_dropped = lost - sent;
+  return 0;
 }

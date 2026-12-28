@@ -35,6 +35,7 @@ export function createDrafts() {
     for (const listener of listeners) listener();
   };
   return {
+    hasDraft: () => Array.from(drafts.values()).some(draft => draft.choice > 0 || draft.text.length > 0),
     get: (key: string) => drafts.get(key) ?? noDraft,
     set: (key: string, draft: QuestionAnswer) => { drafts.set(key, draft); changed(key); },
     clear: (key: string) => { if (drafts.delete(key)) changed(key); },

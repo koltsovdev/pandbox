@@ -1,3 +1,4 @@
+import { streamDisconnected } from "../../browserPerformance";
 import { useCallback, useRef, useState } from "react";
 import { api } from "../../api";
 import { useProtectedRead } from "../auth/useProtectedRead";
@@ -169,6 +170,7 @@ export function useConversationHistory(id: string | undefined, live: boolean) {
         read();
       });
       stream.addEventListener("error", () => {
+        if (source === stream && !signal.aborted && !ended) streamDisconnected("events");
         const closed = stream.readyState === EventSource.CLOSED;
         setState(previous => ({ ...previous, reconnecting: !closed, streamClosed: closed }));
         if (closed) read();

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { streamDisconnected } from "./browserPerformance";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { clearConnectionDiagnostics, diagnoseConnection, enableFeedOpens, feedOpenEpoch, reportFeedOpen } from "./connectionDiagnostics";
@@ -208,4 +209,14 @@ it("sends feed opening samples only while enabled, without changing the other ev
   reportFeedOpen({ ...sample, elapsed_ms: 104 }, next);
   await minute(); await minute();
   expect(JSON.stringify(requests.slice(3))).not.toContain("feed_opens");
+});
+
+it("reports overflow without retaining more than one bounded minute", async () => {
+  enableFeedOpens(true);
+  for (let i = 0; i < 120; i++) streamDisconnected("workspace");
+  await minute();
+  expect(events().at(-1).performance).toHaveLength(96);
+  expect(events().at(-1).performance_dropped).toBe(24);
+  await minute();
+  expect(events().at(-1)).not.toHaveProperty("performance");
 });

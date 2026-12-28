@@ -1,6 +1,4 @@
-// Package feedopen carries browser measurements of how long a conversation
-// feed takes to open after a sidebar click, from the browser diagnostics
-// batch to an optional sink. Without a sink nothing is collected.
+// Package feedopen carries optional feed, page and HTTP timing measurements.
 package feedopen
 
 import (
@@ -8,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"slices"
+	"time"
 )
 
 // MaxSamples bounds the samples taken from one browser batch, as the browser
@@ -23,6 +22,7 @@ var Outcomes = []string{"shown", "empty", "error", "hidden", "interrupted", "tim
 // Sample is one checked opening. Stage times are milliseconds after the
 // click, or -1 when the opening ended before the stage.
 type Sample struct {
+	Entry            string
 	Outcome          string
 	ElapsedMS        int64
 	ConversationMS   int64
@@ -33,14 +33,17 @@ type Sample struct {
 // Batch is what one browser batch reported: the openings it finished since
 // the last report, the samples it could not keep, and the samples it sent.
 type Batch struct {
-	Completed int64
-	Dropped   int64
-	Samples   []Sample
+	Completed      int64
+	Dropped        int64
+	Samples        []Sample
+	Browser        []BrowserSample
+	BrowserDropped int64
 }
 
 // Sink receives batches from the HTTP handler. Record must not block.
 type Sink interface {
 	Record(Batch)
+	RecordHTTP(group string, status int, first, total time.Duration, size int64)
 }
 
 type wireSample struct {
@@ -59,11 +62,11 @@ func Decode(raw []json.RawMessage) []Sample {
 	samples := []Sample{}
 	for _, item := range raw[:min(len(raw), MaxSamples)] {
 		var wire wireSample
-		if strictDecode(item, &wire) != nil || wire.Entry != "sidebar" || !slices.Contains(Outcomes, wire.Outcome) ||
+		if strictDecode(item, &wire) != nil || !slices.Contains([]string{"sidebar", "direct", "reload", "home", "questions"}, wire.Entry) || !slices.Contains(Outcomes, wire.Outcome) ||
 			wire.ElapsedMS == nil || *wire.ElapsedMS < 0 || *wire.ElapsedMS > MaxElapsedMS {
 			continue
 		}
-		sample := Sample{Outcome: wire.Outcome, ElapsedMS: *wire.ElapsedMS, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: -1}
+		sample := Sample{Entry: wire.Entry, Outcome: wire.Outcome, ElapsedMS: *wire.ElapsedMS, ConversationMS: -1, HistoryRequestMS: -1, HistoryMS: -1}
 		// Stages happen in this order and never after the end.
 		previous, valid := int64(0), true
 		for _, stage := range []struct {

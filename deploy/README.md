@@ -266,11 +266,11 @@ installer's read-only projection of the verified current release and keeps the
 GitHub result in memory. It hides the notice if the installed identity is
 unavailable or the GitHub check fails.
 
-### Optional feed opening metrics
+### Optional web performance metrics
 
-The Manager can record how long a headless conversation takes to show after a
-sidebar click and write it to an InfluxDB v1 database. It is off by default:
-without settings the browser measures nothing and Manager sends nothing.
+The Manager can send HTTP response times, browser timings and feed openings
+to InfluxDB v1. Without valid settings the Manager collects none of these
+metrics and the browser does not enable performance timing.
 
 Add the settings after a normal installation, because a fresh public install
 refuses a state directory with unknown entries. Put them in
@@ -295,7 +295,26 @@ names the problem but no value. Writes have a 5-second timeout, follow no
 redirect and are not retried. A release without the metrics mount ignores the
 file.
 
-Each opening is a `pandbox_feed_open` point with the tags `entry` (`sidebar`)
+Each nonempty minute produces a `pandbox_http` point per route `group` and
+status class `outcome`. Streams use `pandbox_stream` separately. Fields are
+`count`, `bytes_sum`, `bytes_max`, and the counts of responses strictly over
+each threshold (`over_250_ms`, `over_1000_ms`, `over_3000_ms`). Divide the sum
+of a slow count by the sum of `count` for a longer interval. First write and
+full handler duration have `first_ms_` and `total_ms_` fields with suffixes
+`p50`, `p90` and `max`. Only the percentiles use a random sample of up to 512
+responses per group and class. Bytes count HTTP body writes, excluding
+WebSocket frames after upgrade.
+
+Browser traffic reports carry up to 96 `pandbox_browser` points tagged by
+`group` and `outcome`. Each has `count=1`. Same-origin API fetches, the document
+and main script report `total_ms`, `first_ms` and transfer `bytes` when available.
+For the document and script, `outcome` distinguishes network, cache and unknown.
+The `ready` group measures time from navigation to the first live workspace
+render, including any sign-in delay. The `workspace` and `events` groups count
+disconnects. `pandbox_browser_delivery` reports `sent` and `dropped` samples.
+
+Each opening is a `pandbox_feed_open` point with the tags `entry`
+(`sidebar`, `questions`, `direct`, `reload` or automatic first selection on `home`)
 and `outcome` (`shown`, `empty`, `error`, `hidden`, `interrupted`, `timeout`)
 and integer millisecond fields: `elapsed_ms`, `shown_ms` (only when shown),
 `conversation_ms`, `history_request_ms`, `history_ms` and the stage lengths

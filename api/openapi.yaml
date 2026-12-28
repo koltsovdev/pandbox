@@ -4755,7 +4755,7 @@ components:
               diagnostics:
                 type: object
                 additionalProperties: false
-                description: Present only when Manager collects feed opening timing; absent means off.
+                description: Present only when Manager collects web performance and feed opening timing. Absent means off.
                 properties:
                   feed_open_timing: { type: boolean, enum: [true] }
     LoginResult:
@@ -6277,13 +6277,24 @@ components:
         resyncs: { type: integer, format: int64, minimum: 0 }
         visible_ms: { type: integer, format: int64, minimum: 0 }
         hidden_ms: { type: integer, format: int64, minimum: 0 }
+    BrowserPerformanceSample:
+      type: object
+      additionalProperties: false
+      required: [group, outcome]
+      description: Same-origin resource or navigation timing, first live workspace render, or interrupted live stream. No URLs or resource identifiers.
+      properties:
+        group: { type: string, enum: [document, main, ready, workspace, events, auth, sessions, terminals, repositories, integrations, tools, profiles, conversations, history, questions, limits, updates, settings, voice, diagnostics, other] }
+        outcome: { type: string, enum: [network, cache, unknown, ready, disconnect, 1xx, 2xx, 3xx, 4xx, 5xx] }
+        total_ms: { type: integer, minimum: 0, maximum: 3600000 }
+        first_ms: { type: integer, minimum: 0, maximum: 3600000 }
+        bytes: { type: integer, format: int64, minimum: 0, maximum: 1099511627776 }
     BrowserFeedOpen:
       type: object
       additionalProperties: false
-      description: One opening of a conversation feed after a sidebar click, in ms after the click. Stages never decrease and never exceed elapsed_ms.
+      description: One feed opening, in ms after the click or initial page navigation. Stages never decrease and never exceed elapsed_ms.
       required: [entry, outcome, elapsed_ms]
       properties:
-        entry: { type: string, enum: [sidebar] }
+        entry: { type: string, enum: [sidebar, direct, reload, home, questions] }
         outcome: { type: string, enum: [shown, empty, error, hidden, interrupted, timeout] }
         elapsed_ms: { type: integer, format: int64, minimum: 0, maximum: 120000 }
         conversation_ms: { type: integer, format: int64, minimum: 0, maximum: 120000 }
@@ -6305,6 +6316,12 @@ components:
         last_observed_at: { type: string, maxLength: 4096 }
         blocked_reason: { type: string, maxLength: 4096 }
         traffic: { $ref: "#/components/schemas/BrowserTrafficStats" }
+        performance:
+          type: array
+          maxItems: 96
+          description: Only on browser_traffic_stats while auth/me enables feed_open_timing. Invalid samples are skipped individually.
+          items: { $ref: "#/components/schemas/BrowserPerformanceSample" }
+        performance_dropped: { type: integer, format: int64, minimum: 0, maximum: 9007199254740991 }
         feed_opens:
           type: array
           maxItems: 8
