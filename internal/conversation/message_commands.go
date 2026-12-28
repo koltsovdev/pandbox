@@ -37,6 +37,8 @@ type SendRequest struct {
 	// Attachments are the names of uploaded files, in order;
 	// normalize makes them as the upload does.
 	Attachments []string
+	// question is the number of the question this message answers.
+	question int64
 }
 
 // maxKeyLength bounds an idempotency key.

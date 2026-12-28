@@ -30,6 +30,8 @@ type Configuration struct {
 	// Messenger is the create request's Messenger choice. It defaults to false for older records.
 	Messenger      bool   `bson:"messenger,omitempty" json:"messenger"`
 	MessengerScope string `bson:"messenger_scope,omitempty" json:"messenger_scope,omitempty"`
+	// AskQuestions is the create request's choice; absent when off.
+	AskQuestions bool `bson:"ask_questions,omitempty" json:"ask_questions,omitempty"`
 	// Participants: primary, or primary and peer, as in the create.
 	Participants []ConfiguredParticipant `bson:"participants" json:"participants"`
 }
@@ -73,7 +75,7 @@ func (r CreateRequest) configuration() *Configuration {
 		return nil
 	}
 	c := &Configuration{ProfileID: r.ProfileID, ProfileRevision: r.ProfileRevision, ReleaseID: r.ReleaseID,
-		AgentFullAccess: r.AgentFullAccess, RepositoryID: r.RepositoryID, Messenger: r.Messenger, MessengerScope: r.MessengerScope}
+		AgentFullAccess: r.AgentFullAccess, RepositoryID: r.RepositoryID, Messenger: r.Messenger, MessengerScope: r.MessengerScope, AskQuestions: r.AskQuestions}
 	for index, spec := range r.specs() {
 		role := Primary
 		if index == 1 {
@@ -85,9 +87,9 @@ func (r CreateRequest) configuration() *Configuration {
 }
 
 // key is the identity of a configuration: every field but the profile
-// revision. A newer revision of the same profile is the same configuration,
-// and its entry carries the revision of its latest success (as the
-// integration's list did). The participant count is part of it: a solo
+// revision and the questions. A newer revision of the same profile is the
+// same configuration, and its entry carries the revision and the choice of
+// questions of its latest success. The participant count is part of it: a solo
 // configuration never matches a pair.
 //
 // The messenger is part of it only when chosen: a configuration

@@ -311,7 +311,7 @@ describe('NewSandboxDialog repository validity', () => {
     expect(setting('Open as')).toHaveTextContent(shell ? 'Shell only' : 'Chat');
     expect(loadDraft('owner')).toEqual(draft);
     fireEvent.click(createButton());
-    expect(props.onCreate).toHaveBeenCalledWith({draft: {repository: '', launch: shell ? 'terminal' : 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: !shell}, ...(!shell && {headless: {kind:'codex',model:'model',effort:'low'}, messenger: 'off'})});
+    expect(props.onCreate).toHaveBeenCalledWith({draft: {repository: '', launch: shell ? 'terminal' : 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: !shell}, ...(!shell && {headless: {kind:'codex',model:'model',effort:'low'}, messenger: 'off', askQuestions: false})});
   });
 
   it.each([true, false])('starts a terminal with Ask for approval after a full-access draft and submits full access=%s', async (full) => {
@@ -446,7 +446,7 @@ describe('NewSandboxDialog repository validity', () => {
   expect(setting('Open as')).toHaveTextContent('Chat')
   expect(createButton()).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Reconnect Codex' }))
-  expect(onCodexAction).toHaveBeenCalledWith('reconnect', {mode:'headless',agent:undefined})
+  expect(onCodexAction).toHaveBeenCalledWith('reconnect', {mode:'headless',agent:undefined,askQuestions:false})
   expect(onCreate).not.toHaveBeenCalled()
   })
 

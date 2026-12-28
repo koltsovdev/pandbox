@@ -47,7 +47,7 @@ it("keeps the draft after a failure and shows the saved maximum after a conflict
   const save = vi.spyOn(api, "saveSandboxMaximum").mockRejectedValueOnce(new Error("offline"));
   const { read, field } = await show(full);
   enter(field, "40");
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the maximum. It is still 32. Try again.");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not confirm the change. Try again.");
   expect(field).toHaveValue(40);
 
   const message = "The sandbox maximum changed in another session. Saved maximum: 50.";
@@ -57,4 +57,18 @@ it("keeps the draft after a failure and shows the saved maximum after a conflict
   fireEvent.submit(field);
   await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(message));
   expect(field).toHaveValue(50);
+});
+
+it("drops the error once a read shows the change was saved", async () => {
+  const save = vi.spyOn(api, "saveSandboxMaximum").mockRejectedValueOnce(new Error("offline"));
+  const { read, field } = await show(full);
+  enter(field, "40");
+  await screen.findByRole("alert");
+  read.mockResolvedValue({ ...full, maximum: 40, revision: 2 });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(field).toHaveValue(40);
+  save.mockResolvedValueOnce({ ...full, maximum: 50, revision: 3 });
+  enter(field, "50");
+  await waitFor(() => expect(save).toHaveBeenLastCalledWith(2, 50));
 });

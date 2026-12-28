@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/execution"
@@ -1021,19 +1022,25 @@ func TestManagerRestartFinishesAnUnconfirmedStop(t *testing.T) {
 }
 
 func TestIdleStopRetriesAFailedCancel(t *testing.T) {
-	h := newHarness(t, "claude", "codex")
-	primary, peer := h.executionOf(Primary), h.executionOf(Peer)
-	h.fault(func(_ *memoryRepository, f *fakeExecutions) { f.failCancels = 2 })
-	h.clock.Add(61 * time.Minute)
-	h.onRunner(func(r *runner) { r.housekeeping() })
-	if p := h.snapshot(); p.View(Primary).State != AgentReady || p.View(Peer).State != AgentReady || h.ended(primary) || h.ended(peer) {
-		t.Fatalf("a failed cancel must keep the agent ready: %s/%s", p.View(Primary).State, p.View(Peer).State)
-	}
-	h.onRunner(func(r *runner) { r.housekeeping() })
-	h.waitAgents(AgentIdle, AgentIdle)
-	if !h.ended(primary, peer) {
-		t.Fatal("the next tick must stop both idle processes")
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t, "claude", "codex")
+		primary, peer := h.executionOf(Primary), h.executionOf(Peer)
+		h.fault(func(_ *memoryRepository, f *fakeExecutions) { f.failCancels = 2 })
+		h.clock.Add(61 * time.Minute)
+		h.onRunner(func(r *runner) { r.housekeeping() })
+		synctest.Wait() // the idle stop begins once Codex lists no background terminals
+		if tried := len(h.executions.cancelReasons); tried != 2 {
+			t.Fatalf("%d cancels tried, want both refused", tried)
+		}
+		if p := h.snapshot(); p.View(Primary).State != AgentReady || p.View(Peer).State != AgentReady || h.ended(primary) || h.ended(peer) {
+			t.Fatalf("a failed cancel must keep the agent ready: %s/%s", p.View(Primary).State, p.View(Peer).State)
+		}
+		h.onRunner(func(r *runner) { r.housekeeping() })
+		synctest.Wait()
+		if p := h.snapshot(); p.View(Primary).State != AgentIdle || p.View(Peer).State != AgentIdle || !h.ended(primary, peer) {
+			t.Fatalf("the next tick must stop both idle processes: %s/%s", p.View(Primary).State, p.View(Peer).State)
+		}
+	})
 }
 
 func TestStopFailsWhenItsIntentIsNotSaved(t *testing.T) {

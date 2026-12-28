@@ -1935,6 +1935,8 @@ type harness struct {
 	clock      *testClock
 	// logger, when set, is the log of every service the harness makes.
 	logger *slog.Logger
+	// questions, when set, is the question store of every service.
+	questions QuestionStore
 }
 
 // useLogger makes the service log as JSON into logs, through a Manager
@@ -2051,6 +2053,9 @@ func (h *harness) createRequest(primary, peer string) CreateRequest {
 func (h *harness) newService() *Service {
 	s := NewService(h.repo, h.sandboxes, h.executions, h.logger)
 	s.now = h.clock.Now
+	if h.questions != nil {
+		s.SetQuestionStore(h.questions)
+	}
 	return s
 }
 

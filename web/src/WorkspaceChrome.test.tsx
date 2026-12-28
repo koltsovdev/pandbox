@@ -71,6 +71,12 @@ it("renders flat and grouped views from the same rows and keeps the pinned contr
   const view = render(<WorkspaceSidebar {...properties as any} />);
   expect(screen.getByRole("button", { name: "Codex @ pandbox: Idle" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^io$/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Questions/ })).not.toBeInTheDocument();
+  const onQuestions = vi.fn(() => true);
+  view.rerender(<WorkspaceSidebar {...properties as any} questions={{ count: 3, selected: true, onSelect: onQuestions }} />);
+  expect(screen.getByRole("button", { name: "Questions, 3 open" })).toHaveAttribute("aria-current", "page");
+  fireEvent.click(screen.getByRole("button", { name: "Questions, 3 open" }));
+  expect(onQuestions).toHaveBeenCalled();
   expect(screen.getByRole("button", { name: /Settings/ })).toContainElement(screen.getByLabelText("Two-factor authentication is not enabled"));
   view.rerender(<WorkspaceSidebar {...properties as any} grouped />);
   expect(screen.getByRole("region", { name: "example/pandbox" })).toContainElement(screen.getByRole("button", { name: /^io$/i }));

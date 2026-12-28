@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { MantineProvider } from "@mantine/core";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { createRef } from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within, type RenderOptions } from "@testing-library/react";
+import { createRef, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, APIError } from "../../api";
-import { HistoryRowContent, type Expansion } from "./HistoryRow";
+import type { Expansion } from "./HistoryCard";
+import { HistoryRowContent } from "./HistoryRow";
+import { createDrafts, QuestionsContext, type Questions } from "../questions/questionsContext";
 import { filterFeed, projectFeed, type FeedPost } from "./projectFeed";
 import type { HistoryEvent } from "./types";
 
@@ -25,7 +27,7 @@ const outcome: HistoryEvent = {
   placement: { anchor_seq: 1, anchor_kind: "text", part: "outcome" },
 };
 
-function renderRow(row: FeedPost, pair = false) {
+function renderRow(row: FeedPost, pair = false, options: RenderOptions = {}) {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const expansion: Expansion = { expandedSections: new Set(), setOpen: vi.fn(), setExpandedCard: vi.fn() };
   const viewport = createRef<HTMLDivElement>();
@@ -33,7 +35,7 @@ function renderRow(row: FeedPost, pair = false) {
     <div ref={viewport}><HistoryRowContent row={row} sandbox="pair" active pair={pair} expansion={expansion}
       agents={new Map()} viewport={viewport} /></div>
   </MantineProvider>;
-  const { rerender } = render(content(row));
+  const { rerender } = render(content(row), options);
   return (next: FeedPost) => rerender(content(next));
 }
 
@@ -246,4 +248,55 @@ it("says Uploading… only while a file uploads, and Not uploaded for a waiting 
   expect(viewer().getByText("Not uploaded", { selector: "p" })).toBeVisible();
   expect(viewer().queryByText("This file is still uploading.")).toBeNull();
   expect(requests).not.toContain("build.log");
+});
+
+const emptyQuestions: Questions = { available: true, failed: false, missed: [], dismiss: vi.fn(), reload: vi.fn(), answer: vi.fn(), undo: vi.fn(), show: vi.fn(),
+  away: new Set(), errors: new Map(), drafts: createDrafts() };
+const room = { conversation_id: "pair", at: peer.at, role: "primary", agent: "claude" } as const;
+const asked: HistoryEvent = { ...room, seq: 1, type: "user.question", data: {
+  question_id: 17, phase: "asked", question: "Which limit?", context: "None now.", problem: "Pick one.",
+  options: [{ label: "Refuse", pros: "Clear.", cons: "Breaks.", effort_hours: 6 }, { label: "Slow", pros: "Soft.", cons: "Hidden.", effort_hours: 0 }],
+  recommended: 1, reason: "It is clear.", blocks_task: true,
+} };
+
+it("leads from an open question to its card and shows the decision afterwards", () => {
+  const closed: HistoryEvent = { ...room, seq: 2, type: "user.question",
+    data: { question_id: 17, phase: "answered", question: "Which limit?", choice: 2, choice_label: "Slow", message_id: "m" } };
+  const show = vi.fn();
+  const state = (value: Partial<Questions>) => ({ wrapper: ({ children }: { children: ReactNode }) =>
+    <QuestionsContext.Provider value={{ ...emptyQuestions, show, ...value }}>{children}</QuestionsContext.Provider> });
+  const open = projectFeed([asked])[0];
+  renderRow(open, false, state({}));
+  const card = () => within(screen.getByRole("article", { name: "Claude Code event" }));
+  expect(card().getByText("Which limit?")).toBeVisible();
+  // The form itself is only on the Questions page.
+  expect(card().queryByText("Pick one.")).toBeNull();
+  fireEvent.click(card().getByRole("button", { name: "Answer" }));
+  expect(show).toHaveBeenCalledWith(17);
+  cleanup();
+  renderRow(open, false, state({ away: new Set(["pair:17"]) }));
+  expect(card().getByText("Sending your answer…")).toBeVisible();
+  expect(card().queryByRole("button", { name: "Answer" })).toBeNull();
+  cleanup();
+  renderRow(open, false, state({ errors: new Map([["pair:17", "x"]]) }));
+  expect(card().getByText("Your answer may not have been sent")).toBeVisible();
+  cleanup();
+  renderRow(projectFeed([asked, closed])[0], false, state({}));
+  expect(card().getByText("2. Slow")).toBeVisible();
+  expect(card().queryByRole("button", { name: "Answer" })).toBeNull();
+});
+
+it("does not show a withdrawn question as a decision", () => {
+  renderRow(projectFeed([asked, { ...room, seq: 2, type: "user.question",
+    data: { question_id: 17, phase: "withdrawn", question: "Which limit?", close_reason: "Not needed" } }])[0]);
+  expect(screen.getByText("Closed by the agent: Not needed")).not.toHaveClass("question-decision");
+});
+
+it("names the answer of the Questions page in the byline only", () => {
+  renderRow(projectFeed([{ conversation_id: "pair", seq: 3, at: peer.at, type: "user.input", data: {
+    message_id: "m", to: "primary", question_id: 17, text: "Answer from the Questions page:\n#17 Which limit? → 2. Slow",
+  } }])[0]);
+  const row = within(screen.getByRole("article", { name: "Your answer from Questions event" }));
+  expect(row.getByText("#17")).toBeVisible();
+  expect(row.queryByText(/Answer from the Questions page/)).toBeNull();
 });

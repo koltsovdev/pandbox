@@ -593,7 +593,7 @@ export type AgentSelection = { kind: AgentKind; model: string; effort: string };
 export type MessengerMode = "off" | "project" | "all";
 export type RecentConversationConfiguration = {
   participants: { role: "primary" | "peer"; agent: AgentSelection }[]; succeeded_at?: string;
-  messenger?: boolean; messenger_scope?: "project";
+  messenger?: boolean; messenger_scope?: "project"; ask_questions?: boolean;
 };
 export type RecentAgentModel = AgentSelection & { succeeded_at?: string };
 
@@ -633,6 +633,9 @@ export interface Session {
   session_integration?: "api" | "mattermost" | "telegram" | "none" | "unknown";
   conversation_activity?: { working: boolean | null } | null;
   last_activity_at?: string;
+  /** Its agent can put questions to the user. */
+  asks_questions?: boolean;
+  open_questions?: number[];
   execution_observation?: ExecutionObservation | null;
   recap?: { summary: string; updated_at: string };
   recap_enabled?: boolean;
@@ -683,6 +686,41 @@ export interface Session {
   created_at: string;
 }
 
+export interface QuestionOption {
+  label: string;
+  pros: string;
+  cons: string;
+  effort_hours: number;
+}
+export interface QuestionForm {
+  number: number;
+  question: string;
+  context: string;
+  problem: string;
+  options: QuestionOption[];
+  recommended: number;
+  reason: string;
+  blocks_task: boolean;
+  details?: string;
+}
+export interface Question extends QuestionForm {
+  state: "open" | "answered" | "withdrawn" | (string & {});
+  asked_at: string;
+  closed_at?: string;
+  choice?: number;
+  choice_label?: string;
+  answer?: string;
+  close_reason?: string;
+  message_state?: "accepted" | "sending" | "delivered" | "unknown" | "failed" | "canceled" | (string & {});
+  conversation_id: string;
+  session_id: string;
+  sandbox?: Session["display_identity"];
+  repository?: string;
+}
+export interface QuestionList {
+  open: Question[];
+  closed: Question[];
+}
 /** How many sandboxes the owner has and may have. Used can exceed a lowered maximum. */
 export interface SandboxCount {
   used: number;
@@ -1568,6 +1606,13 @@ export const api = {
     }),
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),
+  questions: (signal?: AbortSignal) => request<QuestionList>("/v1/questions", { signal, cache: "no-store" }),
+  answerQuestion: (conversation: string, number: number, answer: { choice: number; text: string }, key: string) =>
+    request<{ message: { id: string; state: string } }>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, {
+      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(answer),
+      // The user may close the tab right after answering.
+      keepalive: true,
+    }),
   sandboxCount: (signal?: AbortSignal) =>
     request<SandboxCount>("/v1/settings/sandbox-count", { signal, cache: "no-store" }),
   saveSandboxMaximum: (expected_revision: number, maximum: number) =>
@@ -1632,7 +1677,7 @@ export const api = {
     request<{ configurations: RecentConversationConfiguration[]; models?: RecentAgentModel[] }>("/v1/conversations/recent-configurations", { signal }),
   createConversation: (
     repository: string, profile: { id: string; revision: number }, primary: AgentSelection,
-    agentFullAccess: boolean, key: string, signal?: AbortSignal, messenger: MessengerMode = "off", peer?: AgentSelection,
+    agentFullAccess: boolean, key: string, signal?: AbortSignal, messenger: MessengerMode = "off", peer?: AgentSelection, askQuestions = false,
   ) =>
     request<{ conversation: ConversationSnapshot }>("/v1/conversations", {
       method: "POST", headers: { "Idempotency-Key": key },
@@ -1640,6 +1685,7 @@ export const api = {
         profile_id: profile.id, profile_revision: profile.revision, repository_id: repository,
         agent_full_access: agentFullAccess, participants: [{ role: "primary", agent: primary }, ...(peer ? [{ role: "peer", agent: peer }] : [])],
         ...(messenger === "all" ? { messenger: true } : messenger === "project" ? { messenger_scope: "project" } : {}),
+        ...(askQuestions ? { ask_questions: true } : {}),
       }),
       signal,
     }),

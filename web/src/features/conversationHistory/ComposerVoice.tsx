@@ -16,7 +16,8 @@ export type ComposerVoiceControls = {
   availability: VoiceAvailability;
   openIntegrations?: () => void;
   capture: () => VoiceTarget | null;
-  pinSend: NonNullable<VoiceTarget["pinSend"]>;
+  /** Without it a transcript can only be added to the draft. */
+  pinSend?: VoiceTarget["pinSend"];
   canInsert: (result: VoiceResult) => boolean;
   insert: (result: VoiceResult) => (text: string) => boolean;
 };
@@ -85,7 +86,7 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
   // A composer mounted after a session switch has a different send callback.
   const field = active ? <RecordingField controller={controller} phase={phase}
     cancelRef={cancelButton}
-    waveform={target?.conversation === true} canSend={target?.pinSend === controls.pinSend} /> : null;
+    waveform={target?.conversation === true} canSend={controls.pinSend !== undefined && target?.pinSend === controls.pinSend} /> : null;
 
   const recovery = !active && snapshot.results.length > 0 ? <div className="voice-control"
     onKeyDown={event => {

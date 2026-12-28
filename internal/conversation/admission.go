@@ -138,7 +138,7 @@ func (r *runner) newPayload(request SendRequest, fingerprint string) (MessagePay
 		return MessagePayload{}, ErrUnconfirmed
 	}
 	return MessagePayload{ConversationID: r.conv.ID, MessageID: newMessageID(), Ref: ref, To: request.To, Delivery: request.Delivery,
-		Text: text, Files: files, FromWeb: request.FromWeb, IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint, ClientRef: request.ClientRef,
+		Text: text, Files: files, FromWeb: request.FromWeb, IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint, ClientRef: request.ClientRef, Question: request.question,
 		CreatedAt: r.now()}, nil
 }
 
@@ -221,6 +221,9 @@ func (r *runner) admitWith(payload MessagePayload, register func()) (Message, er
 	}
 	if payload.ClientRef != "" {
 		data["client_ref"] = payload.ClientRef
+	}
+	if payload.Question != 0 {
+		data["question_id"] = payload.Question
 	}
 	if files := attachmentData(payload.Files); files != nil {
 		data["attachments"] = files

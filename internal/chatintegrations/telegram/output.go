@@ -352,6 +352,8 @@ func (s *outputSink) sendEvent(ctx context.Context, current conversation.Convers
 		return s.sendAgentStatus(ctx, current, event)
 	case conversation.EventAgentText:
 		return s.sendAgentText(ctx, current, event)
+	case conversation.EventUserQuestion:
+		return s.sendAgentText(ctx, current, chatintegrations.QuestionText(event))
 	case conversation.EventOperationState:
 		if eventString(event, "kind") == conversation.OperationCancel && eventString(event, "message_id") == "" && event.Role.Valid() {
 			agent := agentKindName(chatintegrations.AnswerAgentSpec(current, event))

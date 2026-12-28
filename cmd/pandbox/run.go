@@ -567,6 +567,9 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		// Recovery can start agent processes, and their tools are fixed at the
 		// start. The chat resolver follows when the integrations exist.
 		conversationService.SetChatFileExports(sessionService, nil)
+		if questions, ok := store.(conversation.QuestionStore); ok {
+			conversationService.SetQuestionStore(questions)
+		}
 		recoveryCtx, recoveryCancel := context.WithTimeout(mutationCtx, 30*time.Second)
 		if err := conversationService.Recover(recoveryCtx); err != nil {
 			logger.Warn("conversation recovery failed; retrying in the background", "error", err)

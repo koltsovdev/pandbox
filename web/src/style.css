@@ -329,14 +329,14 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .app-shell .settings-link { position: relative; width: 2.25rem; min-height: 2.25rem; flex: 0 0 2.25rem; justify-content: center; padding: 0; }
 .app-shell .settings-link .security-warning { position: absolute; top: .1rem; right: .1rem; display: grid; width: .9rem; height: .9rem; margin: 0; place-items: center; border: 1.5px solid var(--color-danger); border-radius: 50%; color: var(--color-danger); font-size: .6rem; font-weight: 900; line-height: 1; }
 .app-shell .workspace { position: relative; overflow: hidden; background: radial-gradient(circle at 80% 0, var(--color-panel) 0, var(--color-page) 35rem); }
-.app-shell .workspace:has(> .ui-notice):has(> :is(.terminal-session-view, .headless-overview, .codex-login-view, .creation-workspace, .empty-workspace:not(.compact))) {
+.app-shell .workspace:has(> .ui-notice):has(> :is(.terminal-session-view, .headless-overview, .codex-login-view, .creation-workspace, .questions-page, .empty-workspace:not(.compact))) {
   display: grid;
   height: 100dvh;
   min-height: 0;
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-columns: minmax(0, 1fr);
 }
-.app-shell .workspace > .ui-notice ~ :is(.terminal-session-view, .headless-overview, .codex-login-view, .creation-workspace, .empty-workspace:not(.compact)) { height: auto; min-height: 0; }
+.app-shell .workspace > .ui-notice ~ :is(.terminal-session-view, .headless-overview, .codex-login-view, .creation-workspace, .questions-page, .empty-workspace:not(.compact)) { height: auto; min-height: 0; }
 .app-shell .terminal-session-view, .app-shell .headless-overview { height: 100vh; padding: clamp(1rem, 3vw, 2rem); background: var(--color-page); }
 .app-shell .terminal-header { position: relative; display: flex; align-items: flex-start; gap: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--color-divider); line-height: normal; }
 .app-shell .terminal-heading { display: grid; min-width: 0; flex: 1; gap: .38rem; }

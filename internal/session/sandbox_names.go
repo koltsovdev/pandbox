@@ -10,7 +10,8 @@ const (
 	DefaultNameSet = "space"
 	// nameChoices is how many of the best known free names a new sandbox can
 	// get.
-	nameChoices = 5
+	nameChoices  = 5
+	exampleNames = 3 // shown for each set in Settings
 )
 
 var (
@@ -84,7 +85,7 @@ var nameSets = []NameSet{
 func NameSets() []NameSet {
 	sets := slices.Clone(nameSets)
 	for index := range sets {
-		sets[index].Examples = slices.Clone(sets[index].names[:3])
+		sets[index].Examples = slices.Clone(sets[index].names[:exampleNames])
 	}
 	return sets
 }

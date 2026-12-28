@@ -4,6 +4,7 @@
 Provider mocks are deliberate: real build/proxy/ownership are covered by Docker
 CI. These cases prove ordering, diagnostic and stdin contracts, not native support.
 """
+import atexit
 import importlib.util
 import json
 import os
@@ -14,6 +15,7 @@ import select
 import shlex
 import subprocess
 import tempfile
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 import sys
@@ -286,6 +288,10 @@ def run_bounded(command, *, env, timeout=60, **kwargs):
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
+# Each worker thread keeps its own clean systemd installation.
+WORKER = threading.local()
+
+
 class InstallerBoundaries(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix='pandbox-install-contract-')
@@ -405,12 +411,32 @@ if os.environ.get('TEST_SYSTEMD'):
         return [json.loads(line) for line in calls.read_text().splitlines()] if calls.exists() else []
 
     def installed_systemd(self):
-        self.simulate_systemd()
-        first = self.run_installer(True)
-        self.assertEqual(first.returncode, 0, first.stderr)
-        self.unit = (self.systemd / 'units' / self.slice).read_text()
-        self.log.unlink()
-        (self.systemd / 'calls.jsonl').unlink()
+        """Continue from one clean installation, made once per worker.
+
+        The manifest records state_dir, so each case gets a fresh copy under
+        the paths of that installation. A worker runs one case at a time.
+        """
+        if not hasattr(WORKER, 'installed'):
+            installed = type(self)()
+            installed.setUp()
+            atexit.register(installed.tearDown)
+            installed.simulate_systemd()
+            first = installed.run_installer(True)
+            self.assertEqual(first.returncode, 0, first.stderr)
+            installed.unit = (installed.systemd / 'units' / installed.slice).read_text()
+            installed.log.unlink()
+            (installed.systemd / 'calls.jsonl').unlink()
+            pristine = tempfile.TemporaryDirectory(prefix='pandbox-install-pristine-')
+            atexit.register(pristine.cleanup)
+            shutil.copytree(installed.root, pristine.name, symlinks=True, dirs_exist_ok=True)
+            WORKER.installed, WORKER.pristine = installed, pristine.name
+        installed = WORKER.installed
+        shutil.rmtree(installed.root)
+        shutil.copytree(WORKER.pristine, installed.root, symlinks=True)
+        for name in ('root', 'module', 'bin', 'state', 'config', 'log', 'command',
+                     'prepared', 'systemd', 'slice', 'unit'):
+            setattr(self, name, getattr(installed, name))
+        self.env = dict(installed.env)
 
     def assert_nothing_stopped(self, result, reason):
         self.assertNotEqual(result.returncode, 0)

@@ -29,6 +29,10 @@ export function objectField(data: HistoryEvent["data"], key: string): Record<str
   return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
 
+export function questionNumber(data: HistoryEvent["data"]) {
+  return numberField(data, "question_id");
+}
+
 export function humanize(value: string) {
   return /^[a-z0-9]+(?:[_.][a-z0-9]+)+$/.test(value) ? value.replaceAll(/[_.]/g, " ") : value;
 }
@@ -52,12 +56,13 @@ export function historySource(event: HistoryEvent): HistorySource | undefined {
     if (from === "primary" || from === "peer") return from;
     return event.role;
   }
-  if (["agent.text", "agent.tool", "agent.turn", "agent.todo", "agent.reasoning", "agent.compact"].includes(event.type)) return event.role;
+  if (["agent.text", "agent.tool", "agent.turn", "agent.todo", "agent.reasoning", "agent.compact", "user.question"].includes(event.type)) return event.role;
 }
 
 export function buildHistoryRows(events: HistoryEvent[]): HistoryRow[] {
   const rows: HistoryRow[] = [];
   const messages = new Map<string, HistoryRow>();
+  const questions = new Map<string, HistoryRow>();
   for (const event of events) {
     const { data, conversation_id: conversationID, type } = event;
     const key = `${conversationID}:${event.seq}`;
@@ -75,6 +80,19 @@ export function buildHistoryRows(events: HistoryEvent[]): HistoryRow[] {
       else {
         const row = { key: messageKey, event, updates: [] };
         messages.set(messageKey, row);
+        rows.push(row);
+      }
+      continue;
+    }
+    const question = type === "user.question" ? questionNumber(data) : undefined;
+    if (question !== undefined) {
+      // One card for a question: the events that close it update it in place.
+      const questionKey = `${conversationID}:question:${question}`;
+      const asked = questions.get(questionKey);
+      if (asked) asked.updates.push(event);
+      else {
+        const row = { key: questionKey, event, updates: [] };
+        questions.set(questionKey, row);
         rows.push(row);
       }
       continue;

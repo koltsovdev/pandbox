@@ -95,7 +95,7 @@ func chatMessageSource(event conversation.Event) installation.ChatMessageFilter 
 	case conversation.EventAgentTool:
 		return roleSource(event.Role) | installation.ChatMessageTools
 	case conversation.EventAgentText, conversation.EventAgentTurn, conversation.EventAgentTodo,
-		conversation.EventAgentCompact, conversation.EventAgentReasoning:
+		conversation.EventAgentCompact, conversation.EventAgentReasoning, conversation.EventUserQuestion:
 		return roleSource(event.Role)
 	default:
 		return installation.ChatMessageSystem

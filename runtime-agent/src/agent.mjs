@@ -1,6 +1,6 @@
 import {writeAgentGuides, guideFailureCode} from './agent-guide.mjs';
 import { openClaudeContextChannel } from './claude-context-channel.mjs';
-import { CHAT_FILE_REQUEST, openPeerChannel, PEER_KEY_PATTERN, peerSocketPath, SANDBOX_LIST, SANDBOX_SEND } from './peer-channel.mjs';
+import { CHAT_FILE_REQUEST, openPeerChannel, PEER_KEY_PATTERN, peerSocketPath, SANDBOX_LIST, SANDBOX_SEND, USER_QUESTION_ASK, USER_QUESTION_CLOSE } from './peer-channel.mjs';
 const LIVE_INPUT_MAX_BYTES = 256 * 1024;
 const LIVE_INPUT_TIMEOUT_MS = 10_000;
 const PEER_REPLY_TIMEOUT_MS = 30_000;
@@ -8,6 +8,7 @@ const PEER_REPLY_TIMEOUT_MS = 30_000;
 // server carry the messenger between sandboxes.
 const SANDBOX_MESSENGER_CAPABILITY = 'sandbox_messenger_v1';
 const CHAT_FILE_EXPORT_CAPABILITY = 'chat_file_export_v1';
+const USER_QUESTIONS_CAPABILITY = 'user_questions_v1';
 import { trustedClaudeEnvironment } from './claude-environment.mjs';
 import { transportMetrics } from './transport-metrics.mjs';
 import { createAPIRelay } from './api-relay.mjs';
@@ -189,7 +190,7 @@ export async function startAgent(options = {}) {
     session_id: options.sessionID ?? process.env.PANDBOX_SESSION_ID ?? '',
     role: options.role ?? process.env.PANDBOX_ROLE ?? 'workspace',
     incarnation: randomUUID(),
-    capabilities: [...CURRENT_CONTRACT.capabilities, ...(cgroupCapability ? ['cgroup_v2', 'cgroup_kill', 'atomic_cgroup_launch', 'container_init_reaping_v1'] : []), ...(codexAuthProjection ? ['codex_auth_projection_v1'] : []), ...(preparedCodexAuthContext ? [CODEX_AUTH_BOOTSTRAP_CAPABILITY] : []), SANDBOX_MESSENGER_CAPABILITY, CHAT_FILE_EXPORT_CAPABILITY],
+    capabilities: [...CURRENT_CONTRACT.capabilities, ...(cgroupCapability ? ['cgroup_v2', 'cgroup_kill', 'atomic_cgroup_launch', 'container_init_reaping_v1'] : []), ...(codexAuthProjection ? ['codex_auth_projection_v1'] : []), ...(preparedCodexAuthContext ? [CODEX_AUTH_BOOTSTRAP_CAPABILITY] : []), SANDBOX_MESSENGER_CAPABILITY, CHAT_FILE_EXPORT_CAPABILITY, USER_QUESTIONS_CAPABILITY],
     vt_profile: VT_PROFILE,
     process_profile: publicProcessProfile(processProfile),
 	...(preparedCodexAuthContext ? { codex_auth_owner: publicCodexAuthContext(preparedCodexAuthContext) } : {}),
@@ -1656,9 +1657,9 @@ export async function startAgent(options = {}) {
   // Pair channel request: append it to the execution's own journal (ordered
   // with its output, replayable after a Manager reconnect) and wait for V1's
   // explicit decision. Requests past their deadline are ignored by V1. A
-  // send_to_peer is `peer.request`. Messenger and chat file requests use
+  // send_to_peer is `peer.request`. Messenger, chat file and question requests use
   // their own types so older Managers can ignore them safely.
-  async function publishPeerRequest(execution, { kind, sandbox, text, path }, append) {
+  async function publishPeerRequest(execution, { kind, sandbox, text, path, arguments: args }, append) {
     if (execution.output_complete) return { ok: false, code: 'peer_unavailable', message: 'The agent process has ended.' };
     // Without a journal V1 can never see the request.
     if (execution.output_unavailable) return { ok: false, code: 'peer_unavailable', message: 'The agent output journal is unavailable.' };
@@ -1668,6 +1669,7 @@ export async function startAgent(options = {}) {
     const request = { type: kind ?? 'peer.request', ...envelope };
     if (kind === CHAT_FILE_REQUEST) request.path = path;
     else if (kind === SANDBOX_SEND) Object.assign(request, { sandbox, text });
+    else if (kind === USER_QUESTION_ASK || kind === USER_QUESTION_CLOSE) request.arguments = args;
     else if (kind === undefined) request.text = text;
     const event = Buffer.from(JSON.stringify(request));
     if (event.length > 120 * 1024) return { ok: false, code: 'message_too_large', message: 'The message exceeds the pair transport limit.' };

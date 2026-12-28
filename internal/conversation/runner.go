@@ -2,6 +2,7 @@ package conversation
 
 import (
 	"context"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -225,12 +226,14 @@ func (r *runner) confirm() {
 }
 
 // A stored status change invalidates the conversation list. Changes to the
-// working summary or its ordering timestamp only refresh the sidebar.
+// working summary, its ordering timestamp or the open questions only refresh
+// the sidebar.
 func (r *runner) confirmStored(stored Conversation) {
 	if r.confirmed.ID != "" {
 		if stored.Status != r.confirmed.Status {
 			r.service.notifyConversationChanged(stored)
-		} else if !stored.ActivityAt.Equal(r.confirmed.ActivityAt) || stored.WorkSummary() != r.confirmed.WorkSummary() {
+		} else if !stored.ActivityAt.Equal(r.confirmed.ActivityAt) || stored.WorkSummary() != r.confirmed.WorkSummary() ||
+			!slices.Equal(stored.OpenQuestions(), r.confirmed.OpenQuestions()) {
 			r.service.notifyConversationActivity(stored)
 		}
 	}

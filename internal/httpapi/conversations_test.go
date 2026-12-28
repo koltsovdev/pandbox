@@ -93,7 +93,18 @@ func TestConversationCreateHTTPContract(t *testing.T) {
 	if w := pairCall(t, mux, "POST", "/v1/conversations", withOption(`"yes"`), key); w.Code != 400 {
 		t.Fatalf("messenger is a boolean: %d %s", w.Code, w.Body.String())
 	}
+	if fixture.created.AskQuestions {
+		t.Fatal("a create without the field asks for no questions")
+	}
+	asking := strings.Replace(body(primary), "{", `{"ask_questions":true,`, 1)
+	if w := pairCall(t, mux, "POST", "/v1/conversations", asking, key); w.Code != 202 || !fixture.created.AskQuestions {
+		t.Fatalf("a create with questions = %d %+v", w.Code, fixture.created)
+	}
 	fixture.created = conversation.CreateRequest{}
+	adoptAsking := strings.Replace(adopt, "{", `{"ask_questions":true,`, 1)
+	if w := pairCall(t, mux, "POST", "/v1/conversations", adoptAsking, key); w.Code != 400 || !strings.Contains(w.Body.String(), "invalid_request") || fixture.created.SessionID != "" {
+		t.Fatalf("an adoption with questions = %d %s", w.Code, w.Body.String())
+	}
 	for _, value := range []string{"true", "false"} {
 		adoptWithOption := strings.Replace(adopt, `{"session_id":"sandbox-9",`, `{"session_id":"sandbox-9","messenger":`+value+`,`, 1)
 		if w := pairCall(t, mux, "POST", "/v1/conversations", adoptWithOption, key); w.Code != 400 || !strings.Contains(w.Body.String(), "invalid_request") || fixture.created.SessionID != "" {
@@ -554,7 +565,7 @@ func TestConversationRecentConfigurationsHTTPContract(t *testing.T) {
 	}
 	fixture.recent = []conversation.RecentConfiguration{
 		{OwnerID: auth.OwnerID, Key: "k1", ConversationID: "c2", SucceededAt: at.Add(time.Minute), Configuration: conversation.Configuration{
-			ProfileID: "profile", ProfileRevision: 4, ReleaseID: "release-9", AgentFullAccess: true, RepositoryID: "42", Messenger: true,
+			ProfileID: "profile", ProfileRevision: 4, ReleaseID: "release-9", AgentFullAccess: true, RepositoryID: "42", Messenger: true, AskQuestions: true,
 			Participants: []conversation.ConfiguredParticipant{
 				{Role: conversation.Primary, Agent: conversation.AgentSpec{Kind: "codex", Model: "gpt", Effort: "high", ServiceTier: "fast"}},
 				{Role: conversation.Peer, Agent: conversation.AgentSpec{Kind: "claude", Model: "opus", Effort: "medium"}},
@@ -564,7 +575,7 @@ func TestConversationRecentConfigurationsHTTPContract(t *testing.T) {
 			Participants: []conversation.ConfiguredParticipant{{Role: conversation.Primary, Agent: conversation.AgentSpec{Kind: "claude", Model: "opus", Effort: "high"}}}}},
 	}
 	want := `{"configurations":[` +
-		`{"profile_id":"profile","profile_revision":4,"release_id":"release-9","agent_full_access":true,"repository_id":"42","messenger":true,"participants":[` +
+		`{"profile_id":"profile","profile_revision":4,"release_id":"release-9","agent_full_access":true,"repository_id":"42","messenger":true,"ask_questions":true,"participants":[` +
 		`{"role":"primary","agent":{"kind":"codex","model":"gpt","effort":"high","service_tier":"fast"}},` +
 		`{"role":"peer","agent":{"kind":"claude","model":"opus","effort":"medium"}}],"succeeded_at":"2026-11-08T10:01:00Z"},` +
 		`{"profile_id":"profile","profile_revision":3,"release_id":"","agent_full_access":false,"repository_id":"","messenger":false,"participants":[` +

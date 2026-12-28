@@ -24,6 +24,12 @@ it("sends the same participants with the same key on every attempt", async () =>
   await requestCreation({ ...pending, peer, state: "checking" }, new AbortController().signal);
   expect(sent()).toEqual(pair);
   await requestCreation(pending, new AbortController().signal);
+  // A pending create of an earlier version names no choice: questions are off.
+  expect(JSON.parse(String(fetch.mock.lastCall![1]?.body))).not.toHaveProperty("ask_questions");
+  await requestCreation({ ...pending, askQuestions: false }, new AbortController().signal);
+  expect(JSON.parse(String(fetch.mock.lastCall![1]?.body))).not.toHaveProperty("ask_questions");
+  await requestCreation({ ...pending, askQuestions: true }, new AbortController().signal);
+  expect(JSON.parse(String(fetch.mock.lastCall![1]?.body)).ask_questions).toBe(true);
   // A retry repeats the access of its own request: another value for the same key is a conflict.
   expect(JSON.parse(String(fetch.mock.lastCall![1]?.body)).agent_full_access).toBe(false);
   expect(sent().participants).toEqual([{ role: "primary", agent: primary }]);

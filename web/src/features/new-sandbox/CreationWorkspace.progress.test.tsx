@@ -26,8 +26,10 @@ it('stops animation and shows only a sanitized failure line',()=>{
 it('names the maximum that refused a creation and opens Resources',()=>{
  const refused={...creation,state:'failed',sessionId:undefined,error:'Sandbox limit reached',sandboxLimit:32};
  const view=render(<MantineProvider><CreationWorkspace {...props} creation={refused}/></MantineProvider>);
- expect(screen.getByRole('heading',{name:'No room for a new sandbox: all 32 are in use.'})).toBeVisible();
+ expect(screen.getByRole('heading',{name:'No room for a new sandbox: the maximum of 32 is reached.'})).toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:'Open Resources'}));expect(props.onOpenResources).toHaveBeenCalledOnce();
+ view.rerender(<MantineProvider><CreationWorkspace {...props} creation={{...refused,sandboxLimit:100}}/></MantineProvider>);
+ expect(screen.getByText('Delete a sandbox you no longer need.')).toBeVisible();expect(screen.queryByRole('button',{name:'Open Resources'})).toBeNull();
  view.rerender(<MantineProvider><CreationWorkspace {...props} creation={{...refused,sandboxLimit:undefined}}/></MantineProvider>);
  expect(screen.getByRole('heading',{name:'Sandbox creation failed.'})).toBeVisible();expect(screen.queryByRole('button',{name:'Open Resources'})).toBeNull();
 });

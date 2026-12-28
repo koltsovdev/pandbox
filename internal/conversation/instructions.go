@@ -71,6 +71,9 @@ func startInstructions(self, other *Participant, tools processTools) string {
 	if tools.ChatFiles {
 		text += "Use send_file_to_chat, if available, when the user asks you to send or show a workspace file. The file appears in the web conversation and is queued for the connected chat, if there is one.\n"
 	}
+	if tools.Questions {
+		text += questionInstructions
+	}
 	return text
 }
 

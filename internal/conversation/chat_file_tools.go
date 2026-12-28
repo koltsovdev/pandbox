@@ -27,10 +27,11 @@ type chatFileStore interface {
 type processTools struct {
 	Messenger bool `bson:"messenger,omitempty"`
 	ChatFiles bool `bson:"chat_files,omitempty"`
+	Questions bool `bson:"questions,omitempty"`
 }
 
 func (t processTools) channel(paired bool) bool {
-	return paired || t.Messenger || t.ChatFiles
+	return paired || t != (processTools{})
 }
 
 func (r *runner) startTools(role Role) processTools {
@@ -50,8 +51,6 @@ func (r *runner) startTools(role Role) processTools {
 }
 
 // chatFileTools reports whether the next process of role gets the file tool.
-// Only a definite answer of the runtime hides it: a failure to ask must not
-// cost the process its tool, because every request is checked again.
 func (r *runner) chatFileTools(role Role) bool {
 	if role != Primary {
 		return false
@@ -59,17 +58,22 @@ func (r *runner) chatFileTools(role Role) bool {
 	r.service.mu.Lock()
 	files := r.service.chatFiles
 	r.service.mu.Unlock()
-	if files == nil {
-		return false
-	}
+	return files != nil && r.runtimeOffers(appRuntime.CapabilityChatFileExportV1)
+}
+
+// runtimeOffers reports whether a process may get the tool of an optional
+// capability. Only a definite answer of the runtime hides it: a failure to
+// ask must not cost the process its tool, because every request is checked
+// again.
+func (r *runner) runtimeOffers(capability string) bool {
 	ctx, cancel := context.WithTimeout(r.ctx, lookupTimeout)
 	defer cancel()
-	active, err := r.service.executions.RuntimeHas(ctx, r.conv.OwnerID, r.conv.SessionID, appRuntime.CapabilityChatFileExportV1)
+	active, err := r.service.executions.RuntimeHas(ctx, r.conv.OwnerID, r.conv.SessionID, capability)
 	if errors.Is(err, execution.ErrUnsupportedRuntime) {
 		return false
 	}
 	if err != nil {
-		r.service.logger.Warn("conversation could not verify the chat file runtime capability", "conversation_id", r.conv.ID, "error", err)
+		r.service.logger.Warn("conversation could not verify a runtime capability", "conversation_id", r.conv.ID, "capability", capability, "error", err)
 		return true
 	}
 	return active

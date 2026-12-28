@@ -93,7 +93,7 @@ func TestInventoryReadsConversationMetadataInOneOwnerBatch(t *testing.T) {
 		if owner != "owner" || !slices.Equal(ids, []string{"pair", "standalone"}) {
 			t.Errorf("unexpected batch %q %v", owner, ids)
 		}
-		return map[string]SessionConversation{"pair": {Mode: "pair", ActivityAt: at, Integration: chatintegrations.IntegrationMattermost}}, readErr
+		return map[string]SessionConversation{"pair": {Mode: "pair", ActivityAt: at, Integration: chatintegrations.IntegrationMattermost, AsksQuestions: true, OpenQuestions: []int64{17}}}, readErr
 	}}}
 	assertMetadata := func(snapshot Snapshot, err error) {
 		t.Helper()
@@ -103,6 +103,9 @@ func TestInventoryReadsConversationMetadataInOneOwnerBatch(t *testing.T) {
 		pair, standalone, terminal := snapshot.Sessions[0], snapshot.Sessions[1], snapshot.Sessions[2]
 		if pair.SessionMode != "pair" || pair.LastActivityAt == nil || !pair.LastActivityAt.Equal(at) || pair.SessionIntegration != chatintegrations.IntegrationMattermost {
 			t.Errorf("pair projection = %+v", pair)
+		}
+		if !pair.AsksQuestions || !slices.Equal(pair.OpenQuestions, []int64{17}) || standalone.AsksQuestions || standalone.OpenQuestions != nil {
+			t.Errorf("questions = %+v, %+v", pair, standalone)
 		}
 		if standalone.SessionIntegration != chatintegrations.IntegrationAPI || terminal.SessionIntegration != "" {
 			t.Errorf("integration without a conversation: standalone = %q, terminal = %q", standalone.SessionIntegration, terminal.SessionIntegration)
