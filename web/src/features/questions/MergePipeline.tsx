@@ -7,6 +7,7 @@ import { ChevronDownIcon } from "../../WorkspaceIcons";
 import { isSmallWindow } from "./cardFit";
 import { jobKind, jobTime, type JobKind } from "./mergeDecision";
 import type { PipelineRead } from "./usePipelineJobs";
+import { SelectableButton } from "./SelectableButton";
 
 const signs: Record<JobKind, string> = { passed: "✓", failed: "✕", optional: "!", manual: "▶", other: "–" };
 const minutes = (seconds: number) => `${Math.max(1, Math.round(seconds / 60))} min`;
@@ -54,8 +55,8 @@ function Job({ job, onFindings }: { job: PipelineJob; onFindings: (job: string) 
     <span className="merge-job-time">{kind === "manual" ? "manual" : kind === "other" ? job.status.replaceAll("_", " ") : jobTime(job.seconds)}</span>
   </>;
   // The reason of the failure is on the card already.
-  return findings ? <button type="button" className="merge-job" data-kind={kind} onClick={() => onFindings(job.name)}>{content}</button>
-    : <a className="merge-job" data-kind={kind} href={job.url} target="_blank" rel="noreferrer">{content}</a>;
+  return findings ? <SelectableButton className="merge-job" data-kind={kind} onClick={() => onFindings(job.name)}>{content}</SelectableButton>
+    : <a draggable={false} className="merge-job" data-kind={kind} href={job.url} target="_blank" rel="noreferrer">{content}</a>;
 }
 
 const worst: readonly JobKind[] = ["failed", "optional"];
@@ -68,7 +69,7 @@ function Stages({ jobs, onFindings }: { jobs: readonly PipelineJob[]; onFindings
       const problem = worst.find(kind => own.some(job => jobKind(job) === kind));
       // A phone shows a stage without problems as one line.
       return <details key={name} open={!small || Boolean(problem)}>
-        <summary data-kind={problem ?? "passed"} tabIndex={small ? undefined : -1}>
+        <summary data-kind={problem ?? "passed"} tabIndex={small ? undefined : -1} onClick={small ? undefined : event => event.preventDefault()}>
           <b aria-hidden="true">{signs[problem ?? "passed"]}</b>{name}<small>{formatCount(own.length, "job")}</small>
           <ChevronDownIcon aria-hidden="true" size={14} />
         </summary>

@@ -9,6 +9,7 @@ import { CardFrame, isFront, type CardPosition } from "./CardFrame";
 import { QuestionGallery } from "./QuestionGallery";
 import { chosenOption, QuestionOutcome, UnsentAnswer } from "./QuestionOutcome";
 import { questionRef, useDraft } from "./questionsContext";
+import { SelectableButton } from "./SelectableButton";
 
 function Options({ question, disabled, onChoose }: { question: Question; disabled: boolean; onChoose: (choice: number) => void }) {
   const yesNo = isYesNo(question);
@@ -21,7 +22,7 @@ function Options({ question, disabled, onChoose }: { question: Question; disable
         const option = question.options[choice - 1];
         const recommended = choice === question.recommended;
         return <li key={choice}>
-          <button type="button" className="deck-option" data-answer={yesNo ? choice === yes ? "yes" : "no" : undefined}
+          <SelectableButton className="deck-option" data-answer={yesNo ? choice === yes ? "yes" : "no" : undefined}
             data-recommended={recommended || undefined} disabled={disabled} onClick={() => onChoose(choice)}>
             <span className="deck-option-name">
               {!yesNo && <span className="deck-option-number">{choice}</span>}
@@ -33,7 +34,7 @@ function Options({ question, disabled, onChoose }: { question: Question; disable
             </span>
             <span className="deck-option-point" data-kind="pro"><span role="img" aria-label="For:">+</span><span className="deck-clip" dir="auto">{option.pros}</span></span>
             <span className="deck-option-point" data-kind="con"><span role="img" aria-label="Against:">−</span><span className="deck-clip" dir="auto">{option.cons}</span></span>
-          </button>
+          </SelectableButton>
         </li>;
       })}
     </ol>
@@ -95,7 +96,7 @@ export function DeckCard({ question, outcome, position, missed, pending, width, 
           <section><h3>Context</h3><p className="deck-clip" dir="auto">{question.context}</p></section>
           <section><h3>Problem</h3><p className="deck-clip" dir="auto">{question.problem}</p></section>
         </div>
-        {unfolded && question.details && <div className="deck-details"><Markdown text={question.details} /></div>}
+        {unfolded && question.details && <div className="deck-details"><Markdown text={question.details} copyCode /></div>}
         <div className="deck-advice">
           <section><h3>Recommendation</h3>
             <p className="deck-clip" dir="auto">

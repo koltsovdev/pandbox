@@ -15,12 +15,18 @@ const undoButton = () => screen.queryByRole("button", { name: /^Undo/ });
 let hidden = 0;
 beforeEach(() => {
   hidden = 0;
+  Object.defineProperty(Range.prototype, "getClientRects", { configurable: true, value: () => [
+    { left: 10, right: 140, top: 20, bottom: 38 },
+  ] });
   vi.spyOn(Element.prototype, "clientHeight", "get").mockReturnValue(100);
   vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
     return this.matches("[data-sides]") ? 100 : 100 + hidden;
   });
 });
 afterEach(() => {
+  Reflect.deleteProperty(Range.prototype, "getClientRects");
+  Reflect.deleteProperty(navigator, "clipboard");
+  window.getSelection()?.removeAllRanges();
   cleanup();
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -390,6 +396,7 @@ it("sends the text of the field as an answer, or as a comment on an option", asy
   fireEvent.keyDown(field(), { key: "Enter" });
   expect(front()).toHaveAccessibleName(drafts.question);
   fireEvent.change(field(), { target: { value: "Not this week" } });
+  await wait(600);
   fireEvent.click(card().getByRole("button", { name: /^No/ }));
   await wait(5000);
   expect(answer.mock.calls.map(call => call.slice(1, 3))).toEqual([[17, { choice: 0, text: "Neither" }], [18, { choice: 2, text: "Not this week" }]]);
@@ -496,7 +503,7 @@ it("dictates into the field and never sends by itself", async () => {
   key("1");
   key("ArrowDown");
   drag(0, -200);
-  expect(card().getByRole("button", { name: /Slow down/ })).toBeDisabled();
+  expect(card().getByRole("button", { name: /Slow down/ })).toHaveAttribute("aria-disabled", "true");
   expect(screen.getByRole("button", { name: "Next question" })).toBeDisabled();
   expect(front()).toHaveAccessibleName(limit.question);
   fireEvent.click(card().getByRole("button", { name: "Transcribe" }));
@@ -610,7 +617,7 @@ it.each(["focus", "draft"])("keeps the current field with %s editable while anot
   expect(screen.getByText("Answer pending on another device")).toBeVisible();
   if (mode === "focus") expect(input).toHaveFocus();
   fireEvent.change(input, { target: { value: "Still typing" } });
-  expect(card().getByRole("button", { name: /Slow down/ })).toBeDisabled();
+  expect(card().getByRole("button", { name: /Slow down/ })).toHaveAttribute("aria-disabled", "true");
   expect(card().getByRole("button", { name: "Send" })).toBeDisabled();
   fireEvent.keyDown(input, { key: "Enter" });
   act(() => input.blur());
@@ -619,7 +626,7 @@ it.each(["focus", "draft"])("keeps the current field with %s editable while anot
   await serve(listOf([{ ...limit, last_action: { ...pendingOf(limit).action, state: "cancelled", can_undo: false } }, drafts, later]));
   expect(field()).toBe(input);
   expect(input).toHaveValue("Still typing");
-  expect(card().getByRole("button", { name: /Slow down/ })).toBeEnabled();
+  expect(card().getByRole("button", { name: /Slow down/ })).not.toHaveAttribute("aria-disabled");
   expect(card().getByRole("button", { name: "Send" })).toBeEnabled();
 });
 
@@ -777,4 +784,239 @@ it("drops an expired remote answer without offering Escape for another device", 
   expect(undoButton()).toBeNull();
   expect(front()).toHaveAccessibleName(limit.question);
   expect(screen.getByRole("alert")).toHaveTextContent(/already sent/);
+});
+
+function selectText(text: Element) {
+  const selection = window.getSelection()!;
+  const range = document.createRange();
+  range.selectNodeContents(text);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  fireEvent(document, new Event("selectionchange"));
+  return selection;
+}
+
+it("uses the text cursor on lines and swipes only from their empty tails", async () => {
+  const { ready, answer } = renderQuestions({ open: [drafts, limit] });
+  await ready();
+  const line = card().getByText(drafts.context);
+  const pull = (x: number, dx: number, dy: number) => {
+    fireEvent.mouseDown(line, { clientX: x, clientY: 40 });
+    fireEvent.mouseMove(window, { clientX: x + dx, clientY: 40 + dy });
+    fireEvent.mouseUp(window, { clientX: x + dx, clientY: 40 + dy });
+  };
+  fireEvent.mouseMove(line, { clientX: 50, clientY: 40 });
+  expect(line).toHaveAttribute("data-text-cursor");
+  pull(50, 170, 0);
+  pull(50, 0, -180);
+  expect(answer).not.toHaveBeenCalled();
+  expect(front()).toHaveAccessibleName(drafts.question);
+  fireEvent.mouseMove(line, { clientX: 200, clientY: 40 });
+  expect(line).not.toHaveAttribute("data-text-cursor");
+  act(() => field().focus());
+  const selection = selectText(line);
+  pull(200, 0, 0);
+  expect(field()).not.toHaveFocus();
+  expect(selection.isCollapsed).toBe(true);
+  pull(200, 170, 0);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it("treats indentation and the empty end of a short code line as text", async () => {
+  const { ready, answer } = renderQuestions({ open: [{ ...drafts, details: "~~~\n  const x = 1;\n~~~" }] });
+  await ready();
+  fireEvent.click(card().getByRole("button", { name: "Expand" }));
+  const pre = front().querySelector("pre")!;
+  for (const [target, clientX] of [[pre.querySelector("code")!, 4], [pre, 200]] as const) {
+    const point = { clientX, clientY: 30 };
+    fireEvent.mouseMove(target, point);
+    expect(target).toHaveAttribute("data-text-cursor");
+    expect(fireEvent.mouseDown(target, point)).toBe(true);
+    fireEvent.mouseMove(window, { ...point, clientX: clientX + 180 });
+    expect(front()).not.toHaveAttribute("data-dragging");
+    fireEvent.mouseUp(window, { ...point, clientX: clientX + 180 });
+    fireEvent.click(target);
+  }
+  drag(180, 0, pre);
+  expect(answer).not.toHaveBeenCalled();
+});
+
+it("ignores an option drag that started with the field focused but accepts a fresh click", async () => {
+  const { ready, answer } = renderQuestions({ open: [drafts] });
+  await ready();
+  const option = card().getByRole("button", { name: /^Yes/ });
+  const point = { clientX: 200, clientY: 30 };
+  act(() => field().focus());
+  fireEvent.mouseDown(option, point);
+  fireEvent.mouseMove(option, { ...point, clientX: 206 });
+  fireEvent.mouseUp(option, point);
+  fireEvent.click(option);
+  expect(answer).not.toHaveBeenCalled();
+  act(() => field().focus());
+  fireEvent.mouseDown(option, point);
+  fireEvent.mouseUp(option, point);
+  fireEvent.click(option);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it.each(["Enter", " "])("keeps the option text selectable and activates with %s", async activation => {
+  const { ready, answer } = renderQuestions();
+  await ready();
+  const option = card().getByRole("button", { name: /Slow down/ });
+  const text = card().getByText("Slow down");
+  fireEvent.mouseDown(text, { clientX: 20, clientY: 30 });
+  const selection = selectText(text);
+  fireEvent.mouseUp(text, { clientX: 100, clientY: 30 });
+  fireEvent.click(text);
+  expect(selection.toString()).toBe("Slow down");
+  expect(answer).not.toHaveBeenCalled();
+  selection.removeAllRanges();
+  fireEvent.keyDown(option, { key: activation });
+  fireEvent.keyUp(option, { key: activation });
+  expect(answer.mock.calls[0][2].choice).toBe(2);
+  await wait();
+});
+
+it("keeps the anchor for Shift-click on option text without answering", async () => {
+  const { ready, answer } = renderQuestions();
+  await ready();
+  const text = card().getByText("Slow down");
+  const selection = selectText(text);
+  selection.getRangeAt(0).setEnd(text.firstChild!, 4);
+  const point = { clientX: 100, clientY: 30, shiftKey: true };
+  expect(fireEvent.mouseDown(text, point)).toBe(true);
+  expect(selection.toString()).toBe("Slow");
+  selection.extend(text.firstChild!, 9);
+  fireEvent.mouseUp(text, point);
+  fireEvent.click(text, point);
+  expect(selection.toString()).toBe("Slow down");
+  expect(answer).not.toHaveBeenCalled();
+});
+
+it("ignores even a one-character drag, then accepts a click on that same text", async () => {
+  const { ready, answer } = renderQuestions();
+  await ready();
+  const text = card().getByText("Slow down");
+  const point = { clientX: 20, clientY: 30 };
+  fireEvent.mouseDown(text, point);
+  const selection = selectText(text);
+  selection.getRangeAt(0).setEnd(text.firstChild!, 1);
+  fireEvent.mouseUp(text, { ...point, clientX: 24 });
+  fireEvent.click(text);
+  expect(selection.toString()).toBe("S");
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.mouseDown(text, point);
+  fireEvent.mouseUp(text, point);
+  fireEvent.click(text);
+  expect(selection.isCollapsed).toBe(true);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it("does not let a double click answer the next question, but still accepts a swipe", async () => {
+  const { ready, answer } = renderQuestions();
+  await ready();
+  fireEvent.click(card().getByText("Slow down"));
+  fireEvent.click(card().getByText("Yes"));
+  expect(answer).toHaveBeenCalledOnce();
+  drag(170, 0);
+  expect(answer).toHaveBeenCalledTimes(2);
+  await wait();
+});
+
+it("accepts a keyboard submission immediately after a click", async () => {
+  const { ready, answer } = renderQuestions();
+  await ready();
+  fireEvent.click(card().getByText("Slow down"));
+  fireEvent.change(field(), { target: { value: "Later" } });
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(answer).toHaveBeenCalledTimes(2);
+  await wait();
+});
+
+it("cancels a touch swipe when a long press selects text and ignores the click from a handle", async () => {
+  const { ready, answer } = renderQuestions({ open: [drafts, limit] });
+  await ready();
+  const text = card().getByText("Yes");
+  const touch = (x: number) => ({ clientX: x, clientY: 20 });
+  fireEvent.touchStart(text, { touches: [touch(10)] });
+  fireEvent.touchMove(text, { touches: [touch(30)] });
+  expect(front()).toHaveAttribute("data-dragging");
+  const selection = selectText(text);
+  expect(front()).not.toHaveAttribute("data-dragging");
+  fireEvent.touchEnd(text, { changedTouches: [touch(200)] });
+  fireEvent.touchStart(text, { touches: [touch(10)] });
+  expect(selection.isCollapsed).toBe(true);
+  fireEvent.touchMove(text, { touches: [touch(200)] });
+  fireEvent.touchEnd(text, { changedTouches: [touch(200)] });
+  fireEvent.click(text);
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.touchStart(text, { touches: [touch(10)] });
+  fireEvent.touchEnd(text, { changedTouches: [touch(10)] });
+  fireEvent.click(text);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it("leaves Shift+arrows to the browser and consumes the first plain arrow or Escape with a selection", async () => {
+  const { ready, answer, undo } = renderQuestions();
+  await ready();
+  key("1");
+  await wait();
+  const line = card().getByText(drafts.context);
+  const selection = selectText(line);
+  for (const key of ["ArrowDown", "ArrowLeft"]) expect(fireEvent.keyDown(window, { key, shiftKey: true })).toBe(true);
+  expect(selection.toString()).toBe(drafts.context);
+  key("Escape");
+  expect(selection.isCollapsed).toBe(true);
+  expect(undo).not.toHaveBeenCalled();
+  selectText(line);
+  key("ArrowRight");
+  expect(selection.isCollapsed).toBe(true);
+  expect(answer).toHaveBeenCalledOnce();
+  key("ArrowRight");
+  expect(answer).toHaveBeenCalledTimes(2);
+  await wait();
+});
+
+function clickWithMovement(button: HTMLElement, start: HTMLElement = button) {
+  fireEvent.mouseDown(start, { clientX: 20, clientY: 30 });
+  fireEvent.mouseMove(button, { clientX: 28, clientY: 30 });
+  fireEvent.mouseUp(button, { clientX: 28, clientY: 30 });
+  fireEvent.click(button, { detail: 1 });
+}
+
+it("lets Send handle its own mouse movement but blocks a drag from card text onto Send", async () => {
+  const { ready, answer } = renderQuestions({ open: [drafts] });
+  await ready();
+  fireEvent.change(field(), { target: { value: "My answer" } });
+  const send = card().getByRole("button", { name: "Send" });
+  clickWithMovement(send, card().getByText(drafts.context));
+  expect(answer).not.toHaveBeenCalled();
+  clickWithMovement(send);
+  expect(answer).toHaveBeenCalledOnce();
+  await wait();
+});
+
+it.each(["  echo demo  ", "  echo demo  \n", "echo two\n\n"])("copies and manually selects just the authored code %j", async code => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Denied"));
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  const details = ["Before", "", "~~~", code, "~~~", "After"].join("\n");
+  const { ready, answer } = renderQuestions({ open: [{ ...limit, details }] });
+  await ready();
+  fireEvent.click(card().getByRole("button", { name: "Expand" }));
+  const button = card().getByRole("button", { name: "Copy code" });
+  drag(180, 0, button);
+  clickWithMovement(button);
+  await wait();
+  expect(writeText).toHaveBeenCalledWith(code);
+  expect(button).toHaveAccessibleName("Copied");
+  await wait(2000);
+  expect(button).toHaveAccessibleName("Copy code");
+  fireEvent.click(button);
+  await wait();
+  expect(window.getSelection()?.toString()).toBe(code);
+  expect(answer).not.toHaveBeenCalled();
 });

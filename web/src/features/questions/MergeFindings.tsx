@@ -6,6 +6,7 @@ import { isSmallWindow } from "./cardFit";
 import { readFinding } from "./mergeDecision";
 import { findingCount, MergePipeline, PipelineNote } from "./MergePipeline";
 import type { PipelineRead } from "./usePipelineJobs";
+import { SelectableButton } from "./SelectableButton";
 
 /** GitLab's severities, the worst first, and their marks. */
 const levels = new Map([["blocker", "P0"], ["critical", "P1"], ["major", "P2"], ["minor", "P3"], ["info", "Info"]]);
@@ -33,9 +34,9 @@ function Row({ finding, open, onToggle }: { finding: Finding; open: boolean; onT
   const { title, sections } = readFinding(finding.description);
   const mark = markOf(finding.severity);
   return <li>
-    <button type="button" className="merge-finding" data-level={mark} aria-expanded={open} onClick={onToggle}>
+    <SelectableButton className="merge-finding" data-level={mark} aria-expanded={open} onClick={onToggle}>
       <b>{mark}</b><span dir="auto">{title}</span><ChevronDownIcon aria-hidden="true" size={14} />
-    </button>
+    </SelectableButton>
     {open && <Details finding={finding} sections={sections} />}
   </li>;
 }

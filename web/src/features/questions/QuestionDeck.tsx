@@ -8,6 +8,8 @@ import { answerRoom, isYesNo } from "./answers";
 import type { AnswerVoice } from "./AnswerField";
 import { isFront } from "./CardFrame";
 import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
+import { cardSelection } from "./cardSelection";
+import { DisableSelectableButtons } from "./SelectableButton";
 import { DeckFooter } from "./DeckFooter";
 import { MergeCard } from "./MergeCard";
 import { isMerge, type OpenCard } from "./mergeDecision";
@@ -46,7 +48,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
   const [widths, setWidths] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [room, setRoom] = useState(0);
   const place = useRef(0);
-  const decided = useRef({ at: -Infinity, merge: false });
+  const decided = useRef(-Infinity);
 
   const [editing, setEditing] = useState<string>();
   const blockedUntil = useRef(0);
@@ -105,19 +107,15 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
   const respond = (choice: number, text: string) => {
     const room = answerRoom(text);
     if (!current || current.missed || current.pending || Date.now() < blockedUntil.current || dictating || !choice && !text.trim() || room !== undefined && room < 0) return;
-    decided.current = { at: Date.now(), merge: isMerge(current.question) };
+    decided.current = Date.now();
     if (!reducedMotion) setLeaving({ key: current.key, unfolded, to: !choice || !swipe ? "up" : choice === swipedChoice(1) ? "right" : "left" });
     select();
     answer(current.question, { choice, text });
   };
   const choose = (choice: number) => { if (current) respond(choice, drafts.get(current.key).text); };
-  // The second press of a double click falls on the next card, whose buttons
-  // stand at the same place. It must not merge anything, nor send a merge at
-  // once by answering the next question. The keys and a swipe do not wait.
+  // A double click must not also answer the card that moves into the same spot.
   const press = (decide: () => void) => {
-    const { at, merge } = decided.current;
-    const guarded = merge || current !== undefined && isMerge(current.question);
-    if (!guarded || Date.now() - at >= doubleClickMs) decide();
+    if (Date.now() - decided.current >= doubleClickMs) decide();
   };
   const takeBack = async () => {
     const result = undo();
@@ -177,6 +175,16 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || root.current?.closest("[inert]")) return;
     if (event.target instanceof Element && event.target.closest("[data-question-gallery]")) return;
     const field = focusedField();
+    const arrow = event.key.startsWith("Arrow");
+    if (arrow && event.shiftKey) return;
+    if (!field && (arrow || event.key === "Escape")) {
+      const selection = cardSelection(stage.current?.querySelector("[data-front]") ?? null);
+      if (selection) {
+        selection.removeAllRanges();
+        event.preventDefault();
+        return;
+      }
+    }
     if (event.key === "Escape") {
       if (event.repeat) return;
       if (field) field.blur();
@@ -231,6 +239,10 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
       <Button variant="link" className="deck-answered" onClick={onAnswered}>Answered</Button>
     </div>
     <div className="deck-stage" ref={stage}
+      onKeyDownCapture={event => {
+        // Keyboard activation and form submission are independent of the previous click.
+        if (event.key === "Enter" || event.key === " ") decided.current = -Infinity;
+      }}
       onFocusCapture={event => { if (event.target.matches(editable)) setEditing(currentKey); }}
       onBlurCapture={event => { if (event.target.matches(editable)) setEditing(undefined); }}>
       {!current && <div className="deck-done">
@@ -278,7 +290,9 @@ function DeckSlot({ body, question, outcome, ...card }: Omit<DeckCardProps, "bod
   const front = isFront(card.position);
   useLayoutEffect(() => { if (front) body.current = own.current; }, [front, body]);
   return isMerge(question) ? <fieldset disabled={card.pending} style={{ display: "contents" }}>
-    <MergeCard {...card} question={question} body={own} />
+    <DisableSelectableButtons value={Boolean(card.pending)}>
+      <MergeCard {...card} question={question} body={own} />
+    </DisableSelectableButtons>
   </fieldset>
     : <DeckCard {...card} question={question} outcome={outcome} body={own} />;
 }
