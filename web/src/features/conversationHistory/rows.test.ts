@@ -20,8 +20,12 @@ it("names an agent of a pair by its role until the agent is known", () => {
 
 it.each([
   [{ text: "Go on" }, "input"],
+  [{ text: "Go on", from_web: false }, "input"],
+  [{ text: "Answer", question_id: 17 }, "input"],
   [{ text: "Answer", question_id: 17, from_web: true }, "input"],
   [{ text: "Update", question_id: 18, from_web: false }, "system"],
 ])("counts what Pandbox writes about a merge request as a system notice: %j", (data, source) => {
-  expect(historySource({ conversation_id: "room", seq: 1, at: "2026-12-26T10:00:00Z", type: "user.input", data })).toBe(source);
+  for (const type of ["user.input", "message.edited"]) {
+    expect(historySource({ conversation_id: "room", seq: 1, at: "2026-12-26T10:00:00Z", type, data })).toBe(source);
+  }
 });

@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/koltsovdev/pandbox/internal/agents"
 	"github.com/koltsovdev/pandbox/internal/anchorplacement"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -39,7 +38,11 @@ func (e Event) historyWire() WireEvent {
 	case EventConversationResumed:
 		fields = "reason"
 	case EventAgentProcess:
-		fields = "reason instructions"
+		fields = "reason"
+		resume := historyObject(e.Data["settings"])["resume"] == true
+		if e.Data["instructions"] != instructionsMark && usesStartInstructions(e.Agent, resume) {
+			fields += " instructions"
+		}
 	case EventAgentMessenger:
 		fields = "state text"
 	case EventAgentStatus:
@@ -105,9 +108,6 @@ func (e Event) historyWire() WireEvent {
 			data["options"] = options
 		}
 	}
-	if e.Type == EventAgentProcess && !e.toldInstructions() {
-		delete(data, "instructions")
-	}
 	if e.Type == EventAgentTurn {
 		if usage := historyFields(historyObject(e.Data["usage"]), strings.Join(metricOrder, " ")); len(usage) != 0 {
 			data["usage"] = usage
@@ -120,14 +120,6 @@ func (e Event) historyWire() WireEvent {
 	}
 	e.Data, e.FileExport = data, nil
 	return WireEvent{ConversationID: e.ConversationID, Event: e}
-}
-
-// toldInstructions reports whether the started process took the instructions
-// its record names. A resumed Codex thread keeps those of its thread/start,
-// and the record of a service-controlled start holds only a mark.
-func (e Event) toldInstructions() bool {
-	return e.Data["instructions"] != instructionsMark &&
-		(e.Agent != agents.Codex || historyObject(e.Data["settings"])["resume"] != true)
 }
 
 func historyFields(data map[string]any, fields string) map[string]any {

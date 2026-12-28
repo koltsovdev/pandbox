@@ -92,17 +92,12 @@ function saveFile(blob: Blob, name: string) {
   URL.revokeObjectURL(url);
 }
 
-function AttachmentCard({ file, preview, download, onVisible, onOpen, onImageError }: {
-  file: AttachmentFile; preview?: Preview; download?: "waiting" | "failed";
-  onVisible: () => void; onOpen: () => void; onImageError: () => void;
-}) {
+function useThumbnail(file: AttachmentFile, preview: Preview | undefined, onVisible: () => void) {
   const card = useRef<HTMLButtonElement>(null);
-  const description = useId();
   const visible = useRef(onVisible);
   visible.current = onVisible;
   const kind = attachmentKind(file.name);
-  const unavailable = file.unavailable || preview?.state === "missing";
-  const interactive = !file.upload && !unavailable;
+  const interactive = !file.upload && !file.unavailable;
   const wantsThumbnail = interactive && kind === "image" && !preview && (file.size ?? 0) <= thumbnailMaxBytes;
 
   useEffect(() => {
@@ -127,6 +122,30 @@ function AttachmentCard({ file, preview, download, onVisible, onOpen, onImageErr
     };
   }, [wantsThumbnail]);
 
+  return card;
+}
+
+function ViewerThumbnail({ file, preview, onVisible, onOpen, current }: {
+  file: AttachmentFile; preview?: Preview; onVisible: () => void; onOpen: () => void; current: boolean;
+}) {
+  const button = useThumbnail(file, preview, onVisible);
+  useEffect(() => {
+    if (current) button.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [current]);
+  return <button ref={button} type="button" data-kind={attachmentKind(file.name)} aria-label={`Show ${file.name}`} aria-current={current || undefined} onClick={onOpen}>
+    <AttachmentThumbnail file={file} preview={preview} />
+  </button>;
+}
+
+function AttachmentCard({ file, preview, download, onVisible, onOpen, onImageError }: {
+  file: AttachmentFile; preview?: Preview; download?: "waiting" | "failed";
+  onVisible: () => void; onOpen: () => void; onImageError: () => void;
+}) {
+  const card = useThumbnail(file, preview, onVisible);
+  const description = useId();
+  const kind = attachmentKind(file.name);
+  const unavailable = file.unavailable || preview?.state === "missing";
+  const interactive = !file.upload && !unavailable;
   const size = attachmentSize(file, preview);
   const status = file.upload === "uploading" ? "Uploading…" : file.upload ? "Not uploaded" : unavailable ? "File unavailable"
     : download === "waiting" ? "Downloading…" : undefined;
@@ -241,6 +260,7 @@ export function Attachments({ files, isMissing }: { files: readonly AttachmentFi
   }
 
   const viewed = open === undefined ? undefined : files[open];
+  const hasImages = viewed && files.some(file => attachmentKind(file.name) === "image");
   return <>
     <ul className="ui-attachments" aria-label="Files">
       {files.map((file, index) => <li key={file.key}>
@@ -251,6 +271,9 @@ export function Attachments({ files, isMissing }: { files: readonly AttachmentFi
       </li>)}
     </ul>
     {viewed && open !== undefined && <AttachmentViewer files={files} index={open} preview={previews.get(viewed.key)}
+      thumbnails={hasImages && files.length > 1 && files.map((file, index) =>
+        <ViewerThumbnail key={file.key} file={file} preview={previews.get(file.key)} current={index === open}
+          onVisible={() => void load(file, true)} onOpen={() => show(index)} />)}
       downloading={downloads.get(viewed.key)} onShow={show} onClose={close}
       onRetry={() => void load(viewed, false)} onDownload={() => void download(viewed)}
       onImageError={() => notAnImage(viewed)} />}

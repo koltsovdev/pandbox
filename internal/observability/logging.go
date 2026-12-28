@@ -28,6 +28,10 @@ const logQueueBytes = 512 << 10
 const logEventBytes = 16 << 10
 const logWriteBudget = 250 * time.Millisecond
 
+// The background UDP writer also serializes and compresses the message
+// within this deadline. Close has its own shorter drain period.
+const udpWriteBudget = 2 * time.Second
+
 type LoggingConfig struct {
 	Address, Environment, Component, DeploymentID, Level string
 	Transport, Endpoint, OutboxDir                       string
@@ -278,7 +282,7 @@ func (e *Exporter) run(ctx context.Context) {
 			p.message.Extra["_exported_at"] = time.Now().UTC().Format(time.RFC3339Nano)
 		}
 		gelfFields.FilterMessage(p.message)
-		timer := time.AfterFunc(logWriteBudget, func() { _ = writer.Close() })
+		timer := time.AfterFunc(udpWriteBudget, func() { _ = writer.Close() })
 		err := writer.WriteMessage(p.message)
 		stopped := timer.Stop()
 		if err != nil || !stopped {

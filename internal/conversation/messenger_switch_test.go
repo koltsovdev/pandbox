@@ -329,6 +329,13 @@ func TestCodexMessengerSwitchTellsTheResumedThread(t *testing.T) {
 		if len(resumes) != 1 || p.ConversationID != first.ConversationID {
 			t.Fatalf("generation %d resumes = %v", p.Generation, resumes)
 		}
+		events := room.processEvents(Primary, p.Generation)
+		if len(events) != 1 {
+			t.Fatalf("generation %d has %d start records", p.Generation, len(events))
+		}
+		if _, shown := events[0].historyWire().Data["instructions"]; shown {
+			t.Fatalf("generation %d shows instructions on resume", p.Generation)
+		}
 		params := resumes[0]["params"].(map[string]any)
 		_, servers := params["config"].(map[string]any)["mcp_servers"]
 		return servers
@@ -361,6 +368,21 @@ func TestCodexMessengerSwitchTellsTheResumedThread(t *testing.T) {
 		t.Fatalf("off: notices %q", texts)
 	}
 	shown(2, off, "off", messengerOffNotice)
+
+	// A new thread with the messenger gets its rules at thread/start.
+	fresh := rs.open(codexRoomRequest("fresh", "42", session.MessengerAll))
+	fresh.start()
+	p := fresh.stored().View(Primary)
+	starts := inputsWithMethod(t, fresh.executions.process(p.ExecutionID), "thread/start")
+	events := fresh.processEvents(Primary, p.Generation)
+	if len(starts) != 1 || len(events) != 1 {
+		t.Fatalf("got %d thread starts and %d start records", len(starts), len(events))
+	}
+	want := startInstructions(&p, nil, processTools{Messenger: true})
+	sent := starts[0]["params"].(map[string]any)["developerInstructions"]
+	if got := events[0].historyWire().Data["instructions"]; got != want || sent != want {
+		t.Fatalf("fresh thread instructions: history = %q, sent = %q, want %q", got, sent, want)
+	}
 }
 
 func TestCodexMessengerNoticeRefusedStillStarts(t *testing.T) {

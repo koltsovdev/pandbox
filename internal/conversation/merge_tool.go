@@ -19,11 +19,11 @@ const mergeRequestRequest = "user.merge.request"
 // decided yet.
 const waitingMergeLimit = 3
 
-// mergeTools reports whether the next process of role gets request_merge. An
-// older runtime refuses the whole list of tools for an unknown one, so only a
+// mergeTools checks whether request_merge can accompany the question tools.
+// An older runtime refuses the whole list for an unknown tool, so only a
 // definite answer offers it.
-func (r *runner) mergeTools(role Role) bool {
-	if r.service.mergeRequests == nil || !r.questionTools(role) {
+func (r *runner) mergeTools() bool {
+	if r.service.mergeRequests == nil {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(r.ctx, lookupTimeout)

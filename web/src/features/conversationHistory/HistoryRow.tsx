@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { memo, useEffect, useState, type RefObject } from "react";
 import { IconUser } from "@tabler/icons-react";
 import { AGENTS, agentBadgeURL, isAgentKind } from "../../agents";
 import { api, APIError } from "../../api";
@@ -6,24 +6,22 @@ import { Attachments } from "../../ui/Attachments";
 import type { AttachmentFile, UploadState } from "../../ui/attachmentTypes";
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
-import { Disclosure, DisclosureIndicator } from "../../ui/Disclosure";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
 import { attachmentDisplayName, attachmentMessageBody } from "./attachmentNames";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
-import { feedAgentLabel, humanize, isRestart, numberField, objectField, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
+import { feedAgentLabel, humanize, isPandboxInput, isRestart, numberField, objectField, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistoryEvent } from "./types";
-import { Card, CardContent, type Expansion } from "./HistoryCard";
+import { Card, CardContent, Details, type Expansion } from "./HistoryCard";
+import { MessengerNotice, ProcessStart, ReadyRow } from "./InstructionRows";
 import { QuestionRow } from "./QuestionRow";
 import type { FeedPost } from "./projectFeed";
 
 /** Pandbox itself wrote it, also when it names the agent it is about. */
 function fromPandbox(event: HistoryEvent) {
-  // What became of a merge request.
-  if (event.type === "user.input") return questionNumber(event.data) !== undefined && event.data?.from_web === false;
-  return event.type === "agent.messenger" || event.type === "agent.process" && !isRestart(event);
+  return isPandboxInput(event) || event.type === "agent.messenger" || event.type === "agent.process" && !isRestart(event);
 }
 
 function author(event: HistoryEvent, pair: boolean, agents: ReadonlyMap<string, string>) {
@@ -35,27 +33,9 @@ function author(event: HistoryEvent, pair: boolean, agents: ReadonlyMap<string, 
     : name ?? "Pandbox";
 }
 
-function Details({ id, title, children, expansion }: { id: string; title: string; children: ReactNode; expansion: Expansion }) {
-  const open = expansion.expandedSections.has(id);
-  return <Disclosure className="history-details" open={open}
-    onToggle={event => expansion.setOpen(id, event.currentTarget.open)}
-    summary={<summary><DisclosureIndicator>{title}</DisclosureIndicator></summary>}>
-    {open && children}
-  </Disclosure>;
-}
-
 function TextDetails({ id, title, value, expansion }: { id: string; title: string; value?: string; expansion: Expansion }) {
   if (!value) return null;
   return <Details id={id} title={title} expansion={expansion}><pre>{value}</pre></Details>;
-}
-
-/** Text Pandbox gave an agent: exactly as sent, without a scroll area of its own. */
-function FullText({ id, title, caption, value, expansion }: { id: string; title: string; caption?: string; value?: string; expansion: Expansion }) {
-  if (!value) return null;
-  return <Details id={id} title={title} expansion={expansion}>
-    {caption && <p className="history-muted">{caption}</p>}
-    <pre className="history-full-text">{value}</pre>
-  </Details>;
 }
 
 function ToolClock({ started }: { started: string }) {
@@ -288,16 +268,7 @@ function Observation({ row, expansion, agents, pair }: Pick<PostProps, "row" | "
   const percentage = numberField(data, "percentage");
   const sandbox = textField(data, "sandbox");
   if (event.type === "conversation.status" && state === "active") {
-    const names = [...agents.values()];
-    return <>
-      <p className="history-message-body">{names.length > 1 ? "Pair is ready" : "Ready"}{names.length > 0 ? `: ${names.join(" and ")}.` : "."}</p>
-      {data?.instructions_follow === true && <p className="history-hint">
-        {data.asks_questions === true && "Ask you questions is on. "}
-        {pair ? "Each agent gets its" : "The agent gets its"} instructions with its first message, and they appear here.
-      </p>}
-      <FullText id={`${row.key}/environment`} title="Environment guide" value={textField(data, "environment_guide")} expansion={expansion}
-        caption={`Prepared by Pandbox for the instruction files of ${pair ? "both agents" : "the agent"}.`} />
-    </>;
+    return <ReadyRow row={row} expansion={expansion} pair={pair} agents={agents} />;
   }
   if (event.type === "operation.state" && state === "noop" && reason === "target_ended") {
     return <p className="history-message-body">{author(event, pair, agents)}’s target turn has ended.</p>;
@@ -314,22 +285,6 @@ function Observation({ row, expansion, agents, pair }: Pick<PostProps, "row" | "
       {detail && <p className="history-message-body" dir="auto">{detail}</p>}
     </div>
     <TextDetails id={`${row.key}/stderr`} title="End of stderr" value={textField(data, "stderr_tail")} expansion={expansion} />
-  </>;
-}
-
-function instructionsTitle(event: HistoryEvent, pair: boolean) {
-  const name = isAgentKind(event.agent) ? AGENTS[event.agent].label : "the agent";
-  const role = event.role === "peer" ? " (Peer)" : pair ? " (Primary)" : "";
-  return `Instructions for ${name}${role}`;
-}
-
-function ProcessStart(props: Pick<PostProps, "row" | "expansion" | "agents" | "pair">) {
-  const { row, expansion, pair } = props;
-  const restart = isRestart(row.event);
-  return <>
-    {restart && <Observation {...props} />}
-    <FullText id={`${row.key}/instructions`} title={restart ? "New instructions" : instructionsTitle(row.event, pair)}
-      value={row.instructions} expansion={expansion} />
   </>;
 }
 
@@ -377,12 +332,11 @@ function RowContent({ row, sandbox, active, expansion, agents, pair, fullText }:
     case "user.input":
       return <MessageCard row={row} sandbox={sandbox} active={active} expansion={expansion} agents={agents} pair={pair} />;
     case "agent.process":
-      return <ProcessStart row={row} expansion={expansion} agents={agents} pair={pair} />;
+      return <ProcessStart row={row} expansion={expansion} pair={pair}>
+        <Observation row={row} expansion={expansion} agents={agents} pair={pair} />
+      </ProcessStart>;
     case "agent.messenger":
-      return <>
-        <p className="history-message-body">Messenger is {data?.state === "on" ? "on" : "off"} now.</p>
-        <FullText id={`${row.key}/told`} title="What Codex was told" value={textField(data, "text")} expansion={expansion} />
-      </>;
+      return <MessengerNotice row={row} expansion={expansion} />;
     default:
       return <Observation row={row} expansion={expansion} agents={agents} pair={pair} />;
   }
@@ -444,10 +398,10 @@ function AnchorStatus({ row, expansion }: { row: FeedPost; expansion: Expansion 
 export const HistoryRowContent = memo(function HistoryRowContent(props: PostProps) {
   const { row, expansion } = props;
   const { event } = row;
-  const input = event.type === "user.input" && event.data?.from_web !== false;
+  const input = event.type === "user.input" && !isPandboxInput(event);
   const name = author(event, props.pair, props.agents);
   const agent = isAgentKind(event.agent) ? agentBadgeURL(event.agent) : undefined;
-  const icon = input ? props.ownerAvatar : event.type === "user.input" || fromPandbox(event) ? undefined : agent;
+  const icon = input ? props.ownerAvatar : fromPandbox(event) ? undefined : agent;
   const outcome = row.outcome ?? (event.type === "agent.turn" ? event : undefined);
   const done = outcome?.data?.status === "completed" ? outcome : undefined;
   const showDoneLabel = done && row.hideBody && !row.thinking.length && !row.tools.length && !row.replies.length;

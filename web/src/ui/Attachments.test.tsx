@@ -215,3 +215,184 @@ it("downloads a file once when its card is clicked again during the download", a
   await waitFor(() => expect(saved).toEqual(["report.pdf"]));
   expect(fetched).toEqual(["report.pdf"]);
 });
+
+// Supply the dimensions and pointer capture that a browser gives the stage.
+async function loadImage(name: string, width: number, height: number) {
+  const image = await within(screen.getByRole("dialog")).findByRole("img", { name });
+  const pane = image.parentElement!;
+  Object.defineProperties(image, { naturalWidth: { value: width }, naturalHeight: { value: height } });
+  Object.defineProperties(pane, { clientWidth: { value: 600, configurable: true }, clientHeight: { value: 400 } });
+  pane.setPointerCapture = vi.fn();
+  fireEvent.load(image);
+  return { image, pane };
+}
+
+const control = (name: string) => within(screen.getByRole("dialog")).getByRole("button", { name });
+function doubleTap(target: HTMLElement) {
+  for (let i = 0; i < 2; i++) {
+    fireEvent.pointerDown(target, { pointerId: 1, button: 0, clientX: 200, clientY: 100 });
+    fireEvent.pointerUp(target, { pointerId: 1, clientX: 200, clientY: 100 });
+  }
+}
+
+it("fits images, resets zoom across files and makes a mixed message navigable from the strip", async () => {
+  const { files, settle } = heldFiles(["a.png", "notes.txt", "b.png"], {}, { "notes.txt": ["Plain text"] });
+  show(files);
+  fireEvent.click(card("a.png"));
+  await settle("a.png");
+  const { image, pane } = await loadImage("a.png", 1000, 800);
+  expect(image.style.width).toBe("500px");
+  expect(screen.getByText(/1000 × 800 · 1 of 3/)).toBeVisible();
+  expect(control("Zoom out")).toBeDisabled();
+  fireEvent.click(control("Zoom in"));
+  expect(image.style.width).toBe("625px");
+  fireEvent.click(control("Zoom out"));
+  doubleTap(image);
+  expect(screen.getByText("100%")).toBeVisible();
+  doubleTap(image);
+  expect(screen.getByText("50%")).toBeVisible();
+  fireEvent.wheel(pane, { deltaY: -120 });
+  expect(image.style.width).toBe("500px");
+  expect(fireEvent.wheel(pane, { ctrlKey: true, deltaY: -120 })).toBe(false);
+  expect(parseFloat(image.style.width)).toBeGreaterThan(500);
+  fireEvent.click(control("Show notes.txt"));
+  await settle("notes.txt");
+  expect(await screen.findByText("Plain text")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
+  fireEvent.click(control("Show b.png"));
+  await settle("b.png");
+  const small = await loadImage("b.png", 200, 100);
+  expect(small.image.style.width).toBe("200px");
+  expect(control("Show b.png")).toHaveAttribute("aria-current", "true");
+  doubleTap(small.image);
+  expect(small.image.style.width).toBe("400px");
+});
+
+it("opens tall images at the top, pans after a pinch and only swipes between files at fit", async () => {
+  const { files, settle } = heldFiles(["tall.png", "next.png"]);
+  show(files);
+  fireEvent.click(card("tall.png"));
+  await settle("tall.png");
+  const { image, pane } = await loadImage("tall.png", 1200, 3600);
+  expect(image.style.width).toBe("600px");
+  expect(pane.scrollTop).toBe(0);
+  const point = (pointerId: number, clientX: number) => ({ button: 0, pointerId, clientX, clientY: 100 });
+  const touches = (...xs: number[]) => {
+    const points = xs.map((clientX, identifier) => ({ identifier, clientX, clientY: 100, target: image }));
+    return { touches: points, changedTouches: points };
+  };
+  fireEvent.touchStart(image, touches(100));
+  fireEvent.touchStart(image, touches(100, 200));
+  fireEvent.touchMove(image, touches(100, 300));
+  fireEvent.touchEnd(image, { ...touches(100, 300), touches: [] });
+  expect(image.style.width).toBe("1200px");
+  const swipe = () => {
+    fireEvent.touchStart(image, touches(300));
+    fireEvent.touchMove(image, touches(100));
+    fireEvent.touchEnd(image, { ...touches(100), touches: [] });
+  };
+  swipe();
+  expect(control("Show tall.png")).toHaveAttribute("aria-current", "true");
+  const left = pane.scrollLeft;
+  fireEvent.pointerDown(pane, point(1, 300));
+  fireEvent.pointerMove(pane, point(1, 100));
+  fireEvent.pointerUp(pane, point(1, 100));
+  expect(pane.scrollLeft).toBe(left + 200);
+  expect(control("Show tall.png")).toHaveAttribute("aria-current", "true");
+  fireEvent.click(control("Fit image"));
+  swipe();
+  expect(screen.getByRole("dialog", { name: "next.png" })).toBeVisible();
+});
+
+it("keeps the current image when a vertical scroll ends sideways", async () => {
+  const { files, settle } = heldFiles(["tall.png", "next.png"]);
+  show(files);
+  fireEvent.click(card("tall.png"));
+  await settle("tall.png");
+  const { image, pane } = await loadImage("tall.png", 1200, 3600);
+  const touch = (clientX: number, clientY: number) => {
+    const points = [{ clientX, clientY, identifier: 0, target: image }];
+    return { touches: points, changedTouches: points };
+  };
+  fireEvent.touchStart(image, touch(160, 160));
+  fireEvent.touchMove(image, touch(160, 120));
+  pane.scrollTop = 40;
+  fireEvent.touchEnd(image, { ...touch(100, 130), touches: [] });
+  expect(control("Show tall.png")).toHaveAttribute("aria-current", "true");
+  expect(pane.scrollTop).toBe(40);
+
+  fireEvent.touchStart(image, touch(160, 160));
+  fireEvent.touchMove(image, touch(100, 160));
+  fireEvent.touchEnd(image, { ...touch(100, 160), touches: [] });
+  expect(screen.getByRole("dialog", { name: "next.png" })).toBeVisible();
+});
+
+it("suppresses the follow-up click only when a tap dismisses the viewer", async () => {
+  const { files, settle } = heldFiles(["only.png"]);
+  show(files);
+  fireEvent.click(card("only.png"));
+  await settle("only.png");
+  const { image, pane } = await loadImage("only.png", 100, 80);
+  const tap = (target: HTMLElement) => {
+    const point = { target, clientX: 10, clientY: 10 };
+    fireEvent.touchStart(target, { touches: [point], changedTouches: [point] });
+    return fireEvent.touchEnd(target, { touches: [], changedTouches: [point], cancelable: true });
+  };
+  expect(tap(image)).toBe(true);
+  expect(tap(pane)).toBe(false);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+it("omits the strip for a single image", async () => {
+  const { files, settle } = heldFiles(["only.png"]);
+  show(files);
+  fireEvent.click(card("only.png"));
+  await settle("only.png");
+  await loadImage("only.png", 100, 80);
+  expect(screen.queryByRole("button", { name: "Show only.png" })).toBeNull();
+});
+
+it("fits a cached phone screenshot on every open through the real dialog portal", async () => {
+  const { files, settle, fetched } = heldFiles(["phone.png"]);
+  render(<MantineProvider><Attachments files={files} isMissing={() => false} /></MantineProvider>);
+  await bringIntoView(["phone.png"]);
+  await settle("phone.png");
+  await waitFor(() => expect(card("phone.png").querySelector("img")).toBeTruthy());
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(card("phone.png"));
+    await screen.findByRole("dialog");
+    const { image } = await loadImage("phone.png", 900, 2100);
+    expect(parseFloat(image.style.width)).toBeCloseTo(900 * (400 / 2100));
+    fireEvent.click(control("Zoom in"));
+    fireEvent.click(control("Close"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(fetched).toEqual(["phone.png"]);
+});
+
+it("keeps the same row of a tall image in view on resize and closes on a stationary background press", async () => {
+  let resize!: () => void;
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(callback: () => void) { resize = callback; }
+    observe() {}
+    disconnect() {}
+  });
+  const { files, settle } = heldFiles(["page.png"]);
+  show(files);
+  fireEvent.click(card("page.png"));
+  await settle("page.png");
+  const { pane, image } = await loadImage("page.png", 1200, 3600);
+  pane.scrollTop = 500;
+  Object.defineProperty(pane, "clientWidth", { value: 300 });
+  act(() => resize());
+  expect(image.style.width).toBe("300px");
+  expect(pane.scrollTop).toBe(250);
+  const press = { pointerId: 1, button: 0, clientY: 100 };
+  fireEvent.pointerDown(pane, press);
+  fireEvent.pointerMove(pane, { ...press, clientY: 200 });
+  fireEvent.pointerUp(pane, press);
+  expect(screen.getByRole("dialog")).toBeVisible();
+  fireEvent.pointerDown(pane, press);
+  fireEvent.pointerUp(pane, press);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});

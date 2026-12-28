@@ -57,6 +57,38 @@ func pairInstructions(self Role, selfKind, peerKind string) string {
 	return b.String()
 }
 
+func (a *Participant) canResume() bool {
+	return a.ConversationID != "" && a.ConversationStarted
+}
+
+// A resumed Codex thread keeps the instructions of its thread/start.
+// Claude takes the instructions of each process, even on resume.
+func usesStartInstructions(kind string, resume bool) bool {
+	return kind != agents.Codex || !resume
+}
+
+// announceInstructions promises instructions only if every participant will
+// use them. A service-controlled conversation has its own private instructions.
+func (r *runner) announceInstructions(data map[string]any) {
+	if r.conv.ServiceControlled {
+		return
+	}
+	for _, role := range r.conv.Roles() {
+		a := r.conv.Participant(role)
+		if !usesStartInstructions(a.Spec.Kind, a.canResume()) {
+			return
+		}
+	}
+	tools := r.nextTools(Primary, true)
+	if !tools.channel(r.conv.Paired()) {
+		return
+	}
+	data["instructions_follow"] = true
+	if tools.Questions {
+		data["asks_questions"] = true
+	}
+}
+
 // startInstructions are what a process is told at its start: the pair
 // rules with a partner, the messenger's rules for a primary whose sandbox
 // has the messenger, both for the primary of such a pair.
