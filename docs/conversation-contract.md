@@ -131,7 +131,7 @@ Fields may be absent when they do not apply or are unknown.
 
 | Type | Event data |
 |---|---|
-| `conversation.status` | `status`, `reason`, and `idle_seconds` for an idle stop. |
+| `conversation.status` | `status`, `reason`, and `idle_seconds` for an idle stop. With the reason `sandbox_ready` the owner's history adds `instructions_follow: true` when each agent gets instructions from Pandbox with its first message, and with it `asks_questions: true` when the agent can put questions to the user. `environment_guide` is the text the sandbox prepared for the instruction files of its agents, as it was when the conversation became ready; an older sandbox runtime does not report it. |
 | `pair.resumed` | `reason` when a conversation stored by an older release is resumed. |
 | `agent.status` | `state`, `reason`, `generation`; when relevant, `phase`, `code`, `execution_id`, `waiting`, `exit_code`, and `stderr_tail`. |
 | `agent.turn` | `phase`, `kind`, `started_at`, `message_ids`. Completion can include `status`, `model`, `effort`, `service_tier`, `completed_at`, `duration_ms`, `usage`, `usage_incomplete`, `output_gap`, `failure`, and `reason`. |
@@ -144,7 +144,8 @@ Fields may be absent when they do not apply or are unknown.
 | `agent.stream` | `state` and `runtime_incarnation` for Pandbox's connection to a participant process. |
 | `agent.output_gap` | `from_cursor`, `through_cursor`, and `reason` for process output Pandbox could not read. |
 | `agent.notice`, `agent.notice.delivered` | `message_id`, `to`, and, on the initial notice, `reason` and `text`. |
-| `agent.process` | `reason` for a confirmed participant process start. |
+| `agent.process` | `reason` for a confirmed participant process start. The owner's history (`GET /v1/conversations/{id}/history`) adds `instructions`, the exact instructions Pandbox prepared for this start. It is absent when there was none, and for a resumed Codex thread, which keeps the text of its first start. |
+| `agent.messenger` | `state` (`on` or `off`): a resumed Codex thread accepted the notice that the messenger between sandboxes was switched. The owner's history adds `text`, the exact text of the notice. |
 | `agent.subagent` | Identifiers and status of subagent work, including `kind`, `phase`, `tool_id`, `name`, `status`, `tool`, `parent_tool_use_id`, `agent_id`, `task_id`, `thread_id`, and `reason`. |
 | `user.input` | `message_id`, `to`, `text`, `delivery`, optional `attachments` with `file` and `path`, `from_web: true` for an input admitted from a browser principal, `client_ref` when the send had one, and `question_id` when the input answers a question of the agent. With `question_id` and `from_web: false`, Pandbox itself writes about a merge request. |
 | `message`, `message.refused` | Participant-to-participant messages. Accepted messages include `message_id`, `from`, `to`, `from_agent`, `to_agent`, and `text`. A refusal includes `from`, `to`, `code`, and `reason`. |

@@ -484,7 +484,7 @@ type Event struct {
 // Event types. Every message between the agents and every user input is
 // published with its full text.
 const (
-	EventConversationStatus   = "conversation.status"    // data: status, reason
+	EventConversationStatus   = "conversation.status"    // data: status, reason; sandbox_ready, for the history: instructions_follow, asks_questions, environment_guide
 	EventAgentFileExport      = "agent.file.export"      // reserved for a required outgoing file export
 	EventAgentOutputGap       = "agent.output_gap"       // data: from_cursor, through_cursor, reason: output V1 could not read
 	EventAgentBackground      = "agent.background"       // data: task_id, phase (started|completed), description
@@ -510,7 +510,8 @@ const (
 	EventAgentNotice          = "agent.notice"           // data: message_id, to, reason, text: a V1 system notice owed to the agent
 	EventAgentNoticeDelivered = "agent.notice.delivered" // data: message_id, to: the provider confirmed the notice
 	EventOperationState       = "operation.state"        // data: operation_id, kind, state, state_reason, target_turn_id (step 3)
-	EventAgentProcess         = "agent.process"          // data: reason, instructions, settings: one confirmed process start
+	EventAgentProcess         = "agent.process"          // data: reason, instructions, settings: one confirmed process start; the stream serves reason, the history also instructions
+	EventAgentMessenger       = "agent.messenger"        // data: state (on|off): a resumed Codex thread took the notice of the messenger's new position; for the history also its text
 	EventAgentSubagent        = "agent.subagent"         // data: kind, the subagent's identifiers and content
 	// a message between two sandboxes, in both conversations.
 	EventSandboxMessage        = "sandbox.message"         // data: message_id, direction (sent|received), from, to, text; sent: admission (admitted|unconfirmed)

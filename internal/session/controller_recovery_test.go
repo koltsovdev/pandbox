@@ -223,6 +223,9 @@ func (b *recoveryBridge) Send(_ context.Context, value any) error {
 		b.runtime.mu.Unlock()
 	}
 	b.reply = map[string]any{"type": "result", "request_id": m["request_id"]}
+	if m["type"] == "environment.context" {
+		b.reply["guide"] = "guide after recovery"
+	}
 	return nil
 }
 func (b *recoveryBridge) Receive(_ context.Context, v any) error {
@@ -406,6 +409,9 @@ func TestRecoveryStartsTheSameStoppedWorkspaceAndRebindsItsRuntime(t *testing.T)
 	p := record.Lifecycle.ProjectPreparation
 	if !p.ContextConfirmed || p.ContextRevision != 3 || p.State != "succeeded" || p.FinishedAt == nil || !p.FinishedAt.Equal(now.Add(-50*time.Minute)) || p.Fingerprint != "setup-fingerprint" {
 		t.Fatalf("preparation after recovery: %+v", p)
+	}
+	if p.EnvironmentGuide != "guide after recovery" {
+		t.Fatalf("guide after recovery = %q", p.EnvironmentGuide)
 	}
 	if len(h.runtime.contexts) != 1 || h.runtime.contexts[0] != 3 {
 		t.Fatalf("context publications=%v", h.runtime.contexts)

@@ -25,6 +25,17 @@ test('context materialization is revision fenced and recovers a partial guide wr
  await assert.rejects(materializeEnvironmentContext({...dto,revision:3},{...options,publicDir:unsafe}),/directory_invalid/);assert.equal(JSON.parse(await readFile(join(publicDir,'environment.json'),'utf8')).revision,2);
 });
 
+test('materialization returns the block without its marks',async t=>{
+ const root=await mkdtemp(join(tmpdir(),'pandbox-context-'));t.after(()=>rm(root,{recursive:true,force:true}));
+ let written='';const options={identity:{session_id:dto.sandbox_id,installation_id:dto.installation_id},stateDir:root,publicDir:join(root,'public'),writeGuide:async text=>{written=text}};
+ // A repeated request answers the same.
+ for(let i=0;i<2;i++) {
+  const {revision,guide}=await materializeEnvironmentContext(dto,options);
+  assert.equal(revision,1);assert.match(guide,/^You are working in a Pandbox workspace[\s\S]*own instructions\.$/);
+  assert.equal(written,`<!-- pandbox-environment:start -->\n${guide}\n<!-- pandbox-environment:end -->\n`);
+ }
+});
+
 test('the persisted environment.json renders the delivered guide, including API connections',()=>{
  const connection={id:'api-'+'2'.repeat(32),name:'Notes',base_url:'https://notes.example/api',revision:1,documentation_base64:Buffer.from('# Notes\n').toString('base64')};
  for(const api_connections of [[],[connection]]) {

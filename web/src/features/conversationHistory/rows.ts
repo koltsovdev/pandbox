@@ -46,8 +46,15 @@ const messageUpdates = new Set([
   "message.unknown", "message.requeued", "message.edited",
 ]);
 
+export function isRestart(event: HistoryEvent) {
+  return event.type === "agent.process" && (event.generation ?? 0) > 1;
+}
+
 export function historySource(event: HistoryEvent): HistorySource | undefined {
-  if (event.type === "user.input" || event.type === "message.edited") return "input";
+  if (event.type === "user.input" || event.type === "message.edited") {
+    // Pandbox itself writes what became of a merge request.
+    return event.data?.from_web === false ? "system" : "input";
+  }
   if (event.type.startsWith("sandbox.message")) return "peers";
   if (event.type === "message" || event.type === "message.refused") {
     const from = textField(event.data, "from");

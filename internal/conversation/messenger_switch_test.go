@@ -3,6 +3,7 @@ package conversation
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -303,6 +304,25 @@ func TestCodexMessengerSwitchTellsTheResumedThread(t *testing.T) {
 		}
 		return texts
 	}
+	// The chat shows the last of count notices exactly as Codex got it. The
+	// event stream says only that there was one.
+	shown := func(count int, p Participant, state, text string) {
+		t.Helper()
+		events := room.eventsOf(EventAgentMessenger)
+		if len(events) != count {
+			t.Fatalf("%d notices in the chat, want %d", len(events), count)
+		}
+		if count == 0 {
+			return
+		}
+		last := events[count-1]
+		if last.Role != Primary || last.Generation != p.Generation || !maps.Equal(last.historyWire().Data, map[string]any{"state": state, "text": text}) {
+			t.Fatalf("notice in the chat = %+v", last)
+		}
+		if stream := last.ShortView().Data; !maps.Equal(stream, map[string]any{"state": state}) {
+			t.Fatalf("notice in the stream = %v", stream)
+		}
+	}
 	resumedWithMessenger := func(p Participant) bool {
 		t.Helper()
 		resumes := inputsWithMethod(t, room.executions.process(p.ExecutionID), "thread/resume")
@@ -319,6 +339,8 @@ func TestCodexMessengerSwitchTellsTheResumedThread(t *testing.T) {
 	on := room.wake("on", 1)
 	if texts := notices(on); !resumedWithMessenger(on) || len(texts) != 1 || !strings.Contains(texts[0], "list_sandboxes") {
 		t.Fatalf("on: notices %q", texts)
+	} else {
+		shown(1, on, "on", texts[0])
 	}
 
 	// A restart without a change tells the thread nothing.
@@ -327,6 +349,7 @@ func TestCodexMessengerSwitchTellsTheResumedThread(t *testing.T) {
 	if texts := notices(again); !resumedWithMessenger(again) || len(texts) != 0 {
 		t.Fatalf("unchanged: notices %q", texts)
 	}
+	shown(1, on, "on", messengerNotice(true))
 
 	// The owed notice survives a Manager restart: the next start reads it
 	// from the stored start_tools of the process before it.
@@ -337,6 +360,7 @@ func TestCodexMessengerSwitchTellsTheResumedThread(t *testing.T) {
 	if texts := notices(off); resumedWithMessenger(off) || !slices.Equal(texts, []string{messengerOffNotice}) {
 		t.Fatalf("off: notices %q", texts)
 	}
+	shown(2, off, "off", messengerOffNotice)
 }
 
 func TestCodexMessengerNoticeRefusedStillStarts(t *testing.T) {
@@ -352,6 +376,9 @@ func TestCodexMessengerNoticeRefusedStillStarts(t *testing.T) {
 	on := room.wake("on", 1)
 	if on.State != AgentReady && on.State != AgentWorking || len(inputsWithMethod(t, room.executions.process(on.ExecutionID), codexInjectMethod)) != 1 {
 		t.Fatalf("refused notice: %+v", on)
+	}
+	if shown := room.eventsOf(EventAgentMessenger); len(shown) != 0 {
+		t.Fatalf("the chat shows a refused notice: %+v", shown)
 	}
 	room.fault(func(_ *memoryRepository, f *fakeExecutions) { f.refuse = nil })
 	room.idleOut()

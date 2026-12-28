@@ -27,9 +27,9 @@ const outcome: HistoryEvent = {
   placement: { anchor_seq: 1, anchor_kind: "text", part: "outcome" },
 };
 
-function renderRow(row: FeedPost, pair = false, options: RenderOptions = {}) {
+function renderRow(row: FeedPost, pair = false, options: RenderOptions = {}, open: string[] = []) {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-  const expansion: Expansion = { expandedSections: new Set(), setOpen: vi.fn(), setExpandedCard: vi.fn() };
+  const expansion: Expansion = { expandedSections: new Set(open), setOpen: vi.fn(), setExpandedCard: vi.fn() };
   const viewport = createRef<HTMLDivElement>();
   const content = (row: FeedPost) => <MantineProvider env="test">
     <div ref={viewport}><HistoryRowContent row={row} sandbox="pair" active pair={pair} expansion={expansion}
@@ -336,4 +336,91 @@ it("does not show a message of Pandbox about a merge request as the user's", () 
   const row = within(screen.getByRole("article", { name: "Pandbox event" }));
   expect(row.getByText("#18")).toBeVisible();
   expect(row.queryByText(/not from the user/)).toBeNull();
+});
+
+const instructions = "You are the primary agent.\n- Rule <one> with **stars**\n";
+const processStart = (generation: number, role: "primary" | "peer" = "primary"): HistoryEvent => ({ conversation_id: "pair", seq: 4, at: peer.at,
+  type: "agent.process", role, agent: "codex", generation, data: { reason: "started_for_input", instructions } });
+
+it("shows the instructions of a first start as one folded item from Pandbox", () => {
+  const [post] = projectFeed([processStart(1)]);
+  renderRow(post, true);
+  const row = screen.getByRole("article", { name: "Pandbox event" });
+  expect(row.querySelector("img")).toBeNull();
+  expect(row.querySelector(".history-avatar")).toHaveTextContent("P");
+  expect(within(row).getByText("Instructions for Codex (Primary)")).toBeVisible();
+  expect(row.querySelector("details")).not.toHaveAttribute("open");
+  expect(within(row).queryByText(/You are the primary agent/)).toBeNull();
+  expect(within(row).queryByText(/Agent restarted/)).toBeNull();
+
+  cleanup();
+  renderRow(post, false, {}, [`${post.key}/instructions`]);
+  expect(screen.getByText("Instructions for Codex")).toBeVisible();
+  const text = screen.getByText(/You are the primary agent/);
+  expect(text.tagName).toBe("PRE");
+  expect(text).toHaveClass("history-full-text");
+  expect(text.textContent).toBe(instructions);
+
+  cleanup();
+  renderRow(projectFeed([processStart(1, "peer")])[0], true);
+  expect(screen.getByText("Instructions for Codex (Peer)")).toBeVisible();
+});
+
+it("adds new instructions to the restart of the agent", () => {
+  const [post] = projectFeed([processStart(2)]);
+  renderRow(post);
+  const row = within(screen.getByRole("article", { name: "Codex event" }));
+  expect(row.getByText("Agent restarted")).toBeVisible();
+  expect(row.getByText("New instructions")).toBeVisible();
+  cleanup();
+  renderRow({ ...post, instructions: undefined });
+  expect(screen.getByText("Agent restarted")).toBeVisible();
+  expect(screen.queryByText("New instructions")).toBeNull();
+});
+
+it.each([
+  [{}, true, null],
+  [{ instructions_follow: true, asks_questions: true }, true,
+    "Ask you questions is on. Each agent gets its instructions with its first message, and they appear here."],
+  [{ instructions_follow: true }, true, "Each agent gets its instructions with its first message, and they appear here."],
+  [{ instructions_follow: true }, false, "The agent gets its instructions with its first message, and they appear here."],
+])("tells in the ready row what the agents will get: %j, pair %s", (more, pair, hint) => {
+  renderRow(projectFeed([{ conversation_id: "pair", seq: 1, at: peer.at, type: "conversation.status",
+    data: { status: "active", reason: "sandbox_ready", ...more } }])[0], pair);
+  const row = screen.getByRole("article", { name: "Pandbox event" });
+  expect(within(row).getByText("Ready.")).toBeVisible();
+  expect(row.querySelector(".history-hint")?.textContent ?? null).toBe(hint);
+});
+
+it.each([["on", "Messenger is on now."], ["off", "Messenger is off now."]])("shows what a resumed Codex was told about the messenger: %s", (state, title) => {
+  const text = `The messenger between sandboxes is ${state} now.\n- **Exactly** as sent\n`;
+  const [post] = projectFeed([{ conversation_id: "pair", seq: 5, at: peer.at, type: "agent.messenger", role: "primary", agent: "codex", generation: 2,
+    data: { state, text } }]);
+  renderRow(post);
+  const row = screen.getByRole("article", { name: "Pandbox event" });
+  expect(row.querySelector("img")).toBeNull();
+  expect(within(row).getByText(title)).toBeVisible();
+  expect(within(row).getByText("What Codex was told")).toBeVisible();
+  expect(row.querySelector("pre")).toBeNull();
+  expect(filterFeed([post], new Set(["system"]))).toEqual([]);
+  cleanup();
+  renderRow(post, false, {}, [`${post.key}/told`]);
+  expect(document.querySelector("pre")?.textContent).toBe(text);
+});
+
+it.each([[true, "both agents"], [false, "the agent"]])("folds the environment guide into the ready row: pair %s", (pair, whose) => {
+  const guide = "You are working in a Pandbox workspace.\nAvailable commands: git, *node*.";
+  const ready = (more = {}) => projectFeed([{ conversation_id: "pair", seq: 1, at: peer.at, type: "conversation.status",
+    data: { status: "active", reason: "sandbox_ready", ...more } }])[0];
+  renderRow(ready(), pair);
+  expect(screen.queryByText("Environment guide")).toBeNull();
+  cleanup();
+  const post = ready({ environment_guide: guide });
+  renderRow(post, pair);
+  expect(screen.getByText("Environment guide")).toBeVisible();
+  expect(document.querySelector("pre")).toBeNull();
+  cleanup();
+  renderRow(post, pair, {}, [`${post.key}/environment`]);
+  expect(screen.getByText(`Prepared by Pandbox for the instruction files of ${whose}.`)).toBeVisible();
+  expect(document.querySelector("pre")?.textContent).toBe(guide);
 });

@@ -636,18 +636,20 @@ func (c *Controller) recoveryPublishContext(record Record) error {
 			rec.ContextRevision = value.ContextRevision
 		})
 	}
+	guide := p.EnvironmentGuide
 	if !p.ContextConfirmed {
 		var dto appRuntime.EnvironmentContext
 		if err := json.Unmarshal(p.ContextPayload, &dto); err != nil {
 			return c.recoveryRetry(record, err)
 		}
-		if err := appRuntime.MaterializeEnvironmentContext(ctx, agent, sandbox, dto); err != nil {
+		var err error
+		if guide, err = appRuntime.MaterializeEnvironmentContext(ctx, agent, sandbox, dto); err != nil {
 			return c.recoveryRetry(record, err)
 		}
 	}
 	return c.saveRecovery(record, LifecyclePatch{}, func(l *Lifecycle, rec *RecoveryLifecycle) {
 		value := l.ProjectPreparation.Clone()
-		value.ContextConfirmed = true
+		value.ContextConfirmed, value.EnvironmentGuide = true, guide
 		l.ProjectPreparation = &value
 		rec.Stage = recoveryOutputGrant
 	})

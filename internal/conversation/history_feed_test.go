@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/agents"
 	"github.com/koltsovdev/pandbox/internal/anchorplacement"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"go.mongodb.org/mongo-driver/v2/bson"
@@ -108,7 +110,7 @@ func TestHistoryKeepsFullVisibleOutputAndBoundsJSON(t *testing.T) {
 
 func TestHistoryProjectionRejectsNestedPrivateFieldsInOldEvents(t *testing.T) {
 	for _, event := range []Event{
-		{Type: EventAgentProcess, Data: map[string]any{"instructions": "private", "settings": "private", "reason": "start"}},
+		{Type: EventAgentProcess, Data: map[string]any{"settings": bson.D{{Key: "argv", Value: bson.A{"private"}}, {Key: "env_names", Value: bson.A{"private"}}}, "reason": "start"}},
 		{Type: EventAgentSubagent, Data: map[string]any{"thread_id": "private", "description": "private", "phase": "started"}},
 		{Type: EventUserInput, Data: map[string]any{"text": "answer", "attachments": bson.A{bson.D{{Key: "file", Value: "a.png"}, {Key: "path", Value: "private"}}}}},
 		{Type: EventSandboxMessage, Data: map[string]any{"from": bson.D{{Key: "sandbox", Value: "sender"}, {Key: "session_id", Value: "private"}}}},
@@ -120,6 +122,36 @@ func TestHistoryProjectionRejectsNestedPrivateFieldsInOldEvents(t *testing.T) {
 		if event.Type == EventUserInput && !strings.Contains(string(raw), "a.png") {
 			t.Fatalf("attachment name missing: %s", raw)
 		}
+	}
+}
+
+func TestHistoryShowsTheInstructionsAProcessTook(t *testing.T) {
+	const text = "You are the primary agent.\n- Rule <one>\n"
+	for _, test := range []struct {
+		name, agent, instructions string
+		resume                    bool
+		want                      any
+	}{
+		{"Claude start", agents.Claude, text, false, text},
+		{"Claude resume", agents.Claude, text, true, text},
+		{"Codex start", agents.Codex, text, false, text},
+		{"a resumed Codex thread ignores them", agents.Codex, text, true, nil},
+		{"service-controlled start", agents.Claude, instructionsMark, false, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			event := Event{Type: EventAgentProcess, Agent: test.agent, Full: true, Data: map[string]any{"reason": "started_for_input", "instructions": test.instructions,
+				"settings": bson.D{{Key: "resume", Value: test.resume}, {Key: "argv", Value: bson.A{"private"}}}}}
+			want := map[string]any{"reason": "started_for_input"}
+			if test.want != nil {
+				want["instructions"] = test.want
+			}
+			if data := event.historyWire().Data; !maps.Equal(data, want) {
+				t.Fatalf("history = %v, want %v", data, want)
+			}
+			if stream := event.ShortView().Data; !maps.Equal(stream, map[string]any{"reason": "started_for_input"}) {
+				t.Fatalf("stream = %v", stream)
+			}
+		})
 	}
 }
 

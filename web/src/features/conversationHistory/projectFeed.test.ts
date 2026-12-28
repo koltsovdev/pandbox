@@ -253,6 +253,36 @@ it("updates context only after the saved watermark and for the matching process"
     .toBeUndefined();
 });
 
+describe("instructions of the agents", () => {
+  const started = (seq: number, generation: number, instructions?: string, role: "primary" | "peer" = "primary") =>
+    event(seq, "agent.process", { reason: "started_for_input", ...(instructions === undefined ? {} : { instructions }) }, { generation, role });
+  const shown = (events: HistoryEvent[]) => projectFeed(events).map(post => [post.seq, post.instructions]);
+
+  it("shows the first start of each role only when it has a text", () => {
+    expect(shown([started(1, 1, "Rules A"), started(2, 1, "Rules B", "peer")])).toEqual([[1, "Rules A"], [2, "Rules B"]]);
+    expect(shown([started(1, 1), started(2, 1, "", "peer")])).toEqual([]);
+  });
+
+  it("repeats them on a restart only when they changed for that role", () => {
+    expect(shown([started(1, 1, "Rules A"), started(2, 1, "Rules B", "peer"), started(3, 2, "Rules A"), started(4, 2, "Rules C", "peer")]))
+      .toEqual([[1, "Rules A"], [2, "Rules B"], [3, undefined], [4, "Rules C"]]);
+    // A resumed Codex thread has no text: the one before it still counts.
+    expect(shown([started(1, 1, "Rules A"), started(2, 2), started(3, 3, "Rules A")]))
+      .toEqual([[1, "Rules A"], [2, undefined], [3, undefined]]);
+  });
+
+  it("shows them on a restart while the text before it is not loaded", () => {
+    const restart = started(9, 2, "Rules A");
+    expect(shown([restart])).toEqual([[9, "Rules A"]]);
+    expect(shown([started(1, 1, "Rules A"), restart])).toEqual([[1, "Rules A"], [9, undefined]]);
+  });
+
+  it("belongs to the system notices", () => {
+    expect(filterFeed(projectFeed([started(1, 1, "Rules A")]), new Set(["primary", "input"]))).toHaveLength(1);
+    expect(filterFeed(projectFeed([started(1, 1, "Rules A")]), new Set(["system"]))).toEqual([]);
+  });
+});
+
 describe("questions in the feed", () => {
   const asked = event(3, "user.question", { question_id: 17, phase: "asked", question: "Which one?" });
   const call = (seq: number, name: string, output: string, placed = true) => [

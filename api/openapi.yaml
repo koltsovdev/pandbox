@@ -3211,6 +3211,11 @@ paths:
                           additionalProperties: true
                           properties:
                             items: { $ref: "#/components/schemas/ConversationPlanItems" }
+                            instructions: { type: string, description: "On agent.process: the exact instructions Pandbox prepared for this start. Absent when there was none and for a resumed Codex thread, which keeps the text of its first start. The event stream omits it." }
+                            text: { type: string, description: "On agent.messenger: the exact notice about the messenger that a resumed Codex thread accepted, with state on or off. The event stream omits it. Other types: see the conversation events." }
+                            instructions_follow: { type: boolean, description: "On the conversation.status with reason sandbox_ready: each agent gets instructions from Pandbox with its first message. The event stream omits it." }
+                            asks_questions: { type: boolean, description: "With instructions_follow: the agent can put questions to the user. The event stream omits it." }
+                            environment_guide: { type: string, description: "On the conversation.status with reason sandbox_ready: the text the sandbox prepared for the instruction files of its agents. Absent from an older sandbox runtime. The event stream omits it." }
                             question_id: { type: integer, format: int64, minimum: 1, description: "On user.question, and on user.input about a question or a merge request: its number in GET /v1/questions." }
                   anchors:
                     type: array

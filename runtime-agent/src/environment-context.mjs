@@ -43,6 +43,8 @@ function renderGuide(data) {
   if(Buffer.byteLength(guide)>1536)throw new Error('environment_context_too_large');
   return guide;
 }
+// The block as the owner reads it: without the marks that delimit it in a file.
+const guideText=guide=>guide.slice(START.length+1,-(END.length+2));
 // Refresh from a persisted environment.json. It is rendered output, not the
 // input DTO: its API index carries no Documentation payload to revalidate.
 export function renderEnvironmentGuide(json) {
@@ -78,5 +80,5 @@ export async function materializeEnvironmentContext(dto,{identity,stateDir,publi
   }
   await writeGuide(rendered.guide);
   await atomicJSON(join(stateDir,'environment-context.json'),{revision:dto.revision,json:rendered.json,browser_path:dto.browser_path??''});
-  return {revision:dto.revision};
+  return {revision:dto.revision,guide:guideText(rendered.guide)};
 }

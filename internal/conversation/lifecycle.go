@@ -53,6 +53,10 @@ func (r *runner) provision() {
 			r.succeed()
 			data := map[string]any{"status": string(StatusActive), "reason": "sandbox_ready"}
 			messenger.put(data)
+			r.announceInstructions(data)
+			if preparation := sandbox.Lifecycle.ProjectPreparation; preparation != nil && preparation.EnvironmentGuide != "" && !r.conv.ServiceControlled {
+				data["environment_guide"] = preparation.EnvironmentGuide
+			}
 			r.record(EventConversationStatus, "", data)
 			for _, role := range r.conv.Roles() {
 				r.activate(role)
@@ -60,6 +64,31 @@ func (r *runner) provision() {
 		})
 	case r.service.now().After(r.provisionBy):
 		r.fail("sandbox_timeout")
+	}
+}
+
+// announceInstructions adds to the ready event what the chat can say before
+// any agent starts: every participant will get instructions at its start, and
+// the primary can ask the user. Without the first there is no announcement: a
+// service-controlled conversation, a single agent without Pandbox tools, or a
+// Codex thread to resume, which keeps its own.
+func (r *runner) announceInstructions(data map[string]any) {
+	if r.conv.ServiceControlled {
+		return
+	}
+	for _, role := range r.conv.Roles() {
+		a := r.conv.Participant(role)
+		if a.Spec.Kind == agents.Codex && a.ConversationID != "" && a.ConversationStarted {
+			return
+		}
+	}
+	questions := r.questionTools(Primary)
+	if !r.conv.Paired() && !questions && !r.messengerTools(Primary) && !r.chatFileTools(Primary) {
+		return
+	}
+	data["instructions_follow"] = true
+	if questions {
+		data["asks_questions"] = true
 	}
 }
 
@@ -319,17 +348,21 @@ func (r *runner) nextGeneration(role Role, key string, resume bool) {
 	case a.Spec.Kind == agents.Codex:
 		a.ConversationID, a.ConversationStarted = "", false
 	}
-	tools := processTools{}
-	if !r.conv.ServiceControlled {
-		tools.Messenger, tools.ChatFiles, tools.Questions = r.messengerTools(role), r.chatFileTools(role), r.questionTools(role)
-		tools.Merges = r.mergeTools(role)
-	}
+	tools := r.nextTools(role)
 	r.rememberCodexTold(a, resume, tools)
 	a.StartTools = &tools
 	a.StartArgv = codexArgv
 	if a.Spec.Kind == agents.Claude {
 		a.StartArgv = claudeArgv(a, other, key, resume, tools)
 	}
+}
+
+// nextTools are the tools the next process of role gets.
+func (r *runner) nextTools(role Role) processTools {
+	if r.conv.ServiceControlled {
+		return processTools{}
+	}
+	return processTools{Messenger: r.messengerTools(role), ChatFiles: r.chatFileTools(role), Questions: r.questionTools(role), Merges: r.mergeTools(role)}
 }
 
 // partner returns the other participant of a pair, nil in a one-participant
