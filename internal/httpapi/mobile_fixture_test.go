@@ -28,6 +28,7 @@ type mobileAuthStore struct {
 	tokens        map[string]auth.ServiceToken
 	devices       map[string]auth.MobileDevice
 	deviceReadErr error
+	ownerWriteErr error
 	// stallDeviceReads makes a device read wait for its context to end, as
 	// a store that does not answer.
 	stallDeviceReads bool
@@ -92,6 +93,9 @@ func (s *mobileAuthStore) ResetOwnerPassword(_ context.Context, id, hash string,
 func (s *mobileAuthStore) ReplaceOwnerCAS(_ context.Context, expected int64, owner auth.Owner) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.ownerWriteErr != nil {
+		return s.ownerWriteErr
+	}
 	if s.owner == nil || s.owner.Revision != expected {
 		return auth.ErrConflict
 	}

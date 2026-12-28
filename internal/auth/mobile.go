@@ -16,8 +16,8 @@ import (
 
 // Mobile device credentials are a separate kind of bearer: their own wire
 // family, hash domain, collection and checks. They are issued only to an
-// owner with an active second factor, by one request carrying the password
-// and one factor, and live a fixed MobileDeviceTTL without renewal.
+// owner with an active second factor after verifying the password and
+// one factor, and live a fixed MobileDeviceTTL without renewal.
 const (
 	MobileTokenPrefix     = "pbm1."
 	MobileDeviceTTL       = 30 * 24 * time.Hour
@@ -62,6 +62,9 @@ type MobileDevice struct {
 	OwnerID          string           `bson:"owner_id" json:"-"`
 	Name             string           `bson:"name" json:"name"`
 	Platform         MobilePlatform   `bson:"platform" json:"platform"`
+	Model            string           `bson:"model,omitempty" json:"-"`
+	OSVersion        string           `bson:"os_version,omitempty" json:"-"`
+	AppVersion       string           `bson:"app_version,omitempty" json:"-"`
 	TokenHash        string           `bson:"token_hash" json:"-"`
 	SessionVersion   int64            `bson:"session_version" json:"-"`
 	FactorGeneration int64            `bson:"factor_generation" json:"-"`
@@ -161,6 +164,9 @@ type MobileLoginInput struct {
 	RecoveryCode string         `json:"-"`
 	DeviceName   string         `json:"device_name"`
 	Platform     MobilePlatform `json:"device_platform"`
+	Model        string         `json:"model,omitempty"`
+	OSVersion    string         `json:"os_version,omitempty"`
+	AppVersion   string         `json:"app_version,omitempty"`
 }
 
 func (i MobileLoginInput) String() string {
@@ -198,56 +204,51 @@ func (d MobileDevice) LogValue() slog.Value {
 }
 
 type mobileLogin struct {
-	username, password, factor, deviceName string
-	kind                                   factorKind
-	platform                               MobilePlatform
+	username, password string
+	device             mobileDeviceInfo
 }
 
-// Validate checks only the shape of a sign-in request and reads nothing.
-// Callers run it before they spend a rate-limit attempt; MobileLogin runs
-// the same check again for direct callers.
+// Validate checks only the shape of a one-step sign-in.
 func (input MobileLoginInput) Validate() error {
-	_, err := input.validate()
+	if _, err := input.validatePasswordStep(); err != nil {
+		return err
+	}
+	_, _, err := mobileFactor(input.Code, input.RecoveryCode)
 	return err
 }
 
-// validate checks only the shape of the request. It runs before any
-// credential is read, so its answer says nothing about the account.
-func (input MobileLoginInput) validate() (mobileLogin, error) {
-	invalid := func(field string) (mobileLogin, error) {
-		return mobileLogin{}, fmt.Errorf("%w: %s", ErrInvalidInput, field)
-	}
-	login := mobileLogin{username: strings.TrimSpace(input.Username), password: input.Password, platform: input.Platform}
-	if login.username == "" || len(login.username) > maxMobileUsername {
-		return invalid("username")
-	}
-	if login.password == "" || len(login.password) > maxMobilePassword {
-		return invalid("password")
-	}
-	code, recovery := strings.TrimSpace(input.Code), strings.TrimSpace(input.RecoveryCode)
-	switch {
-	case code != "" && recovery == "":
-		if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
-			return invalid("code")
-		}
-		login.factor, login.kind = code, factorTOTP
-	case recovery != "" && code == "":
-		if len(recovery) > maxMobileRecoveryCode {
-			return invalid("recovery_code")
-		}
-		login.factor, login.kind = recovery, factorRecovery
-	default:
-		return invalid("exactly one of code and recovery_code")
+func (input MobileLoginInput) validatePasswordStep() (mobileLogin, error) {
+	username := strings.TrimSpace(input.Username)
+	if username == "" || len(username) > maxMobileUsername || input.Password == "" || len(input.Password) > maxMobilePassword {
+		return mobileLogin{}, ErrInvalidInput
 	}
 	name, ok := validDeviceName(input.DeviceName)
-	if !ok {
-		return invalid("device_name")
+	if !ok || (input.Platform != MobilePlatformIOS && input.Platform != MobilePlatformMacOS) {
+		return mobileLogin{}, ErrInvalidInput
 	}
-	login.deviceName = name
-	if login.platform != MobilePlatformIOS && login.platform != MobilePlatformMacOS {
-		return invalid("device_platform")
+	device := mobileDeviceInfo{Name: name, Platform: input.Platform,
+		Model: input.Model, OSVersion: input.OSVersion, AppVersion: input.AppVersion}
+	for _, field := range []*string{&device.Model, &device.OSVersion, &device.AppVersion} {
+		if *field != "" {
+			*field, ok = validDeviceName(*field)
+			if !ok {
+				return mobileLogin{}, ErrInvalidInput
+			}
+		}
 	}
-	return login, nil
+	return mobileLogin{username: username, password: input.Password, device: device}, nil
+}
+
+func mobileFactor(code, recovery string) (string, factorKind, error) {
+	code, recovery = strings.TrimSpace(code), strings.TrimSpace(recovery)
+	switch {
+	case len(code) == 6 && strings.Trim(code, "0123456789") == "" && recovery == "":
+		return code, factorTOTP, nil
+	case recovery != "" && len(recovery) <= maxMobileRecoveryCode && code == "":
+		return recovery, factorRecovery, nil
+	default:
+		return "", factorAny, ErrInvalidInput
+	}
 }
 
 func validDeviceName(value string) (string, bool) {
@@ -271,65 +272,79 @@ func validDeviceName(value string) (string, bool) {
 // and the retry reads the owner again and verifies everything anew. The
 // token is returned only after the device record was written.
 func (s *Service) MobileLogin(ctx context.Context, input MobileLoginInput) (MobileLoginResult, error) {
-	login, err := input.validate()
+	login, err := input.validatePasswordStep()
 	if err != nil {
 		return MobileLoginResult{}, err
 	}
-	if s.durable == nil || s.cipher == nil || s.mobile == nil {
-		return MobileLoginResult{}, errMobileUnavailable
-	}
-	// Prepare the stand-in hash first, so the first sign-in for an unknown
-	// name costs the same as one for the owner.
-	dummy, err := s.dummyPasswordHash(ctx)
+	factor, kind, err := mobileFactor(input.Code, input.RecoveryCode)
 	if err != nil {
 		return MobileLoginResult{}, err
 	}
 	for attempt := 0; attempt < mobileLoginAttempts; attempt++ {
-		owner, err := s.repository.OwnerByUsername(ctx, login.username)
-		if errors.Is(err, ErrNotFound) {
-			if _, verifyErr := s.checkPassword(ctx, dummy, login.password); verifyErr != nil {
-				return MobileLoginResult{}, verifyErr
-			}
-			s.recordMobileLogin("", "invalid_password", "rejected")
-			return MobileLoginResult{}, ErrInvalidCredentials
-		}
-		if err != nil {
-			return MobileLoginResult{}, fmt.Errorf("load owner: %w", err)
-		}
-		now := s.now().UTC()
-		owner.PasswordFailures = recentFailures(owner.PasswordFailures, now)
-		if len(owner.PasswordFailures) >= factorFailureLimit {
-			s.recordMobileLogin(owner.ID, "rate_limited", "rejected")
-			return MobileLoginResult{}, ErrRateLimited
-		}
-		hash := owner.PasswordHash
-		if owner.SetupState != SetupActive || hash == "" {
-			hash = dummy
-		}
-		valid, err := s.checkPassword(ctx, hash, login.password)
+		owner, err := s.verifyMobilePassword(ctx, login)
 		if err != nil {
 			return MobileLoginResult{}, err
 		}
-		if !valid || owner.SetupState != SetupActive || owner.PasswordHash == "" {
-			s.recordPasswordFailure(ctx, owner)
-			s.recordMobileLogin(owner.ID, "invalid_password", "rejected")
-			return MobileLoginResult{}, ErrInvalidCredentials
-		}
-		if owner.MFA == nil {
-			s.recordMobileLogin(owner.ID, "two_factor_not_enabled", "rejected")
-			return MobileLoginResult{}, ErrTwoFactorNotEnabled
-		}
-		kind, err := s.consumeMobileFactor(ctx, &owner, login.factor, login.kind)
+		used, err := s.consumeMobileFactor(ctx, &owner, factor, kind, nil)
 		if errors.Is(err, ErrConflict) {
 			continue
 		}
 		if err != nil {
 			return MobileLoginResult{}, err
 		}
-		return s.issueMobileDevice(ctx, owner, login, kind)
+		return s.issueMobileDevice(ctx, owner, login.device, used)
 	}
 	s.recordMobileLogin("", "conflict", "rejected")
 	return MobileLoginResult{}, ErrConflict
+}
+
+// verifyMobilePassword shares the same owner budget and stand-in password
+// check between one-step login and the start of a two-step login.
+func (s *Service) verifyMobilePassword(ctx context.Context, login mobileLogin) (Owner, error) {
+	if s.durable == nil || s.cipher == nil || s.mobile == nil {
+		return Owner{}, errMobileUnavailable
+	}
+	// Prepare the stand-in hash first, so the first sign-in for an unknown
+	// name costs the same as one for the owner.
+	dummy, err := s.dummyPasswordHash(ctx)
+	if err != nil {
+		return Owner{}, err
+	}
+	owner, err := s.repository.OwnerByUsername(ctx, login.username)
+	if errors.Is(err, ErrNotFound) {
+		if _, verifyErr := s.checkPassword(ctx, dummy, login.password); verifyErr != nil {
+			return Owner{}, verifyErr
+		}
+		s.recordMobileLogin("", "invalid_password", "rejected")
+		return Owner{}, ErrInvalidCredentials
+	}
+	if err != nil {
+		return Owner{}, fmt.Errorf("load owner: %w", err)
+	}
+	now := s.now().UTC()
+	owner.PasswordFailures = recentFailures(owner.PasswordFailures, now)
+	if len(owner.PasswordFailures) >= factorFailureLimit {
+		s.recordMobileLogin(owner.ID, "rate_limited", "rejected")
+		return Owner{}, ErrRateLimited
+	}
+	hash := owner.PasswordHash
+	if owner.SetupState != SetupActive || hash == "" {
+		hash = dummy
+	}
+	valid, err := s.checkPassword(ctx, hash, login.password)
+	if err != nil {
+		return Owner{}, err
+	}
+	if !valid || owner.SetupState != SetupActive || owner.PasswordHash == "" {
+		s.recordPasswordFailure(ctx, owner)
+		s.recordMobileLogin(owner.ID, "invalid_password", "rejected")
+		return Owner{}, ErrInvalidCredentials
+	}
+	if owner.MFA == nil {
+		s.recordMobileLogin(owner.ID, "two_factor_not_enabled", "rejected")
+		return Owner{}, ErrTwoFactorNotEnabled
+	}
+	return owner, nil
 }
 
 func (s *Service) recordMobileLogin(ownerID, reason, outcome string) {
@@ -383,8 +398,11 @@ func cachedDummyHash() (string, error) {
 // leaves the password budget as it is. ErrConflict is returned only for a
 // definite CAS mismatch; any other write error is a storage failure whose
 // outcome is unknown and must not be replayed.
-func (s *Service) consumeMobileFactor(ctx context.Context, owner *Owner, value string, kind factorKind) (MobileFactorKind, error) {
+func (s *Service) consumeMobileFactor(ctx context.Context, owner *Owner, value string, kind factorKind, grant *mobileLoginGrant) (MobileFactorKind, error) {
 	now := s.now().UTC()
+	if grant != nil && !grant.current(*owner, now) {
+		return "", ErrLoginChallengeExpired
+	}
 	owner.FactorFailures = recentFailures(owner.FactorFailures, now)
 	if len(owner.FactorFailures) >= factorFailureLimit {
 		s.recordMobileLogin(owner.ID, "rate_limited", "rejected")
@@ -397,12 +415,12 @@ func (s *Service) consumeMobileFactor(ctx context.Context, owner *Owner, value s
 		s.recordMobileLogin(owner.ID, "invalid_or_replayed_factor", "rejected")
 		return "", ErrInvalidCredentials
 	}
-	if owner.MobileDeviceEpoch == "" {
-		epoch, err := newMobileDeviceEpoch()
-		if err != nil {
-			return "", err
-		}
-		owner.MobileDeviceEpoch = epoch
+	if err := ensureMobileEpoch(owner); err != nil {
+		return "", err
+	}
+	// Remove only on success. Recording a failed factor also saves the owner.
+	if grant != nil {
+		owner.MobileLoginGrants = activeMobileGrants(*owner, now, grant.Hash)
 	}
 	owner.Revision++
 	owner.FactorFailures = nil
@@ -426,7 +444,7 @@ func (s *Service) consumeMobileFactor(ctx context.Context, owner *Owner, value s
 // issueMobileDevice snapshots the owner state confirmed by the factor CAS.
 // A password, factor or device-epoch change ordered after that CAS makes
 // the device invalid even when its insert lands later.
-func (s *Service) issueMobileDevice(ctx context.Context, owner Owner, login mobileLogin, kind MobileFactorKind) (MobileLoginResult, error) {
+func (s *Service) issueMobileDevice(ctx context.Context, owner Owner, deviceInfo mobileDeviceInfo, kind MobileFactorKind) (MobileLoginResult, error) {
 	id, err := randomID(mobileDeviceIDBytes)
 	if err != nil {
 		return MobileLoginResult{}, err
@@ -439,7 +457,8 @@ func (s *Service) issueMobileDevice(ctx context.Context, owner Owner, login mobi
 	// and later reads show the same instants.
 	now := s.now().UTC().Truncate(time.Millisecond)
 	device := MobileDevice{
-		ID: id, OwnerID: owner.ID, Name: login.deviceName, Platform: login.platform,
+		ID: id, OwnerID: owner.ID, Name: deviceInfo.Name, Platform: deviceInfo.Platform,
+		Model: deviceInfo.Model, OSVersion: deviceInfo.OSVersion, AppVersion: deviceInfo.AppVersion,
 		TokenHash: mobileTokenHash(id, secret), SessionVersion: owner.SessionVersion,
 		FactorGeneration: owner.MFA.Generation, DeviceEpoch: owner.MobileDeviceEpoch, FactorKind: kind,
 		CreatedAt: now, ExpiresAt: now.Add(MobileDeviceTTL),
@@ -454,7 +473,7 @@ func (s *Service) issueMobileDevice(ctx context.Context, owner Owner, login mobi
 }
 
 // newMobileDeviceEpoch is a fresh random epoch. It is set by the first
-// factor CAS of a mobile sign-in when the owner has none, and by every
+// grant or device issuance when the owner has none, and by every
 // "revoke all". An owner without an epoch accepts no device, so should a
 // manual downgrade erase the field, every earlier device stays rejected and
 // the next sign-in starts an epoch no earlier snapshot equals.
@@ -632,6 +651,7 @@ func (s *Service) RevokeAllMobileDevices(ctx context.Context, ownerID string) er
 		}
 		owner.Revision++
 		owner.MobileDeviceEpoch = epoch
+		owner.MobileLoginGrants = nil
 		owner.UpdatedAt = s.now().UTC()
 		err = s.durable.ReplaceOwnerCAS(ctx, expected, owner)
 		if errors.Is(err, ErrConflict) {

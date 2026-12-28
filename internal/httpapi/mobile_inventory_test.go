@@ -155,7 +155,7 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	if len(unclassified) != 0 || len(stale) != 0 {
 		t.Fatalf("mobile route policy is out of date:\nunclassified (add to mobileRoutePolicy): %q\nstale (remove): %q", unclassified, stale)
 	}
-	if len(mobileClosedRoutes)+len(mobileOpenRoutes)+7 != len(mobileRoutePolicy) {
+	if len(mobileClosedRoutes)+len(mobileOpenRoutes)+9 != len(mobileRoutePolicy) {
 		t.Fatal("a pattern is listed twice in the mobile route policy")
 	}
 
@@ -182,6 +182,7 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	// The routes a device may use, by exact pattern. Changing this list is a
 	// change of the mobile contract.
 	want := []string{"GET " + mobileConfigPath, "GET " + mobileSessionPath, "POST " + mobileLoginPath, "POST " + mobileLogoutPath,
+		"POST " + mobileLoginStartPath, "POST " + mobileLoginCompletePath,
 		"GET /v1/questions",
 		"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 		"POST /v1/conversations/{id}/questions/{number}/answer",
@@ -200,8 +201,8 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	if got := sortedKeys(open); !slices.Equal(got, want) {
 		t.Fatalf("routes not closed to mobile credentials = %q, want %q", got, want)
 	}
-	if len(open) != 39 {
-		t.Fatalf("%d routes are open to mobile credentials, want 39", len(open))
+	if len(open) != 41 {
+		t.Fatalf("%d routes are open to mobile credentials, want 41", len(open))
 	}
 }
 

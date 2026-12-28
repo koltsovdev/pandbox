@@ -252,7 +252,71 @@ paths:
             schema: { $ref: "#/components/schemas/MobileLoginRequest" }
       responses:
         "200":
-          description: The device token, returned only here.
+          description: The device token, returned once.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileLoginResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/mobile/auth/login/start:
+    post:
+      operationId: startMobileLogin
+      description: >-
+        Verify the password and bind device details to a single-use grant valid for five minutes.
+        The owner can have five active mobile grants. Issuing another evicts the oldest active grant.
+        A browser challenge is independent. A wrong username or password yields 401 invalid_credentials.
+        After a correct password, 403 two_factor_not_enabled means the owner must enable a second
+        factor in the web app. This step shares the browser login attempt limiter. The owner's password
+        failure count clears only on successful completion. Both steps require an HTTPS public origin,
+        reject Authorization headers and browser credentials, and set no cookies.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MobileLoginStartRequest" }
+      responses:
+        "200":
+          description: Keep the grant private and use it only with completeMobileLogin.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MobileLoginChallenge" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /api/v1/mobile/auth/login/complete:
+    post:
+      operationId: completeMobileLogin
+      description: >-
+        Exchange the grant and exactly one second factor for the same 30-day device token as
+        signInMobileDevice. A wrong or replayed factor yields 401 invalid_credentials and spends
+        an attempt against the owner's shared second-factor limit. That error and 429 rate_limited
+        (Retry-After in seconds) leave the grant usable until expiry. For a missing stored grant,
+        expiry, eviction, prior use or changed credentials, 401 login_challenge_expired requires
+        starting again. The grant and factor are spent together before storing the device.
+        If storage fails, restart with a new code.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MobileLoginCompleteRequest" }
+      responses:
+        "200":
+          description: The device token, returned once.
           headers:
             Cache-Control: { schema: { type: string, const: no-store } }
           content:
@@ -4218,10 +4282,10 @@ components:
       scheme: bearer
       bearerFormat: pbm1
       description: >-
-        Mobile device token from signInMobileDevice, sent only in one Authorization header: the scheme
+        Mobile device token from signInMobileDevice or completeMobileLogin. Send one Authorization header with the scheme
         Bearer (any case), one space or more, the token. Never accepted from a cookie or the query. A
         request carries a mobile token when any Authorization value holds a pbm1. word, whatever the
-        scheme, list or SP/HTAB separator. getMobileConfig ignores it and signInMobileDevice refuses it
+        scheme, list or SP/HTAB separator. getMobileConfig ignores it and all mobile sign-in routes refuse it
         with 400 ambiguous_credentials. Everywhere else the checks run in this order, before the route:
         400 invalid_authorization (not exactly one header of the form above); 400 ambiguous_credentials
         (a browser cookie as well); 401 reason invalid (malformed token); 403 mobile_unavailable (mobile
@@ -6031,7 +6095,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available]
+          required: [available, two_step_login]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6042,6 +6106,9 @@ components:
             400 ambiguous_credentials.
           properties:
             available: { type: boolean }
+            two_step_login:
+              type: boolean
+              description: Supports startMobileLogin and completeMobileLogin. Older servers omit this flag and support only signInMobileDevice.
             unavailable_reason:
               type: string
               enum: [https_origin_required]
@@ -6058,6 +6125,38 @@ components:
         recovery_code: { type: string, minLength: 1, maxLength: 64, writeOnly: true }
         device_name: { type: string, minLength: 1, maxLength: 64, description: Trimmed; no control or bidirectional-control characters. }
         device_platform: { type: string, enum: [ios, macos] }
+    MobileLoginStartRequest:
+      type: object
+      additionalProperties: false
+      required: [username, password, device_name, device_platform]
+      description: The app supplies the system device name. Device details are trimmed and exclude control and bidirectional-control characters.
+      properties:
+        username: { type: string, minLength: 1, maxLength: 256 }
+        password: { type: string, minLength: 1, maxLength: 1024, writeOnly: true }
+        device_name: { type: string, minLength: 1, maxLength: 64 }
+        device_platform: { type: string, enum: [ios, macos] }
+        model: { type: string, maxLength: 64 }
+        os_version: { type: string, maxLength: 64 }
+        app_version: { type: string, maxLength: 64 }
+    MobileLoginChallenge:
+      type: object
+      additionalProperties: false
+      required: [grant, expires_at, next_action]
+      properties:
+        grant: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", readOnly: true }
+        expires_at: { type: string, format: date-time }
+        next_action: { type: string, const: verify_mfa }
+    MobileLoginCompleteRequest:
+      type: object
+      additionalProperties: false
+      required: [grant]
+      oneOf:
+        - required: [code]
+        - required: [recovery_code]
+      properties:
+        grant: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", writeOnly: true }
+        code: { type: string, pattern: "^[0-9]{6}$", writeOnly: true }
+        recovery_code: { type: string, minLength: 1, maxLength: 64, writeOnly: true }
     MobileLoginResponse:
       type: object
       additionalProperties: false

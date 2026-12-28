@@ -20,7 +20,9 @@ type mobileAPI struct {
 
 func (api mobileAPI) register(mux routes) {
 	mux.HandleFunc("GET "+mobileConfigPath, api.config)
-	mux.HandleFunc("POST "+mobileLoginPath, api.login)
+	mux.HandleFunc("POST "+mobileLoginPath, api.signIn(api.login))
+	mux.HandleFunc("POST "+mobileLoginStartPath, api.signIn(api.startLogin))
+	mux.HandleFunc("POST "+mobileLoginCompletePath, api.signIn(api.completeLogin))
 	mux.HandleFunc("POST "+mobileLogoutPath, api.logout)
 	mux.HandleFunc("GET "+mobileSessionPath, api.session)
 	a := api.auth
@@ -44,6 +46,7 @@ func viewMobileDevice(device auth.MobileDevice) mobileDeviceView {
 }
 
 type mobileAccessState struct {
+	TwoStepLogin      bool   `json:"two_step_login"`
 	Available         bool   `json:"available"`
 	UnavailableReason string `json:"unavailable_reason,omitempty"`
 }
@@ -52,7 +55,7 @@ type mobileAccessState struct {
 // versions answer and whether mobile access works here; nothing about the
 // owner or their second factor.
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
-	state := mobileAccessState{Available: api.available}
+	state := mobileAccessState{Available: api.available, TwoStepLogin: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason
 	}
@@ -60,15 +63,70 @@ func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"product": "pandbox", "supported_mobile_api_versions": supportedMobileAPIVersions, "mobile_access": state})
 }
 
+func (api mobileAPI) signIn(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if len(r.Header.Values("Authorization")) != 0 || hasAuthCookie(r) {
+			writeAPIError(w, http.StatusBadRequest, "ambiguous_credentials", "Sign-in takes no credentials besides its body")
+			return
+		}
+		if !api.available {
+			writeAPIError(w, http.StatusForbidden, "mobile_unavailable", "Mobile access requires an HTTPS public origin")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (api mobileAPI) startLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username       string              `json:"username"`
+		Password       string              `json:"password"`
+		DeviceName     string              `json:"device_name"`
+		DevicePlatform auth.MobilePlatform `json:"device_platform"`
+		Model          string              `json:"model"`
+		OSVersion      string              `json:"os_version"`
+		AppVersion     string              `json:"app_version"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	input := auth.MobileLoginInput{Username: in.Username, Password: in.Password, DeviceName: in.DeviceName, Platform: in.DevicePlatform,
+		Model: in.Model, OSVersion: in.OSVersion, AppVersion: in.AppVersion}
+	if err := input.ValidateStart(); err != nil {
+		writeMobileLoginError(w, r, err)
+		return
+	}
+	if !api.auth.allowAttempt(w, r, input.Username, "login") {
+		return
+	}
+	grant, expires, err := api.auth.service.StartMobileLogin(r.Context(), input)
+	if err != nil {
+		writeMobileLoginError(w, r, err)
+		return
+	}
+	api.auth.limiter.Success(r, input.Username, "login")
+	writeJSON(w, http.StatusOK, map[string]any{"grant": grant, "expires_at": expires, "next_action": "verify_mfa"})
+}
+
+func (api mobileAPI) completeLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Grant        string `json:"grant"`
+		Code         string `json:"code"`
+		RecoveryCode string `json:"recovery_code"`
+	}
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	result, err := api.auth.service.CompleteMobileLogin(r.Context(), in.Grant, in.Code, in.RecoveryCode)
+	if err != nil {
+		writeMobileLoginError(w, r, err)
+		return
+	}
+	writeMobileLoginResult(w, result)
+}
+
 func (api mobileAPI) login(w http.ResponseWriter, r *http.Request) {
-	if len(r.Header.Values("Authorization")) != 0 || hasAuthCookie(r) {
-		writeAPIError(w, http.StatusBadRequest, "ambiguous_credentials", "Sign-in takes no credentials besides its body")
-		return
-	}
-	if !api.available {
-		writeAPIError(w, http.StatusForbidden, "mobile_unavailable", "Mobile access requires an HTTPS public origin")
-		return
-	}
 	var input struct {
 		Username       string `json:"username"`
 		Password       string `json:"password"`
@@ -97,7 +155,10 @@ func (api mobileAPI) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	api.auth.limiter.Success(r, input.Username, "login")
-	w.Header().Set("Cache-Control", "no-store")
+	writeMobileLoginResult(w, result)
+}
+
+func writeMobileLoginResult(w http.ResponseWriter, result auth.MobileLoginResult) {
 	writeJSON(w, http.StatusOK, map[string]any{"token": result.Token, "token_type": "Bearer", "expires_at": result.Device.ExpiresAt, "device": viewMobileDevice(result.Device)})
 }
 
@@ -105,6 +166,8 @@ func writeMobileLoginError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.Is(err, auth.ErrInvalidInput):
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Sign-in request is invalid")
+	case errors.Is(err, auth.ErrLoginChallengeExpired):
+		writeAPIError(w, http.StatusUnauthorized, "login_challenge_expired", "Start sign-in again")
 	case errors.Is(err, auth.ErrInvalidCredentials):
 		writeAPIError(w, http.StatusUnauthorized, "invalid_credentials", "Username, password or code is not correct")
 	case errors.Is(err, auth.ErrTwoFactorNotEnabled):
