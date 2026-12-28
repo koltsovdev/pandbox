@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MantineProvider } from '@mantine/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, type RecentConversationConfiguration } from '../../api'
 import { saveAccepted } from './preferences'
 import { NewSandboxDialog, type SandboxLaunchSelection } from './NewSandboxDialog'
+import { createButton, openAs, options, pick, setting } from './wizard.test-utils'
+
+const list = 'Message other sandboxes';
 
 const agent = {kind: 'codex' as const, model: 'model', effort: 'low'};
 const recent = (fields: Partial<RecentConversationConfiguration>): RecentConversationConfiguration =>
@@ -18,9 +21,7 @@ async function openDialog(configurations: RecentConversationConfiguration[], ret
     integrations={{gitlab: false, codex_connection: {can_launch: true, state: 'connected', generation: 'g', revision: 1,
       fresh_for_ms: 120_000, client_observed_at: performance.now()}}} /></MantineProvider>);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  const group = screen.getByRole('radiogroup', {name: 'Messenger'});
-  const position = (name: string) => screen.getByRole('radio', {name});
-  return {onCreate, group, position, create: () => fireEvent.click(screen.getByRole('button', {name: 'Create sandbox'}))};
+  return {onCreate, position: () => setting(list), create: () => fireEvent.click(createButton())};
 }
 
 describe('NewSandboxDialog messenger', () => {
@@ -40,27 +41,28 @@ describe('NewSandboxDialog messenger', () => {
 
   it('defaults to Off without an earlier sandbox and sends the chosen position', async () => {
     const {onCreate, position, create} = await openDialog([]);
-    expect(screen.getByText('Lets the agent message other sandboxes.')).toBeVisible();
-    expect(position('Off')).toHaveAttribute('aria-checked', 'true');
+    expect(position()).toHaveTextContent('Off');
     create();
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({headless: agent, messenger: 'off'}));
-    fireEvent.click(position('All'));
-    expect(position('All')).toHaveAttribute('aria-checked', 'true');
+    pick(list, 'All');
+    expect(position()).toHaveTextContent('All');
     create();
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({headless: agent, messenger: 'all'}));
   });
 
   it('takes the newest create as the default', async () => {
     const {onCreate, position, create} = await openDialog([recent({messenger: true}), recent({messenger: false})]);
-    expect(position('All')).toHaveAttribute('aria-checked', 'true');
+    expect(position()).toHaveTextContent('All');
     create();
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({messenger: 'all'}));
   });
 
   it('never widens This project to All without a repository', async () => {
-    const {onCreate, group, position, create} = await openDialog([recent({messenger: false, messenger_scope: 'project'})]);
-    expect(within(group).queryByRole('radio', {name: 'This project'})).toBeNull();
-    expect(position('Off')).toHaveAttribute('aria-checked', 'true');
+    const {onCreate, position, create} = await openDialog([recent({messenger: false, messenger_scope: 'project'})]);
+    fireEvent.click(position());
+    expect(options().map(option => option.textContent)).toEqual(['Off', 'All']);
+    fireEvent.click(position());
+    expect(position()).toHaveTextContent('Off');
     create();
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({messenger: 'off'}));
   });
@@ -68,24 +70,26 @@ describe('NewSandboxDialog messenger', () => {
   it('offers This project with the draft repository', async () => {
     saveAccepted('owner', {repository: '42', launch: 'codex', profile: {id: 'default', revision: 1}, agentFullAccess: false});
     const {position} = await openDialog([recent({messenger: false, messenger_scope: 'project'})]);
-    expect(position('This project')).toBeEnabled();
-    expect(position('This project')).toHaveAttribute('aria-checked', 'true');
+    expect(position()).toBeEnabled();
+    fireEvent.click(position());
+    expect(options().map(option => option.textContent)).toEqual(['Off', 'This project', 'All']);
+    expect(position()).toHaveTextContent('This project');
   });
 
   it('keeps the position of a create that returned to the draft', async () => {
     const {onCreate, position, create} = await openDialog([recent({messenger: true})], {mode: 'headless', agent, messenger: 'off'});
-    expect(position('Off')).toHaveAttribute('aria-checked', 'true');
+    expect(position()).toHaveTextContent('Off');
     create();
     expect(onCreate).toHaveBeenLastCalledWith(expect.objectContaining({messenger: 'off'}));
   });
 
   it('is part of the conversation mode only', async () => {
     const {onCreate, create} = await openDialog([recent({messenger: true})]);
-    fireEvent.click(screen.getByRole('button', {name: 'Switch to classic terminal'}));
-    expect(screen.queryByRole('radiogroup', {name: 'Messenger'})).toBeNull();
+    openAs('Agent in terminal');
+    expect(screen.queryByRole('combobox', {name: list})).toBeNull();
     create();
     expect(onCreate.mock.lastCall![0]).not.toHaveProperty('messenger');
-    fireEvent.click(screen.getByRole('radio', {name: 'Terminal'}));
-    expect(screen.queryByRole('radiogroup', {name: 'Messenger'})).toBeNull();
+    openAs('Shell only');
+    expect(screen.queryByRole('combobox', {name: list})).toBeNull();
   });
 });

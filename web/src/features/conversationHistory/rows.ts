@@ -2,8 +2,8 @@ import type { HistoryEvent } from "./types";
 import type { HistorySource } from "./messageFilterCategories";
 
 export function feedAgentLabel(role: "primary" | "peer", pair: boolean, name: string | undefined, agents: ReadonlyMap<string, string>) {
-  const slot = role === "primary" ? 1 : 2;
-  if (!name) return pair || role === "peer" ? `Agent ${slot}` : "Agent";
+  const slot = role === "primary" ? "Primary" : "Peer";
+  if (!name) return pair || role === "peer" ? `${slot} agent` : "Agent";
   const other = agents.get(role === "primary" ? "peer" : "primary");
   return pair && other === name ? `${name} (${slot})` : name;
 }

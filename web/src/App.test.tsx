@@ -15,6 +15,7 @@ import { describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import type { TerminalResource } from "./api";
 import { loadPending, savePending } from "./features/new-sandbox/preferences";
+import { openAs } from "./features/new-sandbox/wizard.test-utils";
 
 it("confirms unavailable close inspection, keeps cancellation unchanged and exposes pending deletion errors", async () => {
   let sandbox: any = {id: "sandbox-1", status: "ready", capabilities: [], created_at: new Date().toISOString()};
@@ -295,7 +296,7 @@ describe("App sandbox and tab UX", () => {
     const createDialog = await screen.findByRole("dialog", {
       name: "New sandbox",
     });
-    fireEvent.click(within(createDialog).getByText("Terminal"));
+    openAs("Shell only");
     fireEvent.click(
       within(createDialog).getByRole("button", { name: "Create sandbox" }),
     );

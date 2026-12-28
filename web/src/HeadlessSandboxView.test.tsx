@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { MantineProvider } from '@mantine/core';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderPlain, screen, waitFor } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
 import { HeadlessSandboxView } from './HeadlessSandboxView';
@@ -10,9 +11,12 @@ import { apiSessionTitle, initialTabTitle } from './sessionTitle';
 import type { Session } from './api';
 import { harness as voiceHarness } from './features/voice/voice.test.fixtures';
 
+const render = (view: ReactElement) => renderPlain(view, { wrapper: MantineProvider });
+
 afterEach(cleanup);
 // Tests render before the V1 catalog arrives unless they provide one.
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   vi.spyOn(api, 'agents').mockReturnValue(new Promise(() => {}));
   vi.spyOn(api, 'sessionConversations').mockReturnValue(new Promise(() => {}));
 });
@@ -92,7 +96,7 @@ describe('launch conversation history', () => {
     expect(stream).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('heading', { level: 1 }).querySelector('button')!);
     expect(await screen.findByRole('menuitemcheckbox', { name: 'Peer · Codex' })).toBeVisible();
-    expect(screen.queryByRole('region', { name: 'Context usage' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Agents' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitemcheckbox', { name: 'Recap' })).not.toBeInTheDocument();
     expect(screen.queryByRole('menuitem', { name: 'Delete sandbox' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Back to conversation' }));
@@ -124,6 +128,25 @@ describe('launch conversation history', () => {
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   });
 
+  it.each([['stopped', 'Stopped'], ['failed', 'Failed'], ['retained', 'Sandbox unavailable']] as const)('shows the agents of a %s conversation beside its state', async (kind, state) => {
+    const { snapshot } = mockHistory(current);
+    snapshot.mockResolvedValue({ conversation: {
+      id: current.id, session_id: sandbox.id, state_seq: 0, status: kind === 'retained' ? 'active' : kind,
+      participants: [
+        { role: 'primary', generation: 1, agent: { kind: 'codex', model: 'GPT-6.2 Sol', effort: 'High' }, context: { used: 65_600, window: 200_000 } },
+        { role: 'peer', generation: 1, agent: { kind: 'claude', model: 'Opus 5.6', effort: 'High' } },
+      ],
+    } });
+    const dismiss = vi.fn();
+    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} retained={kind === 'retained'} onDismiss={dismiss} />);
+    expect(await screen.findByText('Peer')).toBeVisible();
+    expect(screen.getByLabelText('Agents')).toHaveTextContent('PrimaryGPT-6.2 Sol· High66k / 200kPeerOpus 5.6· High');
+    expect(screen.getByText(state, { exact: true })).toBeVisible();
+    if (kind === 'retained') fireEvent.click(screen.getByText('Dismiss history'));
+    else expect(screen.queryByText('Dismiss history')).not.toBeInTheDocument();
+    expect(dismiss).toHaveBeenCalledTimes(kind === 'retained' ? 1 : 0);
+  });
+
   it('inserts a multiline transcript as editable text and waits for Send', async () => {
     const { snapshot } = mockHistory(current);
     snapshot.mockResolvedValue({ conversation: { id: current.id, session_id: sandbox.id, state_seq: 0, status: 'active',
@@ -134,11 +157,8 @@ describe('launch conversation history', () => {
     Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: voice.getUserMedia } });
     vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
     vi.stubGlobal('isSecureContext', true);
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     try {
-      render(<MantineProvider>
-        <HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />
-      </MantineProvider>);
+      render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />);
       await screen.findByRole('region', { name: 'Conversation events' });
       const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
       fireEvent.change(draft, { target: { value: 'Existing draft' } });
@@ -175,8 +195,7 @@ it('uses the ordinary header with selected metadata and an optional confirmed de
   expect(screen.queryByText('API', { exact: true })).not.toBeInTheDocument();
   expect(await screen.findByText('API', { exact: true })).toBeInTheDocument();
   expect(screen.getByText('Titan')).toHaveClass('header-sandbox-badge');
-  expect(screen.getByText('Model: gpt-6-sol')).toBeInTheDocument();
-  expect(screen.getByText('Effort: high')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Agents' })).toHaveTextContent('gpt-6-sol· high');
   expect(screen.queryByRole('img', { name: /Working|Idle/ })).not.toBeInTheDocument();
   expect(screen.queryByText('Sandbox details')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Rename|Close tab|Open terminal/i })).not.toBeInTheDocument();
@@ -186,11 +205,11 @@ it('uses the ordinary header with selected metadata and an optional confirmed de
 it('names the selection with V1 catalog labels and keeps values V1 no longer lists', async () => {
   vi.spyOn(api, 'agents').mockResolvedValue({ agents: { codex: { can_launch: true, reason: '', label: 'Codex', models: [{ id: 'gpt-6-sol', label: 'GPT-6 Sol', supports_effort: true }], efforts: [{ id: 'high', label: 'High' }] } } });
   render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} />);
-  expect(await screen.findByText('Model: GPT-6 Sol')).toBeInTheDocument();
-  expect(screen.getByText('Effort: High')).toBeInTheDocument();
+  expect(await screen.findByText('GPT-6 Sol')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Agents' })).toHaveTextContent('GPT-6 Sol· High');
   cleanup();
   render(<HeadlessSandboxView sandbox={{ ...sandbox, agent_selection: { kind: 'codex', model: 'gpt-retired', effort: 'high' } }} onDelete={vi.fn()} />);
-  expect(await screen.findByText('Model: gpt-retired')).toBeInTheDocument();
+  expect(await screen.findByText('gpt-retired')).toBeInTheDocument();
 });
 
 it('has a neutral missing-data fallback without original bot metadata', () => {
@@ -198,8 +217,7 @@ it('has a neutral missing-data fallback without original bot metadata', () => {
   expect(apiSessionTitle({ ...sandbox, repository_path: undefined })).toBe('API session');
   render(<HeadlessSandboxView sandbox={{ ...sandbox, repository_path: undefined, agent_selection: undefined }} onDelete={vi.fn()} />);
   expect(screen.getByRole('heading', { name: 'API session' })).toBeInTheDocument();
-  expect(screen.getByText('Model: Model unavailable')).toBeInTheDocument();
-  expect(screen.getByText('Effort: Effort unavailable')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Agents' })).toHaveTextContent(/^Model unavailable$/);
 });
 
 it('renders the recap under the header and keeps an explicit task as the heading', () => {

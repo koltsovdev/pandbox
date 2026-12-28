@@ -2,8 +2,7 @@ import { Popover } from "@mantine/core";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { DeleteSandboxMenuItem } from "./DeleteSandboxButton";
 import { DeletionStatus } from "./DeletionStatus";
-import { AGENTS, isAgentKind } from "./agents";
-import { selectionLabels, useAgentCatalog } from "./agentCatalog";
+import { useAgentCatalog } from "./agentCatalog";
 import { api, type AgentCatalog, type Session } from './api';
 import { filesFromTransfer, guardFileNavigation, isFileTransfer } from "./attachmentFiles";
 import { SandboxBadge, SessionHeader } from './WorkspaceChrome';
@@ -15,16 +14,16 @@ import { Button } from "./ui/Button";
 import { DropOverlay } from "./ui/DropOverlay";
 import { type RenameController } from "./ui/InlineTitleEditor";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
-import { formatNumber } from "./ui/formatNumber";
 import { FeedFilters, useFeedFilters } from "./features/conversationHistory/FeedFilters";
 import { MessengerMenu } from "./features/messenger/MessengerMenu";
 import { ConversationComposer } from "./features/conversationHistory/ConversationComposer";
 import { outboxFor, type ConversationOutbox } from "./features/conversationHistory/outbox";
 import type { TerminalVoice } from "./Terminal";
+import { agentRows, ConversationAgents, currentSelection } from "./features/conversationHistory/ConversationAgents";
 import { useConversationHistory } from "./features/conversationHistory/useConversationHistory";
 import { useSessionConversation } from "./features/conversationHistory/useSessionConversation";
 import { useFeedOpenAttempt } from "./features/conversationHistory/feedOpenTiming";
-import { contextMeasurement, useConversationSnapshot } from "./features/conversationHistory/useConversationSnapshot";
+import { useConversationSnapshot } from "./features/conversationHistory/useConversationSnapshot";
 import type { ConversationIntegration, ConversationParticipant } from "./features/conversationHistory/types";
 import { aboutSandbox } from "./features/about-sandbox/AboutSandbox";
 import type { WorkspaceCoordinator } from "./workspaceStream";
@@ -33,58 +32,21 @@ import "./features/conversationHistory/ConversationFeed.css";
 const ConversationFeed = lazy(() => import("./features/conversationHistory/ConversationFeed")
   .then(module => ({ default: module.ConversationFeed })));
 
-function currentSelection(participant: ConversationParticipant) {
-  const { agent, selection, process } = participant;
-  const current = selection?.generation === participant.generation && selection.execution_id === (process?.execution_id ?? participant.execution_id)
-    ? selection : agent;
-  return { kind: agent.kind, model: current.model ?? "", effort: current.effort ?? "" };
-}
-
-function ContextMeters({ participants, catalog }: { participants: ConversationParticipant[]; catalog: AgentCatalog }) {
-  return <section className="headless-context-meters" aria-label="Context usage">
-    {participants.map(participant => {
-      const labels = selectionLabels(catalog, currentSelection(participant));
-      const family = /\b(Astra|Sol|Opus|Sonnet|Haiku)\b/i.exec(labels.model)?.[0] ?? labels.model;
-      const role = participant.role === "peer" ? "Peer" : "Primary";
-      const label = [participants.length > 1 ? role : undefined, family || "Context"].filter(Boolean).join(" · ");
-      const measurement = contextMeasurement(participant.context);
-      const used = measurement ? formatNumber(measurement.used) : undefined;
-      const limit = measurement?.base === undefined ? undefined : formatNumber(measurement.base);
-      const baseLabel = participant.context?.percentage_base === "threshold" ? "compaction threshold" : "context window";
-      const value = used === undefined ? "unknown" : `${used} / ${limit ?? "unknown"}`;
-      const harness = isAgentKind(participant.agent.kind) ? AGENTS[participant.agent.kind].label : undefined;
-      return <div className="headless-context-meter" key={participant.role}>
-        <span title={[harness, labels.model, value, measurement?.percentage === undefined ? undefined : `${measurement.percentage}%`].filter(Boolean).join(" · ")}>{label} · {value}</span>
-        {measurement?.base && <progress aria-label={`${role} ${baseLabel}`} aria-valuetext={`${used} of ${limit} tokens, ${measurement.percentage}%`}
-          value={Math.min(measurement.used, measurement.base)} max={measurement.base} />}
-      </div>;
-    })}
-  </section>;
-}
-
 function IntegrationStatus({ provider, participants, catalog, recap, setting, editable }: {
   provider: ConversationIntegration; participants?: ConversationParticipant[]; catalog: AgentCatalog;
   recap?: string; setting: ReturnType<typeof useRecapSetting>; editable: boolean;
 }) {
   const name = provider === "mattermost" ? "Mattermost" : "Telegram";
-  return <Popover position="bottom-end" offset={5} width={320} shadow="md" returnFocus
-    classNames={{ dropdown: "headless-integration-status" }}>
+  return <Popover position="bottom-end" offset={5} width={320} shadow="md" trapFocus returnFocus
+    classNames={{ dropdown: "headless-status-popover" }}>
     <Popover.Target>
       <Button appearance="editor" variant="link" className="headless-integration-trigger">{name} integration</Button>
     </Popover.Target>
     <Popover.Dropdown>
       <strong>{name} status</strong>
-      {participants?.map(participant => {
-        const selected = currentSelection(participant);
-        const labels = selectionLabels(catalog, selected);
-        const agent = isAgentKind(selected.kind) ? AGENTS[selected.kind].label : undefined;
-        const role = participants.length > 1 ? participant.role === "peer" ? "Peer" : "Primary" : undefined;
-        const usage = contextMeasurement(participant.context);
-        const counts = usage?.base ? `${formatNumber(usage.used)} / ${formatNumber(usage.base)} tokens` : "Context unknown";
-        return <p key={participant.role}>
-          {[role, agent, labels.model, labels.effort, usage?.percentage === undefined ? undefined : `${usage.percentage}%`, counts].filter(Boolean).join(" · ")}
-        </p>;
-      })}
+      {participants && agentRows(catalog, participants).map(({ identity, measurement, usage }, index) => <p key={index}>
+        {[identity, measurement?.percentage === undefined ? undefined : `${measurement.percentage}%`, usage].filter(Boolean).join(" · ")}
+      </p>)}
       {editable && <p role="status">{setting.enabled ? `Recap on${recap ? ` · ${recap}` : ""}` : "Recap off"}</p>}
     </Popover.Dropdown>
   </Popover>;
@@ -136,7 +98,6 @@ export function HeadlessSandboxView({ sandbox, workspace, onDelete, retained, hi
   }, [task, title, customTitle, titleElement]);
   const { catalog } = useAgentCatalog();
   const primary = snapshot?.participants.find(participant => participant.role === "primary");
-  const labels = selectionLabels(catalog, primary ? currentSelection(primary) : sandbox.agent_selection);
   const editableRecap = !readOnly && !task && Boolean(onRecapChanged);
   const recapSetting = useRecapSetting(editableRecap && onRecapChanged
     ? { kind: "session", resource: sandbox, onSaved: onRecapChanged } : undefined);
@@ -228,18 +189,15 @@ export function HeadlessSandboxView({ sandbox, workspace, onDelete, retained, hi
   return <div className="sandbox-overview headless-overview" ref={overview}>
     {!readOnly && <DeletionStatus sandbox={sandbox} />}
     <SessionHeader description={recap} repository={sandbox.repository_path || ''}
-      headless={{ integration, context: !archive && snapshot?.participants.length ? <ContextMeters participants={snapshot.participants} catalog={catalog} /> : undefined }}
+      headless={{ integration, agents: archive ? undefined
+        : <ConversationAgents participants={snapshot?.participants} selection={sandbox.agent_selection} catalog={catalog} />,
+        state: archive ? "Read-only history" : retained ? "Sandbox unavailable"
+          : ended ? snapshot.status === "stopped" ? "Stopped" : "Failed" : undefined }}
       title={<SessionTitleMenu id={sandbox.id} title={title} titleRef={setTitleElement} rename={renamer}
         recap={editableRecap ? recapSetting : undefined} messenger={messenger} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
         about={aboutSandbox(sandbox, workspace, snapshot?.participants.map(participant => ({ role: participant.role, ...currentSelection(participant) })), snapshot)}
         deleteAction={readOnly ? undefined : close => <DeleteSandboxMenuItem sandbox={sandbox}
-          onDelete={() => { close(); onDelete(); }} />} />} metadata={<>
-      <SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />
-      {!archive && <><span>Model: {labels.model || 'Model unavailable'}</span>
-        <span>Effort: {labels.effort || 'Effort unavailable'}</span></>}
-      {archive ? <span>Read-only history</span> : retained ? <span>Sandbox unavailable</span>
-        : ended ? <span>{snapshot.status === "stopped" ? "Stopped" : "Failed"}</span> : null}
-    </>} actions={retained
+          onDelete={() => { close(); onDelete(); }} />} />} metadata={<SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />} actions={retained
       ? <Button appearance="compact" variant="secondary" onClick={onDismiss}>Dismiss history</Button>
       : archive ? <Button appearance="compact" variant="secondary" onClick={onReturnToConversation}>Back to conversation</Button>
       : undefined} />

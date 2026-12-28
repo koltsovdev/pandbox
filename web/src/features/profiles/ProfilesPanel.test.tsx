@@ -9,6 +9,7 @@ import { ProfilesPanel } from "./ProfilesPanel";
 import { NewSandboxDialog } from "../new-sandbox/NewSandboxDialog";
 import { acceptProfileStream, subscribeProfiles } from "../new-sandbox/profileSource";
 import { useEnvironmentProfiles } from "../new-sandbox/useEnvironmentProfiles";
+import { openAs, options, pick, setting } from "../new-sandbox/wizard.test-utils";
 
 const resolution = { workspace_image: "image", environment_fingerprint: "environment", tools: [], services: [] };
 const ready: EnvironmentProfile = { id: "default", name: "Default", revision: 1, status: "ready", definition: { tools: [], services: [] }, ready: resolution, desired: resolution };
@@ -106,14 +107,17 @@ it("orders profiles alphabetically across different server orders", async () => 
   expect(order()).toEqual(["alpha 2", "Alpha 2", "alpha 10", "Beta"]);
 });
 
-it("has one selected preparation line, no tile detail or footer repeat, and switches selection immediately", async () => {
+it("has one selected preparation line, no list detail or footer repeat, and switches selection immediately", async () => {
   render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: "not_connected" } }} onCancel={() => {}} onCreate={() => {}} /></MantineProvider>);
-  const readyTile = await screen.findByRole("radio", { name: "Default" });
-  fireEvent.click(screen.getByRole("radio", { name: "Terminal" }));
-  expect(within(readyTile.closest<HTMLElement>(".design-profile-card")!).queryByText(/Ready|Not ready|Environment ready/)).toBeNull();
-  const queuedTile = screen.getByRole("radio", { name: "Queued profile" });
-  expect(within(queuedTile.closest<HTMLElement>(".design-profile-card")!).getByText("Not ready")).toBeVisible();
-  fireEvent.click(queuedTile);
+  await waitFor(() => expect(setting("Environment")).toHaveTextContent("Default"));
+  openAs("Shell only");
+  fireEvent.click(setting("Environment"));
+  const [readyRow, queuedRow] = options();
+  expect(within(readyRow).queryByText(/Ready|Not ready|Environment ready/)).toBeNull();
+  // jsdom has no layout, so an open list never counts as visible here.
+  expect(within(queuedRow).getByText("Queued profile")).toBeInTheDocument();
+  expect(within(queuedRow).getByText("Not ready")).toBeInTheDocument();
+  fireEvent.click(queuedRow);
   expect(await screen.findByText("Queued · 2/2 builders busy · 3 jobs waiting")).toBeVisible();
   expect(screen.getAllByText("Queued · 2/2 builders busy · 3 jobs waiting")).toHaveLength(1);
   const create = screen.getByRole("button", { name: "Create sandbox" });
@@ -121,27 +125,27 @@ it("has one selected preparation line, no tile detail or footer repeat, and swit
   expect(create).toHaveAccessibleDescription("Queued · 2/2 builders busy · 3 jobs waiting");
   expect(document.querySelector("[data-create-reason]")).toBeEmptyDOMElement();
   expect(screen.queryByText(/\d+s\b|Next check in/)).toBeNull();
-  fireEvent.click(readyTile);
+  pick("Environment", "Default");
   await waitFor(() => expect(create).toBeEnabled());
   expect(screen.queryByText("Queued · 2/2 builders busy · 3 jobs waiting")).toBeNull();
 });
 
-// Clicks a profile tile while React commits the first profile list, before that
+// Picks a listed profile while React commits the first profile list, before that
 // commit's passive effects run: the window in which a loaded CI host resumed the
 // test above and its click was overridden by the earlier selection.
 function ClickWhenProfilesCommit({ name }: { name: string }) {
   const [listed, setListed] = useState(false);
   useEffect(() => subscribeProfiles(event => { if (event.type === "profiles") setListed(true); }), []);
   useLayoutEffect(() => {
-    if (listed) screen.getByRole("radio", { name }).click();
+    if (listed) options().find(option => option.textContent!.startsWith(name))!.click();
   }, [listed, name]);
   return null;
 }
 
 it("keeps a profile chosen before the committed profile list publishes its selection", async () => {
   render(<MantineProvider><NewSandboxDialog ownerID="owner" opened integrations={{ gitlab: false, codex_connection: {can_launch: false,  state: "not_connected" } }} onCancel={() => {}} onCreate={() => {}} /><ClickWhenProfilesCommit name="Queued profile" /></MantineProvider>);
-  await waitFor(() => expect(screen.getByRole("radio", { name: "Queued profile" })).toHaveAttribute("aria-checked", "true"));
-  expect(screen.getByRole("radio", { name: "Default" })).toHaveAttribute("aria-checked", "false");
+  fireEvent.click(setting("Environment"));
+  await waitFor(() => expect(setting("Environment")).toHaveTextContent("Queued profile"));
   expect(screen.getByText("Queued · 2/2 builders busy · 3 jobs waiting")).toBeVisible();
 });
 

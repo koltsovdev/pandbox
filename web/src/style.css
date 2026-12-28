@@ -199,12 +199,6 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin: 1rem 0; }
 .recovery-codes code { padding: .5rem; border-radius: .35rem; background: var(--color-code-surface); }
 .recovery-actions { display: grid; gap: .75rem; margin-top: 1.25rem; }
-.new-sandbox-modal { background: var(--color-page); }
-.new-sandbox-title { font-size: 1.75rem; font-weight: 700; }
-.new-sandbox-form { min-height: calc(100vh - 4.5rem); }
-.new-sandbox-form { display: flex; flex-direction: column; }
-.new-sandbox-content { width: min(76rem, 100%); flex: 1; margin: 0 auto; padding: clamp(1.25rem, 4vw, 3rem); }
-.new-sandbox-footer { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem clamp(1.25rem, 4vw, 3rem); border-top: 1px solid var(--color-subtle); background: var(--color-footer-background); }
 .launch-card { height: 100%; min-height: 8rem; border-color: var(--color-control); background: var(--color-panel); }
 .launch-card[data-checked] { border-color: var(--color-accent); box-shadow: 0 0 0 1px var(--color-accent); }
 .creation-workspace { position: relative; min-height: 100vh; }
@@ -217,7 +211,6 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
   .topbar { align-items: flex-start; }
   .top-actions { align-items: flex-end; flex-direction: column; }
   .table-card { overflow-x: auto; }
-  .new-sandbox-footer { align-items: stretch; flex-direction: column; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .creation-overlay *, .mantine-Progress-section { animation: none !important; transition-duration: 0s !important; }
