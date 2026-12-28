@@ -61,6 +61,9 @@ func attachmentFiles(names []string) []FileAttachment {
 	return files
 }
 
+// AttachmentHeader separates the original text from the paths Pandbox adds.
+const AttachmentHeader = "\n\n[Attached files — read them to see the content]\n"
+
 // composedText is the text the agent gets: the user's text, then the block
 // that names each file's path, byte for byte the block of `new`
 // (server/internal/mattermost/message_shared.go, AppendAttachmentReferences),
@@ -71,7 +74,7 @@ func composedText(text string, files []FileAttachment) string {
 	}
 	var block strings.Builder
 	block.WriteString(text)
-	block.WriteString("\n\n[Attached files — read them to see the content]\n")
+	block.WriteString(AttachmentHeader)
 	for _, file := range files {
 		block.WriteString("- ")
 		block.WriteString(file.Path)

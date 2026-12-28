@@ -3533,6 +3533,132 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/conversations/{id}/feed:
+    get:
+      operationId: readMobileFeed
+      security: [{ mobileBearer: [] }]
+      description: >-
+        Device only. Read the newest page with no query, or supply exactly one of before, around_question and
+        after. Pages cover origins in ascending sequence and include later facts through the read boundary.
+        An around_question read uses the conversation-local Questions number, including for a merge request.
+        It always includes the card on success. Keep its interval separate until it touches or overlaps the
+        live tail. Use after to fill the gap toward the tail. Only a tail starts the live changes cursor.
+        See docs/mobile-feed.md for joining intervals and handling retention. Maximum 4 MiB of encoded JSON.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - name: before
+          in: query
+          description: Exclusive older-page cursor from a page.
+          schema: { $ref: "#/components/schemas/FeedCursor" }
+        - name: around_question
+          in: query
+          description: Positive question number within this conversation, including a closed or historical card.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: after
+          in: query
+          description: Exclusive newer-page cursor from a jump or its continuation. Independent of live changes.
+          schema: { $ref: "#/components/schemas/FeedCursor" }
+      responses:
+        "200":
+          description: A page, or a reset only for before or after.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/FeedPage"
+                  - $ref: "#/components/schemas/FeedReset"
+        "400": { $ref: "#/components/responses/FeedInvalid" }
+        "401": { $ref: "#/components/responses/MobileUnauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/FeedNotFound" }
+        "429": { $ref: "#/components/responses/FeedRateLimited" }
+        "503": { $ref: "#/components/responses/FeedUnavailable" }
+  /v1/conversations/{id}/feed/changes:
+    get:
+      operationId: readMobileFeedChanges
+      security: [{ mobileBearer: [] }]
+      description: >-
+        Device only. Read on a conversation SSE signal, catch-up or foreground return. Never poll.
+        Resume from the tail's changes or the last next, independent of SSE Last-Event-ID. A change
+        can update a row outside the visible page. Follow more immediately. Maximum 4 MiB of encoded JSON.
+        After SSE end, finish reading through the final sequence, including delayed retries after 429 or 503.
+        If a retry fails, keep the cursor for manual resumption without reconnecting to a finished stream.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - name: after
+          in: query
+          required: true
+          schema: { $ref: "#/components/schemas/FeedCursor" }
+        - name: open
+          in: query
+          description: Open tool item IDs to recheck, visible ones first. Omit for none.
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            maxItems: 64
+            items: { type: string, minLength: 1 }
+      responses:
+        "200":
+          description: Complete changed rows and open tool checks, or a reset.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/FeedChanges"
+                  - $ref: "#/components/schemas/FeedReset"
+        "400": { $ref: "#/components/responses/FeedInvalid" }
+        "401": { $ref: "#/components/responses/MobileUnauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/FeedNotFound" }
+        "429": { $ref: "#/components/responses/FeedRateLimited" }
+        "503": { $ref: "#/components/responses/FeedUnavailable" }
+  /v1/conversations/{id}/feed/tools/{origin_seq}:
+    get:
+      operationId: readMobileFeedTool
+      security: [{ mobileBearer: [] }]
+      description: >-
+        Device only, on expansion of a tool. Recheck device, owner access to the conversation, retained
+        origin and current revision on every part. Return only the stored display input and output used
+        by web history. Do not log content. Keep details in memory only while expanded. Append each
+        field separately in order. Stop when next is absent. Discard all parts if the row disappears,
+        its revision changes or the server returns 409. Never concatenate revisions.
+      parameters:
+        - { $ref: "#/components/parameters/ResourceID" }
+        - { name: origin_seq, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - { name: rev, in: query, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+        - name: cursor
+          in: query
+          description: Omit for the first part. Use next with the same conversation, origin_seq and rev.
+          schema: { $ref: "#/components/schemas/FeedCursor" }
+      responses:
+        "200":
+          description: One part of this revision, at most 512 KiB of UTF-8 text before JSON escaping.
+          headers:
+            Cache-Control: { schema: { type: string, const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FeedToolDetail" }
+        "400": { $ref: "#/components/responses/FeedInvalid" }
+        "401": { $ref: "#/components/responses/MobileUnauthorized" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/FeedNotFound" }
+        "409":
+          description: tool_detail_stale. Tool still open or revision changed. Wait for an updated row and restart without a cursor.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error:
+                  code: tool_detail_stale
+                  message: The tool is still open or has changed. Reload its details after the feed updates.
+        "429": { $ref: "#/components/responses/FeedRateLimited" }
+        "503": { $ref: "#/components/responses/FeedUnavailable" }
   /v1/conversations/{id}/history:
     get:
       operationId: readConversationHistory
@@ -3677,7 +3803,7 @@ paths:
         with Last-Event-ID (or `after`). A `caught_up` frame follows the backlog once per connection. Comment keepalives
         are sent while quiet; credentials are rechecked every 10 seconds. The stream closes with an `end` frame once the
         conversation is terminal and every event was sent. See the [event types and data](../docs/conversation-contract.md#types).
-        With mobileBearer the stream is a signal only, for a device that reads the conversation elsewhere: a
+        With mobileBearer the stream signals when to read the conversation and its /feed/changes. It sends a
         `conversation` frame per batch of stored events (one or more), with `id:` and data seq equal to the batch's last
         seq and nothing of the events; `caught_up` and `end` carry only the published seq; `gap` and `error` are as
         above. While the stream waits, a comment keepalive is sent every 15 seconds, so a device may take a connection
@@ -4486,6 +4612,38 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Factor" }
   responses:
+    FeedInvalid:
+      description: >-
+        invalid_request for malformed parameters, conflicting selectors or more than 64 open IDs.
+        invalid_cursor for a malformed cursor or one from another conversation, direction, read or tool revision.
+        Authentication errors are those of mobileBearer.
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/Error" } }
+    FeedNotFound:
+      description: >-
+        not_found for an inaccessible conversation or missing retained card or tool. A number known only
+        in another conversation and an expired question produce the same response.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: { code: not_found, message: Not found } }
+    FeedRateLimited:
+      description: >-
+        A proxy can rate limit any feed read without a JSON error body. As for 503, honor Retry-After
+        in seconds or wait briefly when absent. Retry the same request once. Keep unfinished reads
+        resumable after the SSE end event.
+      headers:
+        Retry-After: { schema: { type: integer, minimum: 0 } }
+    FeedUnavailable:
+      description: >-
+        feed_unavailable with Retry-After in seconds when the feed cannot yet make progress within its read budget
+        or storage is temporarily unavailable. After a server update the feed may be unavailable until the index
+        build finishes (Retry-After 30). Authentication can separately return dependency_unavailable.
+        Honor Retry-After or wait briefly when absent. Retry once, preserving the cursor even after SSE end.
+      headers:
+        Retry-After: { schema: { type: integer, minimum: 1 }, example: 30 }
+      content:
+        application/json: { schema: { $ref: "#/components/schemas/Error" } }
     SandboxLimits:
       description: Desired installation limits and live-application confirmation, when requested.
       content:
@@ -6574,6 +6732,333 @@ components:
       properties:
         state: { type: string }
         reason_code: { type: string }
+    FeedCursor:
+      type: string
+      minLength: 1
+      description: Opaque continuation bound to the conversation, schema and read purpose. Treat as a query value.
+    FeedPage:
+      type: object
+      required: [schema, floor, through, range, items]
+      description: >-
+        Only origins in range are returned, each at its latest revision through this read.
+        Apply floor first, including on stale answers. Within range remove a missing item only
+        if its revision is at most through. A rising floor can make two clients differ until
+        the affected page is read again, as described in internal/mobileview/feed.go.
+      properties:
+        schema: { type: integer, const: 1 }
+        floor: { type: integer, format: int64, minimum: 0, description: Drop origins at or below this sequence. }
+        through: { type: integer, format: int64, minimum: 0, description: Inclusive boundary of published facts in this read. }
+        range:
+          type: object
+          description: Inclusive origin interval. Empty when from_seq exceeds through_seq.
+          required: [from_seq, through_seq]
+          properties:
+            from_seq: { type: integer, minimum: 1, maximum: 9223372036854775808 }
+            through_seq: { type: integer, format: int64, minimum: 0 }
+        items: { type: array, items: { $ref: "#/components/schemas/FeedItem" } }
+        before:
+          $ref: "#/components/schemas/FeedCursor"
+          description: Older origins remain above floor.
+        after:
+          $ref: "#/components/schemas/FeedCursor"
+          description: Continue toward newer origins after a question jump. Stop when connected to the tail.
+        changes:
+          $ref: "#/components/schemas/FeedCursor"
+          description: Present on every tail including an empty one, absent on all other pages.
+    FeedChanges:
+      type: object
+      required: [schema, floor, through, items, liveness, next, more]
+      properties:
+        schema: { type: integer, const: 1 }
+        floor: { type: integer, format: int64, minimum: 0 }
+        through: { type: integer, format: int64, minimum: 0 }
+        items:
+          type: array
+          description: Whole new or changed items. Absence never removes a held row.
+          items: { $ref: "#/components/schemas/FeedItem" }
+        liveness:
+          type: array
+          maxItems: 64
+          items:
+            type: object
+            required: [id, liveness]
+            properties:
+              id: { type: string }
+              liveness: { $ref: "#/components/schemas/FeedLiveness" }
+        next: { $ref: "#/components/schemas/FeedCursor" }
+        more: { type: boolean, description: More changes remain. Resume from next even if items was empty. }
+    FeedReset:
+      type: object
+      required: [schema, floor, reset]
+      description: A valid page or changes cursor cannot continue. Clear both intervals, retain the highest floor and read a fresh tail once.
+      properties:
+        schema: { type: integer, const: 1 }
+        floor: { type: integer, format: int64, minimum: 0 }
+        reset:
+          type: object
+          required: [reason_code]
+          properties:
+            reason_code: { type: string, enum: [below_floor, schema_changed] }
+    FeedLiveness:
+      type: object
+      required: [state, checked_through]
+      description: >-
+        An open tool's transient state. Accept a check at least as recent as the held one.
+        On disconnect stop displaying it as confirmed. Durable completion always wins.
+        State unknown can omit reason_code when a check times out or is cancelled,
+        the server has used all checks allowed for this response, or the live state has not yet
+        reached the event sequence in the response's through field.
+        The same applies when a legacy start event lacks the tool ID, role, generation or execution ID,
+        or when the server cannot match the call to the participant's current stream.
+        If the start event has all four identifiers and the participant lost output after the call began,
+        the open tool has state unknown and reason_code output_gap even if still listed as active.
+      properties:
+        state: { type: string, enum: [running, reconnecting, unknown] }
+        reason_code: { type: string }
+        connection_lost_at: { type: string, format: date-time }
+        checked_through: { type: integer, format: int64, minimum: 0 }
+    FeedItem:
+      type: object
+      required: [id, origin_seq, rev, kind, at, updated_at, visibility, data, fallback_text]
+      description: >-
+        Up to 3 MiB encoded. Sort by (origin_seq, id), replace by id on larger rev.
+        Ignore added fields and codes. Use fallback_text if kind or data is unfamiliar.
+        Times are UTC RFC 3339 with zero to nine fractional digits.
+      properties:
+        id: { type: string, minLength: 1, description: Stable within this conversation. Treat the entire ID as opaque. }
+        origin_seq: { type: integer, format: int64, minimum: 1 }
+        rev: { type: integer, format: int64, minimum: 1 }
+        kind: { type: string, minLength: 1 }
+        role: { type: string, description: Author role when known (primary or peer). }
+        agent: { type: string }
+        generation: { type: integer, minimum: 1 }
+        turn_id: { type: string }
+        at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        visibility:
+          type: object
+          required: [all_of]
+          properties:
+            all_of:
+              type: array
+              minItems: 1
+              uniqueItems: true
+              items: { type: string, description: "Current filters are primary, peer, input, tools, peers and system." }
+        state: { type: string, description: Durable state specific to the kind. }
+        data: { type: object }
+        liveness: { $ref: "#/components/schemas/FeedLiveness" }
+        fallback_text: { type: string, minLength: 1, description: Plain display line without raw arguments or diagnostics. }
+        incomplete: { $ref: "#/components/schemas/MobileIncomplete" }
+      anyOf:
+        - properties:
+            kind: { enum: [user_message, agent_message] }
+            data: { $ref: "#/components/schemas/FeedMessageData" }
+          required: [state]
+        - properties:
+            kind: { const: sandbox_message }
+            data: { $ref: "#/components/schemas/FeedSandboxMessageData" }
+          required: [state]
+        - properties:
+            kind: { enum: [agent_text, thinking] }
+            data: { $ref: "#/components/schemas/FeedTextData" }
+        - properties:
+            kind: { const: tool }
+            state: { enum: [open, completed, failed, ended] }
+            data: { $ref: "#/components/schemas/FeedToolData" }
+          required: [state]
+        - properties:
+            kind: { const: plan }
+            data: { $ref: "#/components/schemas/FeedPlanData" }
+        - properties:
+            kind: { const: turn_outcome }
+            data: { $ref: "#/components/schemas/FeedTurnOutcomeData" }
+          required: [state]
+        - properties:
+            kind: { const: file_export }
+            data: { $ref: "#/components/schemas/FeedFileExportData" }
+        - properties:
+            kind: { const: notice }
+            data: { $ref: "#/components/schemas/FeedNoticeData" }
+        - properties:
+            kind: { const: question }
+            state:
+              type: string
+              description: >-
+                Latest retained phase. Questions use asked, answered, withdrawn or room_closed.
+                Merge requests use checks, open, merged, closed, returned, failed, draft, lost, withdrawn or room_closed.
+            data: { $ref: "#/components/schemas/FeedQuestionData" }
+          required: [state]
+        - description: Future kinds have the common envelope and fallback_text.
+          properties:
+            kind:
+              not:
+                enum: [user_message, agent_message, sandbox_message, agent_text, thinking, tool, plan, turn_outcome, file_export, notice, question]
+    FeedQuestionData:
+      type: object
+      description: >-
+        One q:<number> per conversation-local Questions card. The first retained event sets origin_seq and at.
+        Later phases update that row with the latest rev, updated_at and state. The number is independent of
+        the GitLab IID. Open Questions by conversation ID and number if the current card is still available.
+      required: [number, card_kind, text]
+      properties:
+        number: { type: integer, format: int64, minimum: 1 }
+        card_kind: { type: string, enum: [question, merge_request] }
+        text: { type: string, description: Question or merge request title up to 512 UTF-8 bytes. }
+        truncated: { type: boolean, description: The short title was cut. }
+        choice: { type: integer, minimum: 1, description: One-based selected option when present. }
+        choice_label: { type: string }
+        answer: { type: string, description: Written answer or decision comment if recorded. }
+        close_reason: { type: string }
+    FeedToolData:
+      type: object
+      required: [name, summary]
+      description: >-
+        Display fields only. Preview flags refer to cuts made for this row. Expand a finished call with
+        readMobileFeedTool using the item's origin_seq and rev. An ended tool may have no result.
+      properties:
+        name: { type: string }
+        summary: { type: string, minLength: 1, description: "One line up to 256 UTF-8 bytes, falling back to the tool name." }
+        input_preview: { type: string, description: At most 4096 UTF-8 bytes. }
+        input_truncated: { type: boolean }
+        output_preview: { type: string, description: At most 16384 UTF-8 bytes. }
+        output_truncated: { type: boolean }
+        is_error: { type: boolean }
+        exit_code: { type: integer }
+        duration_ms: { type: integer, format: int64 }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        ended_reason: { type: string }
+    FeedToolDetail:
+      type: object
+      required: [schema, id, origin_seq, rev]
+      description: >-
+        Append input parts and output parts separately without separators. The combined part is at most
+        524288 bytes before escaping and ends on a UTF-8 boundary. Input precedes output. An empty string
+        is recorded empty text. A field missing from all parts was unavailable. Full display input takes
+        precedence over a recovered copy.
+      properties:
+        schema: { type: integer, const: 1 }
+        id: { type: string }
+        origin_seq: { type: integer, format: int64, minimum: 1 }
+        rev: { type: integer, format: int64, minimum: 1 }
+        input: { type: string }
+        output: { type: string }
+        input_recovered: { type: boolean, description: Only the recovered short input was available. }
+        output_shortened_in_storage:
+          type: boolean
+          description: >-
+            True for a known storage cut, false for output stored as received. When absent the client
+            must make no claim about completeness, even on the last part.
+        next: { $ref: "#/components/schemas/FeedCursor" }
+    FeedMessageData:
+      type: object
+      required: [id, to, state, revision, text, attachments, accepted_at]
+      properties:
+        id: { type: string }
+        to: { type: string }
+        from: { type: string }
+        state: { type: string }
+        state_reason: { type: string }
+        delivery: { type: string }
+        revision: { type: integer, minimum: 1, description: Message edit revision independent of the feed rev. }
+        text:
+          type: string
+          description: >-
+            If incomplete.reason_code is text_composed, only reliably separated text is included.
+            When none is safe use the row's fallback_text. Attachment names remain available.
+        truncated: { type: boolean }
+        attachments:
+          type: array
+          items: { type: object, required: [file], properties: { file: { type: string } } }
+        accepted_at: { type: string, format: date-time }
+        sent_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time }
+        turn_id: { type: string }
+        outside:
+          type: object
+          required: [kind, sandbox]
+          properties:
+            kind: { type: string, const: sandbox }
+            sandbox: { type: string }
+            agent: { type: string }
+        question_number:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Related Questions card. A system row is a Pandbox update, an input row is the owner's reply.
+        incomplete: { $ref: "#/components/schemas/MobileIncomplete" }
+        client_ref: { type: string }
+    FeedSandboxMessageData:
+      type: object
+      required: [direction, sandbox, text]
+      properties:
+        direction: { type: string, enum: [sent, received] }
+        sandbox: { type: string }
+        agent: { type: string }
+        message_id: { type: string }
+        text: { type: string }
+        truncated: { type: boolean }
+        admission: { type: string, enum: [admitted, unconfirmed] }
+    FeedTextData:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        truncated: { type: boolean }
+        shortened_in_storage: { type: boolean }
+    FeedPlanData:
+      type: object
+      required: [plan_key, items]
+      properties:
+        plan_key:
+          type: object
+          required: [role, generation]
+          properties:
+            role: { type: string }
+            generation: { type: integer }
+            turn_id: { type: string }
+        items:
+          type: array
+          maxItems: 200
+          description: Empty without truncation means the plan was cleared.
+          items:
+            type: object
+            required: [text, status]
+            properties:
+              text: { type: string, description: At most 2048 UTF-8 bytes. }
+              status: { type: string }
+        truncated: { type: boolean }
+    FeedTurnOutcomeData:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string }
+        reason_code: { type: string }
+        duration_ms: { type: integer, format: int64 }
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        model: { type: string }
+        effort: { type: string }
+        service_tier: { type: string }
+        local_command_result: { type: string, description: Display output of a local command when recorded. }
+        truncated: { type: boolean, description: True if storage or the 3 MiB encoded item limit shortened the command result. }
+        output_gap: { type: boolean }
+    FeedFileExportData:
+      type: object
+      description: Download from /v1/conversations/{id}/history/{origin_seq}/file.
+      required: [name, size]
+      properties:
+        name: { type: string }
+        size: { type: integer, format: int64, minimum: 0, maximum: 10485760 }
+    FeedNoticeData:
+      type: object
+      required: [code]
+      properties:
+        code: { type: string }
+        reason_code: { type: string }
+        sandbox: { type: string }
+        from: { type: string }
+        to: { type: string }
     MobileConversationEnvelope:
       type: object
       required: [conversation]
@@ -6582,7 +7067,7 @@ components:
     MobileConversation:
       type: object
       description: >-
-        A conversation's state as a mobile device receives it; its content is read elsewhere. actions and each
+        A conversation's state as a mobile device receives it. Read its content through /feed. actions and each
         participant's can_send and can_cancel are computed by the rules the commands are refused with; every command is
         still checked, and a client must handle any refusal whatever a flag says. can_send counts the state only: a full
         inbox or a backlog may still refuse for a while. can_cancel comes with turn.id, which a cancel sends as
@@ -6622,6 +7107,22 @@ components:
               generation: { type: integer, minimum: 0 }
               waiting: { type: boolean, description: The start waits for the sandbox or for capacity. }
               connection: { type: string, enum: [attached, reconnecting], description: Absent without a process. }
+              context:
+                type: object
+                description: >-
+                  Latest measured token usage for this participant. Absent when usage is unknown.
+                  Show the reported numbers even when used exceeds limit. Cap only the progress bar at 100%.
+                required: [used]
+                properties:
+                  used: { type: integer, format: int64, minimum: 0 }
+                  limit:
+                    type: integer
+                    format: int64
+                    minimum: 1
+                    description: >-
+                      The denominator displayed by the web header. Use the provider limit when present.
+                      Otherwise use the compaction threshold when percentage_base is threshold, or the
+                      context window for any other base. Omitted when unknown or nonpositive.
               turn:
                 type: object
                 required: [id]

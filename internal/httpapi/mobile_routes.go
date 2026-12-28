@@ -87,6 +87,7 @@ var mobileOpenRoutes = []string{
 	"POST /v1/conversations",
 	"GET /v1/conversations/{id}",
 	"GET /v1/conversations/{id}/events",
+	mobileFeedPage, mobileFeedChanges, mobileFeedTool,
 	"GET /v1/conversations/{id}/messages/{message_id}",
 	"POST /v1/conversations/{id}/messages",
 	"POST /v1/conversations/{id}/participants/{role}/cancel",

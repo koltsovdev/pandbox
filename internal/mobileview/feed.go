@@ -7,8 +7,8 @@ import (
 
 // The conversation feed as a mobile device reads it: flat elements built on
 // request from the one event journal (GET /v1/conversations/{id}/feed and
-// /feed/changes). These are the wire types only; the builder comes with the
-// step's code. Fields may be added, never repurposed; a client ignores
+// /feed/changes) and tool details on demand. See docs/mobile-feed.md.
+// Fields may be added, never repurposed. A client ignores
 // kinds, states, codes and fields it does not know, and shows fallback_text
 // for an element of an unknown kind. The names group, parent and slot are
 // reserved for a later optional grouping.
@@ -19,15 +19,15 @@ import (
 //
 // The client's rules:
 //   - elements are ordered by (origin_seq, id);
-//   - an element of a larger rev replaces the one it has; an equal id and
-//     rev is the same element, byte for byte, apart from liveness;
+//   - an element of a larger rev replaces the one it has. For a retained
+//     origin an equal id and rev give the same element apart from liveness.
 //   - liveness of an open tool is replaced by one checked through a larger
 //     or equal seq: of two checked through the same seq, the one received
 //     later wins, running replaced by unknown included; it never overrides
 //     a durable state;
 //   - every answer raises the client's floor (never lowers it): elements
 //     with origin_seq <= floor are dropped, with or without a reset;
-//   - only a page (tail or older) removes elements: one it does not list,
+//   - only a page removes elements within its range: one it does not list,
 //     whose origin_seq lies in the page's range and whose rev is at most
 //     the page's through; an element of a larger rev (from changes) is
 //     neither removed nor lowered by the page, whose own element of a
@@ -35,8 +35,8 @@ import (
 //     new id whose origin_seq is below the edge already covered (a plan
 //     whose first snapshot came later); an id missing from an answer means
 //     nothing;
-//   - the live cursor comes from the tail and from changes, never from an
-//     older page.
+//   - the live cursor comes from the tail and from changes. A jump to a
+//     question keeps a separate covered interval until it meets the tail.
 //
 // A rising floor can make two clients differ, and the feed does not
 // promise otherwise. When the floor removes a tool's start while its
@@ -49,8 +49,8 @@ import (
 //
 // Every answer (page, changes, reset) is at most FeedAnswerBytes of encoded
 // JSON, envelope and escaping included. One element is at most
-// FeedItemBytes in any answer, so the same id and rev are cut the same way
-// wherever they are sent, and every answer holds at least one element.
+// FeedItemBytes in any answer, so the same retained revision is cut the same
+// way wherever it is sent, and one element always fits.
 //
 // A read stops at a boundary it can prove, never past it: a page's range
 // is narrowed to the origins it covered, and changes' next never passes a
@@ -95,6 +95,9 @@ type FeedPage struct {
 	// Before reads the elements that began before this page; absent once
 	// the page reached the floor.
 	Before string `json:"before,omitempty"`
+	// After continues from a question jump toward newer origins. It is
+	// independent of Changes and never advances the live cursor.
+	After string `json:"after,omitempty"`
 	// Changes is where /feed/changes continues. Every tail has it, an
 	// empty one and one that reached the floor included; a tail without it
 	// is not readable. An older page never has it.
@@ -142,7 +145,7 @@ type FeedLivenessUpdate struct {
 }
 
 // FeedReset answers a valid cursor that cannot continue: below the floor,
-// or of an older schema. It answers /feed?before= and /feed/changes only,
+// or of an older schema. It answers before, after and changes cursors only,
 // never a read of the tail (which has no cursor): a client takes a reset
 // there for an unreadable answer and stops, so reset and tail never loop.
 // The client drops its cache of the conversation and reads the tail once. A cursor that is not valid (garbled, of another
@@ -163,13 +166,16 @@ const (
 	FeedResetSchema     = "schema_changed"
 )
 
-// FeedItem is one flat element. Its id and origin_seq never change. rev is
-// the largest seq of a durable fact of the journal (<= through) that
+// FeedItem is one flat element. Its id and origin_seq stay fixed until
+// retention removes that origin. rev is the largest seq of a durable
+// fact of the journal (<= through) that
 // determined it: its start, a confirmed edit, its result, the event that
-// closed it. The same id and rev are the same element in every read.
+// closed it. A retained question can survive loss of its first event.
+// Drop the old origin before merging its next retained phase by ID.
 type FeedItem struct {
 	// ID: m:<message_id> for a message; t:<seq of its start> for a tool
-	// whose start is in the journal; p:<seq of its turn's start> for a plan
+	// whose start is in the journal; q:<number> for a question or merge
+	// request; p:<seq of its turn's start> for a plan
 	// whose turn began past the floor; e:<seq> for every other element.
 	ID         string         `json:"id"`
 	OriginSeq  uint64         `json:"origin_seq"`
@@ -218,6 +224,7 @@ const (
 	FeedTurnOutcome    = "turn_outcome"
 	FeedFileExport     = "file_export"
 	FeedNotice         = "notice"
+	FeedQuestion       = "question"
 )
 
 // Visibility categories, as the web's message filters: an element's
@@ -354,15 +361,17 @@ type FeedTextData struct {
 // Tool previews are cut at fixed byte bounds (on a UTF-8 boundary),
 // whatever the page: the same id and rev always have the same preview.
 const (
+	FeedToolSummaryBytes       = 256
 	FeedToolInputPreviewBytes  = 4 << 10
 	FeedToolOutputPreviewBytes = 16 << 10
+	FeedToolChunkBytes         = 512 << 10
 )
 
-// FeedToolData: a tool call. input_preview is the call's arguments as the
-// agent gave them; no internal field of the event is sent. The full output
-// is a later, separate read.
+// FeedToolData contains previews of the same display fields as web history.
+// The summary is a single line for a collapsed row.
 type FeedToolData struct {
 	Name            string     `json:"name"`
+	Summary         string     `json:"summary"`
 	InputPreview    string     `json:"input_preview,omitempty"`
 	InputTruncated  bool       `json:"input_truncated,omitempty"`
 	OutputPreview   string     `json:"output_preview,omitempty"`
@@ -374,6 +383,40 @@ type FeedToolData struct {
 	CompletedAt     *time.Time `json:"completed_at,omitempty"`
 	// EndedReason: ended, why.
 	EndedReason string `json:"ended_reason,omitempty"`
+}
+
+// FeedToolDetail is one part of the stored input followed by the output.
+// A pointer distinguishes a recorded empty string from an absent field.
+type FeedToolDetail struct {
+	Schema         int     `json:"schema"`
+	ID             string  `json:"id"`
+	OriginSeq      uint64  `json:"origin_seq"`
+	Rev            uint64  `json:"rev"`
+	Input          *string `json:"input,omitempty"`
+	Output         *string `json:"output,omitempty"`
+	InputRecovered bool    `json:"input_recovered,omitempty"`
+	// Absent for old output with unknown completeness.
+	OutputShortenedInStorage *bool  `json:"output_shortened_in_storage,omitempty"`
+	Next                     string `json:"next,omitempty"`
+}
+
+const (
+	FeedQuestionTextBytes = 512
+	FeedCardQuestion      = "question"
+	FeedCardMergeRequest  = "merge_request"
+)
+
+// FeedQuestionData links a journal card to Questions by conversation and
+// number. The item state is the latest recorded phase through this read.
+type FeedQuestionData struct {
+	Number      int64  `json:"number"`
+	CardKind    string `json:"card_kind"`
+	Text        string `json:"text"`
+	Truncated   bool   `json:"truncated,omitempty"`
+	Choice      int    `json:"choice,omitempty"`
+	ChoiceLabel string `json:"choice_label,omitempty"`
+	Answer      string `json:"answer,omitempty"`
+	CloseReason string `json:"close_reason,omitempty"`
 }
 
 // FeedPlanData: a plan. As p:<seq of its turn's start> it is one element
@@ -461,7 +504,9 @@ type FeedMessageData struct {
 	DeliveredAt *time.Time   `json:"delivered_at,omitempty"`
 	TurnID      string       `json:"turn_id,omitempty"`
 	Outside     *Outside     `json:"outside,omitempty"`
-	// Incomplete: the text, as on GET (text_composed).
+	// A Questions reply or an automatic report about a merge request.
+	QuestionNumber int64 `json:"question_number,omitempty"`
+	// For text_composed, Text holds only reliably separated user text.
 	Incomplete *Incomplete `json:"incomplete,omitempty"`
 	ClientRef  string      `json:"client_ref,omitempty"`
 }
@@ -477,6 +522,10 @@ type FeedTurnOutcomeData struct {
 	Model       string     `json:"model,omitempty"`
 	Effort      string     `json:"effort,omitempty"`
 	ServiceTier string     `json:"service_tier,omitempty"`
+	// LocalCommandResult is the stored display text, when present.
+	// Truncated covers both storage and the feed item's byte limit.
+	LocalCommandResult *string `json:"local_command_result,omitempty"`
+	Truncated          bool    `json:"truncated,omitempty"`
 	// OutputGap: some output of this turn was lost.
 	OutputGap bool `json:"output_gap,omitempty"`
 }

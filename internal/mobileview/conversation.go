@@ -8,7 +8,7 @@ import (
 
 // Conversation is the only form in which a conversation's state reaches a
 // mobile device. The web snapshot's process details, open tools with
-// their input, inbox, operations, context, observation, usage and native
+// their input, inbox, operations, observation, usage totals and native
 // identifiers are never sent; the conversation's content is read from its
 // feed.
 type Conversation struct {
@@ -30,16 +30,48 @@ type Conversation struct {
 // would be accepted now. CanCancel: its turn can be canceled; it comes
 // with turn.id, which the cancel must send as expected_turn_id.
 type ConversationParticipant struct {
-	Role        string            `json:"role"`
-	Agent       SessionAgent      `json:"agent"`
-	State       string            `json:"state"`
-	StateReason string            `json:"state_reason,omitempty"`
-	Generation  int               `json:"generation"`
-	Waiting     bool              `json:"waiting"`
-	Connection  string            `json:"connection,omitempty"`
-	Turn        *ConversationTurn `json:"turn,omitempty"`
-	CanSend     bool              `json:"can_send"`
-	CanCancel   bool              `json:"can_cancel"`
+	Role        string               `json:"role"`
+	Agent       SessionAgent         `json:"agent"`
+	State       string               `json:"state"`
+	StateReason string               `json:"state_reason,omitempty"`
+	Generation  int                  `json:"generation"`
+	Waiting     bool                 `json:"waiting"`
+	Connection  string               `json:"connection,omitempty"`
+	Context     *ConversationContext `json:"context,omitempty"`
+	Turn        *ConversationTurn    `json:"turn,omitempty"`
+	CanSend     bool                 `json:"can_send"`
+	CanCancel   bool                 `json:"can_cancel"`
+}
+
+// ConversationContext has just the numbers the web header displays.
+// Limit can be the compaction threshold rather than the model window.
+type ConversationContext struct {
+	Used  int64  `json:"used"`
+	Limit *int64 `json:"limit,omitempty"`
+}
+
+func participantContext(p conversation.ParticipantSnapshot) *ConversationContext {
+	value := p.Context
+	if value == nil || value.Used < 0 {
+		return nil
+	}
+	// The device displays the requested model. Drop a known mismatch
+	// for Codex. Claude can report a resolved name for a requested alias.
+	if p.Agent.Kind == "codex" && value.Model != "" && p.Agent.Model != "" && value.Model != p.Agent.Model {
+		return nil
+	}
+	limit := value.Limit
+	if limit == nil {
+		if value.PercentageBase == "threshold" {
+			limit = value.Threshold
+		} else {
+			limit = value.Window
+		}
+	}
+	if limit != nil && *limit <= 0 {
+		limit = nil
+	}
+	return &ConversationContext{Used: value.Used, Limit: limit}
 }
 
 type ConversationTurn struct {
@@ -80,7 +112,7 @@ func FromConversation(c conversation.Conversation, linkedChat string) Conversati
 	open := view.Status == string(conversation.StatusActive) || view.Status == string(conversation.StatusProvisioning)
 	for _, p := range snapshot.Participants {
 		participant := ConversationParticipant{Role: string(p.Role), Agent: SessionAgent{Kind: p.Agent.Kind, Model: p.Agent.Model, Effort: p.Agent.Effort},
-			State: string(p.State), StateReason: Code(p.StateReason), Generation: p.Generation, Waiting: p.Waiting != nil,
+			State: string(p.State), StateReason: Code(p.StateReason), Generation: p.Generation, Waiting: p.Waiting != nil, Context: participantContext(p),
 			CanSend: open && !snapshot.ServiceControlled && p.State != conversation.AgentStopped}
 		if p.Stream != nil {
 			participant.Connection = Code(p.Stream.State)

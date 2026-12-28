@@ -11,6 +11,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/environment"
+	"github.com/koltsovdev/pandbox/internal/execution"
 	"github.com/koltsovdev/pandbox/internal/recap"
 	"github.com/koltsovdev/pandbox/internal/session"
 )
@@ -121,7 +122,11 @@ func TestMobileExamplesMatchTheContract(t *testing.T) {
 	}, []session.RecentAgentModel{{AgentSelection: session.AgentSelection{Kind: "claude", Model: "claude-opus-5-5", Effort: "high"}, SucceededAt: exampleTime(20)}},
 		[]environment.Profile{exampleProfile(), archived}))
 	// Conversations, messages and a cancel.
-	Golden(t, "testdata", "conversation.json", FromConversation(conversationFixture(), LinkedChatMattermost))
+	active := conversationFixture()
+	window := int64(200000)
+	active.Participants[0].Context = &execution.ClaudeContext{Used: 64000, Window: &window}
+	active.Participants[1].Context = &execution.ClaudeContext{Used: 12000}
+	Golden(t, "testdata", "conversation.json", FromConversation(active, LinkedChatMattermost))
 	stopped := conversationFixture()
 	stoppedAt := exampleTime(30)
 	stopped.Status, stopped.StatusReason, stopped.StoppedAt = conversation.StatusStopped, "user_stopped", &stoppedAt

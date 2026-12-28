@@ -84,7 +84,7 @@ func (s *Store) listFeedIndexes(ctx context.Context) (int, error) {
 }
 
 // BuildFeedIndexes makes the feed's indexes ready once: a listed conflict
-// fails before any build; then createIndexes for all four in one command
+// fails before any build; then createIndexes for all feed indexes in one command
 // (one pass over the collection), and the listing is checked again.
 func (s *Store) BuildFeedIndexes(ctx context.Context) error {
 	if _, err := s.listFeedIndexes(ctx); err != nil {

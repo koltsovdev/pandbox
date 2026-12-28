@@ -777,6 +777,8 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		go func() { defer close(metricsDone); influx.Run(metricsCtx) }()
 		defer func() { stopMetrics(); <-metricsDone }()
 	}
+	mobileFeed, stopMobileFeed := startMobileFeed(workCtx, store, conversationService, logger)
+	defer stopMobileFeed()
 	handler, err := httpapi.NewHandler(httpapi.HandlerConfig{
 		Readiness:              readiness,
 		Dependencies:           dependencyGroup{store, runtime},
@@ -799,6 +801,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		Resources:              resourceService,
 		OutputStorage:          outputStorage,
 		ConversationHistory:    conversationHistoryOf(store, historyKeeper),
+		MobileFeed:             mobileFeed,
 		TimeZoneSettings:       timeZoneSettings,
 		GitIdentitySettings:    gitIdentitySettings,
 		WorkspaceLimits:        workspaceLimits,

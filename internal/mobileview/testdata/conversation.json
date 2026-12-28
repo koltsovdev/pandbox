@@ -19,6 +19,10 @@
       "generation": 2,
       "waiting": false,
       "connection": "attached",
+      "context": {
+        "used": 64000,
+        "limit": 200000
+      },
       "turn": {
         "id": "turn-9a",
         "kind": "user",
@@ -38,6 +42,9 @@
       "generation": 1,
       "waiting": false,
       "connection": "reconnecting",
+      "context": {
+        "used": 12000
+      },
       "can_send": true,
       "can_cancel": false
     }
