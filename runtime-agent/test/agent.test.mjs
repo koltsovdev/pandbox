@@ -1358,12 +1358,19 @@ test('controller detach is not published before fsync and retries without PTY ou
 });
 
 test('failed grant persistence cannot extend the original transfer deadline', { timeout: 10_000 }, async t => {
+	const transferTimeoutMs = 50;
+	let clock = Date.now();
 	let failGrant = true;
+	let failureInjected = false;
 	const harness = await startHarness({
 		supervisorPath: join(packageRoot, 'test', 'fake-supervisor.mjs'),
-		controlPolicy: { reconnectGraceMs: 100, transferTimeoutMs: 50 },
+		controlNow: () => clock,
+		controlPolicy: { reconnectGraceMs: 100, transferTimeoutMs },
 		persistTerminal: async (filename, value) => {
-			if (failGrant && value.controller_id === 'late-attachment') throw new Error('injected late grant fsync failure');
+			if (failGrant && value.controller_id === 'late-attachment') {
+				failureInjected = true;
+				throw new Error('injected late grant fsync failure');
+			}
 			return atomicJSONForTest(filename, value);
 		},
 	});
@@ -1376,9 +1383,13 @@ test('failed grant persistence cannot extend the original transfer deadline', { 
 	await first.request({ type: 'terminal.attach', terminal_id: 'bounded-grant', generation: 1, attachment_id: 'first-attachment', client_id: 'first-browser', intent: 'attach' });
 	await late.request({ type: 'terminal.attach', terminal_id: 'bounded-grant', generation: 1, attachment_id: 'late-attachment', client_id: 'late-browser', intent: 'observe' });
 	await assert.rejects(takeoverTerminal(late, 'bounded-grant', 'late-attachment'));
-	await new Promise(resolve => setTimeout(resolve, 180));
+	assert.ok(failureInjected);
+	clock += transferTimeoutMs + 1;
 	failGrant = false;
+	// The expiry and retry timers still run on real time.
 	await new Promise(resolve => setTimeout(resolve, 150));
+	const durable = JSON.parse(await readFile(join(harness.stateDir, 'terminals', 'bounded-grant.json'), 'utf8'));
+	assert.equal(durable.controller_id, 'first-attachment');
 	assert.equal((await inspectTerminal(first, 'bounded-grant')).controller_id, 'first-attachment');
 });
 
