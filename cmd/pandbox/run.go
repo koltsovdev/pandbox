@@ -584,6 +584,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	if err != nil {
 		return fmt.Errorf("initialize runtime diagnostics: %w", err)
 	}
+	diagnosticCollector.SetCursorFile("/var/lib/pandbox/diagnostics/manager-cursors")
 	diagnosticCollector.SetPIDHistory(pidHistory)
 	diagnosticCollector.SetSessions(store)
 	diagnosticsCtx, cancelDiagnostics := context.WithCancel(workCtx)
