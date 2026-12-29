@@ -409,6 +409,7 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 		return
 	}
 	request := conversation.CreateRequest{OwnerID: ownerID, IdempotencyKey: key, ProfileID: input.ProfileID,
+		RespondAsync:    input.SessionID == "" && strings.EqualFold(strings.TrimSpace(r.Header.Get("Prefer")), "respond-async"),
 		ProfileRevision: input.ProfileRevision, ReleaseID: input.ReleaseID, RepositoryID: input.RepositoryID,
 		TaskDescription: input.TaskDescription, AgentFullAccess: input.AgentFullAccess, SessionID: input.SessionID,
 		Messenger: messenger, MessengerScope: scope, AskQuestions: input.AskQuestions}
@@ -444,6 +445,9 @@ func (api conversationAPI) createResponse(w http.ResponseWriter, r *http.Request
 	case err != nil:
 		writeSessionCreateError(w, r, err)
 	default:
+		if request.RespondAsync {
+			w.Header().Set("Preference-Applied", "respond-async")
+		}
 		writeJSON(w, http.StatusAccepted, map[string]any{"conversation": api.conversationForCaller(r, request.OwnerID, c)})
 	}
 }

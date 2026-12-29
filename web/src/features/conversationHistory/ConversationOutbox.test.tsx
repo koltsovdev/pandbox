@@ -33,6 +33,7 @@ beforeEach(() => {
 });
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   stored = [];
   streams = [];
   vi.spyOn(api, "agents").mockReturnValue(new Promise(() => {}));
@@ -87,7 +88,6 @@ function rows() {
 }
 
 async function open() {
-  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   render(view());
   await screen.findByRole("region", { name: "Conversation events" });
   return await screen.findByRole("textbox", { name: "Message" });
@@ -216,7 +216,6 @@ it("does not send with Shift+Enter or while composing, and never autocorrects", 
 it("keeps an unconfirmed send with its own conversation and retries the exact request there", async () => {
   const send = vi.spyOn(api, "sendConversationMessage").mockRejectedValueOnce(new TypeError("lost"))
     .mockResolvedValue({ message: { id: "m1", state: "accepted" } });
-  vi.stubGlobal("matchMedia", vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
   const outboxes = new Map();
   const { rerender } = render(view(1, outboxes));
   await screen.findByRole("region", { name: "Conversation events" });
@@ -261,4 +260,147 @@ it("never offers Edit once an attempt's outcome was unknown, so the text cannot 
   expect(await screen.findByText("Too many messages wait")).toBeVisible();
   expect(screen.getByRole("button", { name: "Retry" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+});
+
+const preparing: Session = {
+  ...sandbox, status: "provisioning", ready_for_work: false,
+  provisioning: {
+    operation_id: "create", revision: 1, request_accepted: true, stage: "cloning_repository", state: "running",
+    tools_ready: true, workspace_started: true, workspace_prepared: false, initial_terminal_ready: false,
+  },
+};
+
+function chat(session: Session) {
+  return <MantineProvider><HeadlessSandboxView sandbox={session} onDelete={vi.fn()} /></MantineProvider>;
+}
+
+it("keeps files in the draft until uploads are available and checks again on Retry", async () => {
+  const upload = vi.spyOn(api, "uploadFile").mockRejectedValue(new Error("offline"));
+  const { rerender, container } = render(chat(preparing));
+  await screen.findByRole("region", { name: "Conversation events" });
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "Please check" } });
+  const send = screen.getByRole("button", { name: "Send" });
+  expect(send).toBeEnabled();
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["test"], "sample.txt")] },
+  });
+  expect(screen.getByText("You can send files once the sandbox is ready.")).toHaveAttribute("role", "status");
+  expect(send).toBeDisabled();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(field).toHaveValue("Please check");
+  expect(upload).not.toHaveBeenCalled();
+  rerender(chat(sandbox));
+  fireEvent.keyDown(field, { key: "Enter" });
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  expect(upload).toHaveBeenCalledTimes(1);
+  rerender(chat(preparing));
+  expect(retry).toBeDisabled();
+  fireEvent.click(retry);
+  expect(upload).toHaveBeenCalledTimes(1);
+  rerender(chat(sandbox));
+  expect(retry).toBeEnabled();
+});
+
+it.each(["ready", "failed"])("keeps the draft and blocks Send and Retry when setup fails with sandbox status %s", async status => {
+  const send = vi.spyOn(api, "sendConversationMessage").mockRejectedValue(new Error("offline"));
+  const { rerender } = render(chat(preparing));
+  await screen.findByRole("region", { name: "Conversation events" });
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "first" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await screen.findByRole("button", { name: "Retry" });
+  fireEvent.change(field, { target: { value: "still editing" } });
+  rerender(chat({ ...preparing, status, provisioning: { ...preparing.provisioning!, state: "failed", reason_code: "npm_lock_inconsistent" } }));
+  expect(screen.getByText("Failed")).toBeVisible();
+  const reason = screen.getByText("Could not install project dependencies: update the npm lockfile.");
+  expect(reason).toHaveClass("error");
+  expect(reason.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  expect(screen.getByText("first")).toBeVisible();
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(field).toBeVisible();
+  expect(field).toHaveValue("still editing");
+});
+
+it("only opens the field after a failed start when Edit restores a draft", async () => {
+  vi.spyOn(api, "sendConversationMessage").mockRejectedValue(
+    new APIError({ status: 413, code: "message_too_large", body: {}, message: "Message is too large" }));
+  const { rerender } = render(chat(preparing));
+  await screen.findByRole("region", { name: "Conversation events" });
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "restore me" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await screen.findByRole("button", { name: "Edit" });
+  rerender(chat({ ...preparing, status: "failed" }));
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+  expect(screen.getByText("Sandbox creation failed.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("restore me");
+  expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+});
+
+const installationFailed: Session = {
+  ...preparing, status: "ready",
+  provisioning: { ...preparing.provisioning!, state: "failed", reason_code: "npm_lock_inconsistent" },
+};
+
+it.each([1, 2])("stops before the next upload or POST if setup fails during the first of %i uploads", async count => {
+  const first = deferred<{ path: string }>();
+  const upload = vi.spyOn(api, "uploadFile").mockReturnValue(first.promise);
+  const post = vi.spyOn(api, "sendConversationMessage");
+  const { rerender, container } = render(chat(sandbox));
+  await screen.findByRole("region", { name: "Conversation events" });
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "read these" } });
+  fireEvent.change(container.querySelector('input[type="file"]')!, {
+    target: { files: Array.from({ length: count }, (_, i) => new File(["test"], "sample" + i + ".txt")) },
+  });
+  fireEvent.keyDown(field, { key: "Enter" });
+  expect(upload).toHaveBeenCalledTimes(1);
+  rerender(chat(installationFailed));
+  await act(async () => first.resolve({ path: "/workspace/attachments/" + upload.mock.calls[0][1] }));
+  expect(upload).toHaveBeenCalledTimes(1);
+  expect(post).not.toHaveBeenCalled();
+  expect(screen.getByText("Sandbox creation failed.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("read these");
+  expect(screen.getByText("sample0.txt")).toBeVisible();
+});
+
+it("does not start a queued send after the first is confirmed following a setup failure", async () => {
+  const post = vi.spyOn(api, "sendConversationMessage").mockRejectedValueOnce(new TypeError("offline"));
+  const { rerender } = render(chat(preparing));
+  await screen.findByRole("region", { name: "Conversation events" });
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "first" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await screen.findByRole("button", { name: "Retry" });
+  fireEvent.change(field, { target: { value: "second" } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  rerender(chat(installationFailed));
+  await publish(input("m1", "first", post.mock.calls[0][3]));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("second");
+});
+
+it("keeps the failure and draft during automatic cleanup after cloning fails", async () => {
+  const { rerender } = render(chat(preparing));
+  const field = await screen.findByRole("textbox", { name: "Message" });
+  fireEvent.change(field, { target: { value: "work in progress" } });
+  const cleanup: Session = {
+    ...preparing, status: "failed", failure: "Could not clone the repository.", deletion_phase: "delete_resources",
+    provisioning: { ...preparing.provisioning!, stage: "canceling", state: "running" },
+  };
+  rerender(chat(cleanup));
+  expect(screen.getByText(cleanup.failure!)).toBeVisible();
+  expect(screen.queryByText("Deleting sandbox")).toBeNull();
+  expect(field).toHaveValue("work in progress");
+  expect(field).toBeVisible();
+  rerender(chat({ ...cleanup, deletion_requested_at: "2026-10-08T12:00:00Z" }));
+  expect(screen.getByText("Deleting sandbox")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
 });

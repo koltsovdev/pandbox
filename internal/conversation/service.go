@@ -84,6 +84,8 @@ type CreateRequest struct {
 	TaskDescription         string
 	AgentFullAccess         bool
 	CreationOrigin          session.CreationOrigin
+	// A response preference is not part of the conversation or its identity.
+	RespondAsync bool `json:"-"`
 	// Primary is required; Peer is set only for a pair (two participants).
 	Primary AgentSpec
 	Peer    *AgentSpec
@@ -402,7 +404,7 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (Conversati
 			Capabilities: sandboxCapabilities(request), IdempotencyKey: "pair:" + request.IdempotencyKey, ProfileID: request.ProfileID,
 			ProfileRevision: request.ProfileRevision, ReleaseID: request.ReleaseID, AgentFullAccess: request.AgentFullAccess,
 			LaunchMode: session.LaunchHeadless, AgentSelection: &selection, Messenger: request.Messenger, MessengerScope: request.MessengerScope,
-			ReportPreWriteFailure: true, CreationOrigin: request.CreationOrigin,
+			ReportPreWriteFailure: true, CreationOrigin: request.CreationOrigin, RespondAsync: request.RespondAsync,
 		})
 		if err != nil {
 			return Conversation{}, err

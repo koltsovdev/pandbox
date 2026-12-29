@@ -15,6 +15,7 @@ import (
 var (
 	ErrSessionBusy           = errors.New("session is busy")
 	ErrUnsafeClose           = errors.New("session contains work that may be lost")
+	ErrCreationAlreadyReady  = errors.New("sandbox creation can no longer be canceled")
 	ErrExplicitForceRequired = errors.New("failed session requires explicit force deletion")
 	ErrOperationPending      = errors.New("session lifecycle operation is pending")
 	ErrPermanentProvisioning = errors.New("permanent session provisioning failure")
@@ -60,15 +61,23 @@ func (s *Service) CloseCheck(ctx context.Context, ownerID, id string) (report Cl
 }
 
 func (s *Service) Delete(ctx context.Context, ownerID, id string, force bool) (CloseReport, error) {
-	report, _, err := s.DeleteOperation(ctx, ownerID, id, force)
+	report, _, err := s.DeleteOperation(ctx, ownerID, id, DeleteOptions{Force: force})
 	return report, err
 }
+
+type DeleteOptions struct {
+	Force          bool
+	CancelCreation bool
+}
+
+// CancelCreation may skip the close check only before the first work-ready commit.
+func (opts DeleteOptions) Forced() bool { return opts.Force || opts.CancelCreation }
 
 // DeleteOperation is Delete that also names the deletion operation this
 // request was admitted into, whatever its answer; "" when it was admitted
 // into none (refused before admission, or the session was already
 // deleted).
-func (s *Service) DeleteOperation(ctx context.Context, ownerID, id string, force bool) (report CloseReport, operationID string, err error) {
+func (s *Service) DeleteOperation(ctx context.Context, ownerID, id string, opts DeleteOptions) (report CloseReport, operationID string, err error) {
 	ctx, releaseGuard := s.guardMutation(ctx)
 	defer releaseGuard()
 	existing, err := s.Get(ctx, ownerID, id)
@@ -78,6 +87,10 @@ func (s *Service) DeleteOperation(ctx context.Context, ownerID, id string, force
 	if existing.Status == StateDeleted {
 		return cleanCloseReport(), operationID, nil
 	}
+	if opts.CancelCreation && (existing.FirstWorkReadyAt != nil || existing.Lifecycle.ProjectPreparation == nil) {
+		return CloseReport{}, "", ErrCreationAlreadyReady
+	}
+	force := opts.Forced()
 	if s.lifecycle == nil {
 		return CloseReport{}, "", errors.New("session lifecycle repository is unavailable")
 	}
@@ -90,7 +103,7 @@ func (s *Service) DeleteOperation(ctx context.Context, ownerID, id string, force
 	if existing.Status != StateIncompatible && existing.Status != StateReady && existing.Status != StateFailed && existing.Status != StateProvisioning && existing.Status != StateCheckingClose && existing.Status != StateDeleting {
 		return CloseReport{}, operationID, ErrSessionBusy
 	}
-	operationID, err = s.requestDeletion(ctx, existing, force)
+	operationID, err = s.requestDeletion(ctx, existing, opts)
 	if err != nil {
 		return CloseReport{}, operationID, err
 	}
@@ -151,7 +164,8 @@ func (s *Service) DeleteOperation(ctx context.Context, ownerID, id string, force
 
 // requestDeletion is the shared admission write. The caller owns any wait
 // for the lifecycle controller after this operation has been accepted.
-func (s *Service) requestDeletion(ctx context.Context, existing Record, force bool) (string, error) {
+func (s *Service) requestDeletion(ctx context.Context, existing Record, opts DeleteOptions) (string, error) {
+	force := opts.Forced()
 	operationID := ""
 	if existing.Lifecycle.PendingDelete != nil {
 		operationID = existing.Lifecycle.PendingDelete.OperationID
@@ -171,7 +185,7 @@ func (s *Service) requestDeletion(ctx context.Context, existing Record, force bo
 		}
 		operationID = "delete-" + generated
 	}
-	outcome, err := s.lifecycle.RequestSessionDeletion(ctx, existing.ID, operationID, force, s.now().UTC())
+	outcome, err := s.lifecycle.RequestSessionDeletion(ctx, existing.ID, operationID, opts, s.now().UTC())
 	if err != nil {
 		return "", err
 	}
@@ -200,7 +214,10 @@ func (s *Service) requestDeletion(ctx context.Context, existing Record, force bo
 			return "", ErrSessionBusy
 		}
 		if force && retryForce {
-			outcome, err = s.lifecycle.RequestSessionDeletion(ctx, existing.ID, operationID, true, s.now().UTC())
+			outcome, err = s.lifecycle.RequestSessionDeletion(ctx, existing.ID, operationID, opts, s.now().UTC())
+			if errors.Is(err, ErrCreationAlreadyReady) {
+				return "", err
+			}
 			if err != nil || outcome != LifecycleApplied {
 				return "", errors.Join(ErrOperationPending, err)
 			}

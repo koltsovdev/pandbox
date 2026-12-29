@@ -450,7 +450,7 @@ type LifecyclePatch struct {
 // writers cannot mutate lifecycle state.
 type LifecycleRepository interface {
 	InsertSessionIntent(context.Context, Record, int) (LifecycleWriteOutcome, error)
-	RequestSessionDeletion(context.Context, string, string, bool, time.Time) (LifecycleWriteOutcome, error)
+	RequestSessionDeletion(context.Context, string, string, DeleteOptions, time.Time) (LifecycleWriteOutcome, error)
 	// RequestServiceRetry admits a degraded service in an open sandbox owned by
 	// the caller and fenced to this generation. The write advances the revision.
 	RequestServiceRetry(ctx context.Context, ownerID, id, serviceID string, generation int64, now time.Time) (Record, error)

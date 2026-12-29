@@ -611,14 +611,14 @@ func TestStoreCreatesSchemaAndPersistsAcrossReconnect(t *testing.T) {
 	if commitErr != nil || outcome != session.LifecycleApplied || activeDelete.Lifecycle.Delete == nil || activeDelete.Lifecycle.Delete.Force {
 		t.Fatalf("activate non-force deletion = %+v, %s, %v", activeDelete, outcome, commitErr)
 	}
-	if outcome, requestErr := store.RequestSessionDeletion(ctx, activeDelete.ID, "delete-active", true, intentNow.Add(time.Second)); requestErr != nil || outcome != session.LifecycleApplied {
+	if outcome, requestErr := store.RequestSessionDeletion(ctx, activeDelete.ID, "delete-active", session.DeleteOptions{Force: true}, intentNow.Add(time.Second)); requestErr != nil || outcome != session.LifecycleApplied {
 		t.Fatalf("strengthen active deletion = %s, %v", outcome, requestErr)
 	}
 	strengthened, loadErr := store.SessionByID(ctx, activeDelete.ID)
 	if loadErr != nil || strengthened.Lifecycle.Delete == nil || !strengthened.Lifecycle.Delete.Force || strengthened.Lifecycle.Revision <= activeDelete.Lifecycle.Revision {
 		t.Fatalf("strengthened active deletion = %+v, %v", strengthened.Lifecycle, loadErr)
 	}
-	if outcome, requestErr := store.RequestSessionDeletion(ctx, strengthened.ID, "delete-active", true, intentNow.Add(2*time.Second)); requestErr != nil || outcome != session.LifecycleConflict {
+	if outcome, requestErr := store.RequestSessionDeletion(ctx, strengthened.ID, "delete-active", session.DeleteOptions{Force: true}, intentNow.Add(2*time.Second)); requestErr != nil || outcome != session.LifecycleConflict {
 		t.Fatalf("idempotent active delete retry = %s, %v", outcome, requestErr)
 	}
 	afterRetry, loadErr := store.SessionByID(ctx, strengthened.ID)
@@ -637,7 +637,7 @@ func TestStoreCreatesSchemaAndPersistsAcrossReconnect(t *testing.T) {
 		t.Fatalf("claim failed cleanup: %s, %v", outcome, err)
 	}
 	closeAt := intentNow.Add(10 * time.Second).Truncate(time.Millisecond)
-	if outcome, err := store.RequestSessionDeletion(ctx, failed.ID, op, true, closeAt); err != nil || outcome != session.LifecycleApplied {
+	if outcome, err := store.RequestSessionDeletion(ctx, failed.ID, op, session.DeleteOptions{Force: true}, closeAt); err != nil || outcome != session.LifecycleApplied {
 		t.Fatalf("attach close to the cleanup cursor: %s, %v", outcome, err)
 	}
 	if _, outcome, err := store.CommitSessionLifecycle(ctx, failed.ID, claimed.Lifecycle.Revision, 7, op, session.LifecyclePatch{Lifecycle: claimed.Lifecycle}, closeAt); err != nil || outcome != session.LifecycleConflict {
@@ -664,7 +664,7 @@ func TestStoreCreatesSchemaAndPersistsAcrossReconnect(t *testing.T) {
 			t.Fatalf("insert %s = %s, %v", test.id, outcome, insertErr)
 		}
 		before, _ := store.SessionByID(ctx, test.id)
-		outcome, requestErr := store.RequestSessionDeletion(ctx, test.id, "delete-"+test.id, test.force, intentNow)
+		outcome, requestErr := store.RequestSessionDeletion(ctx, test.id, "delete-"+test.id, session.DeleteOptions{Force: test.force}, intentNow)
 		if requestErr != nil || outcome != test.want {
 			t.Fatalf("delete acceptance %s = %s, %v; want %s", test.id, outcome, requestErr, test.want)
 		}

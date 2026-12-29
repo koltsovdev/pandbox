@@ -275,7 +275,8 @@ func (r *diagnosticRepo) SessionByID(context.Context, string) (session.Record, e
 	v.Lifecycle = v.Lifecycle.Clone()
 	return v, nil
 }
-func (r *diagnosticRepo) RequestSessionDeletion(_ context.Context, id, operation string, force bool, now time.Time) (session.LifecycleWriteOutcome, error) {
+func (r *diagnosticRepo) RequestSessionDeletion(_ context.Context, id, operation string, opts session.DeleteOptions, now time.Time) (session.LifecycleWriteOutcome, error) {
+	force := opts.Forced()
 	if r.record.Lifecycle.Delete == nil {
 		r.record.Lifecycle.PendingDelete = &session.DeleteIntent{OperationID: operation, Force: force}
 	}

@@ -119,10 +119,20 @@ func (s *Store) assignSessionDisplayIdentity(ctx context.Context, record *sessio
 	return nil
 }
 
-func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID string, force bool, now time.Time) (session.LifecycleWriteOutcome, error) {
+func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID string, opts session.DeleteOptions, now time.Time) (session.LifecycleWriteOutcome, error) {
 	if err := s.checkMutation(); err != nil {
 		return "", err
 	}
+	// Readiness and deletion compete on the same lifecycle revision. Fence
+	// every write, including upgrades of a close already in progress.
+	write := func(filter, update bson.M) (*mongo.UpdateResult, error) {
+		if opts.CancelCreation {
+			filter["first_work_ready_at"] = bson.M{"$exists": false}
+			filter["lifecycle.project_preparation"] = bson.M{"$type": "object"}
+		}
+		return s.lifecycleCollection().UpdateOne(ctx, filter, update)
+	}
+	force := opts.Forced()
 	allowed := bson.A{session.StateReady}
 	if force {
 		allowed = append(allowed, session.StateFailed, session.StateProvisioning, session.StateIncompatible)
@@ -145,7 +155,7 @@ func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID stri
 		},
 		"$inc": bson.M{"lifecycle.revision": 1, "view_revision": 1},
 	}
-	result, err := s.lifecycleCollection().UpdateOne(ctx, filter, update)
+	result, err := write(filter, update)
 	if err != nil {
 		return "", err
 	}
@@ -159,7 +169,7 @@ func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID stri
 	if force {
 		// Close a failed creation using the cleanup already in progress.
 		// Keep its operation identity and cursor, and fence any in-flight CAS.
-		result, err = s.lifecycleCollection().UpdateOne(ctx, bson.M{
+		result, err = write(bson.M{
 			"_id": id, "status": session.StateFailed, "cleanup_pending": true,
 			"first_ready_at": bson.M{"$exists": false}, "lifecycle.pending_delete": bson.M{"$exists": false},
 			"lifecycle.provision.operation_id": operationID,
@@ -176,7 +186,7 @@ func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID stri
 		if result.MatchedCount == 1 {
 			return session.LifecycleApplied, nil
 		}
-		result, err = s.lifecycleCollection().UpdateOne(ctx, bson.M{
+		result, err = write(bson.M{
 			"_id": id, "status": bson.M{"$in": allowed}, "lifecycle.delete": bson.M{"$exists": false},
 			"lifecycle.pending_delete.operation_id": operationID,
 			"lifecycle.pending_delete.force":        false,
@@ -190,7 +200,7 @@ func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID stri
 		if result.ModifiedCount == 1 || result.MatchedCount == 1 {
 			return session.LifecycleApplied, nil
 		}
-		result, err = s.lifecycleCollection().UpdateOne(ctx, bson.M{
+		result, err = write(bson.M{
 			"_id": id, "status": bson.M{"$ne": session.StateDeleted},
 			"lifecycle.delete.operation_id": operationID,
 			"lifecycle.delete.force":        false,
@@ -205,15 +215,21 @@ func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID stri
 			return session.LifecycleApplied, nil
 		}
 	}
-	var current struct {
-		Status session.State `bson:"status"`
+	var current session.Record
+	projection := bson.M{"status": 1}
+	if opts.CancelCreation {
+		projection["first_work_ready_at"] = 1
+		projection["lifecycle.project_preparation.state"] = 1
 	}
-	loadErr := s.lifecycleCollection().FindOne(ctx, bson.M{"_id": id}, options.FindOne().SetProjection(bson.M{"status": 1})).Decode(&current)
+	loadErr := s.lifecycleCollection().FindOne(ctx, bson.M{"_id": id}, options.FindOne().SetProjection(projection)).Decode(&current)
 	if errors.Is(loadErr, mongo.ErrNoDocuments) {
 		return session.LifecycleNotFound, nil
 	}
 	if loadErr != nil {
 		return "", loadErr
+	}
+	if opts.CancelCreation && current.Status != session.StateDeleted && (current.FirstWorkReadyAt != nil || current.Lifecycle.ProjectPreparation == nil) {
+		return "", session.ErrCreationAlreadyReady
 	}
 	if !force && (current.Status == session.StateFailed || current.Status == session.StateIncompatible) {
 		return session.LifecycleForceRequired, nil

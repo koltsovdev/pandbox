@@ -284,6 +284,8 @@ type CreateRequest struct {
 	// ReportPreWriteFailure lets callers distinguish a safe retry from an
 	// ambiguous create. It has no effect on the persisted intent or key.
 	ReportPreWriteFailure bool `json:"-"`
+	// RespondAsync skips the response wait after the controller accepts the intent.
+	RespondAsync bool `json:"-"`
 
 	Checkout                      *Checkout
 	RepositoryOrigin              string
@@ -739,6 +741,9 @@ func (s *Service) Create(ctx context.Context, request CreateRequest) (_ Record, 
 			return publicRecord(completed), &ProvisioningError{Session: publicRecord(completed)}
 		}
 		return publicRecord(completed), nil
+	}
+	if request.RespondAsync {
+		return publicRecord(record), nil
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

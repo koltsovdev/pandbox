@@ -53,6 +53,15 @@ func TestConversationCreateHTTPContract(t *testing.T) {
 	if c := fixture.created; c.OwnerID != auth.OwnerID || c.IdempotencyKey != "k1" || c.ProfileRevision != 3 || c.Primary.Kind != "codex" || c.Primary.ServiceTier != "fast" || c.Peer != nil || c.CreationOrigin != session.CreationOriginAPI {
 		t.Fatalf("one-participant request = %+v", c)
 	}
+	if fixture.created.RespondAsync || w.Header().Get("Preference-Applied") != "" {
+		t.Fatal("unexpected async preference")
+	}
+	async := map[string]string{"Idempotency-Key": "k1", "Prefer": "respond-async"}
+	w = pairCall(t, mux, "POST", "/v1/conversations", body(primary), async)
+	if w.Code != 202 || !fixture.created.RespondAsync || w.Header().Get("Preference-Applied") != "respond-async" ||
+		json.Unmarshal(w.Body.Bytes(), &created) != nil || created.Conversation.ID != "p1" {
+		t.Fatalf("async replay = %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
 	if w := pairCall(t, mux, "POST", "/v1/conversations", body(primary, peer), key); w.Code != 202 || fixture.created.Peer == nil || fixture.created.Peer.Kind != "claude" {
 		t.Fatalf("two participants = %d %+v", w.Code, fixture.created)
 	}
@@ -68,7 +77,7 @@ func TestConversationCreateHTTPContract(t *testing.T) {
 	// through as they are; the service judges them.
 	adopt := `{"session_id":"sandbox-9","participants":[{"role":"primary","agent":{"kind":"codex","model":"gpt","effort":"high"},"native_conversation_id":"thread-a"},` +
 		`{"role":"peer","agent":{"kind":"claude","model":"opus","effort":"medium"},"native_conversation_id":"session-b"}]}`
-	if w := pairCall(t, mux, "POST", "/v1/conversations", adopt, key); w.Code != 202 {
+	if w := pairCall(t, mux, "POST", "/v1/conversations", adopt, async); w.Code != 202 || fixture.created.RespondAsync || w.Header().Get("Preference-Applied") != "" {
 		t.Fatalf("adopt = %d %s", w.Code, w.Body.String())
 	}
 	if c := fixture.created; c.SessionID != "sandbox-9" || c.PrimaryNative != "thread-a" || c.PeerNative != "session-b" || c.ProfileID != "" {

@@ -2,6 +2,7 @@ import { IconAlertCircle, IconCheck, IconChecks, IconClock } from "@tabler/icons
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
 import { Tooltip } from "../../ui/Tooltip";
+import { useSendAvailability } from "./outbox";
 import type { LocalSend } from "./projectFeed";
 import { humanize, isMessageEvent, textField, type HistoryRow } from "./rows";
 import type { HistoryEvent } from "./types";
@@ -54,12 +55,13 @@ function LocalDeliveryStatus({ local }: { local: LocalSend }) {
 // Retry repeats the same request; Edit takes a refused text back into the
 // field.
 export function PendingSendNotice({ local }: { local: LocalSend }) {
+  const { canSend } = useSendAvailability(local.send.attachments);
   const { phase, problem } = local.send;
   if (uploadingFiles(local.send)) return <p className="history-muted" role="status">Uploading files…</p>;
   if (phase !== "unconfirmed" && phase !== "refused") return null;
   return <p className="history-send-problem" role="alert">
     <span>{problem}</span>
-    <Button appearance="compact" variant="link" onClick={local.retry}>Retry</Button>
+    <Button appearance="compact" variant="link" disabled={!canSend} onClick={local.retry}>Retry</Button>
     {phase === "refused" && !local.send.uncertain && <Button appearance="compact" variant="link" onClick={local.restore}>Edit</Button>}
   </p>;
 }

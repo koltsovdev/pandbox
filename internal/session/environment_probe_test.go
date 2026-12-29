@@ -48,13 +48,13 @@ type probeDeleteRaceRepo struct {
 	unpersistedSuccess bool
 }
 
-func (r *probeDeleteRaceRepo) RequestSessionDeletion(ctx context.Context, id, operation string, force bool, now time.Time) (LifecycleWriteOutcome, error) {
+func (r *probeDeleteRaceRepo) RequestSessionDeletion(ctx context.Context, id, operation string, opts DeleteOptions, now time.Time) (LifecycleWriteOutcome, error) {
 	r.requests++
 	if r.unpersistedSuccess {
 		if r.requests == 1 {
 			return LifecycleApplied, nil
 		}
-		return r.sessionRepo.RequestSessionDeletion(ctx, id, operation, force, now)
+		return r.sessionRepo.RequestSessionDeletion(ctx, id, operation, opts, now)
 	}
 	switch r.requests {
 	case 1:
@@ -68,7 +68,7 @@ func (r *probeDeleteRaceRepo) RequestSessionDeletion(ctx context.Context, id, op
 		r.mu.Unlock()
 		return LifecycleConflict, nil // The intent was rejected before force could upgrade it.
 	default:
-		return r.sessionRepo.RequestSessionDeletion(ctx, id, operation, force, now)
+		return r.sessionRepo.RequestSessionDeletion(ctx, id, operation, opts, now)
 	}
 }
 

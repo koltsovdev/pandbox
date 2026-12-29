@@ -606,7 +606,7 @@ type forceBeforeRuntimeLossRepo struct {
 func (r *forceBeforeRuntimeLossRepo) CommitSessionLifecycle(ctx context.Context, id string, revision, generation int64, operationID string, patch LifecyclePatch, now time.Time) (Record, LifecycleWriteOutcome, error) {
 	if patch.RuntimeReachable != nil && !*patch.RuntimeReachable {
 		r.once.Do(func() {
-			_, _ = r.sessionRepo.RequestSessionDeletion(ctx, id, "delete-newer-force", true, r.now)
+			_, _ = r.sessionRepo.RequestSessionDeletion(ctx, id, "delete-newer-force", DeleteOptions{Force: true}, r.now)
 		})
 	}
 	return r.sessionRepo.CommitSessionLifecycle(ctx, id, revision, generation, operationID, patch, now)
@@ -1170,7 +1170,7 @@ func TestFailedProvisioningKeepsOriginalFailureAfterCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	removals := runtime.deletes
-	operationID, err := service.requestDeletion(t.Context(), repo.records[record.ID], true)
+	operationID, err := service.requestDeletion(t.Context(), repo.records[record.ID], DeleteOptions{Force: true})
 	if err != nil || operationID == "" {
 		t.Fatalf("delete intent: %q, %v", operationID, err)
 	}

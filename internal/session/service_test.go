@@ -21,6 +21,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/agents"
 	"github.com/koltsovdev/pandbox/internal/artifact"
 	"github.com/koltsovdev/pandbox/internal/environment"
+	"github.com/koltsovdev/pandbox/internal/projectsetup"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 )
 
@@ -385,25 +386,51 @@ func TestCreateUnknownDockerOutcomeRemainsRecoverable(t *testing.T) {
 	}
 }
 
-type createWaitDeadlineRepo struct{ *sessionRepo }
-
-func (r *createWaitDeadlineRepo) SessionByID(context.Context, string) (Record, error) {
-	return Record{}, fmt.Errorf("bounded MongoDB read: %w", context.DeadlineExceeded)
+type createWaitFailureRepo struct {
+	*sessionRepo
+	err error
 }
 
-func TestCreateReturnsAcceptedRecordWhenSynchronousWaitExpires(t *testing.T) {
-	base := &sessionRepo{records: map[string]Record{}, byKey: map[string]string{}}
-	repository := &createWaitDeadlineRepo{sessionRepo: base}
-	runtime := &fakeRuntime{repository: base}
-	service, err := NewService(repository, runtime, passProvisioner{}, fixedImages("image"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	service.controller.Start()
-	defer service.controller.Close()
-	record, err := service.Create(context.Background(), CreateRequest{ProfileID: environment.DefaultProfileID, ProfileRevision: 1, OwnerID: "owner", IdempotencyKey: "accepted-after-wait-timeout"})
-	if err != nil || record.ID == "" || record.Status != StateProvisioning {
-		t.Fatalf("Create() = %+v, %v; want durable provisioning record", record, err)
+func (r *createWaitFailureRepo) SessionByID(context.Context, string) (Record, error) {
+	return Record{}, r.err
+}
+
+func TestCreateResponseWait(t *testing.T) {
+	unavailable := errors.New("read unavailable")
+	for _, tc := range []struct {
+		name             string
+		async            bool
+		readErr, wantErr error
+	}{
+		{"wait deadline returns accepted record", false, fmt.Errorf("bounded MongoDB read: %w", context.DeadlineExceeded), nil},
+		{"wait reports a read error", false, unavailable, unavailable},
+		{"async skips the wait", true, unavailable, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			base := &sessionRepo{records: map[string]Record{}, byKey: map[string]string{}}
+			repository := &createWaitFailureRepo{sessionRepo: base, err: tc.readErr}
+			service, err := NewService(repository, &fakeRuntime{repository: base}, passProvisioner{}, fixedImages("image"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.controller.Start()
+			defer service.controller.Close()
+			req := CreateRequest{ProfileID: environment.DefaultProfileID, ProfileRevision: 1, OwnerID: "owner", IdempotencyKey: "accepted", RespondAsync: tc.async}
+			record, err := service.Create(t.Context(), req)
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Create() error = %v, want %v", err, tc.wantErr)
+			}
+			if tc.wantErr != nil {
+				return
+			}
+			if record.ID == "" || record.Status != StateProvisioning {
+				t.Fatalf("Create() = %+v; want durable provisioning record", record)
+			}
+			req.RespondAsync = !req.RespondAsync
+			if again, err := service.Create(t.Context(), req); err != nil || again.ID != record.ID {
+				t.Fatalf("replay = %s, %v", again.ID, err)
+			}
+		})
 	}
 }
 
@@ -469,19 +496,55 @@ func TestDeleteOperationNamesTheAdmittedDeletion(t *testing.T) {
 	repository := &sessionRepo{records: map[string]Record{"session": record}, byKey: map[string]string{}}
 	runtime := &fakeRuntime{runResults: []appRuntime.RunResult{{ExitCode: 0, Stdout: []byte(" M file.go\x00")}, {ExitCode: 0}, {ExitCode: 0, Stdout: []byte("0\n")}, {ExitCode: 0}}}
 	service, _ := NewService(repository, runtime, passProvisioner{}, fixedImages("image"))
-	_, refused, err := service.DeleteOperation(context.Background(), "owner", "session", false)
+	_, refused, err := service.DeleteOperation(context.Background(), "owner", "session", DeleteOptions{Force: false})
 	result := repository.records["session"].Lifecycle.LastDeleteResult
 	if !errors.Is(err, ErrUnsafeClose) || refused == "" || result == nil || result.OperationID != refused || result.Outcome != "rejected" {
 		t.Fatalf("refused operation %q err %v, stored result %+v", refused, err, result)
 	}
 	runtime.runIndex = 0
-	_, accepted, err := service.DeleteOperation(context.Background(), "owner", "session", true)
+	_, accepted, err := service.DeleteOperation(context.Background(), "owner", "session", DeleteOptions{Force: true})
 	result = repository.records["session"].Lifecycle.LastDeleteResult
 	if err != nil || accepted == "" || accepted == refused || result == nil || result.OperationID != accepted || repository.records["session"].Status != StateDeleted {
 		t.Fatalf("accepted operation %q (refused %q) err %v, stored result %+v", accepted, refused, err, result)
 	}
-	if _, again, err := service.DeleteOperation(context.Background(), "owner", "session", true); err != nil || again != "" {
+	if _, again, err := service.DeleteOperation(context.Background(), "owner", "session", DeleteOptions{Force: true}); err != nil || again != "" {
 		t.Fatalf("a deleted session's operation = %q, %v", again, err)
+	}
+}
+
+type readyDuringUpgradeRepo struct {
+	*sessionRepo
+	attempts int
+}
+
+func (r *readyDuringUpgradeRepo) RequestSessionDeletion(ctx context.Context, id, operation string, opts DeleteOptions, now time.Time) (LifecycleWriteOutcome, error) {
+	r.attempts++
+	record := r.records[id]
+	if r.attempts == 1 {
+		// A normal close wins admission before the cancellation write.
+		record.Lifecycle.PendingDelete = &DeleteIntent{OperationID: "close", RequestedAt: now}
+	} else {
+		// Readiness wins before cancellation can upgrade that close.
+		record.FirstWorkReadyAt = &now
+	}
+	r.records[id] = record
+	return r.sessionRepo.RequestSessionDeletion(ctx, id, operation, opts, now)
+}
+
+func TestCancelCreationRefusesUpgradeAfterFirstWorkReady(t *testing.T) {
+	record := Record{ID: "session", OwnerID: "owner", Status: StateReady, Lifecycle: completedTestLifecycle("session")}
+	record.Lifecycle.ProjectPreparation = &projectsetup.Preparation{State: "running"}
+	repo := &readyDuringUpgradeRepo{sessionRepo: &sessionRepo{records: map[string]Record{record.ID: record}}}
+	service, err := NewService(repo, &fakeRuntime{}, passProvisioner{}, fixedImages("image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, operation, err := service.DeleteOperation(t.Context(), record.OwnerID, record.ID, DeleteOptions{CancelCreation: true})
+	if repo.attempts != 2 || operation != "" || !errors.Is(err, ErrCreationAlreadyReady) || errors.Is(err, ErrOperationPending) {
+		t.Fatalf("attempts %d, operation %q, error %v", repo.attempts, operation, err)
+	}
+	if pending := repo.records[record.ID].Lifecycle.PendingDelete; pending == nil || pending.OperationID != "close" || pending.Force {
+		t.Fatalf("normal close changed: %+v", pending)
 	}
 }
 
@@ -492,11 +555,11 @@ type admissionContextRepo struct {
 	admitted func()
 }
 
-func (r *admissionContextRepo) RequestSessionDeletion(ctx context.Context, id, operationID string, force bool, now time.Time) (LifecycleWriteOutcome, error) {
+func (r *admissionContextRepo) RequestSessionDeletion(ctx context.Context, id, operationID string, opts DeleteOptions, now time.Time) (LifecycleWriteOutcome, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	outcome, err := r.sessionRepo.RequestSessionDeletion(ctx, id, operationID, force, now)
+	outcome, err := r.sessionRepo.RequestSessionDeletion(ctx, id, operationID, opts, now)
 	if err == nil && outcome == LifecycleApplied && r.admitted != nil {
 		r.admitted()
 	}
@@ -520,7 +583,7 @@ func TestDeleteOperationIsBoundToTheRequestOnlyUntilAdmission(t *testing.T) {
 	service, repository, _ := newService()
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, operation, err := service.DeleteOperation(gone, "owner", "session", true); err == nil || operation != "" {
+	if _, operation, err := service.DeleteOperation(gone, "owner", "session", DeleteOptions{Force: true}); err == nil || operation != "" {
 		t.Fatalf("a canceled request: operation %q, err %v", operation, err)
 	}
 	if current := repository.records["session"]; current.Lifecycle.PendingDelete != nil || current.Lifecycle.Delete != nil || current.Status != StateReady {
@@ -537,7 +600,7 @@ func TestDeleteOperationIsBoundToTheRequestOnlyUntilAdmission(t *testing.T) {
 	t.Cleanup(func() { closeController() })
 	request, drop := context.WithCancel(context.Background())
 	repository.admitted = drop
-	_, operation, err := service.DeleteOperation(request, "owner", "session", true)
+	_, operation, err := service.DeleteOperation(request, "owner", "session", DeleteOptions{Force: true})
 	if operation == "" || err == nil {
 		t.Fatalf("a request dropped after admission: operation %q, err %v", operation, err)
 	}
@@ -1051,12 +1114,16 @@ func (r *identitySessionRepo) InsertSessionIntentRecord(ctx context.Context, rec
 	outcome, err := r.InsertSessionIntent(ctx, record, 0)
 	return record, outcome, err
 }
-func (r *sessionRepo) RequestSessionDeletion(_ context.Context, id, operationID string, force bool, now time.Time) (LifecycleWriteOutcome, error) {
+func (r *sessionRepo) RequestSessionDeletion(_ context.Context, id, operationID string, opts DeleteOptions, now time.Time) (LifecycleWriteOutcome, error) {
+	force := opts.Forced()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	record, ok := r.records[id]
 	if !ok {
 		return LifecycleNotFound, nil
+	}
+	if opts.CancelCreation && (record.FirstWorkReadyAt != nil || record.Lifecycle.ProjectPreparation == nil) {
+		return "", ErrCreationAlreadyReady
 	}
 	if (record.Status == StateFailed || record.Status == StateIncompatible) && !force {
 		return LifecycleForceRequired, nil
@@ -1555,8 +1622,8 @@ type deleteWaitFailureRepo struct {
 	waitError error
 }
 
-func (r *deleteWaitFailureRepo) RequestSessionDeletion(ctx context.Context, id, operation string, force bool, now time.Time) (LifecycleWriteOutcome, error) {
-	outcome, err := r.sessionRepo.RequestSessionDeletion(ctx, id, operation, force, now)
+func (r *deleteWaitFailureRepo) RequestSessionDeletion(ctx context.Context, id, operation string, opts DeleteOptions, now time.Time) (LifecycleWriteOutcome, error) {
+	outcome, err := r.sessionRepo.RequestSessionDeletion(ctx, id, operation, opts, now)
 	if err == nil && outcome == LifecycleApplied {
 		r.accepted.Store(true)
 	}
