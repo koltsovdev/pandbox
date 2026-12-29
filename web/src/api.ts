@@ -1700,8 +1700,8 @@ export const api = {
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),
   questions: (signal?: AbortSignal) => request<QuestionList>("/v1/questions", { signal, cache: "no-store" }),
-  questionImage: (conversation: string, number: number, index: number, signal: AbortSignal) =>
-    request<Blob>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/images/${index}`, { signal, cache: "no-store" }, undefined, "blob"),
+  questionImage: (conversation: string, number: number, index: number, signal: AbortSignal, preview?: "card" | "thumb") =>
+    request<Blob>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/images/${index}${preview ? `?preview=${preview}` : ""}`, { signal, cache: "no-store" }, undefined, "blob"),
   answerQuestion: (conversation: string, number: number, answer: { choice: number; text: string }, key: string) =>
     request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, {
       method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ ...answer, undo: true }),

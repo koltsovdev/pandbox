@@ -339,6 +339,23 @@ it("keeps the current image when a vertical scroll ends sideways", async () => {
   expect(screen.getByRole("dialog", { name: "next.png" })).toBeVisible();
 });
 
+it("closes on a stationary backdrop click before the original has dimensions", async () => {
+  const { files, settle } = heldFiles(["only.png"]);
+  show(files);
+  fireEvent.click(card("only.png"));
+  await settle("only.png");
+  const image = await within(screen.getByRole("dialog")).findByRole("img", { name: "only.png" });
+  const pane = image.parentElement!;
+  pane.setPointerCapture = vi.fn();
+  const point = { pointerId: 1, button: 0, clientX: 10, clientY: 10 };
+  fireEvent.pointerDown(pane, point);
+  fireEvent.pointerUp(pane, { ...point, clientX: 30 });
+  expect(screen.getByRole("dialog")).toBeVisible();
+  fireEvent.pointerDown(pane, point);
+  fireEvent.pointerUp(pane, point);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
 it("suppresses the follow-up click only when a tap dismisses the viewer", async () => {
   const { files, settle } = heldFiles(["only.png"]);
   show(files);

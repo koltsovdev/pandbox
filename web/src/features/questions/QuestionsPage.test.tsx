@@ -28,7 +28,7 @@ it("retries an answered image on a temporary failure and marks a missing one una
   expect(fetch).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Answered" }));
   await ready();
-  expect(fetch).toHaveBeenCalledWith("/v1/conversations/c1/questions/17/images/0", expect.objectContaining({ cache: "no-store" }));
+  expect(fetch).toHaveBeenCalledWith("/v1/conversations/c1/questions/17/images/0?preview=thumb", expect.objectContaining({ cache: "no-store" }));
   fireEvent.click(closed(limit.question).getByRole("button", { name: "Retry API limits" }));
   await ready();
   expect(fetch).toHaveBeenCalledTimes(2);
@@ -72,14 +72,15 @@ it("releases distant answered images only after closing the viewer and reloads t
   };
   await enter();
   fireEvent.click(thumb);
+  await wait(200);
   act(() => observed.get(row)!(false));
   expect(screen.getByRole("img", { name: "API limits" })).toBeVisible();
-  expect(read).toHaveBeenCalledOnce();
+  expect(read.mock.calls.map(call => call[4])).toEqual(["thumb", undefined]);
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(thumb).toBeInTheDocument();
   expect(thumb.querySelector("img")).toBeNull();
   await enter();
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledTimes(3);
   act(() => observed.get(row)!(false));
   expect(thumb.querySelector("img")).toBeNull();
 
@@ -88,13 +89,13 @@ it("releases distant answered images only after closing the viewer and reloads t
   read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   act(() => { observed.get(row)!(true); observed.get(thumb)!(true); });
   await wait(200);
-  expect(read).toHaveBeenCalledTimes(3);
+  expect(read).toHaveBeenCalledTimes(4);
   act(() => observed.get(row)!(false));
   finish(new Blob(["GIF89a"]));
   await wait(200);
   expect(thumb.querySelector("img")).toBeNull();
   await enter();
-  expect(read).toHaveBeenCalledTimes(4);
+  expect(read).toHaveBeenCalledTimes(5);
 });
 
 it("tells a decision from a withdrawn question and an answer that did not arrive", async () => {

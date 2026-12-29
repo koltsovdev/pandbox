@@ -15,6 +15,7 @@ type ViewerProps = {
   files: readonly AttachmentFile[];
   index: number;
   preview?: Preview;
+  loadingImage?: { url: string; width: number; height: number };
   thumbnails?: ReactNode;
   downloading?: "waiting" | "failed";
   onShow: (index: number) => void;
@@ -80,11 +81,12 @@ export function AttachmentViewer(props: ViewerProps) {
     return () => window.removeEventListener("keydown", step);
   }, []);
 
-  const image = preview?.state === "image" ? preview : undefined;
+  const { loadingImage } = props;
+  const image = preview?.state === "image" ? preview : loadingImage;
   const { pane, zoom } = useImageView(direction => {
     const target = direction < 0 ? previous : next;
     if (target !== undefined) onShow(target);
-  }, onClose);
+  }, onClose, loadingImage);
   const offline = file.upload || file.unavailable || preview?.state === "missing";
   return <Dialog opened onCancel={onClose} cancelOnEscape fullScreen withCloseButton={false} padding={0}
     classNames={{ content: "ui-attachment-viewer", body: "ui-attachment-viewer-body" }}
@@ -92,7 +94,7 @@ export function AttachmentViewer(props: ViewerProps) {
     <header className="ui-attachment-viewer-header">
       <div className="ui-attachment-viewer-title">
         <strong dir="auto" title={title}>{title}</strong>
-        <span>{attachmentDescription(file, preview)}{zoom && ` · ${zoom.dimensions}`}{files.length > 1 && ` · ${index + 1} of ${files.length}`}</span>
+        <span>{loadingImage && <span role="status">Loading… · </span>}{attachmentDescription(file, preview)}{zoom && ` · ${zoom.dimensions}`}{files.length > 1 && ` · ${index + 1} of ${files.length}`}</span>
       </div>
       {zoom && <div className="ui-image-zoom">
         <Button appearance="icon" variant="secondary" aria-label="Zoom out" disabled={!zoom.canShrink} onClick={() => zoom.change(zoomOutFactor)}>
@@ -115,7 +117,9 @@ export function AttachmentViewer(props: ViewerProps) {
     <div className="ui-attachment-viewer-stage" data-kind={attachmentKind(file.name)}
       onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
       {image ? <div key={file.key} className="ui-image-pane" ref={pane}>
-        <img className="ui-attachment-viewer-image" src={image.url} alt={title} draggable={false} onError={props.onImageError} />
+        <img className="ui-attachment-viewer-image" src={image.url} alt={title} draggable={false}
+          style={loadingImage && { aspectRatio: `${loadingImage.width} / ${loadingImage.height}` }}
+          onError={loadingImage ? undefined : props.onImageError} />
       </div> : <Stage {...props} file={file} />}
       {previous !== undefined && <Button appearance="icon" variant="secondary" touchTarget className="ui-attachment-viewer-step"
         data-direction="previous" aria-label="Previous file" onClick={() => onShow(previous)}>

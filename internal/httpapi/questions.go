@@ -27,11 +27,13 @@ type QuestionService interface {
 
 // questionAPI serves the owner. Service credentials cannot read or answer questions.
 type questionAPI struct {
-	service QuestionService
-	auth    authAPI
+	service     QuestionService
+	previewSlot chan struct{}
+	auth        authAPI
 }
 
 func (api questionAPI) register(mux routes) {
+	api.previewSlot = make(chan struct{}, 1)
 	mux.HandleFunc("GET /v1/questions", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.list))
 	mux.HandleFunc("GET /v1/conversations/{id}/questions/{number}/images/{index}", api.auth.authorizeOwnerBrowserOrMobile("Questions", api.image))
 	mux.HandleFunc("POST /v1/conversations/{id}/questions/{number}/answer", api.auth.questionMutation(api.answer))
@@ -68,12 +70,14 @@ func (api questionAPI) image(w http.ResponseWriter, r *http.Request, owner strin
 		writeAPIError(w, http.StatusNotFound, "not_found", "Image not found")
 		return
 	}
-	kind, data, err := api.service.ReadQuestionImage(r.Context(), owner, r.PathValue("id"), number, index)
+	kind, data, err := api.readQuestionImage(r, owner, number, index)
 	switch {
 	case errors.Is(err, conversation.ErrNotFound):
 		writeAPIError(w, http.StatusNotFound, "not_found", "Image not found")
 	case err != nil:
-		logRequestError(r, "read question image", err)
+		if r.Context().Err() == nil {
+			logRequestError(r, "read question image", err)
+		}
 		writeAPIError(w, http.StatusServiceUnavailable, "image_unavailable", "Image could not be read")
 	default:
 		w.Header().Set("Content-Type", kind)

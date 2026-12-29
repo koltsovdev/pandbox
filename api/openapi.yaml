@@ -4271,14 +4271,20 @@ paths:
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Reads the verified copy of an image on an open or closed question for the owner's browser or device.
+        Without preview the response contains the original bytes. A preview can be PNG or JPEG
+        (first frame for GIF). If conversion is unsafe, fails or does not save bytes, the original is returned.
         A missing question, missing or changed copy, or deleted sandbox returns 404.
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
         - { name: number, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
         - { name: index, in: path, required: true, description: Zero-based position in images., schema: { type: integer, minimum: 0, maximum: 9 } }
+        - name: preview
+          in: query
+          description: Card fits within 1200 pixels. Thumb fits within 288 pixels and shows the top of very tall images.
+          schema: { type: string, enum: [card, thumb] }
       responses:
         "200":
-          description: The saved image.
+          description: The saved image or its requested preview.
           headers:
             Cache-Control: { schema: { type: string, const: no-store } }
             X-Content-Type-Options: { schema: { type: string, const: nosniff } }

@@ -59,12 +59,13 @@ async function bytes(blob: Blob, length: number) {
   return new Uint8Array(await blob.slice(0, length).arrayBuffer());
 }
 
-type FileRequest = { controller: AbortController; phase: "queued" | "thumbnail" | "direct" };
+type FileRequest = { controller: AbortController; blob?: Promise<Blob>; phase: "queued" | "thumbnail" | "direct" };
 
 async function readPreview(file: AttachmentFile, request: FileRequest): Promise<Preview> {
   const { signal } = request.controller;
   signal.throwIfAborted();
-  const blob = await file.fetch(signal);
+  request.blob = file.fetch(signal);
+  const blob = await request.blob;
   signal.throwIfAborted();
   if (request.phase === "thumbnail" && blob.size > thumbnailMaxBytes) return { state: "large", size: blob.size };
   const kind = attachmentKind(file.name);
@@ -92,7 +93,7 @@ function saveFile(blob: Blob, name: string) {
 }
 
 /** One cache for the thumbnails and full-screen viewer of a message or question. */
-export function useAttachmentCache(files: readonly AttachmentFile[], isMissing: (error: unknown) => boolean, releasePreviews: boolean) {
+export function useAttachmentCache(isMissing: (error: unknown) => boolean, releasePreviews: boolean, shareDownloads: boolean) {
   const [previews, setPreviews] = useState<ReadonlyMap<string, Preview>>(() => new Map());
   const [downloads, setDownloads] = useState<ReadonlyMap<string, "waiting" | "failed">>(() => new Map());
   const requests = useRef(new Map<string, FileRequest>());
@@ -155,7 +156,9 @@ export function useAttachmentCache(files: readonly AttachmentFile[], isMissing: 
     requests.current.set(key, { controller, phase: "direct" });
     setDownload(file.key, "waiting");
     try {
-      const blob = await file.fetch(controller.signal);
+      // A question original may still be on its way while the viewer shows a smaller copy.
+      const pending = shareDownloads ? requests.current.get(file.key)?.blob : undefined;
+      const blob = await (pending ?? file.fetch(controller.signal));
       if (controller.signal.aborted) return;
       saveFile(blob, file.name);
       setDownload(file.key);
@@ -177,7 +180,7 @@ export function useAttachmentCache(files: readonly AttachmentFile[], isMissing: 
     });
   }
 
-  return files.map(file => {
+  return (file: AttachmentFile) => {
     const preview = previews.get(file.key);
     const kind = attachmentKind(file.name);
     const available = !file.upload && !file.unavailable;
@@ -194,5 +197,5 @@ export function useAttachmentCache(files: readonly AttachmentFile[], isMissing: 
       onDownload: () => void download(file),
       onImageError: () => notAnImage(file),
     };
-  });
+  };
 }

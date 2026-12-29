@@ -3,6 +3,7 @@ import { AttachmentViewer } from "./AttachmentViewer";
 import { attachmentSize, AttachmentThumbnail } from "./AttachmentThumbnail";
 import { attachmentKind, attachmentTypeLabel, type AttachmentFile, type Preview } from "./attachmentTypes";
 import { binarySize } from "./formatNumber";
+import { isTallImage } from "./useImageView";
 import { useAttachmentCache } from "./useAttachmentCache";
 import { useThumbnail, ViewerThumbnail } from "./ViewerThumbnail";
 import "./Attachments.css";
@@ -40,6 +41,7 @@ export type ViewerImage = {
   caption: string;
   src?: string;
   missing: boolean;
+  loading: boolean;
   placeholder: string;
   onVisible?: () => void;
   onOpen: () => void;
@@ -47,31 +49,54 @@ export type ViewerImage = {
   onImageError: () => void;
 };
 
-export function useAttachmentViewer(files: readonly AttachmentFile[], isMissing: (error: unknown) => boolean, distant = false) {
+type ImagePreviews = {
+  file: (index: number, size: "card" | "thumb") => AttachmentFile;
+  images: readonly { width: number; height: number }[];
+};
+
+export function useAttachmentViewer(files: readonly AttachmentFile[], isMissing: (error: unknown) => boolean,
+  distant = false, previews?: ImagePreviews) {
   const [open, setOpen] = useState<number>();
-  const items = useAttachmentCache(files, isMissing, distant && open === undefined);
+  const cached = useAttachmentCache(isMissing, distant && open === undefined, Boolean(previews));
+  const items = files.map((file, i) => {
+    const original = cached(file);
+    if (!previews) return { original, card: original, thumb: original };
+    const card = cached(previews.file(i, "card"));
+    const thumb = cached(previews.file(i, "thumb"));
+    // The server only substitutes strictly smaller copies. An equal size identifies the original.
+    const full = [card, thumb].find(({ preview }) => preview && "blob" in preview && preview.blob.size === file.size);
+    if (full) return { original: full, card: full, thumb: full };
+    const { width, height } = previews.images[i];
+    const copy = card.preview?.state === "image" ? card.preview
+      : thumb.preview?.state === "image" && !isTallImage(width, height) ? thumb.preview : undefined;
+    return {
+      original, card, thumb: thumb.preview || !card.preview ? thumb : card,
+      loadingImage: copy && original.preview?.state === "loading" ? { url: copy.url, width, height } : undefined,
+    };
+  });
 
   function show(index: number) {
     if (!items[index]) return;
     setOpen(index);
-    items[index].prepare();
+    items[index].original.prepare();
   }
 
-  const viewed = open === undefined ? undefined : items[open];
+  const viewed = open === undefined ? undefined : items[open].original;
   const hasImages = viewed && files.some(file => attachmentKind(file.name) === "image");
   const viewer = viewed && open !== undefined && <AttachmentViewer files={files} index={open} preview={viewed.preview}
-    thumbnails={hasImages && files.length > 1 && items.map(({ file, preview, onVisible }, index) =>
+    loadingImage={items[open].loadingImage}
+    thumbnails={hasImages && files.length > 1 && items.map(({ thumb: { file, preview, onVisible } }, index) =>
       <ViewerThumbnail key={file.key} file={file} preview={preview} current={index === open}
         onVisible={onVisible} onOpen={() => show(index)} />)}
     downloading={viewed.downloading} onShow={show} onClose={() => setOpen(undefined)}
     onRetry={viewed.onRetry} onDownload={viewed.onDownload} onImageError={viewed.onImageError} />;
 
-  function image(index: number): ViewerImage {
-    const { file, preview, onVisible, onRetry, onImageError } = items[index];
+  function image(index: number, large: boolean): ViewerImage {
+    const { file, preview, onVisible, onRetry, onImageError } = large ? items[index].card : items[index].thumb;
     const missing = preview?.state === "missing";
     const failed = preview?.state === "failed";
     return {
-      caption: file.caption || file.name, missing,
+      caption: file.caption || file.name, missing, loading: !preview || preview.state === "loading",
       src: preview?.state === "image" ? preview.url : undefined,
       placeholder: missing ? "Image unavailable" : failed ? "Retry" : preview?.state === "none" ? "No preview" : "Loading…",
       onVisible, onImageError, onOpen: () => show(index), onRetry: failed ? onRetry : undefined,
@@ -79,7 +104,7 @@ export function useAttachmentViewer(files: readonly AttachmentFile[], isMissing:
   }
 
   function card(index: number) {
-    const { file, preview, downloading, onVisible, onDownload, onImageError } = items[index];
+    const { file, preview, downloading, onVisible, onDownload, onImageError } = items[index].original;
     return <AttachmentCard file={file} preview={preview} download={downloading} onVisible={onVisible}
       onOpen={attachmentKind(file.name) === "file" ? onDownload : () => show(index)} onImageError={onImageError} />;
   }
