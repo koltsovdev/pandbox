@@ -358,7 +358,7 @@ export function TerminalHeader({ tab, sandbox, workspace, repository, now, renam
 
 export function SessionHeader({ title, repository, metadata, actions, error, description, descriptionBelow, headless }: {
   description?: string; descriptionBelow?: boolean; title: ReactNode; repository: string;
-  metadata: ReactNode; actions?: ReactNode; error?: string; headless?: { integration: ReactNode; agents: ReactNode; state?: string };
+  metadata: ReactNode; actions?: ReactNode; error?: string; headless?: { progress?: ReactNode; integration: ReactNode; agents: ReactNode; state?: string };
 }) {
   const repositoryLabel = <small className="header-repository">{repository || "Repository unavailable"}</small>;
   return <header>
@@ -373,7 +373,7 @@ export function SessionHeader({ title, repository, metadata, actions, error, des
     </div>
     {headless && <div className="headless-header-context">
       <div className="terminal-metadata headless-header-origin" data-state={headless.state}>
-        {metadata}{repositoryLabel}
+        {metadata}{headless.progress || repositoryLabel}
         {typeof headless.integration === "string" ? <small className="header-repository">{headless.integration}</small> : headless.integration}
         {headless.state && <span>{headless.state}</span>}
       </div>

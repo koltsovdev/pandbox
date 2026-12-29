@@ -7,6 +7,7 @@
 }
 .app-shell .headless-overview > header > .terminal-header { padding-bottom: .4rem; border-bottom: 0; }
 @media (max-width: 760px) {
+  .app-shell .headless-overview > section:first-child { padding-inline-start: 3.15rem; }
   .app-shell .headless-overview > header > .terminal-header:has(.terminal-header-actions) {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -109,7 +110,7 @@
   background: linear-gradient(to bottom, transparent, var(--color-page) 24px);
   pointer-events: none;
 }
-.headless-composer-overlay > .conversation-composer { pointer-events: auto; }
+.headless-composer-overlay > :is(.conversation-composer, .error) { pointer-events: auto; }
 .headless-workspace > .ui-drop-overlay { inset: 0; }
 .headless-overview .overview-body.headless-task-overflow { padding-block: .3rem; max-height: 4.5rem; overflow: auto; }
 .headless-overview .headless-task-overflow[data-custom-title] { max-height: none; }
@@ -414,6 +415,7 @@
 
 .app-shell .headless-overview { height: 100dvh; }
 .headless-overview .session-summary-row { padding-block: .6rem .3rem; }
+.headless-header-origin .cancel-preparation.ui-button { min-height: 0; padding-block: 0; }
 .headless-header-origin .headless-integration-trigger.ui-button {
   min-height: 0;
   padding: 0;

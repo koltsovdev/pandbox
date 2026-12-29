@@ -1,4 +1,5 @@
-import { api } from "../../api";
+import { createContext, useContext } from "react";
+import { api, type Session } from "../../api";
 import { attachmentPath, MAX_UPLOAD_BYTES } from "../../attachmentFiles";
 import { APIError } from "../../httpError";
 import { newIdentity } from "../../identity";
@@ -43,6 +44,27 @@ export type PendingAttachment = DraftAttachment & {
   state: "waiting" | "uploading" | "uploaded" | "failed";
 };
 
+export function sendAvailability(sandbox: Session) {
+  const failed = sandbox.status === "failed" || sandbox.provisioning?.state === "failed";
+  const filesAvailable = !sandbox.deletion_phase && ["ready", "running"].includes(sandbox.status);
+  return { failed, filesAvailable, blocked: failed || Boolean(sandbox.deletion_phase) };
+}
+
+const available = { failed: false, blocked: false, filesAvailable: true };
+export const SendAvailability = createContext(available);
+
+function sendProblem(state: typeof available, attachments?: readonly DraftAttachment[]) {
+  if (state.failed) return "Sandbox creation failed.";
+  if (state.blocked) return "The sandbox is being deleted.";
+  if (!state.filesAvailable && attachments?.length) return "You can send files once the sandbox is ready.";
+}
+
+export function useSendAvailability(attachments?: readonly DraftAttachment[]) {
+  const state = useContext(SendAvailability);
+  const problem = sendProblem(state, attachments);
+  return { canSend: !problem, waitingForFiles: !state.blocked && problem };
+}
+
 type Outbox = {
   draft: string;
   draftAttachments: readonly DraftAttachment[];
@@ -59,10 +81,11 @@ const aliasLimit = 200;
 
 export class ConversationOutbox extends SnapshotStore<Outbox> {
   private posting = false;
+  availability = available;
   private readonly files = new Map<string, File>();
   private revision = 0;
 
-  constructor(private readonly id: string, private readonly sandbox: string) {
+  constructor(private readonly id: string, readonly sandbox: string) {
     super({ draft: "", draftAttachments: [], sends: [], aliases: new Map() });
   }
 
@@ -203,6 +226,8 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
   private async uploadAttachments(send: PendingSend) {
     for (const attachment of send.attachments ?? []) {
       if (attachment.state === "uploaded") continue;
+      const problem = sendProblem(this.availability, send.attachments);
+      if (problem) return problem;
       const file = this.files.get(attachment.id);
       if (!file) throw new Error("Attachment is no longer available");
       this.changeAttachment(send, attachment.id, "uploading");
@@ -228,8 +253,9 @@ export class ConversationOutbox extends SnapshotStore<Outbox> {
     let patch: Partial<PendingSend>;
     try {
       const uploadProblem = head.attachments && await this.uploadAttachments(head);
-      if (uploadProblem) {
-        patch = { phase: "refused", problem: uploadProblem };
+      const problem = sendProblem(this.availability, head.attachments) || uploadProblem;
+      if (problem) {
+        patch = { phase: "refused", problem };
       } else if (this.find(head.localKey)) {
         const attachments = head.attachments?.map(({ file }) => ({ file }));
         const response = await api.sendConversationMessage(

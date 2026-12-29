@@ -933,6 +933,21 @@ func TestEventsWaitForNextEvent(t *testing.T) {
 	}
 }
 
+func TestCreateReplaysAcrossResponsePreferences(t *testing.T) {
+	h := newBareHarness(t)
+	req := h.createRequest("claude", "codex")
+	req.RespondAsync = true
+	first, err := h.service.Create(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.RespondAsync = false
+	again, err := h.service.Create(t.Context(), req)
+	if err != nil || again.ID != first.ID || len(h.sandboxes.created) != 1 || !h.sandboxes.created[0].RespondAsync {
+		t.Fatalf("create %s, replay %s, error %v, sandboxes %+v", first.ID, again.ID, err, h.sandboxes.created)
+	}
+}
+
 func TestCreateIsIdempotentAndValidates(t *testing.T) {
 	h := newHarness(t, "claude", "codex")
 	again, err := h.service.Create(context.Background(), CreateRequest{OwnerID: "owner", IdempotencyKey: "key-1", ProfileID: "profile", ProfileRevision: 1,

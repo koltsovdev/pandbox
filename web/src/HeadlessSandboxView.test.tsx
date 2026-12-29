@@ -158,7 +158,8 @@ describe('launch conversation history', () => {
     vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
     vi.stubGlobal('isSecureContext', true);
     try {
-      render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />);
+      const chat = (session: Session) => <HeadlessSandboxView sandbox={session} onDelete={vi.fn()} voice={{ controller: voice.controller, openai: true }} />;
+      const { rerender } = render(chat(sandbox));
       await screen.findByRole('region', { name: 'Conversation events' });
       const draft = screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Message' });
       fireEvent.change(draft, { target: { value: 'Existing draft' } });
@@ -166,11 +167,15 @@ describe('launch conversation history', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Click to record' }));
       voice.grant();
       await voice.flush();
+      expect(screen.getByRole('button', { name: 'Transcribe & Send' })).toBeVisible();
+      rerender(chat({ ...sandbox, status: 'failed' }));
+      expect(screen.queryByRole('button', { name: 'Transcribe & Send' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Transcribe' }));
       await voice.flush();
       const input = screen.getByRole('textbox', { name: 'Message' });
       expect(input).toHaveValue('Existing draft\nhello\nworld');
       expect(send).not.toHaveBeenCalled();
+      rerender(chat(sandbox));
       fireEvent.change(input, { target: { value: 'hello\nedited' } });
       fireEvent.click(screen.getByRole('button', { name: 'Send' }));
       await waitFor(() => expect(input).toHaveValue(''));

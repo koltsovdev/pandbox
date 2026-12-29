@@ -29,7 +29,7 @@ type sessionAPI struct {
 	mobileUploads *deviceSlots
 	// deleteOperation deletes a session; tests set their own, the service's
 	// otherwise.
-	deleteOperation func(ctx context.Context, ownerID, id string, force bool) (session.CloseReport, string, error)
+	deleteOperation func(ctx context.Context, ownerID, id string, opts session.DeleteOptions) (session.CloseReport, string, error)
 }
 
 func (api sessionAPI) register(mux routes) {
@@ -162,7 +162,7 @@ func (api sessionAPI) closeCheck(w http.ResponseWriter, r *http.Request, ownerID
 }
 
 func (api sessionAPI) delete(w http.ResponseWriter, r *http.Request, ownerID string) {
-	force := r.URL.Query().Get("force") == "true"
+	opts := session.DeleteOptions{Force: r.URL.Query().Get("force") == "true", CancelCreation: r.URL.Query().Get("cancel_creation") == "true"}
 	_, call := mobileCaller(r)
 	mobile := call == mobileCallVerified
 	deleteOperation := api.deleteOperation
@@ -172,9 +172,13 @@ func (api sessionAPI) delete(w http.ResponseWriter, r *http.Request, ownerID str
 	// The request's context, as the web's: a client gone before admission
 	// admits nothing; an admitted deletion is durable and runs on in the
 	// lifecycle controller whatever happens to the request.
-	report, operationID, err := deleteOperation(r.Context(), ownerID, r.PathValue("id"), force)
+	report, operationID, err := deleteOperation(r.Context(), ownerID, r.PathValue("id"), opts)
 	if api.workspace != nil {
 		api.workspace.Invalidate(ownerID)
+	}
+	if errors.Is(err, session.ErrCreationAlreadyReady) {
+		writeAPIError(w, http.StatusConflict, "sandbox_already_ready", "Sandbox creation can no longer be canceled")
+		return
 	}
 	if errors.Is(err, session.ErrUnsafeClose) {
 		if mobile {

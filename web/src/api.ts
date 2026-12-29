@@ -1793,7 +1793,7 @@ export const api = {
     agentFullAccess: boolean, key: string, signal?: AbortSignal, messenger: MessengerMode = "off", peer?: AgentSelection, askQuestions = false,
   ) =>
     request<{ conversation: ConversationSnapshot }>("/v1/conversations", {
-      method: "POST", headers: { "Idempotency-Key": key },
+      method: "POST", headers: { "Idempotency-Key": key, Prefer: "respond-async" },
       body: JSON.stringify({
         profile_id: profile.id, profile_revision: profile.revision, repository_id: repository,
         agent_full_access: agentFullAccess, participants: [{ role: "primary", agent: primary }, ...(peer ? [{ role: "peer", agent: peer }] : [])],
@@ -1838,6 +1838,11 @@ export const api = {
     request<{ session: Session }>(
       `/v1/sessions/${encodeURIComponent(id)}/services/${encodeURIComponent(serviceID)}/retry`,
       { method: "POST" },
+    ),
+  cancelCreation: (id: string, signal?: AbortSignal) =>
+    request<{ session?: Session } | undefined>(
+      `/v1/sessions/${encodeURIComponent(id)}?cancel_creation=true`,
+      { method: "DELETE", signal },
     ),
   deleteSession: (id: string, force = false, signal?: AbortSignal) =>
     request<{ session?: Session } | undefined>(

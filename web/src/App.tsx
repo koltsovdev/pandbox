@@ -122,7 +122,7 @@ import { WorkspaceConnectionStatus, useWorkspaceConnectionBadge } from "./Worksp
 import { VoiceDock } from "./features/voice/VoicePanel";
 import { VoiceController, browserVoiceDependencies } from "./features/voice/voiceController";
 import { acceptCreation, advanceAcceptedCreation, observedCreation, refusedSandboxLimit, requestCreation, resolveCreationRepository, terminalPreset } from "./features/new-sandbox/creation";
-import type { ConversationOutbox } from "./features/conversationHistory/outbox";
+import { sendAvailability, type ConversationOutbox } from "./features/conversationHistory/outbox";
 import { workspaceReady } from "./browserPerformance";
 import { interruptFeedOpen, opensFeed, startFeedOpen, startInitialFeed } from "./features/conversationHistory/feedOpenTiming";
 import { openFromResources, openFromSidebar } from "./sandboxOpening";
@@ -393,6 +393,14 @@ function WorkspaceContent({
       ),
   );
   const conversationOutboxes = useRef(new Map<string, ConversationOutbox>());
+  // Uploads and queued sends can outlive the open chat.
+  useLayoutEffect(() => {
+    for (const outbox of conversationOutboxes.current.values()) {
+      if (!outbox.getSnapshot().sends.length) continue;
+      const session = sandboxes.find(item => item.id === outbox.sandbox);
+      if (session) outbox.availability = sendAvailability(session);
+    }
+  }, [sandboxes]);
   useEffect(() => () => voice.dispose(), [voice]);
   // Sign-in or identity verification hides the workspace: voice stops too.
   const accessSuspended = useAccess().phase !== "ready";
@@ -2204,6 +2212,47 @@ function WorkspaceContent({
     }
     // Deleting is an accepted intent, not proof that cleanup has completed.
   }, [creation?.sessionId, creation?.state, sandboxes, retireCreation]);
+  const cancelAcceptedCreation = async (id: string, stopped = () => false) => {
+    try {
+      const deadline = new AbortController();
+      const timeout = window.setTimeout(() => deadline.abort(), 8000);
+      let result;
+      try {
+        result = await api.cancelCreation(id, deadline.signal);
+      } finally {
+        window.clearTimeout(timeout);
+      }
+      if (stopped()) return false;
+      if (!result || result.session?.status === "deleted") {
+        markSandboxDeleted(id);
+        return true;
+      }
+      if (result.session)
+        setSandboxes((current) =>
+          current.map((item) =>
+            item.id === id
+              ? mergeSessionProjection(item, result.session!)
+              : item,
+          ),
+        );
+      return false;
+    } catch (reason) {
+      if (stopped()) return false;
+      if (reason instanceof APIError && reason.status === 409 && reason.code === "sandbox_already_ready") {
+        setError("This sandbox is already ready. Delete it from the menu if you don’t need it.");
+        return "ready" as const;
+      }
+      if (
+        reason instanceof APIError &&
+        reason.status === 404 &&
+        reason.code === "not_found"
+      ) {
+        markSandboxDeleted(id);
+        return true;
+      }
+      throw reason;
+    }
+  };
   useEffect(() => {
     if (
       !creation?.cancelRequested ||
@@ -2217,39 +2266,12 @@ function WorkspaceContent({
     let stopped = false;
     const run = async () => {
       try {
-        const deadline = new AbortController();
-        const timeout = window.setTimeout(() => deadline.abort(), 8000);
-        let result;
-        try {
-          result = await api.deleteSession(id, true, deadline.signal);
-        } finally {
-          window.clearTimeout(timeout);
-        }
-        if (stopped || retiredCreations.current.has(key)) return;
-        if (!result || result.session?.status === "deleted") {
-          retireCreation(key);
-          markSandboxDeleted(id);
-          return;
-        }
-        if (result.session)
-          setSandboxes((current) =>
-            current.map((item) =>
-              item.id === id
-                ? mergeSessionProjection(item, result.session!)
-                : item,
-            ),
-          );
-      } catch (reason) {
+        const result = await cancelAcceptedCreation(id, () => stopped || retiredCreations.current.has(key));
+        // A stale inventory must not restore the creation screen after a ready response.
+        if (result === "ready") retiredCreations.current.add(`recovered-${id}`);
+        if (result) retireCreation(key);
+      } catch {
         if (stopped) return;
-        if (
-          reason instanceof APIError &&
-          reason.status === 404 &&
-          reason.code === "not_found"
-        ) {
-          retireCreation(key);
-          markSandboxDeleted(id);
-          return;
-        }
         const latest = creationRef.current;
         if (latest?.key === key)
           publishCreation({
@@ -2360,6 +2382,7 @@ function WorkspaceContent({
   const unfinishedCreation = Boolean(
     route.kind === "sandbox" && sandbox &&
       sandbox.launch_mode !== "headless" &&
+      !retiredCreations.current.has(`recovered-${sandbox.id}`) &&
       isUnfinishedCreation(sandbox),
   );
   useEffect(() => {
@@ -2622,7 +2645,7 @@ function WorkspaceContent({
             repositories={knownRepositories}
             onDelete={() => void deleteSandbox(sandbox)}
           />
-        ) : headless ? (
+        ) : headless && !(showingCreation && creation?.cancelRequested) ? (
           <HeadlessSandboxView
             key={headless.id}
             initial={routeRevision === 0 && route.kind === "sandbox"}
@@ -2633,6 +2656,7 @@ function WorkspaceContent({
             onReturnToConversation={() => navigate({ kind: "sandbox", sandboxId: headless.id })}
             onDismiss={() => navigate(firstWorkspaceRoute(sandboxes, tabs, terminalClosedIDs.current), "replace")}
             onDelete={() => void deleteSandbox(headless)}
+            onCancelCreation={() => cancelAcceptedCreation(headless.id)}
             onHistoryAvailable={setHistorySandboxID}
             conversationListVersion={latestWorkspace.current?.conversationListVersions?.[headless.id]}
             workspaceGeneration={workspaceSnapshotGeneration.current}

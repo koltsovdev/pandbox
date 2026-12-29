@@ -1,8 +1,9 @@
 import { lazySection } from "./lazySection";
 import { Popover } from "@mantine/core";
-import { Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type DragEvent } from "react";
 import { DeleteSandboxMenuItem } from "./DeleteSandboxButton";
 import { DeletionStatus } from "./DeletionStatus";
+import { ErrorText } from "./StatusText";
 import { useAgentCatalog } from "./agentCatalog";
 import { api, type AgentCatalog, type Session } from './api';
 import { filesFromTransfer, guardFileNavigation, isFileTransfer } from "./attachmentFiles";
@@ -18,7 +19,9 @@ import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { FeedFilters, useFeedFilters } from "./features/conversationHistory/FeedFilters";
 import { MessengerMenu } from "./features/messenger/MessengerMenu";
 import { ConversationComposer } from "./features/conversationHistory/ConversationComposer";
-import { outboxFor, type ConversationOutbox } from "./features/conversationHistory/outbox";
+import { creationStage } from "./features/new-sandbox/CreationWorkspace";
+import { isUnfinishedCreation } from "./sessionProjection";
+import { outboxFor, sendAvailability, SendAvailability, type ConversationOutbox } from "./features/conversationHistory/outbox";
 import type { TerminalVoice } from "./Terminal";
 import { agentRows, ConversationAgents, currentSelection } from "./features/conversationHistory/ConversationAgents";
 import { useConversationHistory } from "./features/conversationHistory/useConversationHistory";
@@ -53,8 +56,9 @@ function IntegrationStatus({ provider, participants, catalog, recap, setting, ed
   </Popover>;
 }
 
-export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
+export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onCancelCreation, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
   sandbox: Session; initial?: boolean; workspace?: WorkspaceCoordinator; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
+  onCancelCreation?: () => Promise<boolean | "ready">;
   historyId?: string; onReturnToConversation?: () => void;
   onRecapChanged?: (value: Session) => void;
   rename?: RenameController;
@@ -73,7 +77,22 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, ret
   const renamer = !readOnly && canRenameAPISession(sandbox) ? rename : undefined;
   const [titleElement, setTitleElement] = useState<HTMLSpanElement | null>(null);
   const [titleClipped, setTitleClipped] = useState(false);
-  const filesAvailable = !retained && !sandbox.deletion_phase && ["ready", "running"].includes(sandbox.status);
+  const [cancel, setCancel] = useState<"pending" | "failed" | "ready">();
+  const availability = sendAvailability(sandbox);
+  const failed = !readOnly && availability.failed;
+  const automaticCleanup = sandbox.status === "failed" && !sandbox.deletion_requested_at;
+  const preparing = !readOnly && !failed && cancel !== "ready" && isUnfinishedCreation(sandbox);
+  const canceling = cancel === "pending";
+  const cancelFailed = preparing && cancel === "failed";
+  const progress = preparing && <>
+    <small className="header-repository" role="status">{canceling ? "Canceling…" : creationStage(undefined, sandbox)}</small>
+    {onCancelCreation && <Button className="cancel-preparation" appearance="compact" variant="link" disabled={canceling} onClick={async () => {
+      setCancel("pending");
+      try { if (await onCancelCreation() === "ready") setCancel("ready"); }
+      catch { setCancel("failed"); }
+    }}>Cancel</Button>}
+  </>;
+  const filesAvailable = !retained && availability.filesAvailable;
   const view = useSessionConversation(sandbox.id, historyId, onHistoryAvailable, conversationListVersion, workspaceGeneration);
   const resolution = view?.resolution;
   const conversationID = archive ? (resolution?.archiveAvailable ? historyId : undefined) : resolution?.current?.id;
@@ -82,6 +101,9 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, ret
   // Each conversation's draft and pending sends live here, above the feed and the composer,
   // so a remount or a conversation switch keeps them.
   const outbox = conversationID && !archive ? outboxFor(outboxes ?? localOutboxes.current, conversationID, sandbox.id) : undefined;
+  useLayoutEffect(() => {
+    if (outbox) outbox.availability = sendAvailability(sandbox);
+  }, [outbox, sandbox]);
   const snapshot = useConversationSnapshot(conversationID, sandbox.id,
     archive ? undefined : history.history?.events, archive ? 0 : history.connections ?? 0);
   const filters = useFeedFilters(snapshot?.participants);
@@ -114,10 +136,15 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, ret
   const emptyMessage = resolution && (archive ? "This conversation is unavailable."
     : resolution.hasHistory ? "This sandbox has no current conversation."
     : sandbox.session_integration === "api" ? "This API session has no saved conversations." : "This sandbox has no saved conversations.");
-  const ended = snapshot?.status === "stopped" || snapshot?.status === "failed";
-  const writable = !readOnly && !view?.problem && !sandbox.deletion_phase && snapshot && !snapshot.service_controlled &&
-    (snapshot.status === "active" || snapshot.status === "provisioning") && Boolean(primary);
-  const dropTarget = writable && conversationID ? outbox : undefined;
+  const failure = !readOnly && (failed ? creationStage(undefined, sandbox) : sandbox.failure);
+  // Edit can restore a refused message after the chat stopped accepting sends.
+  const hasFailedDraft = useSyncExternalStore(failed && outbox ? outbox.subscribe : () => () => {}, () => {
+    const draft = failed && outbox?.getSnapshot();
+    return Boolean(draft && (draft.draft || draft.draftAttachments.length));
+  });
+  const showComposer = !readOnly && !view?.problem && (!sandbox.deletion_phase || automaticCleanup) && snapshot && !snapshot.service_controlled &&
+    (failed ? hasFailedDraft : snapshot.status === "active" || snapshot.status === "provisioning") && Boolean(primary);
+  const dropTarget = showComposer && !failed ? outbox : undefined;
   const overview = useRef<HTMLDivElement>(null);
   const dropPane = useRef<HTMLDivElement>(null);
   const [composerOverlay, setComposerOverlay] = useState<HTMLDivElement | null>(null);
@@ -188,12 +215,12 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, ret
     setDragTarget(event.target);
   };
   return <div className="sandbox-overview headless-overview" ref={overview}>
-    {!readOnly && <DeletionStatus sandbox={sandbox} />}
+    {!readOnly && !automaticCleanup && <DeletionStatus sandbox={sandbox} />}
     <SessionHeader description={recap} repository={sandbox.repository_path || ''}
-      headless={{ integration, agents: archive ? undefined
+      headless={{ integration, progress, agents: archive ? undefined
         : <ConversationAgents participants={snapshot?.participants} selection={sandbox.agent_selection} catalog={catalog} />,
         state: archive ? "Read-only history" : retained ? "Sandbox unavailable"
-          : ended ? snapshot.status === "stopped" ? "Stopped" : "Failed" : undefined }}
+          : failed || snapshot?.status === "failed" ? "Failed" : snapshot?.status === "stopped" ? "Stopped" : undefined }}
       title={<SessionTitleMenu id={sandbox.id} title={title} titleRef={setTitleElement} rename={renamer}
         recap={editableRecap ? recapSetting : undefined} messenger={messenger} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
         about={aboutSandbox(sandbox, workspace, snapshot?.participants.map(participant => ({ role: participant.role, ...currentSelection(participant) })), snapshot)}
@@ -216,17 +243,20 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, ret
         setDragTarget(undefined);
         dropTarget.attach(filesFromTransfer(event.dataTransfer).files);
       }}>
-      <Suspense fallback={<p>Loading conversation…</p>}>
-        <ConversationFeed sandbox={sandbox.id} active={filesAvailable} conversationID={conversationID} problem={view?.problem}
-          emptyMessage={emptyMessage} state={history} outbox={outbox} composerOverlay={composerOverlay}
-          participants={snapshot?.participants} hidden={filters.hidden} />
-      </Suspense>
-      {dropTarget && conversationID && <div className="headless-composer-overlay" ref={setComposerOverlay}>
-        <ConversationComposer key={conversationID} id={conversationID}
-          outbox={dropTarget} ready={Boolean(history.history)} voice={voice} />
-      </div>}
+      <SendAvailability.Provider value={{ ...availability, blocked: availability.blocked || canceling }}>
+        <Suspense fallback={<p>Loading conversation…</p>}>
+          <ConversationFeed sandbox={sandbox.id} active={filesAvailable} conversationID={conversationID} problem={view?.problem}
+            emptyMessage={emptyMessage} state={history} outbox={outbox} composerOverlay={composerOverlay}
+            participants={snapshot?.participants} hidden={filters.hidden} />
+        </Suspense>
+        {(showComposer || failure || cancelFailed) && <div className="headless-composer-overlay" ref={setComposerOverlay}>
+          {cancelFailed && <ErrorText text="Cancellation could not be confirmed." />}
+          {failure && <ErrorText text={failure} />}
+          {showComposer && outbox && conversationID && <ConversationComposer key={conversationID} id={conversationID}
+            outbox={outbox} ready={Boolean(history.history)} voice={voice} />}
+        </div>}
+      </SendAvailability.Provider>
       {dropTarget && dragTarget && <DropOverlay label="Drop files to attach" icon={<PaperclipIcon aria-hidden="true" />} />}
     </div>
-    {!readOnly && sandbox.failure ? <p role="alert">{sandbox.failure}</p> : null}
   </div>;
 }

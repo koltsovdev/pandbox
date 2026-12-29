@@ -18,13 +18,14 @@ import (
 
 // deleteCall is what a fake deletion saw and answers.
 type deleteCall struct {
-	ctxErr      error
-	deadline    time.Time
-	hasDeadline bool
-	force       bool
-	report      session.CloseReport
-	operationID string
-	err         error
+	ctxErr         error
+	deadline       time.Time
+	hasDeadline    bool
+	force          bool
+	cancelCreation bool
+	report         session.CloseReport
+	operationID    string
+	err            error
 }
 
 // mobileSessionHandler serves the session API over the secret session
@@ -41,8 +42,8 @@ func mobileSessionHandlerOver(t *testing.T, f *mobileHTTPFixture, repository ses
 	}
 	mux := http.NewServeMux()
 	sessionAPI{service: sessions, auth: f.authAPI(), mobileUploads: uploads,
-		deleteOperation: func(ctx context.Context, _, _ string, force bool) (session.CloseReport, string, error) {
-			call.ctxErr, call.force = ctx.Err(), force
+		deleteOperation: func(ctx context.Context, _, _ string, opts session.DeleteOptions) (session.CloseReport, string, error) {
+			call.ctxErr, call.force, call.cancelCreation = ctx.Err(), opts.Force, opts.CancelCreation
 			call.deadline, call.hasDeadline = ctx.Deadline()
 			return call.report, call.operationID, call.err
 		}}.register(mux)
@@ -292,5 +293,16 @@ func TestMobileWriteOriginIsTheGatesProof(t *testing.T) {
 	wantError(t, serveWith(gated, withBrowser(request(), f.browser, false)), http.StatusForbidden, "origin_forbidden")
 	if result := serveWith(gated, withBrowser(request(), f.browser, true)); result.Code != http.StatusNoContent {
 		t.Fatalf("browser with its Origin = %d %s", result.Code, result.Body.String())
+	}
+}
+
+func TestCancelCreationRefusesAReadySandbox(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, nil)
+	call := &deleteCall{err: session.ErrCreationAlreadyReady}
+	handler := mobileSessionHandler(t, f, call, nil)
+	req := httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1?cancel_creation=true", nil)
+	response := serveWith(handler, withBrowser(req, f.browser, false))
+	if !call.cancelCreation || call.force || response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "sandbox_already_ready") {
+		t.Fatalf("cancel = %+v, %d %s", call, response.Code, response.Body.String())
 	}
 }

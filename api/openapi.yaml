@@ -1688,6 +1688,13 @@ paths:
       security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
+        - name: cancel_creation
+          in: query
+          description: >-
+            Cancel an unfinished creation without a close check. The server admits the deletion only
+            if the sandbox tracks project preparation and has never been ready for work. The guard
+            also applies when force is true and when upgrading an existing deletion.
+          schema: { type: boolean, default: false }
         - { name: force, in: query, schema: { type: boolean, default: false } }
       responses:
         "204": { description: Sandbox and ephemeral workspace deleted. }
@@ -1700,7 +1707,11 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409":
-          description: unsaved_work carries the close report (MobileDeletionRefusal with mobileBearer); explicit_force_required and session_busy are errors alone.
+          description: >-
+            unsaved_work carries the close report (MobileDeletionRefusal with mobileBearer).
+            explicit_force_required and session_busy are errors alone. sandbox_already_ready refuses
+            cancel_creation when the sandbox has been ready for work or has no preparation record.
+            No deletion is admitted or upgraded by that request.
           content: { application/json: { schema: { anyOf: [{ $ref: "#/components/schemas/Error" }, { $ref: "#/components/schemas/MobileDeletionRefusal" }] } } }
         "503": { $ref: "#/components/responses/Error" }
   /v1/sessions/{id}/close-check:
@@ -3324,6 +3335,13 @@ paths:
         is also why a recent configuration that chose the messenger has repeat.reason_code
         messenger_option_forbidden. The conversation is a MobileConversation; a refusal is a MobileSessionCreateError.
       parameters:
+        - name: Prefer
+          in: header
+          description: >-
+            For a new Sandbox, respond-async skips the wait of up to five seconds for provisioning.
+            The conversation is saved before the response. Read the Sandbox for progress or failure.
+            The preference does not change the idempotency key or apply to adoption.
+          schema: { type: string, const: respond-async }
         - name: Idempotency-Key
           in: header
           required: true
@@ -3336,6 +3354,10 @@ paths:
       responses:
         "202":
           description: Conversation accepted; the Sandbox provisions in the background (none when adopting). Each participant waits idle (not_started) and its process starts, or resumes its native conversation, with its first message.
+          headers:
+            Preference-Applied:
+              description: Present when the server honored the asynchronous response preference.
+              schema: { type: string, const: respond-async }
           content:
             application/json:
               schema:

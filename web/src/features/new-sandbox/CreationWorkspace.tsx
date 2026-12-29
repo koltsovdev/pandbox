@@ -44,10 +44,11 @@ export function CreationWorkspace({ creation, session, terminal, repositories, o
   </div>
 }
 
-export function creationStage(creation: PendingCreation, session: Session | undefined, terminalReady: boolean, displayReady: boolean): string {
-  if (creation.cancelRequested || session?.status === 'deleting' || session?.provisioning?.stage === 'canceling' || session?.provisioning?.state === 'canceling') return creation.error || session?.provisioning?.cleanup_blocked_reason ? 'Could not confirm cancellation. Try Cancel again.' : 'Canceling…'
+export function creationStage(creation: PendingCreation | undefined, session: Session | undefined, terminalReady = false, displayReady = false): string {
+  if (creation?.headless && creation.cancelRequested && creation.error) return creation.error
+  if (creation && (creation.cancelRequested || session?.status === 'deleting' || session?.provisioning?.stage === 'canceling' || session?.provisioning?.state === 'canceling')) return creation.error || session?.provisioning?.cleanup_blocked_reason ? 'Could not confirm cancellation. Try Cancel again.' : 'Canceling…'
   const projection = session?.provisioning
-  if (projection?.state === 'failed' || session?.status === 'failed' || creation.state === 'failed') {
+  if (projection?.state === 'failed' || session?.status === 'failed' || creation?.state === 'failed') {
     switch (projection?.reason_code) {
       case 'npm_registry_unauthorized': return 'Could not install project dependencies: the npm registry rejected access.'
       case 'npm_unavailable': return 'Could not install project dependencies: this environment needs npm.'
@@ -58,11 +59,12 @@ export function creationStage(creation: PendingCreation, session: Session | unde
       case 'EACCES': return 'Could not prepare this project: permission denied.'
       case 'ENOSPC': return 'Could not prepare this project: disk space is unavailable.'
       case 'permission_denied': return 'Could not create this sandbox: Docker permission denied.'
-      default: return creation.sandboxLimit === undefined ? 'Sandbox creation failed.' : `No room for a new sandbox: the maximum of ${creation.sandboxLimit} is reached.`
+      default: return !creation ? session?.failure || projection?.message || 'Sandbox creation failed.'
+        : creation.sandboxLimit === undefined ? 'Sandbox creation failed.' : `No room for a new sandbox: the maximum of ${creation.sandboxLimit} is reached.`
     }
   }
   if (projection?.state === 'retry_wait' && projection.reason_code === 'gitlab_rate_limited') return 'Waiting for GitLab rate limit to reset…'
-  if (!creation.sessionId) return creation.state === 'checking' ? 'Checking creation status…' : 'Submitting request…'
+  if (creation && !creation.sessionId) return creation.state === 'checking' ? 'Checking creation status…' : 'Submitting request…'
   if (terminalReady && !displayReady) return 'Connecting to terminal…'
   if (session?.project_preparation?.state === 'running' && session.project_preparation.phase === 'accepted' || session?.project_preparation?.state === 'pending' && ['project_preparation', 'finishing_setup'].includes(projection?.stage ?? '')) return 'Preparing project…'
   switch (projection?.stage) {
@@ -74,7 +76,7 @@ export function creationStage(creation: PendingCreation, session: Session | unde
     case 'finishing_setup': return 'Finishing setup…'
     case 'starting_codex': return 'Starting Codex…'
     case 'starting_initial_tab': return 'Checking environment…'
-    case 'starting_terminal': case 'ready': return creation.draft.launch === 'codex' ? 'Starting Codex…' : 'Starting terminal…'
+    case 'starting_terminal': case 'ready': return !creation ? 'Preparing sandbox…' : creation.draft.launch === 'codex' ? 'Starting Codex…' : 'Starting terminal…'
     default: return 'Preparing sandbox…'
   }
 }

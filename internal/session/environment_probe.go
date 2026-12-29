@@ -70,7 +70,7 @@ func (s *Service) acceptEnvironmentProbeDeletion(ctx context.Context, record Rec
 			controller.Notify(record.ID)
 			return nil
 		}
-		operation, err := s.requestDeletion(ctx, record, true)
+		operation, err := s.requestDeletion(ctx, record, DeleteOptions{Force: true})
 		current, readErr := s.Get(ctx, EnvironmentProbeOwner, record.ID)
 		if readErr != nil {
 			return errors.Join(err, readErr)

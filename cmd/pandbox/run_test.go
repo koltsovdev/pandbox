@@ -529,7 +529,7 @@ func (*fakePersistenceStore) ActivateArtifact(context.Context, string) (tools.Ar
 func (*fakePersistenceStore) InsertSessionIntent(context.Context, session.Record, int) (session.LifecycleWriteOutcome, error) {
 	return session.LifecycleApplied, nil
 }
-func (*fakePersistenceStore) RequestSessionDeletion(context.Context, string, string, bool, time.Time) (session.LifecycleWriteOutcome, error) {
+func (*fakePersistenceStore) RequestSessionDeletion(context.Context, string, string, session.DeleteOptions, time.Time) (session.LifecycleWriteOutcome, error) {
 	return session.LifecycleApplied, nil
 }
 func (*fakePersistenceStore) RequestServiceRetry(context.Context, string, string, string, int64, time.Time) (session.Record, error) {
