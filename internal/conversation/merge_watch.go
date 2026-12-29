@@ -208,7 +208,7 @@ func (s *Service) readMergePermission(ctx context.Context, api MergeRequests, ow
 		return new(false), nil
 	}
 	if err != nil {
-		s.logger.Warn("Token scopes could not be read; keeping previous permissions", "error", err)
+		s.logger.Warn("Token scopes could not be read", "error", err)
 		return nil, err
 	}
 	return &allowed, nil

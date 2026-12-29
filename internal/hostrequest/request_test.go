@@ -10,6 +10,7 @@ import (
 	"net/http/httptrace"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 )
@@ -112,6 +113,57 @@ func TestBodyKeepsFullBudgetAfterHeaders(t *testing.T) {
 		})
 		if err != nil || string(body) != "complete" || calls != 1 {
 			t.Fatalf("body=%q calls=%d err=%v", body, calls, err)
+		}
+	})
+}
+
+func TestHeadersRaceFirstReadTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.invalid", nil)
+		started := time.Now()
+		calls := 0
+		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if calls == 1 {
+				<-r.Context().Done()
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(r.Context().Err()))}, nil
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("complete"))}, nil
+		})}
+		body, err := Do(client, req, "github", "list", true, nil, func(resp *http.Response, err error) ([]byte, error) {
+			if err != nil {
+				return nil, err
+			}
+			return io.ReadAll(resp.Body)
+		})
+		if err != nil || string(body) != "complete" || calls != 2 || time.Since(started) != firstRead {
+			t.Fatalf("after %s: body=%q calls=%d err=%v", time.Since(started), body, calls, err)
+		}
+	})
+}
+
+func TestDeclinedRetryLogsFirstFailureOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		log := captureLog(t)
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.invalid", nil)
+		limited := errors.New("rate limited")
+		prepare := func(ctx context.Context, retry bool) (context.Context, error) {
+			if retry {
+				return nil, limited
+			}
+			return ctx, nil
+		}
+		calls := 0
+		client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
+			calls++
+			httptrace.ContextClientTrace(r.Context()).DNSStart(httptrace.DNSStartInfo{})
+			return nil, errors.New("lookup failed")
+		})}
+		_, err := Do(client, req, "gitlab", "list", true, prepare, transportResult)
+		line := log.String()
+		if !errors.Is(err, limited) || calls != 1 || strings.Count(line, "\n") != 1 ||
+			!strings.Contains(line, "phase=dns") || !strings.Contains(line, "attempts=1") || !strings.Contains(line, "outcome=failed") {
+			t.Fatalf("calls=%d err=%v log=%s", calls, err, line)
 		}
 	})
 }
@@ -249,7 +301,7 @@ func TestOneSafeLogForThreeAttempts(t *testing.T) {
 			if succeeds {
 				outcome, connection = "recovered", "reused"
 			}
-			for _, field := range []string{"host=github", "operation=list", "connection=" + connection, "phase=first_byte", "attempts=3", "duration_ms=", "outcome=" + outcome} {
+			for _, field := range []string{"repository_host=github", "operation=list", "connection=" + connection, "phase=first_byte", "attempts=3", "duration_ms=", "outcome=" + outcome} {
 				if !strings.Contains(line, field) {
 					t.Errorf("missing %s: %s", field, line)
 				}
