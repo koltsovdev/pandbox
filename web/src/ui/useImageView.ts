@@ -49,35 +49,42 @@ type Zoom = {
 
 /** Keep the point under the pointer still when zooming. The scroll pane
  * handles the edges, centering (auto margins) and ordinary wheel scrolling. */
-export function useImageView(onStep: (direction: -1 | 1) => void, onClose: () => void) {
+export function useImageView(onStep: (direction: -1 | 1) => void, onClose: () => void, loading?: { width: number; height: number }) {
   // A cached image can be ready before the dialog portal mounts its content.
   const [element, setPane] = useState<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState<Zoom>();
   const step = useEffectEvent(onStep);
   const close = useEffectEvent(onClose);
+  const { width, height } = loading ?? {};
 
   useLayoutEffect(() => {
     const image = element?.querySelector("img");
     if (!element || !image) return;
-    const dispose = watchImage(element, image, setZoom, step, close);
+    const dispose = watchImage(element, image, setZoom, step, close, width, height);
     return () => {
       dispose();
       setZoom(undefined);
     };
-  }, [element]);
+  }, [element, width, height]);
   return { pane: setPane, zoom };
 }
 
-function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom: Zoom) => void, step: (direction: -1 | 1) => void, close: () => void) {
+function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom: Zoom) => void, step: (direction: -1 | 1) => void,
+  close: () => void, loadingWidth?: number, loadingHeight?: number) {
   const view = { scale: 0, fit: 0, zoomTo, reset, step, close };
   const resize = () => {
+    // A smaller copy occupies the original's fitted rectangle without enabling zoom.
+    if (loadingWidth && loadingHeight) {
+      image.style.width = `${loadingWidth * fitScale(loadingWidth, loadingHeight, pane.clientWidth, pane.clientHeight)}px`;
+      return;
+    }
     const { naturalWidth: width, naturalHeight: height } = image;
     if (!width || !height || !pane.clientWidth || !pane.clientHeight) return;
     const { scale, fit } = view;
     const top = scale ? pane.scrollTop / scale : 0;
     view.fit = fitScale(width, height, pane.clientWidth, pane.clientHeight);
     zoomTo(scale === fit ? view.fit : scale);
-    pane.scrollTop = top * view.scale;
+    if (scale) pane.scrollTop = top * view.scale;
   };
 
   function reset() {
@@ -110,7 +117,7 @@ function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
   observer?.observe(pane);
   image.addEventListener("load", resize);
-  if (image.complete) resize();
+  if (image.complete || loadingWidth) resize();
   const events = new AbortController();
   const { signal } = events;
   pane.addEventListener("wheel", wheel, { signal, passive: false });
@@ -174,7 +181,8 @@ function imageGestures(pane: HTMLDivElement, view: {
 
   let mouse: PointerEvent | undefined;
   const down = (event: PointerEvent) => {
-    if (!view.scale || event.pointerType === "touch" || event.button !== 0) return;
+    if (event.pointerType === "touch" || event.button !== 0) return;
+    if (!view.scale && event.target !== pane) return;
     pane.setPointerCapture(event.pointerId);
     begin(event);
     mouse = event;

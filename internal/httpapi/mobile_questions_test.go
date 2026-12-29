@@ -82,13 +82,18 @@ func TestMobileQuestionImage(t *testing.T) {
 	if err := f.service.RevokeMobileDevice(t.Context(), auth.OwnerID, deviceID(token)); err != nil {
 		t.Fatal(err)
 	}
-	wantMobile401(t, request(token, "0"), "revoked")
+	for _, suffix := range []string{"", "?preview=card", "?preview=thumb"} {
+		wantMobile401(t, request(token, "0"+suffix), "revoked")
+	}
 
 	// Sign in as another owner. The saved image still belongs to auth.OwnerID.
 	f.store.mu.Lock()
 	f.store.owner.ID = "other"
 	f.store.mu.Unlock()
-	wantError(t, request(f.signIn(), "0"), http.StatusNotFound, "not_found")
+	other := f.signIn()
+	for _, suffix := range []string{"", "?preview=card", "?preview=thumb"} {
+		wantError(t, request(other, "0"+suffix), http.StatusNotFound, "not_found")
+	}
 }
 
 const (

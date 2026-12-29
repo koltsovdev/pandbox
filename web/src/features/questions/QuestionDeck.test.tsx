@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, createEvent, fireEvent, screen } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { api } from "../../api";
 import { harness } from "../voice/voice.test.fixtures";
 import { selectThumbnailAction, thumbnailActionProperty } from "./QuestionGallery";
@@ -49,33 +49,122 @@ function wheel(deltaY: number, on: Element = front().querySelector(".deck-body")
 }
 const pause = () => wait(400);
 
+// jsdom does not apply the wide card's container query.
+function wideGallery() {
+  const style = document.createElement("style");
+  style.textContent = `.question-gallery { ${thumbnailActionProperty}: ${selectThumbnailAction}; }`;
+  document.head.append(style);
+  onTestFinished(() => style.remove());
+}
+
 const images = ["Draft list", "Published list"].map((caption, index) => ({
-  caption, type: "image/gif" as const, width: 480, height: index ? 1200 : 320, size: 6,
+  caption, type: "image/gif" as const, width: 480, height: index ? 1200 : 320, size: 12,
 }));
 
 it("loads only the front question, selects a thumbnail and opens its caption in the viewer", async () => {
+  wideGallery();
   const read = vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
+  let finish!: (blob: Blob) => void;
+  read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   const { ready } = renderQuestions({ open: [limit, { ...drafts, images }, { ...later, images }] });
   await ready();
   expect(read).not.toHaveBeenCalled();
   key("ArrowDown");
   await pause();
   expect(front().style.getPropertyValue("--deck-width")).toBe("70rem");
+  expect(read.mock.calls.map(call => call[4])).toEqual(["card"]);
+  finish(new Blob(["GIF89a"]));
+  await pause();
+  await pause();
   expect(read.mock.calls.map(([id, number, index]) => [id, number, index])).toEqual([["c1", 18, 0], ["c1", 18, 1]]);
   const tall = card().getByRole("button", { name: "Published list" });
   expect(tall.querySelector("img")).toHaveAttribute("data-tall");
-  // jsdom does not apply the wide card's container query.
-  front().querySelector<HTMLElement>(".question-gallery")!.style.setProperty(thumbnailActionProperty, selectThumbnailAction);
   fireEvent.click(tall);
+  await pause();
   expect(card().getByRole("button", { name: "Open Published list" }).querySelector("img")).not.toHaveAttribute("data-tall");
   expect(card().getByText("2 / 2")).toBeVisible();
   fireEvent.click(card().getByRole("button", { name: "Open Published list" }));
   expect(screen.getByRole("dialog", { name: "Published list" })).toBeVisible();
+  await pause();
   expect(screen.getByRole("img", { name: "Published list" })).toBeVisible();
-  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls.map(([, , i, , preview]) => [i, preview])).toEqual([
+    [0, "card"], [1, "thumb"], [1, "card"], [1, undefined],
+  ]);
+});
+
+function recordDownloads() {
+  const save = vi.fn((_blob: Blob) => "blob:saved");
+  vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: save, revokeObjectURL: vi.fn() }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  return save;
+}
+
+it("shows a cached card while the original loads and shares the original with Download", async () => {
+  wideGallery();
+  const save = recordDownloads();
+  const original = new Blob(["GIF89a123456"]);
+  let finish!: (blob: Blob) => void;
+  const read = vi.spyOn(api, "questionImage").mockResolvedValueOnce(new Blob(["GIF89a"]))
+    .mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const { ready } = renderQuestions({ open: [{ ...drafts, images: images.slice(0, 1) }] });
+  await ready();
+  await pause();
+  const opener = card().getByRole("button", { name: "Open Draft list" });
+  const copy = opener.querySelector("img")!.src;
+  fireEvent.click(opener);
+  const picture = () => screen.getByRole("img", { name: "Draft list" });
+  expect(picture()).toHaveAttribute("src", copy);
+  expect(screen.getByRole("dialog")).toHaveTextContent("Loading…");
+  expect(screen.queryByRole("button", { name: "Zoom in" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Download Draft list" }));
+  expect(save).not.toHaveBeenCalled();
+  finish(original);
+  await pause();
+  expect(picture()).not.toHaveAttribute("src", copy);
+  expect(screen.getByRole("dialog")).not.toHaveTextContent("Loading…");
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.calls[0][0]).toBe(original);
+  expect(read.mock.calls.map(call => call[4])).toEqual(["card", undefined]);
+});
+
+it("reuses an original returned for a thumbnail for the card, viewer and download", async () => {
+  wideGallery();
+  const save = recordDownloads();
+  const original = new Blob(["GIF89a123456"]);
+  const read = vi.spyOn(api, "questionImage").mockResolvedValue(original);
+  const { ready } = renderQuestions({ open: [{ ...drafts, images }] });
+  await ready();
+  await pause();
+  await pause();
+  fireEvent.click(card().getByRole("button", { name: "Published list" }));
+  fireEvent.click(card().getByRole("button", { name: "Open Published list" }));
+  expect(screen.getByRole("img", { name: "Published list" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Download Published list" }));
+  expect(save).toHaveBeenCalledOnce();
+  expect(save.mock.calls[0][0]).toBe(original);
+  expect(read.mock.calls.map(([, , i, , preview]) => [i, preview])).toEqual([[0, "card"], [1, "thumb"]]);
+});
+
+it("skips a cropped thumbnail and reports a shared load failure with Retry", async () => {
+  let fail!: (reason: unknown) => void;
+  const read = vi.spyOn(api, "questionImage").mockResolvedValueOnce(new Blob(["GIF89a"]))
+    .mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+  const { ready } = renderQuestions({ phone: true, open: [{ ...drafts, images: images.slice(1) }] });
+  await ready();
+  await pause();
+  fireEvent.click(card().getByRole("button", { name: "Published list" }));
+  expect(screen.queryByRole("img", { name: "Published list" })).toBeNull();
+  expect(screen.getByRole("dialog")).toHaveTextContent("Loading Published list…");
+  fireEvent.click(screen.getByRole("button", { name: "Download Published list" }));
+  fail(refusal(503, "unavailable"));
+  await pause();
+  expect(screen.getByRole("dialog")).toHaveTextContent("Download failed. Try again.");
+  expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
+  expect(read.mock.calls.map(call => call[4])).toEqual(["thumb", undefined]);
 });
 
 it("keeps an image available for download when the browser cannot decode it", async () => {
+  wideGallery();
   const read = vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
   const { ready } = renderQuestions({ open: [{ ...drafts, images: images.slice(0, 1) }] });
   await ready();
@@ -87,10 +176,11 @@ it("keeps an image available for download when the browser cannot decode it", as
   fireEvent.click(opener);
   expect(screen.getByRole("dialog", { name: "Draft list" })).toBeVisible();
   expect(screen.getByRole("button", { name: "Download Draft list" })).toBeEnabled();
-  expect(read).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("retries a failed picture and keeps focus in the gallery when the opener disappears", async () => {
+  wideGallery();
   vi.spyOn(api, "questionImage").mockRejectedValueOnce(refusal(503, "unavailable")).mockResolvedValue(new Blob(["GIF89a"]));
   const { ready } = renderQuestions({ open: [{ ...drafts, images: images.slice(0, 1) }] });
   await ready();
@@ -135,6 +225,7 @@ it("leaves keys and swipes on the image strip to the gallery, including Escape w
 });
 
 it("keeps the deck idle when Next disappears with focus and restores the opener on Escape", async () => {
+  wideGallery();
   vi.spyOn(api, "questionImage").mockResolvedValue(new Blob(["GIF89a"]));
   const { ready } = renderQuestions({ open: [limit, { ...drafts, images }, later] });
   await ready();

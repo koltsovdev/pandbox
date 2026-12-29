@@ -120,7 +120,7 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 
 	want(call("GET", image+"0", "", token), http.StatusForbidden, "browser_owner_required")
 	want(call("GET", image+"0", "", func(r *http.Request) { r.Header.Del("Cookie") }), http.StatusUnauthorized, "error")
-	for _, index := range []string{"-1", "none", "1"} {
+	for _, index := range []string{"-1", "none", "1", "1?preview=card", "1?preview=thumb"} {
 		want(call("GET", image+index, "", nil), http.StatusNotFound, "not_found")
 	}
 	result := call("GET", image+"0", "", nil)
@@ -129,7 +129,9 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 		t.Fatalf("image headers = %v", result.Header())
 	}
 	fixture.err = conversation.ErrUnavailable
-	want(call("GET", image+"0", "", nil), http.StatusServiceUnavailable, "image_unavailable")
+	for _, suffix := range []string{"", "?preview=card", "?preview=thumb"} {
+		want(call("GET", image+"0"+suffix, "", nil), http.StatusServiceUnavailable, "image_unavailable")
+	}
 	fixture.err = nil
 	want(call("GET", "/v1/questions", "", nil), http.StatusOK, `"number":17,"question":"Which one?"`)
 	want(call("GET", "/v1/questions", "", token), http.StatusForbidden, "browser_owner_required")
