@@ -29,12 +29,16 @@ function libraryChunks({ getModuleIds, getModuleInfo }: Parameters<GetManualChun
 
 // Check Rollup's emitted graph on the existing production build. A back edge
 // from lib to the application would invalidate lib on every app-only edit.
-const checkStartup: Plugin = {
+export const checkStartup: Plugin = {
   name: 'check-startup-chunks',
   apply: 'build',
   generateBundle(_, bundle) {
     const deferred = [...libraries.graphs, ...libraries.xterm, ...libraries.highlight]
-    for (const chunk of Object.values(bundle)) {
+    const files = Object.values(bundle)
+    if (!files.some(file => file.type === 'chunk' && file.name === 'lib')) {
+      this.error('Missing startup library: lib')
+    }
+    for (const chunk of files) {
       if (chunk.type !== 'chunk' || (!chunk.isEntry && chunk.name !== 'lib')) continue
       if (chunk.isEntry && !chunk.imports.length) {
         this.error(`Missing startup import: ${chunk.fileName} must import lib`)

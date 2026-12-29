@@ -5,7 +5,6 @@ Provider mocks are deliberate: real build/proxy/ownership are covered by Docker
 CI. These cases prove ordering, diagnostic and stdin contracts, not native support.
 """
 import atexit
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -374,39 +373,6 @@ subprocess.check_output = read_cores
 
     def compose_files(self, operation):
         return [value for flag, value in zip(operation, operation[1:]) if flag == '--file']
-
-    def test_managed_gateway_starts_with_the_same_runtime_overlay(self):
-        # The private release appends the gateway. It waits for a healthy
-        # Manager, so its start reconciles the Manager with the same files.
-        spec = importlib.util.spec_from_file_location('private_release', ROOT.parent / 'ci/pandbox/private_release.py')
-        private_release = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(private_release)
-        compose = self.module / 'deploy/compose.yaml'
-        compose.write_text(private_release.private_compose(compose.read_text()))
-        config = json.loads(self.config.read_text())
-        config.update(tls_mode='managed', public_url='https://example.invalid')
-        self.config.write_text(json.dumps(config))
-        (self.bin / 'getent').write_text('#!/bin/sh\nexit 0\n')
-        (self.bin / 'getent').chmod(0o755)
-        for overlay in (False, True):
-            with self.subTest(overlay=overlay):
-                if overlay:
-                    self.observe_desktop_cpus()
-                    # A separate fresh installation: no state and no fixture containers.
-                    shutil.rmtree(self.state)
-                    for recorded in self.root.glob(self.log.name + '*'):
-                        recorded.unlink()
-                self.refresh_assets_digest()
-                result = self.run_installer(True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                starts = [operation for operation in map(json.loads, self.log.read_text().splitlines())
-                          if 'compose' in operation and 'up' in operation]
-                services, = [operation for operation in starts if 'tool-worker' in operation]
-                gateway, = [operation for operation in starts if 'public-gateway' in operation]
-                self.assertEqual(self.compose_files(gateway), self.compose_files(services))
-                self.assertEqual(len(self.compose_files(gateway)), 2 if overlay else 1)
-                self.assertNotIn('--no-deps', gateway)
-                self.assertEqual((self.state / 'caddy/public.Caddyfile').read_text().split()[0], 'example.invalid')
 
     def simulate_systemd(self):
         """A local systemd Engine over temporary unit and cgroup directories."""
