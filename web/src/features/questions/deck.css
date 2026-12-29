@@ -196,9 +196,9 @@ button.deck-origin:hover { color: var(--color-text); text-decoration: underline;
 .deck-steps > button:not(:disabled):hover { background: var(--color-hover); }
 .deck-steps > button:disabled { cursor: default; opacity: .3; }
 
-/* Its height is fixed: the cards choose their width by the space they have. */
+/* Reserve room for timed Undo. A longer list scrolls below the card. */
 .deck-bottom { z-index: 5; display: grid; height: calc(4.4rem + env(safe-area-inset-bottom)); box-sizing: border-box; align-content: center; justify-items: center; gap: .35rem; padding: .35rem .75rem calc(.35rem + env(safe-area-inset-bottom)); color: var(--color-muted); font-size: .875rem; }
-.deck-bottom:has(.deck-undo):has(.deck-unsent) { align-content: end; }
+.deck-bottom:has(.deck-undo):has(.deck-unsent):not(:has(.deck-waiting)) { align-content: end; }
 .deck-keys kbd { margin-inline: .1rem; padding: .05rem .45rem; border: 1px solid var(--deck-line); border-radius: .375rem; color: var(--color-secondary); font: inherit; }
 .deck-keys > span { margin-inline-start: .85rem; }
 .deck-undo { position: relative; display: flex; box-sizing: border-box; max-width: 100%; align-items: center; gap: .9rem; padding: .4rem .45rem .4rem 1rem; border: 2px solid var(--deck-line); border-radius: 1rem; background: var(--deck-card); color: var(--color-text); overflow: hidden; }
@@ -208,6 +208,19 @@ button.deck-origin:hover { color: var(--color-text); text-decoration: underline;
 .deck-undo kbd { margin-inline-start: .35rem; padding: .05rem .4rem; border: 1px solid; border-radius: .375rem; font: inherit; font-size: .75rem; opacity: .8; }
 .deck-undo-time { position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; background: var(--color-accent); transform-origin: 0 0; animation: deck-undo-time linear forwards; }
 @keyframes deck-undo-time { to { transform: scaleX(0); } }
+.deck-bottom:has(.deck-waiting-list) { display: flex; flex-direction: column; align-items: center; justify-content: center; height: auto; min-height: calc(4.4rem + env(safe-area-inset-bottom)); max-height: min(32dvh, 14rem); }
+.deck-bottom > .deck-undo, .deck-bottom > .deck-unsent { flex: none; }
+.deck-waiting-list { display: grid; width: min(100%, 38rem); grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; gap: inherit; overflow-y: auto; }
+.deck-waiting { gap: .75rem; }
+.deck-waiting-copy { display: flex; min-width: 0; flex: 1; align-items: baseline; gap: .6rem; }
+.deck-waiting-copy > span { flex: none; color: var(--color-secondary); }
+.deck-waiting-copy > strong { font-weight: 600; }
+.deck-waiting-copy:has([role="alert"]) { flex-direction: column; align-items: stretch; gap: .1rem; }
+@media (max-width: 620px) {
+  .deck-waiting { padding-inline-start: .75rem; }
+  .deck-waiting-copy { flex-direction: column; align-items: stretch; gap: .1rem; }
+  .deck-waiting-copy > span { font-size: .8125rem; }
+}
 .deck-unsent { display: flex; align-items: center; gap: .75rem; color: var(--color-danger); }
 .deck-unsent > .ui-button { padding-block: .2rem; }
 

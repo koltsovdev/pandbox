@@ -5,7 +5,7 @@ import { AnswerField } from "./AnswerField";
 import { useCardWidth, useCut, wideWidth } from "./cardFit";
 import { CardFrame, isFront } from "./CardFrame";
 import { CardError, type DeckCardProps } from "./DeckCard";
-import { decisionName, mergeLabels } from "./mergeDecision";
+import { decisionName, isWaiting, mergeLabels, waitingLabel } from "./mergeDecision";
 import { MergeDecisions } from "./MergeDecisions";
 import { RequestLink, MergeFacts, MergeSummary } from "./MergeFacts";
 import { MergeReports, useFindingTarget, type OpenFindings } from "./MergeFindings";
@@ -29,7 +29,8 @@ export function MergeCard({ question, position, missed, pending, width, room, on
   // The next card is read ahead, so it comes to the front at its width.
   const read = usePipelineJobs(question, !missed && (position.place === 0 || position.place === 1));
   const wide = view.pipeline || Object.keys(view.findings).length > 0;
-  const content = [error, merge.sha, read.failed, read.jobs !== undefined].join();
+  const expired = !pending && !error && question.last_action?.reason_code === "decision_expired" ? question.last_action.reason : undefined;
+  const content = [error, expired, merge.sha, read.failed, read.jobs !== undefined].join();
   const cut = useCut(card, body, position.unfolded, content);
   useCardWidth(card, body, { width: wide ? wideWidth : width, unfolded: position.unfolded, content, room, onChoose: onWidth });
 
@@ -52,10 +53,12 @@ export function MergeCard({ question, position, missed, pending, width, room, on
   </CardFrame>;
   const labels = mergeLabels(merge.host);
   const status = pending?.state === "checking" ? `Checking with ${labels.site}`
-    : pending?.state === "executing" ? "Applying the decision" : pending ? "Decision pending" : "Ready to merge";
+    : pending?.state === "executing" ? "Applying the decision"
+    : isWaiting(pending) ? waitingLabel(merge.host) : pending ? "Decision pending" : "Ready to merge";
   return <CardFrame card={card} shown={question} position={position} mark={status} tone={pending ? "warning" : "success"}>
     <div className="deck-body" ref={body} tabIndex={0}>
       <h2 dir="auto">{question.question}</h2>
+      {expired && <p className="question-note" role="status">{expired}</p>}
       {error && <CardError answered={onRetry ? answered : undefined} error={error} disabled={disabled} onRetry={onRetry} />}
       <MergeFacts merge={merge} open={view.pipeline} onToggle={() => change({ pipeline: !view.pipeline })} />
       <MergeReports labels={labels} pipeline={merge.pipeline} expanded={view.pipeline} read={read}

@@ -2,22 +2,25 @@ package github
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	mr "github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
-const settings = `{"data":{"repository":{"id":"R_api","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
- "pullRequest":{"headRefName":"feature/topic","headRefOid":"reviewed","isCrossRepository":false}}}}`
+const settings = `{"data":{"q0":{"id":"R_api","mergeCommitAllowed":true,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
+ "pullRequest":{"state":"OPEN","headRefName":"feature/topic","headRefOid":"reviewed","isCrossRepository":false,"commits":{"nodes":[{"commit":{"oid":"reviewed","statusCheckRollup":null}}]}}}}}`
 
 func TestMergeAndCompareBeforeDelete(t *testing.T) {
 	for _, tc := range []struct {
@@ -41,7 +44,7 @@ func TestMergeAndCompareBeforeDelete(t *testing.T) {
 				calls++
 				switch calls {
 				case 1:
-					if r.Method != "POST" || r.URL.Path != "/graphql" || !strings.Contains(body, "isCrossRepository") || !strings.Contains(body, `"number":42`) || strings.Contains(body, "viewerDefaultMergeMethod") {
+					if r.Method != "POST" || r.URL.Path != "/graphql" || !strings.Contains(body, "isCrossRepository") || !strings.Contains(body, `"q0Number":42`) || strings.Contains(body, "viewerDefaultMergeMethod") {
 						t.Error("wrong settings query")
 					}
 					result := settings
@@ -228,7 +231,12 @@ func TestPullRequestRatePauses(t *testing.T) {
 			if tc.method == "PUT" {
 				requests++ // Merge reads the settings first.
 			}
-			if err := operation(); !errors.Is(err, ErrRateLimited) || calls != requests {
+			first := operation()
+			var pause interface{ RetryAfter(time.Time) time.Duration }
+			if !errors.As(first, &pause) || pause.RetryAfter(start) != tc.wait {
+				t.Fatalf("missing pause %s: %v", tc.wait, first)
+			}
+			if err := first; !errors.Is(err, ErrRateLimited) || calls != requests {
 				t.Fatalf("first call: calls=%d, err=%v", calls, err)
 			}
 			blocked, allowed := closePR, read
@@ -249,5 +257,81 @@ func TestPullRequestRatePauses(t *testing.T) {
 				t.Fatalf("after pause: calls=%d, err=%v", calls, err)
 			}
 		})
+	}
+}
+
+type unavailableToken struct{}
+
+func (unavailableToken) GitHubToken(context.Context, string) (string, error) {
+	return "", context.DeadlineExceeded
+}
+
+func TestPreparedWriteCertainty(t *testing.T) {
+	for _, method := range []string{http.MethodPut, http.MethodPatch} {
+		for _, fault := range []string{"token", "dial", "lost", "limited", "server"} {
+			t.Run(method+"/"+fault, func(t *testing.T) {
+				var calls atomic.Int32
+				c := pullClient(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+					calls.Add(1)
+					if r.Method != method {
+						t.Error(r.Method)
+					}
+					switch fault {
+					case "lost":
+						conn, _, err := w.(http.Hijacker).Hijack()
+						if err != nil {
+							t.Error(err)
+							return
+						}
+						conn.Close()
+					case "limited":
+						w.Header().Set("Retry-After", "17")
+						w.WriteHeader(http.StatusTooManyRequests)
+					default:
+						w.WriteHeader(http.StatusBadGateway)
+					}
+				})
+				now := time.Unix(1800000000, 0)
+				c.now = func() time.Time { return now }
+				switch fault {
+				case "token":
+					c.tokens = unavailableToken{}
+				case "dial":
+					c.http.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+						return nil, errors.New("unreachable")
+					}}
+				}
+				write := func() error {
+					if method == http.MethodPatch {
+						return c.Close(t.Context(), "owner", pullRef)
+					}
+					return c.MergePrepared(t.Context(), "owner", pullRef, &mr.MergeRequest{SHA: "head", MergeMethod: "merge", RepositoryID: "repo"}, false)
+				}
+				err := write()
+				if err == nil {
+					t.Fatal("unexpected success")
+				}
+				switch fault {
+				case "dial", "token":
+					if !errors.Is(err, mr.ErrNotSent) || calls.Load() != 0 {
+						t.Fatal(err, calls.Load())
+					}
+				case "limited":
+					for _, e := range []error{err, write()} {
+						var limit interface{ RetryAfter(time.Time) time.Duration }
+						if !errors.Is(e, mr.ErrRateLimited) || !errors.As(e, &limit) || limit.RetryAfter(now.Add(time.Second)) != 16*time.Second {
+							t.Fatal(e)
+						}
+					}
+					if calls.Load() != 1 {
+						t.Fatal(calls.Load())
+					}
+				default:
+					if errors.Is(err, mr.ErrNotSent) || errors.Is(err, mr.ErrRateLimited) || calls.Load() != 1 {
+						t.Fatal(err, calls.Load())
+					}
+				}
+			})
+		}
 	}
 }

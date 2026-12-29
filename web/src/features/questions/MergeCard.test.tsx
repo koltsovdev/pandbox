@@ -530,6 +530,165 @@ it.each([later, merge])("releases the answer keys after submitting with Enter be
   await wait();
 });
 
+const waitingSince = "2026-12-25T10:59:56.000Z";
+const afterWindow = "2026-12-25T11:02:00.000Z";
+function waitingFor(question: MergeQuestion, id: string, text = "") {
+  return { ...question, action: { ...pendingMerge().action, number: question.number, action_id: id, text,
+    undo_until: "2026-12-25T10:59:55.000Z", waiting_since: waitingSince } };
+}
+const rowFor = (question: MergeQuestion) => within(screen.getByRole("group", { name: question.question }));
+
+it.each(["Escape", "Undo"])("keeps a waiting decision out of the deck and separate from timed %s", async cancel => {
+  const page = renderQuestions({ open: [pull, later] });
+  await page.ready();
+  fireEvent.change(field(), { target: { value: "My review" } });
+  press("Merge");
+  await wait(400);
+  expect(front()).toHaveAccessibleName(later.question);
+  const key = page.decide.mock.calls[0][3];
+  const waiting = waitingFor(pull, key, "My review");
+  await page.serve({ ...listOf([later]), pending: [waiting], server_time: afterWindow });
+  await wait(60_000);
+  const row = rowFor(pull);
+  expect(row.getByText("Waiting for GitHub")).toBeVisible();
+  expect(row.getByText(pull.question)).toBeVisible();
+  expect(row.getByRole("button", { name: "Undo" })).not.toHaveAttribute("aria-keyshortcuts");
+  expect(document.querySelector(".deck-undo-time")).toBeNull();
+  expect(page.app.state.held).toBeUndefined();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(page.undoMerge).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "2" });
+  await wait();
+  expect(page.answer.mock.calls[0][1]).toBe(later.number);
+  expect(page.app.state.held?.more).toBe(0);
+  page.questions.mockResolvedValue({ ...listOf([later]), pending: [waiting], server_time: afterWindow });
+  if (cancel === "Escape") fireEvent.keyDown(window, { key: "Escape" });
+  else fireEvent.click(screen.getAllByRole("button", { name: /^Undo/ }).find(button => button.hasAttribute("aria-keyshortcuts"))!);
+  await wait();
+  expect(page.undo).toHaveBeenCalledOnce();
+  expect(page.undoMerge).not.toHaveBeenCalled();
+  expect(page.decide).toHaveBeenCalledOnce();
+  page.questions.mockResolvedValue(listOf([pull, later]));
+  fireEvent.click(rowFor(pull).getByRole("button", { name: "Undo" }));
+  await wait();
+  expect(page.undoMerge).toHaveBeenCalledWith("c1", pull.number, key);
+  expect(front()).toHaveAccessibleName(pull.question);
+  expect(field()).toHaveValue("My review");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Waiting for GitHub")).toBeNull();
+});
+
+it("restores each waiting decision on a fresh page and cancels only the selected action", async () => {
+  const first = waitingFor(pull, "one");
+  const other = waitingFor(second, "two", "Keep this comment");
+  const page = renderQuestions({ open: [], phone: true, pending: [first, other] });
+  await page.ready();
+  expect(rowFor(pull).getByText("Waiting for GitHub")).toBeVisible();
+  expect(rowFor(second).getByText("Waiting for GitLab")).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Undo" })).toHaveLength(2);
+  expect(screen.queryByRole("article")).toBeNull();
+  const cancelled = { ...other.action, state: "cancelled" as const, can_undo: false };
+  const undo = vi.spyOn(api, "undoQuestionAction").mockResolvedValue({ action: cancelled, server_time: afterWindow });
+  page.questions.mockResolvedValue({ ...listOf([{ ...second, last_action: cancelled }]), pending: [first], server_time: afterWindow });
+  fireEvent.click(rowFor(second).getByRole("button", { name: "Undo" }));
+  await wait();
+  expect(undo.mock.calls).toEqual([["c1", "two"]]);
+  expect(front()).toHaveAccessibleName(second.question);
+  expect(field()).toHaveValue("Keep this comment");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Waiting for GitLab")).toBeNull();
+  expect(rowFor(pull).getByRole("button", { name: "Undo" })).toBeEnabled();
+  await page.serve(listOf([second]));
+  expect(screen.queryByText("Waiting for GitHub")).toBeNull();
+});
+
+it("refreshes only while waiting and removes the row even if the stream missed the event", async () => {
+  const page = renderQuestions({ open: [], pending: [waitingFor(pull, "one"), waitingFor(second, "two")] });
+  await page.ready();
+  expect(screen.getByText("Waiting for GitHub")).toBeVisible();
+  page.questions.mockResolvedValue(listOf([]));
+  await wait(59_999);
+  expect(page.questions).toHaveBeenCalledOnce();
+  await wait(1);
+  expect(page.questions).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/Waiting for Git/)).toBeNull();
+  await wait(120_000);
+  expect(page.questions).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes a waiting decision on return instead of polling a hidden tab", async () => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const page = renderQuestions({ open: [], pending: [waitingFor(pull, "one")] });
+  await page.ready();
+  page.questions.mockResolvedValue(listOf([]));
+  await wait(120_000);
+  expect(page.questions).toHaveBeenCalledOnce();
+  visibility.mockReturnValue("visible");
+  fireEvent(document, new Event("visibilitychange"));
+  await wait();
+  expect(page.questions).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText("Waiting for GitHub")).toBeNull();
+});
+
+it("opens the waiting card when the list confirms Undo before the reply arrives", async () => {
+  const pending = waitingFor(pull, "one", "Reviewed");
+  const page = renderQuestions({ open: [later], pending: [pending] });
+  await page.ready();
+  expect(front()).toHaveAccessibleName(later.question);
+  const cancelled = { ...pending.action, state: "cancelled" as const, can_undo: false };
+  let finish!: () => void;
+  vi.spyOn(api, "undoQuestionAction").mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ action: cancelled, server_time: afterWindow });
+  }));
+  fireEvent.click(rowFor(pull).getByRole("button", { name: "Undo" }));
+  await page.serve(listOf([later, { ...pull, last_action: cancelled }]));
+  expect(front()).toHaveAccessibleName(pull.question);
+  expect(field()).toHaveValue("Reviewed");
+  await act(async () => finish());
+  expect(front()).toHaveAccessibleName(pull.question);
+});
+
+it("shows an unconfirmed Undo only on its waiting row until the retry succeeds", async () => {
+  const first = waitingFor(pull, "one", "Reviewed");
+  const other = waitingFor(second, "two");
+  const page = renderQuestions({ open: [], pending: [first, other] });
+  await page.ready();
+  const cancelled = { ...first.action, state: "cancelled" as const, can_undo: false };
+  const undo = vi.spyOn(api, "undoQuestionAction").mockRejectedValueOnce(new TypeError("Failed to fetch"))
+    .mockResolvedValueOnce({ action: cancelled, server_time: afterWindow });
+  const retry = () => fireEvent.click(rowFor(pull).getByRole("button", { name: "Undo" }));
+  retry();
+  await wait();
+  expect(rowFor(pull).getByRole("alert")).toHaveTextContent("Couldn’t confirm Undo. Try again.");
+  expect(rowFor(second).queryByRole("alert")).toBeNull();
+  page.questions.mockResolvedValue({ ...listOf([{ ...pull, last_action: cancelled }]), pending: [other], server_time: afterWindow });
+  retry();
+  await wait();
+  expect(undo.mock.calls).toEqual([["c1", "one"], ["c1", "one"]]);
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByText("Waiting for GitHub")).toBeNull();
+  expect(field()).toHaveValue("Reviewed");
+});
+
+it("shows the wait on a card still being edited and removes it when sending wins Undo", async () => {
+  const { serve, app } = await open();
+  fireEvent.change(field(), { target: { value: "Local draft" } });
+  const waiting = waitingFor(merge, "other");
+  await serve({ ...listOf([]), pending: [waiting], server_time: afterWindow });
+  expect(card().getByText("Waiting for GitLab")).toBeVisible();
+  expect(field()).toHaveValue("Local draft");
+  const expired = refusal(409, "undo_expired");
+  Object.assign(expired.body, { action: { ...waiting.action, state: "executing", can_undo: false }, server_time: afterWindow });
+  vi.spyOn(api, "undoQuestionAction").mockRejectedValueOnce(expired);
+  fireEvent.click(rowFor(merge).getByRole("button", { name: "Undo" }));
+  await wait();
+  expect(screen.queryByText("Waiting for GitLab")).toBeNull();
+  expect(screen.queryByRole("group", { name: merge.question })).toBeNull();
+  expect(app.state.lateUndoKey).toBe(`${merge.conversation_id}:${merge.number}`);
+  expect(screen.getByRole("alert")).toHaveTextContent("Too late to undo. The decision was already sent.");
+  expect(field()).toHaveValue("Local draft");
+});
+
 it("keeps a different local comment as missed after another device finishes merging", async () => {
   const { serve } = await open();
   fireEvent.change(field(), { target: { value: "Please review my note" } });
@@ -675,18 +834,24 @@ it("ignores the click ending a finding selection but accepts the next Merge pres
 
 it.each([
   ["outcome_unconfirmed", "GitLab did not confirm the decision. Check the merge request in GitLab before deciding again."],
-  ["decision_expired", "The decision expired before it could be sent to GitLab. Check the merge request and decide again."],
+  ["decision_expired", "Not merged. Pandbox could not send it to GitHub within 10 minutes. Decide again."],
   ["merge_request_changed", "The merge request changed or was decided in GitLab. Check its current state."],
 ])("returns a failed decision for a fresh choice after %s", async (code, reason) => {
-  const { serve, decide } = await open();
+  const question = code === "decision_expired" ? pull : merge;
+  const { serve, decide } = await open(question);
   fireEvent.change(field(), { target: { value: "My review" } });
   press("Merge");
   await wait(600);
   const key = decide.mock.calls[0][3];
+  if (code === "decision_expired") await serve({ ...listOf([]), pending: [waitingFor(question, key, "My review")], server_time: afterWindow });
   const last_action = { ...pendingMerge().action, action_id: key, state: "failed" as const, can_undo: false,
     reason_code: code, reason, text: "My review" };
-  await serve(listOf([{ ...merge, last_action }]));
-  expect(card().getByRole("alert").textContent).toBe(reason);
+  await serve(listOf([{ ...question, last_action }]));
+  if (code === "decision_expired") {
+    expect(screen.queryByText("Waiting for GitHub")).toBeNull();
+    expect(card().getByText(reason)).toHaveClass("question-note");
+    expect(screen.queryByRole("alert")).toBeNull();
+  } else expect(card().getByRole("alert").textContent).toBe(reason);
   if (code === "outcome_unconfirmed") expect(front()).not.toHaveTextContent(/not carried out|not sent/i);
   expect(field()).toHaveValue("My review");
   expect(card().queryByRole("button", { name: "Try again" })).toBeNull();

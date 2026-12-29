@@ -20,6 +20,10 @@ const github: MergeLabels = {
 
 export const mergeLabels = (host: MergeHost) => host === "github" ? github : gitlab;
 
+export const isWaiting = (action?: QuestionAction) =>
+  action?.kind === "merge_decision" && action.state === "pending" && action.can_undo && Boolean(action.waiting_since);
+export const waitingLabel = (host: MergeHost) => `Waiting for ${mergeLabels(host).site}`;
+
 /** A decision travels like an answer to a question: `choice` is its place
  * here, and a text without a choice returns the merge request. */
 const actions: readonly { action: MergeAction; name: string }[] = [

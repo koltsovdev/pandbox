@@ -13,6 +13,7 @@ import (
 )
 
 type graphQuery struct {
+	readOnly  bool
 	Query     string         `json:"query"`
 	Variables map[string]any `json:"variables"`
 }
@@ -40,11 +41,8 @@ func (c *Client) graphQL(ctx context.Context, token string, q graphQuery) (*grap
 	}
 	var response graphResponse
 	header, err := c.call(ctx, token, http.MethodPost, "/graphql", nil, q, &response)
-	if err == nil && response.rateLimited(header) {
-		err = ErrRateLimited
-	}
 	if err != nil {
-		if errors.Is(err, ErrRateLimited) {
+		if header != nil && errors.Is(err, ErrRateLimited) {
 			c.graphPause.set(c.now(), header)
 		}
 		return nil, err
@@ -137,8 +135,8 @@ func (c *Client) read(ctx context.Context, ownerID string, queries []mr.MergeReq
 			oid := variable(key+"SHA", "GitObjectID", q.MergeSHA)
 			parts = append(parts, repo+" { object(oid:"+oid+") { ... on Commit { "+commit+" } } }")
 		} else {
-			parts = append(parts, repo+" { viewerPermission "+mergeMethods+" pullRequest(number:"+number+`) {
-    state title url isDraft mergeStateStatus headRefOid headRefName baseRefName
+			parts = append(parts, repo+" { id viewerPermission "+mergeMethods+" pullRequest(number:"+number+`) {
+    state title url isDraft mergeStateStatus isCrossRepository headRefOid headRefName baseRefName
     changedFiles additions deletions mergeCommit { oid }
     commits(last:1) { nodes { commit { `+commit+` } } }
    } }`)
@@ -148,5 +146,5 @@ func (c *Client) read(ctx context.Context, ownerID string, queries []mr.MergeReq
 	if err != nil {
 		return nil, err
 	}
-	return c.graphQL(ctx, token, graphQuery{Query: "query(" + strings.Join(params, ", ") + ") {\n" + strings.Join(parts, "\n") + "\n}", Variables: vars})
+	return c.graphQL(ctx, token, graphQuery{readOnly: true, Query: "query(" + strings.Join(params, ", ") + ") {\n" + strings.Join(parts, "\n") + "\n}", Variables: vars})
 }

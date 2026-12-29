@@ -4278,7 +4278,9 @@ paths:
         again. If the watch ends before delivery, closed can include the outcome with the original comment.
         All four arrays are present even when empty. With mobileBearer the same list omits message_id.
         Read again after any conversation_list upsert or a replacement workspace snapshot.
-        Compare undo_until to server_time locally. The server sends no countdown ticks.
+        Compare undo_until to server_time locally for the initial countdown. For merge decisions follow can_undo
+        even after that countdown. The first waiting_since and its removal trigger conversation_list updates.
+        Subsequent attempts with the same waiting_since do not. The server sends no countdown ticks.
       responses:
         "200": { description: Open and closed questions and open merge requests., content: { application/json: { schema: { $ref: "#/components/schemas/QuestionList" } } } }
         "401": { $ref: "#/components/responses/Error" }
@@ -4428,7 +4430,7 @@ paths:
     post:
       operationId: undoQuestionAnswerById
       description: >-
-        Cancel this answer or merge decision before its server deadline. No body or idempotency key required.
+        Cancel an answer before its deadline or a merge decision while it is pending. No body or idempotency key required.
         Any current session of the owner may cancel. Browser requests require the configured public Origin.
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       parameters:
@@ -4494,7 +4496,7 @@ paths:
       description: >-
         Without undo or with undo false, apply the decision immediately and return 204 as before.
         With undo true, defer any of the four decisions for five seconds. Any active owner session can cancel
-        before undo_until by action_id or by original key. Browser requests require the configured public Origin.
+        while pending, including after undo_until, by action_id or by original key. Browser requests require the configured public Origin.
         Devices are revalidated after upload. Sign-out and expiry after acceptance do not cancel the decision.
         Explicit revocation, a missing device record or changed credentials prevent execution.
         At execution recheck access and read the request on its host. A return needs text and read access. It can still be
@@ -4502,8 +4504,11 @@ paths:
         commit the comment concerned and that there is a newer one. A merged or closed request cannot be returned.
         Merge and close require write access. Both hosts accept a SHA guard for merge. Close can only check the
         head before and after the request. For merge, merge_delete_branch and close a changed head or target
-        gives state failed and reason_code merge_request_changed. If the write has not started more than two
-        minutes after undo_until, these three decisions fail with decision_expired. Returns and ordinary
+        gives state failed and reason_code merge_request_changed. Temporary read failures keep the decision pending.
+        Every attempt rechecks the host and access. A write may return to pending only if it was never sent
+        or the host explicitly refused it due to rate limiting. The original undo_until never moves.
+        After ten minutes from undo_until these three decisions expire with decision_expired if still pending.
+        An uncertain write is never retried and does not expire on this timer. Returns and ordinary
         answers have no such limit. Only owner Undo produces cancelled. A definite refusal returns
         the card with a reason. After an uncertain write, checking blocks decisions without retrying the write.
         A successful observation started at least 60 seconds after execution began that finds the same open,
@@ -5422,13 +5427,15 @@ components:
         action: { type: string, enum: [merge, merge_delete_branch, close, return], description: The submitted merge decision. Absent for a cancellation before admission. }
         sha: { type: string, description: The commit selected for a deferred decision. }
         target_branch: { type: string, description: The target branch bound to the decision. }
-        undo_until: { $ref: "#/components/schemas/QuestionTime", description: Exclusive deadline. Absent for a cancellation before acceptance. }
-        can_undo: { type: boolean, description: True for every current owner session while pending and strictly before undo_until. }
+        undo_until: { $ref: "#/components/schemas/QuestionTime", description: End of the initial countdown. Absent for a cancellation before acceptance. }
+        waiting_since: { $ref: "#/components/schemas/QuestionTime", description: First temporary failure of a pending merge_decision including a return waiting for a host read. Absent in other states. }
+        can_undo: { type: boolean, description: True for any current owner session while a merge decision is pending. For ordinary answers also requires server_time strictly before undo_until. }
         choice: { type: integer, minimum: 1, maximum: 5 }
         choice_label: { type: string }
         text: { type: string, description: Original answer or comment. Restore as a draft without restoring the selection or replacing a local draft. }
         reason_code:
           type: string
+          description: gitlab_limited and gitlab_unavailable remain readable on older actions.
           enum: [inbox_full, conversation_not_active, conversation_stopped, question_withdrawn, room_closed, credentials_changed, device_revoked, device_missing, message_too_large, unsupported_command, answer_failed, merge_request_changed, merge_refused, gitlab_forbidden, gitlab_limited, gitlab_unavailable, outcome_unconfirmed, decision_expired]
         reason: { type: string, description: User-facing explanation for a failed action. Only an explicit Undo results in cancelled. }
     QuestionActionResponse:

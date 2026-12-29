@@ -37,6 +37,7 @@ type MergeRequests interface {
 	ReadPipelineJobs(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef, sha string, id int64) (jobs []mergerequest.PipelineJob, more bool, err error)
 	CanDecide(ctx context.Context, ownerID string) (bool, error)
 	Merge(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef, sha string, deleteBranch bool) error
+	MergePrepared(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef, seen *mergerequest.MergeRequest, deleteBranch bool) error
 	Close(ctx context.Context, ownerID string, ref mergerequest.MergeRequestRef) error
 }
 

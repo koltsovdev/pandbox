@@ -52,9 +52,9 @@ func rollup(nodes ...string) string {
 }
 
 func pullRepo(checks string) string {
-	return `{"viewerPermission":"MAINTAIN","mergeCommitAllowed":false,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
+	return `{"id":"R_api","viewerPermission":"MAINTAIN","mergeCommitAllowed":false,"squashMergeAllowed":true,"rebaseMergeAllowed":true,
  "pullRequest":{"state":"OPEN","title":"Retry","url":"https://github.com/team/api/pull/42","isDraft":true,"mergeStateStatus":"UNKNOWN",
- "headRefOid":"head","headRefName":"topic","baseRefName":"main","changedFiles":2,"additions":9,"deletions":4,"mergeCommit":null,
+ "isCrossRepository":false,"headRefOid":"head","headRefName":"topic","baseRefName":"main","changedFiles":2,"additions":9,"deletions":4,"mergeCommit":null,
  "commits":{"nodes":[{"commit":{"oid":"head","statusCheckRollup":` + checks + `}}]}}}`
 }
 

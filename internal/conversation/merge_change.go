@@ -134,7 +134,7 @@ func (s *Service) changeMergeRequest(ctx context.Context, r *runner, request Mer
 			api.wakeUp()
 		} else {
 			allowed := !errors.Is(err, mergerequest.ErrAuthorizationRejected)
-			r.postWait(ctx, func() { r.observeMergeRequest(request, &answers[0], &allowed, time.Time{}) })
+			r.postWait(ctx, func() { r.observeMergeRequest(request, &answers[0], &allowed, time.Time{}, false) })
 			if seen := answers[0].MergeRequest; seen != nil {
 				if seen.State == wanted {
 					return nil

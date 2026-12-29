@@ -73,10 +73,11 @@ type pullRequest struct {
 
 func (r repository) request() (*mr.MergeRequest, error) {
 	p := r.PullRequest
-	if p == nil || len(p.Commits.Nodes) != 1 || p.HeadRefOID == "" || p.Commits.Nodes[0].Commit.OID != p.HeadRefOID {
+	if p == nil || r.ID == "" || p.IsCrossRepository == nil || len(p.Commits.Nodes) != 1 || p.HeadRefOID == "" || p.Commits.Nodes[0].Commit.OID != p.HeadRefOID {
 		return nil, errIncomplete
 	}
 	result := &mr.MergeRequest{
+		RepositoryID: r.ID, IsCrossRepository: *p.IsCrossRepository,
 		Title: p.Title, URL: p.URL, Draft: p.IsDraft, SourceBranch: p.HeadRefName, TargetBranch: p.BaseRefName,
 		SHA: p.HeadRefOID, MergeSHA: p.MergeCommit.OID, Files: p.ChangedFiles, Additions: p.Additions, Deletions: p.Deletions,
 		MergeMethod: r.method(), MergeStatus: strings.ToLower(p.MergeStateStatus),
@@ -122,6 +123,9 @@ func (c *Client) ReadMergeRequests(ctx context.Context, ownerID string, queries 
 		return answers, nil
 	}
 	response, err := c.read(ctx, ownerID, queries)
+	if errors.Is(err, ErrRateLimited) {
+		return nil, c.graphPause.limited()
+	}
 	if err != nil {
 		return nil, err
 	}

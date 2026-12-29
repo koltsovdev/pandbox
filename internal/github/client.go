@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/hostrequest"
 	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
@@ -93,7 +94,7 @@ func newClient(rawURL string, tokens TokenSource, transport http.RoundTripper) (
 		return nil, errors.New("GitHub token source is required")
 	}
 	return &Client{baseURL: parsed, tokens: tokens, now: time.Now, http: &http.Client{
-		Timeout:   15 * time.Second,
+		Timeout:   hostrequest.Timeout,
 		Transport: transport,
 		// Never forward the token through redirects.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -273,7 +274,45 @@ func (c *Client) call(ctx context.Context, token, method, path string, query url
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	request.Header.Set("User-Agent", "pandbox")
-	response, err := c.http.Do(request)
+	q, _ := body.(graphQuery)
+	readOnly := method == http.MethodGet || (method == http.MethodPost && q.readOnly)
+	var prepare hostrequest.Prepare
+	if q.readOnly {
+		prepare = func(ctx context.Context, retry bool) (context.Context, error) {
+			if retry && c.graphPause.active(c.now()) {
+				return nil, ErrRateLimited
+			}
+			return ctx, nil
+		}
+	}
+	return hostrequest.Do(c.http, request, "github", operation(method, path, q), readOnly, prepare, func(response *http.Response, err error) (http.Header, error) {
+		return readResponse(response, err, destination)
+	})
+}
+
+func operation(method, path string, q graphQuery) string {
+	switch method {
+	case http.MethodGet:
+		switch path {
+		case "/user":
+			return "user"
+		case "/user/repos":
+			return "list"
+		}
+		return "repository"
+	case http.MethodPatch:
+		return "close"
+	case http.MethodPut:
+		return "merge"
+	default:
+		if q.readOnly {
+			return "graphql_read"
+		}
+		return "graphql_write"
+	}
+}
+
+func readResponse(response *http.Response, err error, destination any) (http.Header, error) {
 	if err != nil {
 		var urlErr *url.Error
 		if errors.As(err, &urlErr) {
@@ -281,7 +320,6 @@ func (c *Client) call(ctx context.Context, token, method, path string, query url
 		}
 		return nil, fmt.Errorf("call GitHub failed: %w", err)
 	}
-	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || destination == nil {
 		// Drain small unused bodies so the connection can be reused.
 		detail, _ := io.ReadAll(io.LimitReader(response.Body, 4<<10))
@@ -292,6 +330,9 @@ func (c *Client) call(ctx context.Context, token, method, path string, query url
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(destination); err != nil {
 		return nil, fmt.Errorf("decode GitHub response: %w", err)
+	}
+	if graph, ok := destination.(*graphResponse); ok && graph.rateLimited(response.Header) {
+		return response.Header, ErrRateLimited
 	}
 	return response.Header, nil
 }

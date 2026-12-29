@@ -69,12 +69,12 @@ export const refusal = (status: number, code: string, message = code) =>
 export const wait = (milliseconds = 0) => act(async () => { await vi.advanceTimersByTimeAsync(milliseconds); });
 
 /** The page inside the app: the answers live above it and outlive it. */
-export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], closed = [] as ClosedQuestion[], voice, wanted, reducedMotion = false, phone = false }: {
-  open?: OpenCard[]; closed?: ClosedQuestion[]; voice?: AnswerVoice; wanted?: number; reducedMotion?: boolean; phone?: boolean;
+export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], closed = [] as ClosedQuestion[], pending = [], voice, wanted, reducedMotion = false, phone = false }: {
+  open?: OpenCard[]; closed?: ClosedQuestion[]; pending?: PendingQuestion[]; voice?: AnswerVoice; wanted?: number; reducedMotion?: boolean; phone?: boolean;
 } = {}) {
   vi.useFakeTimers({ now: new Date("2026-12-25T10:04:00Z") });
   vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("reduced-motion") ? reducedMotion : phone && query.includes("max-width"), addEventListener: vi.fn(), removeEventListener: vi.fn() }));
-  const questions = vi.spyOn(api, "questions").mockResolvedValue(listOf(open, closed));
+  const questions = vi.spyOn(api, "questions").mockResolvedValue({ ...listOf(open, closed), pending });
   const answer = vi.spyOn(api, "answerQuestion").mockImplementation(async (conversation_id, number, value, key) => ({
     action: { ...pendingOf(limit, key).action, conversation_id, number, ...value }, server_time: serverTime,
   }));

@@ -1,16 +1,21 @@
 package gitlab
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
 // mergeRequestPage is what stands between a project and the number.
@@ -250,5 +255,51 @@ func TestPipelineFinished(t *testing.T) {
 		if got := (Pipeline{Status: status}).Finished(); got != want {
 			t.Errorf("%s = %t", status, got)
 		}
+	}
+}
+
+func TestMergeWriteConnectionEvidence(t *testing.T) {
+	for _, fault := range []string{"dial", "lost", "server", "limited"} {
+		t.Run(fault, func(t *testing.T) {
+			var calls atomic.Int32
+			client := mergeRequestClient(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+				calls.Add(1)
+				if r.Method != http.MethodPut {
+					t.Error(r.Method)
+				}
+				switch fault {
+				case "lost":
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					conn.Close()
+				case "limited":
+					w.Header().Set("Retry-After", "37")
+					w.WriteHeader(http.StatusTooManyRequests)
+				default:
+					w.WriteHeader(http.StatusBadGateway)
+				}
+			})
+			if fault == "dial" {
+				client.http.Transport = &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+					return nil, errors.New("unreachable")
+				}}
+			}
+			err := client.MergePrepared(t.Context(), "owner", MergeRequestRef{Project: "team/api", IID: 12}, &MergeRequest{SHA: "head"}, false)
+			if err == nil {
+				t.Fatal("unexpected success")
+			}
+			if fault == "dial" {
+				if !errors.Is(err, mergerequest.ErrNotSent) || calls.Load() != 0 {
+					t.Fatal(err, calls.Load())
+				}
+				return
+			}
+			if calls.Load() != 1 || errors.Is(err, mergerequest.ErrNotSent) || errors.Is(err, ErrRateLimited) != (fault == "limited") {
+				t.Fatal(err, calls.Load())
+			}
+		})
 	}
 }
