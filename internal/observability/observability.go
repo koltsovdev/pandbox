@@ -313,6 +313,12 @@ func (r *Recorder) LastSequence(incarnation string) uint64 {
 	return r.latestSequence[clean(incarnation)]
 }
 
+func (r *Recorder) resetSequence(incarnation string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.latestSequence, clean(incarnation))
+}
+
 // AdvanceSequence remembers an acknowledged audit cursor even when retention
 // has already removed every event in the skipped range.
 func (r *Recorder) AdvanceSequence(incarnation string, sequence uint64) {
