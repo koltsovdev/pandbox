@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import "./App.test.fixtures";
+import { MantineProvider } from "@mantine/core";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode, Suspense, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { App } from "./App";
+import { AboutSandbox } from "./features/about-sandbox/AboutSandbox";
 import { lazySection, SectionRecovery } from "./lazySection";
 import { createDrafts } from "./features/questions/questionsContext";
 import { ConversationOutbox } from "./features/conversationHistory/outbox";
@@ -145,6 +147,30 @@ function sectionFixture() {
   return { open, outbox, drafts, snapshot, probe, load, loaded, reload: workspace.reload,
     notify: () => act(() => { for (const listener of listeners) listener(); }) };
 }
+
+it("keeps About sandbox readings visible without probing or reloading when the chart import fails", async () => {
+  const { open, probe, reload } = sectionFixture();
+  probe.mockImplementation(authenticatedFetch(async path => path === `/v1/sessions/${room.id}` ? jsonResponse({ session: room }) : undefined));
+  const loadChart = vi.fn(() => { throw new TypeError("Chart module unavailable"); });
+  vi.doMock("./features/statistics/StatisticsChart", loadChart);
+  try {
+    await open(() => <MantineProvider env="test">
+      <AboutSandbox sandbox={room as Session} onClose={() => {}} />
+    </MantineProvider>);
+    const dialog = within(screen.getByRole("dialog"));
+    await dialog.findAllByText("Chart unavailable");
+    for (const [label, reading] of [["CPU now", "0.25 vCPU"], ["Memory now", "1.0 GiB"], ["Sandbox disk", "1.0 GiB"]]) {
+      const row = within(dialog.getByText(label, { selector: "dt" }).nextElementSibling as HTMLElement);
+      expect(row.getByText(reading)).toBeVisible();
+      expect(row.getByText("Chart unavailable")).toBeVisible();
+    }
+    expect(loadChart).toHaveBeenCalledOnce();
+    expect(probe.mock.calls.some(([, init]) => init?.method === "HEAD")).toBe(false);
+    expect(reload).not.toHaveBeenCalled();
+  } finally {
+    vi.doUnmock("./features/statistics/StatisticsChart");
+  }
+});
 
 it("keeps optional content local on import failure and retries when reopened", async () => {
   const { open, load, loaded, reload, probe } = sectionFixture();
