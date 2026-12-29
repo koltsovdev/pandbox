@@ -59,6 +59,7 @@ type QuestionAction struct {
 	Text           string `json:"text,omitempty"`
 	ReasonCode     string `json:"reason_code,omitempty"`
 	Reason         string `json:"reason,omitempty"`
+	WaitingSince   string `json:"waiting_since,omitempty"`
 	UndoUntil      string `json:"undo_until,omitempty"`
 	CanUndo        bool   `json:"can_undo"`
 }
@@ -68,7 +69,7 @@ func FromQuestionAction(a *conversation.QuestionAction) *QuestionAction {
 		return nil
 	}
 	return &QuestionAction{Decision: a.Decision, SHA: a.SHA, TargetBranch: a.TargetBranch, ID: a.ID, Kind: a.Kind, ConversationID: a.ConversationID, Number: a.Number, State: a.State,
-		Choice: a.Choice, ChoiceLabel: a.ChoiceLabel, Text: a.Text, ReasonCode: a.ReasonCode, Reason: a.Reason, UndoUntil: a.UndoUntil, CanUndo: a.CanUndo}
+		Choice: a.Choice, ChoiceLabel: a.ChoiceLabel, Text: a.Text, ReasonCode: a.ReasonCode, Reason: a.Reason, WaitingSince: a.WaitingSince, UndoUntil: a.UndoUntil, CanUndo: a.CanUndo}
 }
 
 type QuestionOption struct {

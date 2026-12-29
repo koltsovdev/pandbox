@@ -140,7 +140,7 @@ func TestMergeActionReturnAfterPush(t *testing.T) {
 }
 
 func TestMergeActionChangedOrExternal(t *testing.T) {
-	for _, tc := range []string{"head", "branch", "external merge", "external close", "external changed draft", "external draft", "external pipeline", "permission", "revoked", "refused", "limit", "unreachable"} {
+	for _, tc := range []string{"head", "branch", "external merge", "external close", "external changed draft", "external draft", "external pipeline", "permission", "revoked", "refused"} {
 		t.Run(tc, func(t *testing.T) {
 			rs, h := deferredMerge(t)
 			in := h.decisionRequest("key", MergeKeepBranch)
@@ -169,9 +169,6 @@ func TestMergeActionChangedOrExternal(t *testing.T) {
 			case "permission":
 				rs.gitlab.fault(func() { rs.gitlab.readOnly = true })
 				reason = "gitlab_forbidden"
-			case "unreachable":
-				rs.gitlab.fault(func() { rs.gitlab.readErr = errors.New("offline") })
-				reason = "gitlab_unavailable"
 			case "revoked":
 				h.onRunner(func(r *runner) {
 					r.service.checkAnswer = func(context.Context, string, auth.DeferredAccess) (string, error) { return "device_revoked", nil }
@@ -180,15 +177,12 @@ func TestMergeActionChangedOrExternal(t *testing.T) {
 			case "refused":
 				rs.gitlab.fault(func() { rs.gitlab.changeErr = gitlab.ErrInvalidRequest })
 				reason = "merge_refused"
-			case "limit":
-				rs.gitlab.fault(func() { rs.gitlab.changeErr = gitlab.ErrRateLimited })
-				reason = "gitlab_limited"
 			}
 			if !strings.HasPrefix(tc, "external") {
 				h.clock.Add(answerDelay)
 			}
 			rs.read()
-			if tc == "limit" || tc == "refused" {
+			if tc == "refused" {
 				h.waitDecision(AnswerFailed)
 			} else if len(rs.gitlab.writes()) != 0 {
 				t.Fatal(rs.gitlab.writes())
@@ -388,16 +382,15 @@ func TestMergeActionRecovery(t *testing.T) {
 				})
 				h.clock.Add(30 * time.Second)
 			}
-			rs.restart(func() {
-				select {
-				case <-rs.service.mergeWatches[""].wake:
-				default:
-				}
-			})
+			rs.restart(nil)
+			wake := rs.service.mergeWatches[""].wake
+			if stage == AnswerPending {
+				wake = rs.service.mergeWatches[""].preflight
+			}
 			select {
-			case <-rs.service.mergeWatches[""].wake:
+			case <-wake:
 			case <-time.After(3 * time.Second):
-				t.Fatal("restart did not wake the existing watch")
+				t.Fatal("restart did not wake the watch")
 			}
 			rs.read()
 			h.waitDecision(DecisionChecking)
@@ -459,7 +452,7 @@ func TestMergeActionOverdueRestart(t *testing.T) {
 }
 
 func TestMergeActionExpiredAtDispatch(t *testing.T) {
-	for _, late := range []time.Duration{0, time.Millisecond} {
+	for _, late := range []time.Duration{-time.Millisecond, 0, time.Millisecond} {
 		rs, h := deferredMerge(t)
 		in := h.decisionRequest("key", MergeClose)
 		h.action(in, AnswerPending)
@@ -471,10 +464,10 @@ func TestMergeActionExpiredAtDispatch(t *testing.T) {
 			}
 		})
 		rs.read()
-		if late == 0 {
-			h.waitDecision(DecisionChecking)
-			if len(rs.gitlab.writes()) != 1 {
-				t.Fatal(rs.gitlab.writes())
+		if late < 0 {
+			a := h.action(in, AnswerPending)
+			if a.ReadRetry == nil || !a.ReadRetry.At.Equal(a.Deadline.Add(decisionMaxDelay)) || len(rs.gitlab.writes()) != 0 {
+				t.Fatal(a, rs.gitlab.writes())
 			}
 		} else if a := h.action(in, AnswerFailed); a.ReasonCode != "decision_expired" || len(rs.gitlab.writes()) != 0 {
 			t.Fatal(a, rs.gitlab.writes())

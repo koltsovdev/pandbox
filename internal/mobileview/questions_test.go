@@ -54,3 +54,12 @@ func TestPullRequestCardKeepsRequiredFields(t *testing.T) {
 		}
 	}
 }
+
+func TestWaitingDecision(t *testing.T) {
+	a := conversation.QuestionAction{Kind: "merge_decision", State: "pending", Decision: "close",
+		UndoUntil: "2026-12-29T06:00:00.000Z", WaitingSince: "2026-12-29T06:00:03.000Z", CanUndo: true}
+	list := FromQuestions(conversation.QuestionList{Pending: []conversation.QuestionView{{Action: &a}}})
+	if got := list.Pending[0].Action; !got.CanUndo || got.WaitingSince != a.WaitingSince || got.UndoUntil != a.UndoUntil {
+		t.Fatal(got)
+	}
+}

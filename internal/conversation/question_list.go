@@ -210,7 +210,17 @@ func isOpenMerge(request MergeRequest) bool {
 }
 
 func sameMergeCard(a, b MergeRequest) bool {
-	return reflect.DeepEqual(a.Action, b.Action) && a.Number == b.Number && a.Since.Equal(b.Since) && a.Title == b.Title &&
+	// A private backoff change must not wake all clients.
+	action := func(m MergeRequest) QuestionAction {
+		if m.Action == nil {
+			return QuestionAction{}
+		}
+		v := *m.Action
+		v.WaitingSince = v.waitingSince()
+		v.ReadRetry = nil
+		return v
+	}
+	return action(a) == action(b) && a.Number == b.Number && a.Since.Equal(b.Since) && a.Title == b.Title &&
 		a.Host == b.Host && a.MergeMethod == b.MergeMethod && a.MergeForm == b.MergeForm && a.IID == b.IID && a.SHA == b.SHA &&
 		a.SourceBranch == b.SourceBranch && a.TargetBranch == b.TargetBranch &&
 		a.Files == b.Files && a.Additions == b.Additions && a.Deletions == b.Deletions &&

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import { api, APIError, type QuestionAction, type QuestionActionResponse } from "../../api";
 import { newIdentity } from "../../identity";
 import { answerProblem, isUnconfirmed } from "./answers";
-import { actionAnswer, decisionFailure, decisionProblem, isMerge, mergeAction, type OpenCard } from "./mergeDecision";
-import { keyOf, matchesAnswer, type AnswerError, type CardList, type HeldAnswer, type PendingCard, type QuestionAnswer, type QuestionState } from "./questionsContext";
+import { actionAnswer, decisionFailure, decisionProblem, isMerge, isWaiting, mergeAction, waitingLabel, type OpenCard } from "./mergeDecision";
+import { keyOf, matchesAnswer, undoFailedMessage, type AnswerError, type CardList, type HeldAnswer, type PendingCard, type QuestionAnswer, type QuestionState } from "./questionsContext";
 
 type TrackedAnswer = HeldAnswer & { undoFailed?: boolean } & (
   | { remote?: false; key: string; actionId?: string; retry?: boolean; fromList?: boolean }
@@ -24,7 +24,7 @@ export const cardOrder = (a: OpenCard, b: OpenCard) =>
 
 // Convert the server's remaining time to a local monotonic deadline.
 export function deadline(action: QuestionAction, serverTime: string) {
-  if (action.state !== "pending" || !action.can_undo || !action.undo_until) return;
+  if (action.state !== "pending" || !action.can_undo || !action.undo_until || isWaiting(action)) return;
   return performance.now() + (Date.parse(action.undo_until) - Date.parse(serverTime));
 }
 
@@ -57,6 +57,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     drafts.set(id, { choice: 0, text: draft.text || action.text || "" });
     setErrors(previous => {
       const next = new Map(previous);
+      if (action.kind === "merge_decision" && action.reason_code === "decision_expired") return next.delete(id) ? next : previous;
       if (action.kind === "merge_decision" && action.state === "failed") return next.set(id, {
         message: decisionFailure(action, isMerge(question) ? question.merge.host : undefined), unconfirmed: action.reason_code === "outcome_unconfirmed",
       });
@@ -68,7 +69,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
   // The list can arrive before or after a lost POST response. Never resubmit the answer.
   const trackPending = useCallback(({ action, until, ...question }: PendingCard) => {
     const id = keyOf(question);
-    if (active.current.has(id) || until === undefined) return;
+    if (active.current.has(id) || (until === undefined && !isWaiting(action))) return;
     setSentAction(undefined);
     const attempt = uncertain.current.get(id);
     const answer = actionAnswer(action);
@@ -111,8 +112,9 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
         change(id);
       } else if (entry.actionId && pending?.action.action_id === entry.actionId) {
         change(id, { ...entry, until: pending.until });
-      } else if (entry.actionId && pending) {
-        // Another action has taken over the same question, even if Undo is still in flight.
+      } else if (pending && (entry.actionId || (isWaiting(pending.action) && !entry.undoing))) {
+        // A different action took over, or the list reached the waiting phase before the
+        // original POST returned. Adopt the listed action by ID and ignore a late response.
         change(id);
       } else if (!entry.undoing) {
         const open = next.open.find(item => keyOf(item) === id);
@@ -271,7 +273,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     }
   }, [apply, change, reload]);
 
-  // Only refresh the list at expiry. Delivery belongs to the server.
+  // Refresh at the end of the timed Undo window. Delivery belongs to the server.
   const [tick, setTick] = useState(0);
   useEffect(() => {
     const now = performance.now();
@@ -284,19 +286,50 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     return () => window.clearTimeout(timer);
   }, [list, reload, tick]);
 
+  // A host retry has no client deadline. Keep its Undo bound to this exact
+  // action, separate from the latest timed answer and its keyboard shortcut.
+  const waiting = useMemo(() => {
+    const entries = new Map(tracked.map(entry => [keyOf(entry.question), entry]));
+    return (list?.pending ?? []).flatMap(question => {
+      if (!isMerge(question) || !isWaiting(question.action)) return [];
+      const key = keyOf(question);
+      const entry = entries.get(key);
+      if (!entry || entry.actionId !== question.action.action_id) return [];
+      return [{ key, actionId: entry.actionId, title: question.question, status: waitingLabel(question.merge.host),
+        undoing: entry.undoing, undoFailed: entry.undoFailed, undo: () => undo(entry) }];
+    });
+  }, [list, tracked, undo]);
+
+  // A missed stream event must not leave a finished decision on screen indefinitely.
+  const hasWaiting = waiting.length > 0;
+  useEffect(() => {
+    if (!hasWaiting) return;
+    const refresh = () => { if (document.visibilityState === "visible") reload(); };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [hasWaiting, reload]);
+
   // Compare server deadlines, not the order in which requests completed.
   const deadlines = new Map(list?.pending.map(item => [item.action.action_id, Date.parse(item.action.undo_until)]));
   const order = (item: TrackedAnswer) => item.actionId ? deadlines.get(item.actionId) ?? 0 : Infinity;
   const now = performance.now();
-  const waiting = tracked.filter(item => item.undoing || (!item.retry && (!item.actionId || (item.until ?? 0) > now)));
-  const held = waiting.sort((a, b) => order(a) - order(b)).at(-1);
+  const timed = tracked.filter(item => {
+    if (item.actionId && item.until === undefined) return false;
+    return item.undoing || (!item.retry && (!item.actionId || (item.until ?? 0) > now));
+  });
+  const held = timed.sort((a, b) => order(a) - order(b)).at(-1);
   const undoProblem = sentAction?.kind === "merge_decision" ? "Too late to undo. The decision was already sent."
     : sentAction ? "Too late to undo. Your answer was already sent."
-    : held?.undoFailed ? "Couldn’t confirm Undo. Try again." : undefined;
+    : held?.undoFailed ? undoFailedMessage : undefined;
+  const lateUndoKey = sentAction?.kind === "merge_decision" ? keyOf(sentAction) : undefined;
   const submitted = (id: string) => {
     const action = observed.current.get(id)?.action;
     const answer = action ? actionAnswer(action) : (active.current.get(id) ?? uncertain.current.get(id))?.answer;
     return { answer, acknowledged: Boolean(action) };
   };
-  return { local, held, count: waiting.length, send, undo, undoProblem, reconcile, submitted };
+  return { local, held, waiting, count: timed.length, send, undo, undoProblem, lateUndoKey, reconcile, submitted };
 }

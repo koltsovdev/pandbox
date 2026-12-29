@@ -27,14 +27,15 @@ const (
 // the other host's next decision. The empty host includes pre-GitHub watches.
 type mergeWatch struct {
 	MergeRequests
-	wake chan struct{}
+	wake      chan struct{}
+	preflight chan struct{}
 }
 
 func mergeWatches(gitLab, gitHub MergeRequests) map[string]*mergeWatch {
 	watches := make(map[string]*mergeWatch)
 	for host, api := range map[string]MergeRequests{"": gitLab, githubHost: gitHub} {
 		if api != nil {
-			watches[host] = &mergeWatch{MergeRequests: api, wake: make(chan struct{}, 1)}
+			watches[host] = &mergeWatch{MergeRequests: api, wake: make(chan struct{}, 1), preflight: make(chan struct{}, 1)}
 		}
 	}
 	return watches
@@ -45,6 +46,7 @@ func (s *Service) SetMergeRequests(gitLab, gitHub MergeRequests) {
 	s.mergeWatches = mergeWatches(gitLab, gitHub)
 	for host := range s.mergeWatches {
 		s.wg.Go(func() { s.watchMergeRequests(host) })
+		s.wg.Go(func() { s.watchDecisions(host) })
 	}
 }
 
@@ -52,8 +54,12 @@ func (w *mergeWatch) wakeUp() {
 	if w == nil {
 		return
 	}
+	wakeWatch(w.wake)
+}
+
+func wakeWatch(wake chan struct{}) {
 	select {
-	case w.wake <- struct{}{}:
+	case wake <- struct{}{}:
 	default: // one is due already
 	}
 }
@@ -74,21 +80,50 @@ func (s *Service) watchMergeRequests(host string) {
 	}
 }
 
+// Keep time-sensitive decisions independent of the minute watch. A
+// blocked ordinary read cannot consume the retry window, and a retry
+// never rereads unrelated cards or advances their failure counters.
+func (s *Service) watchDecisions(host string) {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-s.mergeWatches[host].preflight:
+			s.readDecisions(s.ctx, host)
+		}
+	}
+}
+
+func (s *Service) readDecisions(ctx context.Context, host string) {
+	for owner, watched := range s.watchedByOwner(ctx, host, true) {
+		started := s.now().UTC()
+		watched = slices.DeleteFunc(watched, func(one watchedMerge) bool {
+			return !one.request.Action.canStartRead(started)
+		})
+		if len(watched) == 0 {
+			continue
+		}
+		attempt, cancel := context.WithTimeout(ctx, preflightTimeout)
+		s.readOwnerMergeRequests(attempt, s.mergeWatches[host], owner, watched, true)
+		cancel()
+	}
+}
+
 type watchedMerge struct {
 	runner  *runner
 	owner   string
 	request MergeRequest
 }
 
-// readMergeRequests reads every watched merge request once, those of one
+// readMergeRequests reads cards outside the dedicated preflight pass, those of one
 // owner together with that owner's token. An empty watch makes no requests.
 func (s *Service) readMergeRequests(ctx context.Context, host string) {
-	for owner, watched := range s.watchedByOwner(ctx, host) {
-		s.readOwnerMergeRequests(ctx, s.mergeWatches[host], owner, watched)
+	for owner, watched := range s.watchedByOwner(ctx, host, false) {
+		s.readOwnerMergeRequests(ctx, s.mergeWatches[host], owner, watched, false)
 	}
 }
 
-func (s *Service) watchedByOwner(ctx context.Context, host string) map[string][]watchedMerge {
+func (s *Service) watchedByOwner(ctx context.Context, host string, preflight bool) map[string][]watchedMerge {
 	s.mu.Lock()
 	runners := slices.Collect(maps.Values(s.runners))
 	s.mu.Unlock()
@@ -97,10 +132,16 @@ func (s *Service) watchedByOwner(ctx context.Context, host string) map[string][]
 		found := make(chan []watchedMerge, 1)
 		if !r.postWait(ctx, func() {
 			var watched []watchedMerge
+			now := r.now()
 			for _, request := range r.conv.MergeRequests {
-				if request.Host == host {
-					watched = append(watched, watchedMerge{r, r.conv.OwnerID, request})
+				a := request.Action
+				if request.Host != host || a.needsPreflight(now) != preflight {
+					continue
 				}
+				if preflight && !a.due(now) {
+					continue
+				}
+				watched = append(watched, watchedMerge{r, r.conv.OwnerID, request})
 			}
 			found <- watched
 		}) {
@@ -113,44 +154,46 @@ func (s *Service) watchedByOwner(ctx context.Context, host string) map[string][]
 	return owners
 }
 
-func (s *Service) readOwnerMergeRequests(ctx context.Context, api MergeRequests, owner string, watched []watchedMerge) {
+func (s *Service) readOwnerMergeRequests(ctx context.Context, api MergeRequests, owner string, watched []watchedMerge, preflight bool) {
 	started := s.now().UTC()
 	queries := make([]mergerequest.MergeRequestQuery, 0, len(watched))
-	unknown, preflight := false, false
+	unknown := false
 	for _, one := range watched {
 		queries = append(queries, one.request.query())
 		unknown = unknown || one.request.Stage != MergeMerged && !one.request.CanDecide
-		if a := one.request.Action; a != nil && a.State == AnswerPending && a.Decision != MergeReturn && !started.Before(a.Deadline) {
-			preflight = true
-		}
 	}
 	// Check the scope first for a change. Especially for Close, keep the
 	// fresh head/target read as close as possible to the unguarded write.
 	var permission *bool
 	if preflight {
-		permission = s.readMergePermission(ctx, api, owner)
+		var err error
+		permission, err = s.readMergePermission(ctx, api, owner)
+		if err != nil {
+			s.missOwnerMergeRequests(watched, err, started, preflight)
+			return
+		}
 		started = s.now().UTC()
 	}
 	answers, err := api.ReadMergeRequests(ctx, owner, queries)
 	lost := errors.Is(err, credentials.ErrNotFound) || errors.Is(err, mergerequest.ErrAuthorizationRejected)
 	if err != nil && !lost {
-		s.missOwnerMergeRequests(watched, err, started)
+		s.missOwnerMergeRequests(watched, err, started, preflight)
 		return
 	}
 	if !lost && unknown && !preflight {
-		permission = s.readMergePermission(ctx, api, owner)
+		permission, _ = s.readMergePermission(ctx, api, owner)
 	}
 	for index, one := range watched {
 		var answer *mergerequest.MergeRequestAnswer
 		if !lost {
 			answer = &answers[index]
 			if retryMergeRead(answer.Err) {
-				s.missOwnerMergeRequests(watched[index:index+1], answer.Err, started)
+				s.missOwnerMergeRequests(watched[index:index+1], answer.Err, started, preflight)
 				continue
 			}
 		}
 		// The scope lookup may have used up the pass after the host answered.
-		one.runner.postWait(s.ctx, func() { one.runner.observeMergeRequest(one.request, answer, permission, started) })
+		one.runner.postWait(s.ctx, func() { one.runner.observeMergeRequest(one.request, answer, permission, started, preflight) })
 	}
 }
 
@@ -159,36 +202,29 @@ func retryMergeRead(err error) bool {
 	return err != nil && !errors.Is(err, mergerequest.ErrAuthorizationRejected)
 }
 
-func (s *Service) readMergePermission(ctx context.Context, api MergeRequests, owner string) *bool {
+func (s *Service) readMergePermission(ctx context.Context, api MergeRequests, owner string) (*bool, error) {
 	allowed, err := api.CanDecide(ctx, owner)
-	if errors.Is(err, mergerequest.ErrAuthorizationRejected) {
-		return new(false)
+	if errors.Is(err, mergerequest.ErrAuthorizationRejected) || errors.Is(err, credentials.ErrNotFound) {
+		return new(false), nil
 	}
 	if err != nil {
 		s.logger.Warn("Token scopes could not be read; keeping previous permissions", "error", err)
-		return nil
+		return nil, err
 	}
-	return &allowed
+	return &allowed, nil
 }
 
-func (s *Service) missOwnerMergeRequests(watched []watchedMerge, err error, started time.Time) {
+func (s *Service) missOwnerMergeRequests(watched []watchedMerge, err error, started time.Time, preflight bool) {
 	s.logger.Warn("merge requests could not be read; retrying", "count", len(watched), "error", err)
 	limited := errors.Is(err, mergerequest.ErrRateLimited)
 	for _, one := range watched {
 		a := one.request.Action
 		if a.Active() {
-			// No write has started. A later watch must not silently apply a
-			// destructive decision long after a failed preflight. A read-only
-			// return can wait, and checking always needs a successful read.
-			if a.State == AnswerPending && a.Decision != MergeReturn && !started.Before(a.Deadline) {
-				reason := "gitlab_unavailable"
-				if limited {
-					reason = "gitlab_limited"
-				}
+			if a.State == AnswerPending && !started.Before(a.Deadline) && (preflight || a.Decision == MergeReturn) {
 				one.runner.postWait(s.ctx, func() {
 					one.runner.settleMergeRequest(one.request, func(m MergeRequest) error {
-						if m.Action == a {
-							one.runner.rejectDecision(&m, reason)
+						if m.Action == a && (!preflight || a.due(started)) {
+							one.runner.retryDecision(m, err)
 						}
 						return nil
 					})

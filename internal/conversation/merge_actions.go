@@ -15,14 +15,6 @@ import (
 // after this grace period can let the owner make another decision.
 const decisionGrace = time.Minute
 
-// A delayed comment is still useful. A stale instruction to write to
-// the host requires a new explicit decision.
-const decisionMaxDelay = 2 * time.Minute
-
-func (a QuestionAction) writeExpired(now time.Time) bool {
-	return a.Decision != MergeReturn && now.After(a.Deadline.Add(decisionMaxDelay))
-}
-
 func (in QuestionActionRequest) validDecision() bool {
 	if strings.TrimSpace(in.Merge.SHA) == "" {
 		return false
@@ -78,7 +70,11 @@ func (r *runner) failDecision(m *MergeRequest, code, reason string) {
 // A direct refusal normally returns the open card immediately. ErrChanged
 // can move it into checks, so wait for the watch to confirm visibility.
 func (r *runner) rejectDecision(m *MergeRequest, code string) {
-	r.rejectDecisionWithReason(m, code, mergeFailureReasons[code])
+	reason := mergeFailureReasons[code]
+	if code == "decision_expired" {
+		reason = expiredDecisionReason(m.Action.Decision)
+	}
+	r.rejectDecisionWithReason(m, code, reason)
 }
 
 func (r *runner) rejectDecisionWithReason(m *MergeRequest, code, reason string) {
@@ -123,6 +119,7 @@ func (r *runner) recoverDecisions() {
 func (r *runner) markChecking(m MergeRequest) {
 	a := *m.Action
 	a.State = DecisionChecking
+	a.Access, a.ReadRetry = auth.DeferredAccess{}, nil
 	m.Action = &a
 	r.replaceMergeRequest(m)
 	r.save()
@@ -137,7 +134,7 @@ func stableOpen(seen *mergerequest.MergeRequest) bool {
 		return false
 	}
 	switch seen.MergeStatus {
-	case "checking", "unchecked", "preparing", "merging", "locked", "approvals_syncing", "merge_in_progress", "rebase_in_progress", "merge_after", "merge_when_pipeline_succeeds":
+	case "unknown", "checking", "unchecked", "preparing", "merging", "locked", "approvals_syncing", "merge_in_progress", "rebase_in_progress", "merge_after", "merge_when_pipeline_succeeds":
 		return false
 	}
 	return true
@@ -191,10 +188,28 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 		return nil
 	}
 	if seen.State != mergerequest.MergeRequestOpened || seen.SHA == "" {
+		if !started.Before(a.Deadline) {
+			r.retryDecision(m, nil)
+		}
 		return nil
 	}
 	if a.Decision != MergeReturn && (seen.Draft || seen.Pipeline != nil && (!seen.Pipeline.Finished() || seen.Pipeline.Failed())) {
 		return failAndObserve("merge_request_changed")
+	}
+	// Preserve the successful checks shown at selection until a fresh
+	// observation confirms their status, including during Undo.
+	requireSuccess := (a.Decision == MergeKeepBranch || a.Decision == MergeDeleteBranch) &&
+		m.Pipeline != nil && m.Pipeline.Status == mergerequest.StatusSuccess
+	if requireSuccess {
+		if seen.Pipeline == nil {
+			if !started.Before(a.Deadline) {
+				r.retryDecision(m, nil)
+			}
+			return nil
+		}
+		if seen.Pipeline.Status != mergerequest.StatusSuccess {
+			return failAndObserve("merge_request_changed")
+		}
 	}
 	if started.Before(a.Deadline) {
 		if a.Decision == MergeReturn && (seen.Draft || seen.Pipeline != nil && seen.Pipeline.Failed()) {
@@ -203,8 +218,8 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 		return r.observeWaiting(m, seen, m.CanDecide)
 	}
 	if a.Decision != MergeReturn {
-		if permission == nil || !a.matchesHead(seen) {
-			r.rejectDecision(&m, "gitlab_unavailable")
+		if permission == nil || !stableOpen(seen) || !a.matchesHead(seen) {
+			r.retryDecision(m, nil)
 			return nil
 		}
 		if !*permission || !seen.CanMerge {
@@ -220,6 +235,9 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 	defer cancel()
 	reason, err := r.service.checkAnswer(ctx, r.conv.OwnerID, a.Access)
 	if err != nil {
+		if a.Decision != MergeReturn {
+			r.retryDecision(m, err)
+		}
 		return err
 	}
 	if reason != "" {
@@ -229,7 +247,13 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 	if a.Decision == MergeReturn {
 		return r.returnDeferred(m, seen)
 	}
-	return r.dispatchDecision(m, seen.MergeStatus)
+	// Earlier cards in this batch may have blocked on storage. Close in
+	// particular has no host-side SHA guard.
+	if r.now().Sub(started) > 2*preflightTimeout {
+		r.retryDecision(m, nil)
+		return nil
+	}
+	return r.dispatchDecision(m, seen)
 }
 
 func (r *runner) returnDeferred(m MergeRequest, seen *mergerequest.MergeRequest) error {
@@ -256,7 +280,7 @@ func (r *runner) returnDeferred(m MergeRequest, seen *mergerequest.MergeRequest)
 
 // The durable executing transition precedes the only host mutation.
 // The worker never writes conversation state and cannot block other cards.
-func (r *runner) dispatchDecision(m MergeRequest, mergeStatus string) error {
+func (r *runner) dispatchDecision(m MergeRequest, seen *mergerequest.MergeRequest) error {
 	a := *m.Action
 	now := r.now()
 	if a.writeExpired(now) {
@@ -264,13 +288,14 @@ func (r *runner) dispatchDecision(m MergeRequest, mergeStatus string) error {
 		return nil
 	}
 	a.State, a.StartedAt = DecisionExecuting, now
-	a.Access = auth.DeferredAccess{}
 	m.Action = &a
 	m.Choice = &MergeChoice{Action: a.Decision, SHA: a.SHA, Text: a.Text}
 	r.replaceMergeRequest(m)
 	if err := r.save(); err != nil {
 		if !r.fenced {
-			r.markChecking(m)
+			// No worker was started. A lost acknowledgement of this
+			// local save cannot mean the host received a request.
+			r.retryDecision(m, err)
 		}
 		return err
 	}
@@ -286,7 +311,7 @@ func (r *runner) dispatchDecision(m MergeRequest, mergeStatus string) error {
 		case a.Decision == MergeClose:
 			err = watch.Close(ctx, owner, m.ref())
 		default:
-			err = watch.Merge(ctx, owner, m.ref(), a.SHA, a.Decision == MergeDeleteBranch)
+			err = watch.MergePrepared(ctx, owner, m.ref(), seen, a.Decision == MergeDeleteBranch)
 		}
 		r.postWait(r.ctx, func() {
 			current := r.conv.mergeRequest(m.Number)
@@ -300,10 +325,10 @@ func (r *runner) dispatchDecision(m MergeRequest, mergeStatus string) error {
 				r.rejectDecision(current, "merge_request_changed")
 			case errors.Is(err, mergerequest.ErrAuthorizationRejected), errors.Is(err, mergerequest.ErrResourceNotFound):
 				r.rejectDecision(current, "gitlab_forbidden")
-			case errors.Is(err, mergerequest.ErrRateLimited):
-				r.rejectDecision(current, "gitlab_limited")
+			case errors.Is(err, mergerequest.ErrRateLimited), errors.Is(err, mergerequest.ErrNotSent):
+				r.retryDecision(*current, err)
 			case errors.Is(err, mergerequest.ErrInvalidRequest):
-				r.rejectDecisionWithReason(current, "merge_refused", m.refusalReason(a.Decision, mergeStatus))
+				r.rejectDecisionWithReason(current, "merge_refused", m.refusalReason(a.Decision, seen.MergeStatus))
 			default:
 				r.markChecking(*current)
 				watch.wakeUp()

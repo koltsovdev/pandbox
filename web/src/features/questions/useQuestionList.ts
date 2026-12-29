@@ -102,13 +102,13 @@ export function useQuestionList(sessions: readonly Session[], workspace?: Questi
   }, [list, answers.local]);
   const available = sessions.some(session => session.asks_questions && session.status !== "deleted")
     || Boolean(list?.open.length || list?.pending.length) || missed.length > 0;
-  const { held, undoProblem } = answers;
+  const { held, waiting, undoProblem, lateUndoKey } = answers;
   const more = Math.max(0, answers.count - 1);
   return useMemo(() => {
     const pending = list?.pending.map(item => ({
       ...item, local: answers.local.some(entry => keyOf(entry.question) === keyOf(item)),
     }));
     return { list: list && pending ? { ...list, pending } : list, available, failed, missed, dismiss,
-      reload, answer, held: held && { ...held, more }, undo, undoProblem, away, errors, drafts };
-  }, [list, answers.local, available, failed, missed, dismiss, reload, answer, held, more, undo, undoProblem, away, errors, drafts]);
+      reload, answer, waiting, held: held && { ...held, more }, undo, undoProblem, lateUndoKey, away, errors, drafts };
+  }, [list, answers.local, available, failed, missed, dismiss, reload, answer, waiting, held, more, undo, undoProblem, lateUndoKey, away, errors, drafts]);
 }

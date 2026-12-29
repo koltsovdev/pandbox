@@ -183,9 +183,10 @@ func TestGitHubMergePreflightAndChecking(t *testing.T) {
 	h.clock.Add(answerDelay)
 	gh.unreadable = 12
 	rs.read()
-	if a := h.action(in, AnswerFailed); a.ReasonCode != "gitlab_unavailable" || !strings.Contains(a.Reason, "GitHub") || len(gh.writes()) != 0 {
+	if a := h.action(in, AnswerPending); a.ReadRetry == nil || len(gh.writes()) != 0 {
 		t.Fatal(a, gh.writes())
 	}
+	h.action(undoKey(in), AnswerCancelled)
 	gh.unreadable = 0
 	gh.changeErr = context.DeadlineExceeded
 	in.IdempotencyKey = "second"
@@ -283,6 +284,14 @@ func TestMergeActionRefusalUsesLastRead(t *testing.T) {
 			host.changeErr = mergerequest.ErrInvalidRequest
 			h.clock.Add(answerDelay)
 			rs.read()
+			if tc.status == "checking" {
+				if h.action(in, AnswerPending).ReadRetry == nil || len(host.writes()) != 0 {
+					t.Fatal("wrote before the host finished checking")
+				}
+				host.set(12, func(m *mergerequest.MergeRequest) { m.MergeStatus = "clean" })
+				h.clock.Add(time.Second)
+				rs.read()
+			}
 			h.waitDecision(AnswerFailed)
 			a := h.action(in, AnswerFailed)
 			if a.ReasonCode != "merge_refused" || a.Reason != tc.want || len(host.writes()) != 1 {

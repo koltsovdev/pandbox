@@ -112,7 +112,7 @@ func (c *Client) graphQL(ctx context.Context, ownerID, operation string, query g
 		Data   any        `json:"data"`
 		Errors []struct{} `json:"errors"`
 	}{Data: data}
-	if _, err := c.callRepository(ctx, token, apiCall{method: http.MethodPost, path: "/api/graphql", body: query}, &response, info); err != nil {
+	if _, err := c.callRepository(ctx, token, apiCall{method: http.MethodPost, path: "/api/graphql", readOnly: true, body: query}, &response, info); err != nil {
 		return err
 	}
 	if len(response.Errors) != 0 {
@@ -328,6 +328,11 @@ func (c *Client) Merge(ctx context.Context, ownerID string, ref MergeRequestRef,
 	return c.changeMergeRequest(ctx, ownerID, ref, "/merge", map[string]any{"sha": sha, "should_remove_source_branch": deleteBranch})
 }
 
+// MergePrepared uses the same SHA guard as an immediate merge.
+func (c *Client) MergePrepared(ctx context.Context, ownerID string, ref MergeRequestRef, seen *MergeRequest, deleteBranch bool) error {
+	return c.Merge(ctx, ownerID, ref, seen.SHA, deleteBranch)
+}
+
 // Close closes the merge request without merging it.
 func (c *Client) Close(ctx context.Context, ownerID string, ref MergeRequestRef) error {
 	return c.changeMergeRequest(ctx, ownerID, ref, "", map[string]any{"state_event": "close"})
@@ -337,9 +342,11 @@ func (c *Client) changeMergeRequest(ctx context.Context, ownerID string, ref Mer
 	info := repositoryRequest{operation: cmp.Or(strings.TrimPrefix(action, "/"), "close")}
 	token, err := c.repositoryToken(ctx, ownerID, info)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", mergerequest.ErrNotSent, err)
 	}
-	_, err = c.callRepository(ctx, token, apiCall{method: http.MethodPut, body: body,
-		path: fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d%s", url.PathEscape(ref.Project), ref.IID, action)}, nil, info)
-	return err
+	return mergerequest.WriteOnce(ctx, func(ctx context.Context) error {
+		_, err := c.callRepository(ctx, token, apiCall{method: http.MethodPut, body: body,
+			path: fmt.Sprintf("/api/v4/projects/%s/merge_requests/%d%s", url.PathEscape(ref.Project), ref.IID, action)}, nil, info)
+		return err
+	})
 }

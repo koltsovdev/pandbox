@@ -817,3 +817,28 @@ it("reports late Undo when the list shows execution before the Undo response arr
   await act(async () => reject(expired));
   expect(state().undoProblem).toBe("Too late to undo. The decision was already sent.");
 });
+
+it("keeps the waiting decision when an earlier acknowledgement arrives late", async () => {
+  const { take, state, serve, decide, questions } = await open({ open: [merge] });
+  const post = deferred<QuestionActionResponse>();
+  decide.mockReturnValueOnce(post.promise);
+  take(merge, 2, "Reviewed");
+  const accepted = pendingMerge();
+  const action = { ...accepted.action, text: "Reviewed", waiting_since: "2026-12-25T11:00:06Z" };
+  const list = { ...listOf([]), pending: [{ ...accepted, action }], server_time: "2026-12-25T11:00:07Z" };
+  await serve(list);
+  await act(async () => post.resolve({ action: accepted.action, server_time: serverTime }));
+  expect(state().held).toBeUndefined();
+  expect(state().waiting).toHaveLength(1);
+  expect(state().waiting[0].status).toBe("Waiting for GitLab");
+  expect(state().list?.pending[0].until).toBeUndefined();
+  const reads = questions.mock.calls.length;
+  await wait(30_000);
+  expect(questions).toHaveBeenCalledTimes(reads);
+  expect(decide).toHaveBeenCalledOnce();
+  questions.mockResolvedValue(listOf([]));
+  await wait(30_000);
+  expect(state().waiting).toHaveLength(0);
+  expect(state().missed).toHaveLength(0);
+  expect(state().drafts.get(mergeKey).text).toBe("");
+});

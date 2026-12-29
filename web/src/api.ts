@@ -729,6 +729,7 @@ export interface QuestionAction {
   target_branch?: string;
   state: "pending" | "executing" | "checking" | "cancelled" | "executed" | "failed";
   undo_until?: string;
+  waiting_since?: string;
   can_undo: boolean;
   choice?: number;
   choice_label?: string;

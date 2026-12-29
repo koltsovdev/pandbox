@@ -21,9 +21,23 @@ const (
 // observeMergeRequest applies what the host showed for the query of asked, nil
 // when it gives V1 no access.
 // A nil permission keeps this request's last answer, false before the first.
-func (r *runner) observeMergeRequest(asked MergeRequest, answer *mergerequest.MergeRequestAnswer, permission *bool, started time.Time) {
+func (r *runner) observeMergeRequest(asked MergeRequest, answer *mergerequest.MergeRequestAnswer, permission *bool, started time.Time, preflight bool) {
 	r.settleMergeRequest(asked, func(request MergeRequest) error {
 		if asked.Action != request.Action {
+			return nil
+		}
+		// An ordinary watch can straddle the Undo deadline. It cannot
+		// dispatch a write or consume a preflight retry.
+		a := request.Action
+		if preflight {
+			if !a.due(started) {
+				return nil
+			}
+			if a.writeExpired(r.now()) {
+				r.rejectDecision(&request, "decision_expired")
+				return nil
+			}
+		} else if a.needsPreflight(r.now()) {
 			return nil
 		}
 		delete(r.mergeReadsFailed, request.Number)

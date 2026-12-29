@@ -14,6 +14,7 @@ export type AnswerError = {
 export type HeldAnswer = { question: OpenCard; answer: QuestionAnswer; until?: number; undoing?: boolean; remote?: boolean; more?: number };
 
 export const undoMs = 5000;
+export const undoFailedMessage = "Couldn’t confirm Undo. Try again.";
 export const questionKey = ({ conversation, number }: QuestionRef) => `${conversation}:${number}`;
 export const questionRef = (question: Pick<OpenCard, "conversation_id" | "number">): QuestionRef => ({ conversation: question.conversation_id, number: question.number });
 export const keyOf = (question: Pick<OpenCard, "conversation_id" | "number">) => questionKey(questionRef(question));
@@ -52,6 +53,11 @@ export function createDrafts() {
 export type PendingCard = PendingQuestion & { until?: number; local?: boolean };
 export type CardList = { open: OpenCard[]; closed: ClosedQuestion[]; pending: PendingCard[] };
 
+export type WaitingDecision = {
+  key: string; actionId: string; title: string; status: string;
+  undoing?: boolean; undoFailed?: boolean; undo: () => Promise<OpenCard | undefined>;
+};
+
 export type QuestionState = {
   list?: CardList;
   /** An agent can ask, or something it asked still needs the user. */
@@ -65,7 +71,10 @@ export type QuestionState = {
   /** Answers and decisions go to the server immediately. */
   answer: (question: OpenCard, answer: QuestionAnswer) => void;
   held?: HeldAnswer;
+  /** These decisions can only be undone from their own rows. */
+  waiting: readonly WaitingDecision[];
   undoProblem?: string;
+  lateUndoKey?: string;
   /** Restore the card only after cancellation is confirmed. */
   undo: () => Promise<OpenCard | undefined> | undefined;
   /** The questions whose answer is held or on its way. */
@@ -80,7 +89,7 @@ export type Questions = QuestionState & {
 };
 
 export const QuestionsContext = createContext<Questions>({
-  available: false, failed: false, missed: [], dismiss: () => {}, reload: () => {}, answer: () => {}, undo: () => undefined,
+  available: false, failed: false, missed: [], waiting: [], dismiss: () => {}, reload: () => {}, answer: () => {}, undo: () => undefined,
   away: new Set(), errors: new Map(), drafts: createDrafts(), show: () => {},
 });
 

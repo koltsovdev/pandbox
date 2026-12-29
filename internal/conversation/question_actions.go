@@ -26,9 +26,10 @@ const (
 	answerDelay        = 5 * time.Second
 )
 
-// QuestionAction is immutable. Deadline and Access are private, and only
-// the pending action needs the revocation boundaries.
+// QuestionAction is immutable. Deadline and Access are private, and the
+// access check is retained until a write can no longer return to pending.
 type QuestionAction struct {
+	ReadRetry      *mergeReadRetry     `bson:"read_retry,omitempty" json:"-"`
 	Decision       string              `bson:"decision,omitempty" json:"action,omitempty"`
 	SHA            string              `bson:"sha,omitempty" json:"sha,omitempty"`
 	TargetBranch   string              `bson:"target_branch,omitempty" json:"target_branch,omitempty"`
@@ -45,18 +46,25 @@ type QuestionAction struct {
 	Reason         string              `bson:"reason,omitempty" json:"reason,omitempty"`
 	Deadline       time.Time           `bson:"deadline,omitempty" json:"-"`
 	Access         auth.DeferredAccess `bson:"access,omitempty" json:"-"`
+	WaitingSince   string              `bson:"-" json:"waiting_since,omitempty"`
 	UndoUntil      string              `bson:"-" json:"undo_until,omitempty"`
 	CanUndo        bool                `bson:"-" json:"can_undo"`
 }
 
 func QuestionTime(at time.Time) string { return at.UTC().Format("2006-01-02T15:04:05.000Z") }
 
+func (a QuestionAction) canUndo(now time.Time) bool {
+	return a.State == AnswerPending && (a.Kind == mergeCommand || now.Before(a.Deadline))
+}
+
 func (a QuestionAction) View(now time.Time) *QuestionAction {
 	if !a.Deadline.IsZero() {
 		a.UndoUntil = QuestionTime(a.Deadline)
 	}
-	a.CanUndo = a.State == AnswerPending && now.Before(a.Deadline)
+	a.CanUndo = a.canUndo(now)
+	a.WaitingSince = a.waitingSince()
 	a.Access = auth.DeferredAccess{}
+	a.ReadRetry = nil
 	return &a
 }
 
@@ -225,7 +233,7 @@ func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, 
 			return QuestionAction{}, err
 		}
 		if existing != nil {
-			if !in.Cancel || existing.State != AnswerPending || !r.now().Before(existing.Deadline) {
+			if !in.Cancel || !existing.canUndo(r.now()) {
 				return resolvedAnswer(*existing, in.Cancel)
 			}
 			if existing.Kind == mergeCommand {
@@ -329,6 +337,7 @@ func (r *runner) finishAction(a QuestionAction, state, reason string) *QuestionA
 func (r *runner) finishActionWithReason(a QuestionAction, state, code, reason string) *QuestionAction {
 	a.State, a.ReasonCode, a.Reason = state, code, reason
 	a.Access = auth.DeferredAccess{}
+	a.ReadRetry = nil
 	now := r.now()
 	started := a.Deadline.Add(-answerDelay)
 	if a.Deadline.IsZero() {
@@ -349,12 +358,9 @@ func (r *runner) finishActionWithReason(a QuestionAction, state, code, reason st
 }
 
 var mergeFailureReasons = map[string]string{
-	"decision_expired":        "The decision expired before it could be sent to GitLab. Check the merge request and decide again.",
 	"merge_request_changed":   "The merge request changed or was decided in GitLab. Check its current state.",
 	"merge_refused":           "GitLab refused the decision. Check the merge request before trying again.",
 	"gitlab_forbidden":        "GitLab did not allow this decision.",
-	"gitlab_limited":          "GitLab is limiting requests. Try again later.",
-	"gitlab_unavailable":      "GitLab could not be reached before the decision was sent.",
 	"outcome_unconfirmed":     "GitLab did not confirm the decision. Check the merge request in GitLab before deciding again.",
 	"question_withdrawn":      "The agent withdrew the merge request before the decision was sent.",
 	"room_closed":             "The conversation ended before the decision was sent.",
@@ -408,6 +414,9 @@ func (s *answerSchedule) next(r *runner) <-chan time.Time {
 	var due time.Time
 	consider := func(a *QuestionAction) {
 		at := a.Deadline
+		if a.ReadRetry != nil && !a.ReadRetry.At.IsZero() {
+			at = a.ReadRetry.At
+		}
 		if retry, ok := s.retry[a]; ok {
 			if retry.IsZero() {
 				return
@@ -475,12 +484,19 @@ func (s *answerSchedule) execute(r *runner) {
 		}
 		s.retry[a] = time.Time{}
 		if a.Decision != MergeReturn {
-			// The watch might be blocked. Expire the card independently of the
-			// next observation, on the first tick strictly past the limit.
-			s.retry[a] = a.Deadline.Add(decisionMaxDelay + time.Millisecond)
+			// A failed local save can leave the same pending pointer in place
+			// without scheduling a fresh attempt. Bound this fallback too.
+			s.retry[a] = minTime(r.now().Add(mergeWatchPeriod), a.Deadline.Add(decisionMaxDelay))
 		}
 		if m := r.conv.mergeRequest(a.Number); m != nil && m.Action == a {
-			r.service.mergeWatches[m.Host].wakeUp()
+			watch := r.service.mergeWatches[m.Host]
+			if a.Decision == MergeReturn {
+				if a.ReadRetry == nil {
+					watch.wakeUp()
+				}
+			} else if watch != nil {
+				wakeWatch(watch.preflight)
+			}
 		}
 		return
 	}

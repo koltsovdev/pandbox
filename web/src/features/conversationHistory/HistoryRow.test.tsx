@@ -250,7 +250,7 @@ it("says Uploading… only while a file uploads, and Not uploaded for a waiting 
   expect(requests).not.toContain("build.log");
 });
 
-const emptyQuestions: Questions = { available: true, failed: false, missed: [], dismiss: vi.fn(), reload: vi.fn(), answer: vi.fn(), undo: vi.fn(), show: vi.fn(),
+const emptyQuestions: Questions = { available: true, failed: false, missed: [], waiting: [], dismiss: vi.fn(), reload: vi.fn(), answer: vi.fn(), undo: vi.fn(), show: vi.fn(),
   away: new Set(), errors: new Map(), drafts: createDrafts() };
 const room = { conversation_id: "pair", at: peer.at, role: "primary", agent: "claude" } as const;
 const asked: HistoryEvent = { ...room, seq: 1, type: "user.question", data: {
@@ -332,6 +332,21 @@ it("follows a merge request from its checks to the decision", () => {
   fireEvent.click(card.getByRole("button", { name: "Decide" }));
   expect(show).toHaveBeenCalledWith(18);
   expect(row([checks, open], { away: new Set(["pair:18"]) }).getByText("Sending your decision…")).toBeVisible();
+  const undo = vi.fn();
+  const decision = { key: "pair:18", title: "!12 Retry once", actionId: "a", status: "Waiting for GitLab", undo };
+  const waiting = row([checks, open], { away: new Set(["pair:18"]), waiting: [decision] });
+  expect(waiting.getByText("Waiting for GitLab")).toBeVisible();
+  expect(waiting.queryByText("Sending your decision…")).toBeNull();
+  expect(waiting.queryByRole("button", { name: "Decide" })).toBeNull();
+  fireEvent.click(waiting.getByRole("button", { name: "Undo" }));
+  expect(undo).toHaveBeenCalledOnce();
+  const failed = row([checks, open], { away: new Set(["pair:18"]), waiting: [{ ...decision, undoFailed: true }] });
+  expect(failed.getByRole("alert")).toHaveTextContent("Couldn’t confirm Undo. Try again.");
+  expect(failed.getByRole("button", { name: "Undo" })).toBeEnabled();
+  const undoProblem = "Too late to undo. The decision was already sent.";
+  const sent = row([checks, open], { away: new Set(["pair:18"]), lateUndoKey: decision.key, undoProblem });
+  expect(sent.getByRole("alert")).toHaveTextContent(undoProblem);
+  expect(sent.queryByRole("button", { name: "Undo" })).toBeNull();
   const merged = row([checks, open, phase(3, "merged", { answer: "Thanks!" })]);
   expect(merged.getByText(/^Merged/)).toBeVisible();
   expect(merged.getByText("Thanks!")).toBeVisible();

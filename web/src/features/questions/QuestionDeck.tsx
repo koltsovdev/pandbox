@@ -11,7 +11,7 @@ import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
 import { cardSelection } from "./cardSelection";
 import { DeckFooter } from "./DeckFooter";
 import { MergeCard } from "./MergeCard";
-import { actionAnswer, isMerge, mergeAndDeleteChoice, mergeLabels, type OpenCard } from "./mergeDecision";
+import { actionAnswer, isMerge, isWaiting, mergeAndDeleteChoice, mergeLabels, type OpenCard } from "./mergeDecision";
 import { isAnswer, keyOf, matchesAnswer, useQuestions } from "./questionsContext";
 import { useDeckGestures, type Direction } from "./useDeckGestures";
 import "./deck.css";
@@ -47,7 +47,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
   sessions: readonly Session[]; wanted?: number; now: number; voice?: AnswerVoice;
   onOpen: (session: Session) => void; onAnswered: () => void;
 }) {
-  const { list, missed, away, held, errors, drafts, answer, undo } = useQuestions();
+  const { list, missed, away, held, waiting, errors, drafts, answer, undo } = useQuestions();
   const reducedMotion = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -76,7 +76,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
       const key = keyOf(question);
       const { action } = question;
       const draft = drafts.get(key);
-      const writing = isAnswer(draft) && (action.state !== "executing" || !matchesAnswer(draft, actionAnswer(action)));
+      const writing = isAnswer(draft) && ((action.state !== "executing" && !isWaiting(action)) || !matchesAnswer(draft, actionAnswer(action)));
       if (action.state === "checking" || (!question.local && (editing === key || writing))) {
         // Keep the same keyed field mounted while another device decides.
         const at = previousOrder.current.indexOf(key);
@@ -145,12 +145,25 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     if (pointerClick.current && Date.now() - lastClick.current < doubleClickMs) return;
     if (decide() && pointerClick.current) lastClick.current = Date.now();
   };
-  const takeBack = async () => {
-    const question = await undo();
+  const showRestored = (question?: OpenCard) => {
     if (!question || focusedField()) return;
     setLeaving(undefined);
     select(keyOf(question));
   };
+  const takeBack = async (cancel = undo) => showRestored(await cancel());
+
+  // The list may confirm our Undo before the HTTP response arrives.
+  const previousWaiting = useRef(waiting);
+  useLayoutEffect(() => {
+    const previous = previousWaiting.current;
+    previousWaiting.current = waiting;
+    for (const item of previous) {
+      if (!item.undoing) continue;
+      const restored = list?.open.find(question => keyOf(question) === item.key);
+      const action = restored?.last_action;
+      if (action?.state === "cancelled" && action.action_id === item.actionId) showRestored(restored);
+    }
+  }, [list, waiting]);
 
   useEffect(() => {
     if (!leaving) return;

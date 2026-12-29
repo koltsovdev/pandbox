@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	mr "github.com/koltsovdev/pandbox/internal/mergerequest"
 )
@@ -15,15 +16,30 @@ func pullEndpoint(ref mr.MergeRequestRef) string {
 	return fmt.Sprintf("/repos/%s/pulls/%d", ref.Project, ref.IID)
 }
 
+type rateLimitError struct{ until time.Time }
+
+func (*rateLimitError) Error() string                            { return ErrRateLimited.Error() }
+func (*rateLimitError) Unwrap() error                            { return ErrRateLimited }
+func (e *rateLimitError) RetryAfter(now time.Time) time.Duration { return max(0, e.until.Sub(now)) }
+
+func (p *ratePause) limited() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return &rateLimitError{until: p.until}
+}
+
 func (c *Client) write(ctx context.Context, token, method, path string, body, result any) error {
 	if c.writePause.active(c.now()) {
-		return ErrRateLimited
+		return c.writePause.limited()
 	}
-	header, err := c.call(ctx, token, method, path, nil, body, result)
-	if errors.Is(err, ErrRateLimited) {
-		c.writePause.set(c.now(), header)
-	}
-	return err
+	return mr.WriteOnce(ctx, func(ctx context.Context) error {
+		header, err := c.call(ctx, token, method, path, nil, body, result)
+		if errors.Is(err, ErrRateLimited) {
+			c.writePause.set(c.now(), header)
+			return c.writePause.limited()
+		}
+		return err
+	})
 }
 
 func (c *Client) Close(ctx context.Context, ownerID string, ref mr.MergeRequestRef) error {
@@ -31,54 +47,49 @@ func (c *Client) Close(ctx context.Context, ownerID string, ref mr.MergeRequestR
 		return mr.ErrInvalidRequest
 	}
 	if c.writePause.active(c.now()) {
-		return ErrRateLimited
+		return c.writePause.limited()
 	}
 	token, err := c.tokens.GitHubToken(ctx, ownerID)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", mr.ErrNotSent, err)
 	}
 	return c.write(ctx, token, http.MethodPatch, pullEndpoint(ref), map[string]string{"state": "closed"}, nil)
 }
 
-const mergeDetails = `query($owner:String!, $name:String!, $number:Int!) {
- repository(owner:$owner,name:$name) { id ` + mergeMethods + `
-  pullRequest(number:$number) { headRefName headRefOid isCrossRepository }
- }
-}`
-
-// Merge pins both the merge and the optional cleanup to the reviewed SHA.
-// Read the repository settings again because they can change after review.
+// The immediate path has no preflight of its own.
 func (c *Client) Merge(ctx context.Context, ownerID string, ref mr.MergeRequestRef, sha string, deleteBranch bool) error {
 	if !validProject(ref.Project) || ref.IID <= 0 || strings.TrimSpace(sha) == "" {
 		return mr.ErrInvalidRequest
 	}
-	// Do not spend a GraphQL request on a merge we cannot write.
-	if c.writePause.active(c.now()) || c.graphPause.active(c.now()) {
-		return ErrRateLimited
+	if c.writePause.active(c.now()) {
+		return c.writePause.limited()
+	}
+	answers, err := c.ReadMergeRequests(ctx, ownerID, []mr.MergeRequestQuery{{MergeRequestRef: ref}})
+	if err != nil {
+		return err
+	}
+	if answers[0].Err != nil {
+		return answers[0].Err
+	}
+	seen := answers[0].MergeRequest
+	if seen == nil {
+		return mr.ErrResourceNotFound
+	}
+	if seen.SHA != sha {
+		return mr.ErrChanged
+	}
+	return c.MergePrepared(ctx, ownerID, ref, seen, deleteBranch)
+}
+
+// MergePrepared goes straight to the guarded PUT after the durable fence.
+func (c *Client) MergePrepared(ctx context.Context, ownerID string, ref mr.MergeRequestRef, seen *mr.MergeRequest, deleteBranch bool) error {
+	sha, method := seen.SHA, seen.MergeMethod
+	if !validProject(ref.Project) || ref.IID <= 0 || sha == "" || method == "" || seen.RepositoryID == "" {
+		return mr.ErrInvalidRequest
 	}
 	token, err := c.tokens.GitHubToken(ctx, ownerID)
 	if err != nil {
-		return err
-	}
-	owner, name, _ := strings.Cut(ref.Project, "/")
-	response, err := c.graphQL(ctx, token, graphQuery{Query: mergeDetails, Variables: map[string]any{"owner": owner, "name": name, "number": ref.IID}})
-	if err != nil {
-		return err
-	}
-	repo, err := response.repository("repository")
-	if err != nil {
-		return err
-	}
-	pr := repo.PullRequest
-	if pr == nil || pr.HeadRefOID == "" || repo.ID == "" || pr.IsCrossRepository == nil {
-		return errIncomplete
-	}
-	if pr.HeadRefOID != sha {
-		return mr.ErrChanged
-	}
-	method := repo.method()
-	if method == "" {
-		return mr.ErrInvalidRequest
+		return fmt.Errorf("%w: %w", mr.ErrNotSent, err)
 	}
 	var result struct{ Merged bool }
 	err = c.write(ctx, token, http.MethodPut, pullEndpoint(ref)+"/merge", map[string]string{"sha": sha, "merge_method": method}, &result)
@@ -88,8 +99,8 @@ func (c *Client) Merge(ctx context.Context, ownerID string, ref mr.MergeRequestR
 	if !result.Merged {
 		return mr.ErrInvalidRequest
 	}
-	if deleteBranch && !*pr.IsCrossRepository && pr.HeadRefName != "" {
-		if err := c.deleteHead(ctx, token, repo.ID, pr.HeadRefName, sha); err != nil {
+	if deleteBranch && !seen.IsCrossRepository && seen.SourceBranch != "" {
+		if err := c.deleteHead(ctx, token, seen.RepositoryID, seen.SourceBranch, sha); err != nil {
 			slog.Warn("GitHub pull request merged but branch deletion failed", "project", ref.Project, "number", ref.IID, "error", err)
 		}
 	}

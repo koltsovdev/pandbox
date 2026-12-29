@@ -4,7 +4,7 @@ import { Button } from "../../ui/Button";
 import { optionName } from "./answers";
 import { decisionLabel, isMerge, mergeLabels } from "./mergeDecision";
 import type { DeckItem } from "./QuestionDeck";
-import { keyOf, undoMs, useQuestions, type HeldAnswer } from "./questionsContext";
+import { keyOf, undoFailedMessage, undoMs, useQuestions, type HeldAnswer, type QuestionState } from "./questionsContext";
 
 function UndoBar({ held, onUndo }: { held: HeldAnswer; onUndo: () => void }) {
   const { question, answer, remote, more = 0 } = held;
@@ -30,21 +30,32 @@ function unsentText({ question, missed }: DeckItem, unconfirmed = false) {
 
 export function DeckFooter({ cards, currentKey, dictating, onUndo, onShow, children }: {
   cards: readonly DeckItem[]; currentKey?: string; dictating: boolean;
-  onUndo: () => void; onShow: (key: string) => void; children: ReactNode;
+  onUndo: (cancel?: QuestionState["undo"]) => void; onShow: (key: string) => void; children: ReactNode;
 }) {
-  const { held, errors, undoProblem } = useQuestions();
+  const { held, waiting, errors, undoProblem } = useQuestions();
   // What the user must know about another card: its answer is not accepted.
   const unsent = cards.find(item => item.key !== currentKey && (item.missed || errors.has(item.key)));
   return <div className="deck-bottom">
     <VisuallyHidden role="status">{held?.remote
       ? `${isMerge(held.question) ? "Decision made" : "Answered"} on another device. You can undo it for a few seconds.`
       : held ? `${isMerge(held.question) ? "Decision" : "Answer"} taken. You can undo it for a few seconds.` : ""}</VisuallyHidden>
-    {held && <UndoBar key={`${keyOf(held.question)}:${held.until}`} held={held} onUndo={onUndo} />}
+    {held && <UndoBar key={`${keyOf(held.question)}:${held.until}`} held={held} onUndo={() => onUndo()} />}
+    {waiting.length > 0 && <div className="deck-waiting-list">
+      {waiting.map(({ title, status, actionId, undo, undoing, undoFailed }) =>
+        <div className="deck-undo deck-waiting" key={actionId} role="group" aria-label={title}>
+          <div className="deck-waiting-copy">
+            <span>{status}</span>
+            <strong className="deck-undo-text" dir="auto" title={title}>{title}</strong>
+            {undoFailed && <span role="alert">{undoFailedMessage}</span>}
+          </div>
+          <Button appearance="compact" variant="secondary" disabled={undoing} onClick={() => onUndo(undo)}>Undo</Button>
+        </div>)}
+    </div>}
     {undoProblem && <p className="deck-unsent" role="alert">{undoProblem}</p>}
     {unsent && <p className="deck-unsent" role="alert">
       <span>{unsentText(unsent, errors.get(unsent.key)?.unconfirmed)}</span>
       <Button variant="link" disabled={dictating} onClick={() => onShow(unsent.key)}>Show</Button>
     </p>}
-    {!held && !undoProblem && !unsent && children}
+    {!held && !waiting.length && !undoProblem && !unsent && children}
   </div>;
 }

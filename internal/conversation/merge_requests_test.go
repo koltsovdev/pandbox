@@ -99,6 +99,10 @@ func (g *fakeGitLab) Merge(_ context.Context, owner string, ref gitlab.MergeRequ
 	return g.change(fmt.Sprintf("%s merge !%d %s delete=%t", owner, ref.IID, sha, deleteBranch), ref, func(m *gitlab.MergeRequest) { m.State, m.MergeSHA = "merged", "merge-of-"+sha })
 }
 
+func (g *fakeGitLab) MergePrepared(ctx context.Context, owner string, ref gitlab.MergeRequestRef, seen *gitlab.MergeRequest, deleteBranch bool) error {
+	return g.Merge(ctx, owner, ref, seen.SHA, deleteBranch)
+}
+
 func (g *fakeGitLab) Close(_ context.Context, owner string, ref gitlab.MergeRequestRef) error {
 	return g.change(fmt.Sprintf("%s close !%d", owner, ref.IID), ref, func(m *gitlab.MergeRequest) { m.State = "closed" })
 }
@@ -164,6 +168,7 @@ func (rs mergeRooms) read() {
 	rs.t.Helper()
 	for host := range rs.service.mergeWatches {
 		rs.service.readMergeRequests(context.Background(), host)
+		rs.service.readDecisions(context.Background(), host)
 	}
 }
 

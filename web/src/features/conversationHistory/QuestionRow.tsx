@@ -3,7 +3,7 @@ import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
 import { decisionName, mergeLabels } from "../questions/mergeDecision";
 import { chosenOption, QuestionOutcome, UnsentAnswer } from "../questions/QuestionOutcome";
-import { keyOf, questionKey, useQuestions, type AnswerError } from "../questions/questionsContext";
+import { keyOf, questionKey, undoFailedMessage, useQuestions, type AnswerError } from "../questions/questionsContext";
 import { Card } from "./HistoryCard";
 import { numberField, questionNumber, textField, type HistoryRow } from "./rows";
 
@@ -61,7 +61,7 @@ const mergePhases: Record<string, string> = {
 };
 
 function MergeRow({ row, active }: { row: HistoryRow; active: boolean }) {
-  const { last, target, key, away, error, missed, time, show } = useCardRow(row);
+  const { last, target, key, away, error, missed, time, show, waiting, undoProblem, lateUndoKey } = useCardRow(row);
   const phase = textField(last.data, "phase") ?? "";
   const open = phase === "open";
   const waits = open || phase === "checks";
@@ -69,14 +69,19 @@ function MergeRow({ row, active }: { row: HistoryRow; active: boolean }) {
   const url = textField(last.data, "merge_url") ?? textField(row.event.data, "merge_url");
   const labels = mergeLabels(/^https:\/\/github\.com\//i.test(url ?? "") ? "github" : undefined);
   const name = phase === "failed" ? `${labels.checks} failed` : mergePhases[phase] ?? phase;
+  const decision = waits && waiting.find(item => item.key === key);
   const status: ReactNode = !waits ? <>{name} {time}</>
+    : decision ? decision.status
     : open && away ? "Sending your decision…" : open && error ? `Your decision ${notSent(error)}` : name;
+  const notice = decision ? decision.undoFailed && undoFailedMessage : waits && lateUndoKey === key && undoProblem;
   const comment = textField(last.data, "answer") ?? textField(last.data, "close_reason");
   return <Card title={labels.request} status={status}>
     <div className="question-row">
       <a className="question-text" dir="auto" href={url} target="_blank" rel="noreferrer">{textField(last.data, "question")}</a>
+      {decision && <Button appearance="compact" variant="secondary" disabled={decision.undoing} onClick={() => void decision.undo()}>Undo</Button>}
       {open && active && !away && <Button appearance="compact" onClick={() => show(target.number)}>Decide</Button>}
     </div>
+    {notice && <p className="question-note" role="alert">{notice}</p>}
     {waits && !active && inactive}
     {comment && <p className="question-comment" dir="auto">{comment}</p>}
     {missed.some(question => keyOf(question) === key) && <UnsentAnswer target={target} name={choice => choice ? decisionName(choice) : undefined} />}

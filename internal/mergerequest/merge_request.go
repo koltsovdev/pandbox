@@ -2,12 +2,17 @@
 package mergerequest
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/http/httptrace"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
 var (
+	ErrNotSent               = errors.New("host write was not sent")
 	ErrNotMergeRequest       = errors.New("the link does not name a merge request")
 	ErrAuthorizationRejected = errors.New("authorization was rejected")
 	ErrResourceNotFound      = errors.New("resource was not found")
@@ -15,6 +20,21 @@ var (
 	ErrInvalidRequest        = errors.New("request was rejected")
 	ErrChanged               = errors.New("resource has changed")
 )
+
+// WriteOnce distinguishes a failed connection attempt from an ambiguous
+// write. Absence of tracing (e.g. a custom transport) proves nothing.
+func WriteOnce(ctx context.Context, send func(context.Context) error) error {
+	var connecting, connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { connecting.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	err := send(ctx)
+	if err != nil && connecting.Load() && !connected.Load() {
+		return fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
+	return err
+}
 
 // The states of a merge request.
 const (
@@ -47,6 +67,9 @@ type MergeRequest struct {
 	// such as mergeable, conflict or not_approved.
 	MergeStatus string
 	MergeMethod string // the method the host will use, if known
+	// GitHub branch cleanup uses the same observation that approved the PUT.
+	RepositoryID      string
+	IsCrossRepository bool
 	// SHA is the head of its changes, MergeSHA the merge commit: empty
 	// before the merge, and after one that made no commit.
 	SHA, MergeSHA               string
