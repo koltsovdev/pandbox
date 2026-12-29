@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, Suspense, useContext, useState, type ReactNode } from "react";
+import { lazySection } from "../../lazySection";
 import { AGENTS, type AgentKind } from "../../agents";
 import { selectionLabels, useAgentCatalog } from "../../agentCatalog";
 import { api, type EnvironmentProfile, type Session } from "../../api";
@@ -11,7 +12,7 @@ import { useCopyText } from "../../ui/useCopyText";
 import type { WorkspaceCoordinator } from "../../workspaceStream";
 import { useProtectedRead } from "../auth/useProtectedRead";
 import { subscribeProfiles } from "../new-sandbox/profileSource";
-import { StatisticsChart, type Metric } from "../statistics/StatisticsChart";
+import type { Metric } from "../statistics/StatisticsChart";
 import { gib, vcpu } from "../statistics/series";
 import type { MetricCoverage } from "../statistics/types";
 import type { StatisticsCursor } from "../statistics/useStatisticsCursor";
@@ -72,13 +73,22 @@ function When({ value, now }: { value: string; now: number }) {
   return <Tooltip label={formatDateTime(value)}><span className="about-sandbox-when">{relativeTime(value, now)}</span></Tooltip>;
 }
 
+type ChartView = typeof import("../statistics/StatisticsChart").StatisticsChart;
+const ChartContext = createContext<ChartView | null | undefined>(undefined);
+const WithCharts = lazySection<{ children: ReactNode }>("AboutSandboxCharts", async () => {
+  const { StatisticsChart } = await import("../statistics/StatisticsChart");
+  return ({ children }) => <ChartContext.Provider value={StatisticsChart}>{children}</ChartContext.Provider>;
+}, ({ children }) => <ChartContext.Provider value={null}>{children}</ChartContext.Provider>);
+
 // The Statistics page's chart for this sandbox alone, over its default hour.
 function Chart({ metric, trace, period }: { metric: Metric; trace: Trace; period: [number, number] }) {
+  const StatisticsChart = useContext(ChartContext);
   const [cursor, setCursor] = useState<StatisticsCursor | null>(null);
-  return <div className="statistics-design about-sandbox-chart">
-    <StatisticsChart metric={metric} variant="sandbox" window={period} range="1h" reading={trace.points.at(-1)?.reading ?? "—"}
-      available={trace.points.length > 0} host={{ points: trace.points, step: trace.step }} overlay={{ points: [], step: trace.step }}
-      capacity={trace.capacity} cursor={cursor} onCursorChange={setCursor} />
+  return <div className="statistics-design about-sandbox-chart" aria-busy={StatisticsChart === undefined}>
+    {StatisticsChart === null ? <Muted>Chart unavailable</Muted> : StatisticsChart &&
+      <StatisticsChart metric={metric} variant="sandbox" window={period} range="1h" reading={trace.points.at(-1)?.reading ?? "—"}
+        available={trace.points.length > 0} host={{ points: trace.points, step: trace.step }} overlay={{ points: [], step: trace.step }}
+        capacity={trace.capacity} cursor={cursor} onCursorChange={setCursor} />}
   </div>;
 }
 
@@ -227,7 +237,8 @@ export function AboutSandbox({ onClose, sandbox, workspace, agents, messenger }:
         <h3 id="about-sandbox-resources">Resources</h3>
         {running && compute && timeZone && <span className="about-sandbox-zone">{timeZone}</span>}
       </div>
-      {resources}
+      {/* Load alongside the statistics subscription. Readings stay visible even if the chart import fails. */}
+      {running ? <Suspense fallback={resources}><WithCharts>{resources}</WithCharts></Suspense> : resources}
     </section>
     <section aria-labelledby="about-sandbox-workspace">
       <h3 id="about-sandbox-workspace">Workspace</h3>
