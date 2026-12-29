@@ -35,7 +35,6 @@ func Do[T any](client *http.Client, req *http.Request, host, operation string, r
 	var attempts int
 	var transient bool
 	for {
-		transient = false
 		if err = ctx.Err(); err != nil {
 			break
 		}
@@ -67,9 +66,7 @@ func Do[T any](client *http.Client, req *http.Request, host, operation string, r
 		response, sendErr := client.Do(request)
 		// Only the wait for headers borrows from the next attempt. A slow
 		// body keeps the original budget once the server has answered.
-		if headers != nil && !headers.Stop() && ctx.Err() == nil && errors.Is(sendErr, context.Canceled) {
-			sendErr = context.DeadlineExceeded
-		}
+		headersExpired := headers != nil && !headers.Stop()
 		var body responseBody
 		if response != nil {
 			tr.mark("body")
@@ -78,6 +75,10 @@ func Do[T any](client *http.Client, req *http.Request, host, operation string, r
 			response.Body = &body
 		}
 		result, err = handle(response, sendErr)
+		// If headers raced the timer, the body read may see the cancellation.
+		if headersExpired && ctx.Err() == nil && errors.Is(err, context.Canceled) {
+			err = context.DeadlineExceeded
+		}
 		if response != nil {
 			response.Body.Close()
 		}
@@ -187,7 +188,7 @@ func (tr *trace) log(ctx context.Context, host, operation string, attempts int, 
 	tr.mu.Lock()
 	phase, connection := tr.phase, tr.connection
 	tr.mu.Unlock()
-	slog.Log(ctx, level, "Repository host request", "event", "host_request", "host", host,
+	slog.Log(ctx, level, "Repository host request", "event", "host_request", "repository_host", host,
 		"operation", operation, "outcome", outcome, "phase", phase, "connection", connection,
 		"attempts", attempts, "failure_status", tr.status, "duration_ms", duration.Milliseconds())
 }

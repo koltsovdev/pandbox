@@ -660,6 +660,7 @@
   "_remaining_budget_ms": "number",
   "_remaining_ms": "number",
   "_renewed": "boolean",
+  "_repository_host": "string",
   "_repository_route": "string",
   "_request_context": "string",
   "_request_count": "number",
