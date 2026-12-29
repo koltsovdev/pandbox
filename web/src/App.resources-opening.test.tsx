@@ -132,9 +132,8 @@ function sectionFixture() {
   const load = vi.fn<() => Promise<() => ReactNode>>().mockRejectedValue(new TypeError("Module unavailable"));
   const loaded = () => <p>Section ready</p>;
   sessionStorage.clear();
-  async function open() {
-    // A new module instance simulates navigation in the same browser tab.
-    const Section = lazySection("ResourcesTab", load);
+  // A new module instance simulates navigation in the same browser tab.
+  async function open(Section = lazySection("ResourcesTab", load)) {
     let view: ReturnType<typeof render>;
     await act(async () => {
       view = render(<StrictMode><SectionRecovery.Provider value={workspace}>
@@ -146,6 +145,20 @@ function sectionFixture() {
   return { open, outbox, drafts, snapshot, probe, load, loaded, reload: workspace.reload,
     notify: () => act(() => { for (const listener of listeners) listener(); }) };
 }
+
+it("keeps optional content local on import failure and retries when reopened", async () => {
+  const { open, load, loaded, reload, probe } = sectionFixture();
+  const Section = lazySection("Optional", load, () => <p>Chart unavailable</p>);
+  const close = await open(Section);
+  expect(screen.getByText("Chart unavailable")).toBeVisible();
+  expect(probe).not.toHaveBeenCalled();
+  expect(reload).not.toHaveBeenCalled();
+  expect(load).toHaveBeenCalledTimes(1);
+  close();
+  load.mockResolvedValueOnce(loaded);
+  await open(Section);
+  expect(screen.getByText("Section ready")).toBeVisible();
+});
 
 it("reloads the current address only once per failing section until a successful import", async () => {
   const { open, load, loaded, reload } = sectionFixture();

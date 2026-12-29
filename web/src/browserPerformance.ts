@@ -50,14 +50,28 @@ function source(entry: PerformanceResourceTiming) {
   return entry.decodedBodySize > 0 ? "cache" : "unknown";
 }
 
-function resources(entries: PerformanceEntry[], main?: string) {
+function startupScripts(entries: PerformanceEntry[]) {
+  const urls = new Set<string>();
+  for (const script of document.querySelectorAll<HTMLScriptElement>("script[src]")) urls.add(script.src);
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel~="modulepreload"][href]')) urls.add(link.href);
+  const scripts = (entries as PerformanceResourceTiming[]).filter(entry =>
+    urls.has(entry.name) && entry.responseEnd > 0 && entry.responseEnd >= entry.startTime);
+  if (!scripts.length) return;
+  const start = Math.min(...scripts.map(entry => entry.startTime));
+  const network = scripts.filter(entry => entry.transferSize > 0);
+  const first = Math.min(...(network.length ? network : scripts).map(entry => entry.responseStart).filter(time => time > 0));
+  const end = Math.max(...scripts.map(entry => entry.responseEnd));
+  const bytes = scripts.reduce((sum, entry) => sum + (entry.transferSize ?? 0), 0);
+  record({
+    group: "main", outcome: bytes > 0 ? "network" : scripts.every(entry => source(entry) === "cache") ? "cache" : "unknown",
+    total_ms: Math.round(end - start), first_ms: Number.isFinite(first) ? Math.round(first - start) : undefined, bytes,
+  });
+}
+
+function resources(entries: PerformanceEntry[]) {
   for (const item of entries) {
     const entry = item as PerformanceResourceTiming;
     if (entry.startTime < since) continue;
-    if (main && entry.name === main) {
-      timing(entry, "main", source(entry));
-      continue;
-    }
     if (entry.initiatorType !== "fetch") continue;
     const url = new URL(entry.name, location.href);
     if (url.origin !== location.origin || !/^\/(api\/)?v1\//.test(url.pathname)) continue;
@@ -80,10 +94,11 @@ export function enablePerformance(enabled: boolean) {
   try {
     const nav = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
     if (nav && !since) timing(nav, "document", source(nav));
-    const main = document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.src;
     // Include requests completed before auth/me, without observing anything
     // until Manager explicitly enables metrics.
-    resources(performance.getEntriesByType("resource"), main);
+    const entries = performance.getEntriesByType("resource");
+    if (!since) startupScripts(entries);
+    resources(entries);
     if (typeof PerformanceObserver !== "undefined") {
       observer = new PerformanceObserver((list, current) => {
         if (current === observer) resources(list.getEntries());

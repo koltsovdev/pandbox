@@ -172,7 +172,7 @@ it("shows this sandbox's disk, CPU in vCPU, memory and uptime, marks partial mea
   await expectRow(dialog, "CPU now", /^0\.46 vCPU(?! ·)/);
   await expectRow(dialog, "Memory now", /^1\.6 GiB · partial measurement/);
   await expectRow(dialog, "Uptime", "2 d 3 h");
-  for (const chart of ["Disk", "CPU", "RAM"]) expect(within(dialog).getByRole("img", { name: new RegExp(`^${chart} over 1h`) })).toBeInTheDocument();
+  for (const chart of ["Disk", "CPU", "RAM"]) expect(await within(dialog).findByRole("img", { name: new RegExp(`^${chart} over 1h`) })).toBeInTheDocument();
   expect(within(dialog).getAllByText("UTC")).toHaveLength(1);
 });
 

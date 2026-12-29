@@ -71,7 +71,7 @@
 
 /* Resources: the value, then the Statistics page's own chart for this sandbox. */
 .about-sandbox-metric { display: grid; gap: .3rem; min-width: 0; }
-.about-sandbox-chart.statistics-design { display: block; width: 100%; }
+.about-sandbox-chart.statistics-design { display: block; width: 100%; min-height: 7rem; }
 .about-sandbox .statistics-metric[data-variant="sandbox"] { padding: 0; border: 0; background: none; }
 .about-sandbox .statistics-metric[data-variant="sandbox"] .statistics-plot { margin-top: 0; }
 .about-sandbox .statistics-metric[data-variant="sandbox"] .statistics-chart { height: 7rem; }

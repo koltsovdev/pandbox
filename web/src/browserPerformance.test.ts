@@ -75,3 +75,35 @@ it("measures one live workspace, the entry script, navigation and API groups onl
     script.remove();
   }
 });
+
+it.each([
+  { preload: "network", responseStart: 21, transferSize: 240, bytes: 340 },
+  { preload: "cache", responseStart: 11, transferSize: 0, bytes: 100 },
+  { preload: "missing size", responseStart: 11, transferSize: undefined, bytes: 100 },
+])("measures the startup span and first network response with preload source $preload", async ({ responseStart, transferSize, bytes }) => {
+  vi.resetModules();
+  const { enablePerformance, takePerformance } = await import("./browserPerformance");
+  const script = document.createElement("script");
+  script.src = "/assets/app.js";
+  const lib = document.createElement("link");
+  lib.rel = "modulepreload";
+  lib.href = "/assets/lib.js";
+  document.head.append(script, lib);
+  const entries = [
+    { name: script.src, startTime: 15, responseStart: 19, responseEnd: 35, transferSize: 100 },
+    { name: lib.href, startTime: 10, responseStart, responseEnd: 50, transferSize },
+    { name: location.origin + "/assets/graphs.js", startTime: 1, responseEnd: 99, transferSize: 500 },
+  ];
+  vi.stubGlobal("performance", { now: () => 80, getEntriesByType: (type: string) => type === "resource" ? entries : [] });
+  try {
+    enablePerformance(true);
+    expect(takePerformance().samples).toEqual([
+      { group: "main", outcome: "network", total_ms: 40, first_ms: 9, bytes },
+    ]);
+  } finally {
+    enablePerformance(false);
+    script.remove();
+    lib.remove();
+    vi.unstubAllGlobals();
+  }
+});

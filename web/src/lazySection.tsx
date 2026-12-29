@@ -73,7 +73,11 @@ function SectionUnavailable({ storageKey, reachable, retry }: { storageKey: stri
 
 // Handle only the import rejection. Errors rendering the loaded component
 // must still surface. A retry gets a fresh lazy component, even in this tab.
-export function lazySection<Props extends object>(name: string, load: () => Promise<ComponentType<Props>>) {
+export function lazySection<Props extends object>(
+  name: string,
+  load: () => Promise<ComponentType<Props>>,
+  Unavailable?: ComponentType<Props>,
+) {
   const storageKey = `pandbox:section-reload:${name}`;
   type Attempt = { input: Props; retry: () => void };
   function attempt() {
@@ -83,6 +87,14 @@ export function lazySection<Props extends object>(name: string, load: () => Prom
         try { sessionStorage.removeItem(storageKey); } catch { /* Storage is optional. */ }
         return { default: ({ input }: Attempt) => <View {...input} /> };
       } catch {
+        // Optional content can keep its surrounding section usable without a page reload.
+        if (Unavailable) {
+          return { default: function Fallback({ input }: Attempt) {
+            // Retry on the next mount, only after Suspense has committed this one.
+            useEffect(() => { current = attempt(); }, []);
+            return <Unavailable {...input} />;
+          } };
+        }
         // A disconnected network can still report navigator.onLine.
         const reachable = navigator.onLine && await fetch("/", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(5000) })
           .then(response => response.ok, () => false);
