@@ -809,6 +809,7 @@ export interface PipelineJobs {
   more: boolean;
 }
 export interface QuestionList {
+  answer_max_chars?: number;
   pending?: PendingQuestion[];
   server_time?: string;
   open: Question[];
@@ -1204,6 +1205,26 @@ async function request<T>(
   auth.fence();
   auth.recovered(response.headers?.get?.("X-Request-ID") ?? undefined);
   return body as T;
+}
+
+// Keep small answers alive if the tab closes. Fetch shares 64 KiB across
+// outstanding keepalive bodies, including unrelated requests from the page.
+const maxKeepaliveAnswerBytes = 32 * 1024;
+const answerKeepaliveBudgetBytes = 60 * 1024;
+let pendingAnswerBytes = 0;
+
+async function postQuestionAction(path: string, value: object, key: string) {
+  const body = JSON.stringify({ ...value, undo: true });
+  const bytes = new TextEncoder().encode(body).length;
+  const keepalive = bytes <= maxKeepaliveAnswerBytes && pendingAnswerBytes + bytes <= answerKeepaliveBudgetBytes;
+  if (keepalive) pendingAnswerBytes += bytes;
+  try {
+    return await request<QuestionActionResponse>(path, {
+      method: "POST", headers: { "Idempotency-Key": key }, body, keepalive,
+    });
+  } finally {
+    if (keepalive) pendingAnswerBytes -= bytes;
+  }
 }
 
 export const api = {
@@ -1701,15 +1722,15 @@ export const api = {
     }),
   sandboxLimits: (signal?: AbortSignal) =>
     request<SandboxLimits>("/v1/settings/sandbox-limits", { signal, cache: "no-store" }),
-  questions: (signal?: AbortSignal) => request<QuestionList>("/v1/questions", { signal, cache: "no-store" }),
+  questions: async (signal?: AbortSignal) => {
+    const list = await request<QuestionList>("/v1/questions", { signal, cache: "no-store" });
+    if (!Array.isArray(list?.open) || !Array.isArray(list?.closed)) throw new Error("Incomplete question list");
+    return list;
+  },
   questionImage: (conversation: string, number: number, index: number, signal: AbortSignal, preview?: "card" | "thumb") =>
     request<Blob>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/images/${index}${preview ? `?preview=${preview}` : ""}`, { signal, cache: "no-store" }, undefined, "blob"),
   answerQuestion: (conversation: string, number: number, answer: { choice: number; text: string }, key: string) =>
-    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, {
-      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ ...answer, undo: true }),
-      // The user may close the tab right after answering.
-      keepalive: true,
-    }),
+    postQuestionAction(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/answer`, answer, key),
   undoQuestion: (conversation: string, number: number, key: string) =>
     request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/questions/${number}/undo`, {
       method: "POST", headers: { "Idempotency-Key": key }, keepalive: true,
@@ -1719,9 +1740,7 @@ export const api = {
       method: "POST", keepalive: true,
     }),
   decideMergeRequest: (conversation: string, number: number, decision: { action: MergeAction; sha: string; target_branch: string; text: string }, key: string) =>
-    request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/decision`, {
-      method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify({ ...decision, undo: true }), keepalive: true,
-    }),
+    postQuestionAction(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/decision`, decision, key),
   undoMergeDecision: (conversation: string, number: number, key: string) =>
     request<QuestionActionResponse>(`/v1/conversations/${encodeURIComponent(conversation)}/merge-requests/${number}/undo`, {
       method: "POST", headers: { "Idempotency-Key": key }, keepalive: true,

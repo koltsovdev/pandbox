@@ -571,6 +571,7 @@ func runMattermostSandboxE2E(t *testing.T, parent context.Context, cfg HandlerCo
 	if !questionPost.Load() {
 		t.Fatal("question checkpoint advanced without a post")
 	}
+	checkLongQuestionAnswer(t, ctx, conversations, roomID, question)
 	t.Log("PANDBOX_USER_QUESTION_PASS sandbox_mcp=true stock_rest_fixture=true")
 	// The full lifecycle fixture still needs its capacity for subsequent
 	// cases. The typed close command opens the sandbox's real close question.
@@ -783,4 +784,33 @@ func awaitMattermostInput(t *testing.T, ctx context.Context, service mattermost.
 	}
 	t.Fatal("Mattermost post did not reach conversation admission")
 	return conversation.Event{}
+}
+
+// Exercise the HTTP answer on the question the sandbox's Primary just opened.
+func checkLongQuestionAnswer(t *testing.T, ctx context.Context, service *conversation.Service, room string, question conversation.Event) {
+	t.Helper()
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.Conversations = service })
+	path := fmt.Sprintf("/v1/conversations/%s/questions/%v/answer", room, question.Data["question_id"])
+	post := func(text string) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, strings.NewReader(`{"text":" `+text+` "}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", "long-answer")
+		return f.serve(withBrowser(req, f.browser, true))
+	}
+	text := strings.Repeat("🌍", 20_000)
+	wantError(t, post(text+"🌍"), http.StatusRequestEntityTooLarge, "answer_too_long")
+	var id string
+	for range 2 {
+		response := post(text)
+		var result struct{ Message conversation.Message }
+		if response.Code != http.StatusAccepted || json.Unmarshal(response.Body.Bytes(), &result) != nil ||
+			result.Message.ID == "" || id != "" && result.Message.ID != id || !strings.HasSuffix(result.Message.Text, text) {
+			t.Fatalf("long answer or replay failed, status %d", response.Code)
+		}
+		id = result.Message.ID
+	}
+	input := awaitPrimaryEvent(t, ctx, service, room, question.Seq, conversation.EventUserInput)
+	if input.Data["message_id"] != id || !strings.HasSuffix(input.WebInputText(), text) {
+		t.Fatal("the primary's message did not contain the full answer")
+	}
 }

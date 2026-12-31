@@ -86,6 +86,15 @@ func (api questionAPI) image(w http.ResponseWriter, r *http.Request, owner strin
 	}
 }
 
+// A supplementary character may occupy twelve bytes as a JSON surrogate pair.
+const answerJSONLimit = 256 << 10
+
+func decodeAnswerJSON(w http.ResponseWriter, r *http.Request, destination any) bool {
+	return decodeJSONWithin(w, r, destination, answerJSONLimit, func() {
+		writeAPIError(w, http.StatusRequestEntityTooLarge, "answer_too_long", "The answer is too long")
+	})
+}
+
 // Only clients explicitly opting in defer the message on the server.
 func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
 	var input struct {
@@ -93,7 +102,7 @@ func (api questionAPI) answer(w http.ResponseWriter, r *http.Request, principal 
 		Choice int    `json:"choice"`
 		Text   string `json:"text"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !decodeAnswerJSON(w, r, &input) {
 		return
 	}
 	key, keyed := questionKey(w, r)
@@ -236,7 +245,7 @@ func (api questionAPI) decide(w http.ResponseWriter, r *http.Request, principal 
 		SHA          string `json:"sha"`
 		Text         string `json:"text"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !decodeAnswerJSON(w, r, &input) {
 		return
 	}
 	key, keyed := questionKey(w, r)

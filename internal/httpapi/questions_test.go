@@ -108,6 +108,13 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 	if fixture.request.Access.Version != 1 || fixture.request.Access.Generation != 1 || fixture.request.Access.DeviceID != "" {
 		t.Fatal(fixture.request)
 	}
+	fixture.err = conversation.ErrBacklog
+	backlog := call("POST", answer, `{"undo":true,"choice":1}`, nil)
+	want(backlog, http.StatusServiceUnavailable, "conversation_backlog")
+	if backlog.Header().Get("Retry-After") != "5" {
+		t.Fatal("missing retry delay")
+	}
+	fixture.err = nil
 	fixture.action.State = conversation.AnswerCancelled
 	want(call("POST", byID, "", func(r *http.Request) { r.Header.Del("Idempotency-Key") }), 200, `"state":"cancelled"`)
 	if fixture.request.ActionID != "action" || !fixture.request.Cancel || fixture.request.IdempotencyKey != "" {
@@ -224,9 +231,9 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 type answeredQuestionStore struct{ conversation.Repository }
 
 func (answeredQuestionStore) ConversationByID(_ context.Context, id string) (conversation.Conversation, error) {
-	a := &conversation.QuestionAction{ID: "original", Kind: "answer", ConversationID: id, Number: 17, Choice: 1, Text: "Send", State: conversation.AnswerExecuted}
+	a := &conversation.QuestionAction{ID: "original", Kind: "answer", ConversationID: id, Number: 17, Choice: 1, State: conversation.AnswerExecuted}
 	return conversation.Conversation{ID: id, OwnerID: auth.OwnerID, Status: conversation.StatusStopped,
-		Questions: []conversation.Question{{Number: 17, State: conversation.QuestionAnswered, Action: a}}}, nil
+		Questions: []conversation.Question{{Number: 17, State: conversation.QuestionAnswered, Answer: "Send", Action: a}}}, nil
 }
 
 func (answeredQuestionStore) CommandByKey(_ context.Context, id, key string) (conversation.Command, error) {
@@ -252,10 +259,46 @@ func TestQuestionActionReplayAfterClosure(t *testing.T) {
 	}
 	wantError(t, post("unknown"), http.StatusConflict, "question_closed")
 	got := post("accepted")
-	var result struct {
+	type actionResponse struct {
 		Action conversation.QuestionAction `json:"action"`
 	}
-	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &result) != nil || result.Action.ID != "original" || result.Action.State != conversation.AnswerExecuted || result.Action.CanUndo {
+	var result, conflict actionResponse
+	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &result) != nil || result.Action.ID != "original" ||
+		result.Action.State != conversation.AnswerExecuted || result.Action.Text != "Send" || result.Action.CanUndo {
 		t.Fatal(got.Code, got.Body)
+	}
+	undo := httptest.NewRequest(http.MethodPost, "/v1/conversations/room/questions/17/undo", nil)
+	undo.Header.Set("Idempotency-Key", "accepted")
+	late := f.serve(withBrowser(undo, f.browser, true))
+	wantError(t, late, http.StatusConflict, "undo_expired")
+	if json.Unmarshal(late.Body.Bytes(), &conflict) != nil || conflict.Action != result.Action {
+		t.Fatal("late Undo did not return the complete executed answer", late.Body)
+	}
+}
+
+func TestQuestionTextLimits(t *testing.T) {
+	engine := conversation.NewService(answeredQuestionStore{}, nil, nil, nil)
+	defer engine.Close()
+	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.Conversations = engine })
+	// Even when JSON escapes each surrogate, the conversation service
+	// decides whether the text is too long. This store has only closed cards.
+	text := strings.Repeat(`\ud83c\udf0d`, 20_000)
+	for _, path := range []string{mobileAnswerPath, mobileDecisionPath} {
+		for _, undo := range []string{"false", "true"} {
+			post := func(text string) *httptest.ResponseRecorder {
+				fields := ""
+				if path == mobileDecisionPath {
+					fields = `"action":"return","sha":"head",`
+				}
+				body := `{` + fields + `"undo":` + undo + `,"text":" ` + text + ` "}`
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Idempotency-Key", "unknown")
+				return f.serve(withBrowser(req, f.browser, true))
+			}
+			wantError(t, post(text), http.StatusConflict, "question_closed")
+			wantError(t, post(text+"🌍"), http.StatusRequestEntityTooLarge, "answer_too_long")
+			wantError(t, post(strings.Repeat("a", 256<<10)), http.StatusRequestEntityTooLarge, "answer_too_long")
+		}
 	}
 }

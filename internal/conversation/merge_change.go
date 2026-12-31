@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
@@ -19,7 +20,7 @@ func (s *Service) DecideMergeRequest(ctx context.Context, decision MergeDecision
 	switch {
 	case !decision.valid():
 		return ErrInvalidInput
-	case len(decision.Text) > questionAnswerBytes:
+	case utf8.RuneCountInString(decision.Text) > maxMessageChars:
 		return ErrAnswerTooLong
 	}
 	p, err := s.loadConversation(ctx, decision.OwnerID, decision.ConversationID, false, nil)

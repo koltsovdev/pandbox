@@ -202,7 +202,7 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			registerSandboxNames(mux, authEndpoints, cfg.SandboxNames)
 		}
 		if cfg.OwnerViewSettings != nil {
-			registerOwnerView(mux, authEndpoints, cfg.OwnerViewSettings)
+			registerOwnerView(mux, authEndpoints, cfg.OwnerViewSettings, cfg.Workspace)
 		}
 		if cfg.ThemeSettings != nil {
 			themeAPI{store: cfg.ThemeSettings, auth: authEndpoints}.register(mux)

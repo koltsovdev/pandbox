@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/koltsovdev/pandbox/internal/execution"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
@@ -325,7 +326,7 @@ func (s *Service) AnswerQuestion(ctx context.Context, request AnswerRequest) (Me
 	case request.Number <= 0 || request.Choice < 0 || request.Choice == 0 && request.Text == "" ||
 		request.IdempotencyKey == "" || len(request.IdempotencyKey) > maxKeyLength:
 		return Message{}, ErrInvalidInput
-	case len(request.Text) > questionAnswerBytes:
+	case utf8.RuneCountInString(request.Text) > maxMessageChars:
 		return Message{}, ErrAnswerTooLong
 	}
 	p, err := s.loadConversation(ctx, request.OwnerID, request.ConversationID, false, nil)
@@ -399,7 +400,10 @@ func (r *runner) admitQuestionAnswer(request AnswerRequest, question *Question, 
 			return r.admitWith(payload, func() {
 				r.closeQuestion(Primary, request.Number, QuestionAnswered, func(q *Question) {
 					if deferred {
-						r.finishAnswer(q, AnswerExecuted, "")
+						// Keep the full action in the archive. The card stores its text in Answer.
+						action := *r.finishAction(*q.Action, AnswerExecuted, "")
+						action.Text = ""
+						q.Action = &action
 					} else {
 						q.Action = nil
 					}

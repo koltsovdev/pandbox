@@ -508,7 +508,7 @@ func TestDecisionsThatChangeNothing(t *testing.T) {
 		"unknown action":     {"approve", "head", "", nil, ErrInvalidInput},
 		"merge of any":       {MergeKeepBranch, "", "", nil, ErrInvalidInput},
 		"return of nothing":  {MergeReturn, "head", "  ", nil, ErrInvalidInput},
-		"long comment":       {MergeClose, "head", strings.Repeat("x", questionAnswerBytes+1), nil, ErrAnswerTooLong},
+		"long comment":       {MergeClose, "head", strings.Repeat("🌍", maxMessageChars+1), nil, ErrAnswerTooLong},
 		"card of old commit": {MergeKeepBranch, "old", "", nil, ErrMergeRequestChanged},
 		"new commit":         {MergeKeepBranch, "head", "", func(g *fakeGitLab) { g.changeErr = gitlab.ErrChanged }, ErrMergeRequestChanged},
 		"rate limit":         {MergeKeepBranch, "head", "", func(g *fakeGitLab) { g.changeErr = &gitlab.RateLimitError{} }, ErrMergeLimited},

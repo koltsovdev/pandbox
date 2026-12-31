@@ -130,7 +130,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
     mergeKeysFrom.current = Date.now() + doubleClickMs;
   }, [currentKey, merge?.sha, merge?.target_branch]);
   const respond = (choice: number, text: string, retry?: () => void) => {
-    const room = answerRoom(text);
+    const room = answerRoom(text, list?.answerMaxChars);
     if (!current || current.missed || current.pending || Date.now() < blockedUntil.current || dictating || !choice && !text.trim() || room !== undefined && room < 0) return false;
     typing.current = false;
     if (!reducedMotion) setLeaving({ key: current.key, unfolded, to: !choice || !swipe ? "up" : choice === swipedChoice(1) ? "right" : "left" });

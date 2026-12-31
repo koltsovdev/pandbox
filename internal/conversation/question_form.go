@@ -40,10 +40,8 @@ const (
 	maxEffortHours       = 1000
 	maxQuestionNumber    = 1 << 40
 
-	// A question is stored in the conversation document, which every save
-	// writes whole: its form and its answer are bounded together.
-	questionFormBytes   = 12 << 10
-	questionAnswerBytes = 4 << 10
+	// The form lives in the conversation document until the question closes.
+	questionFormBytes = 12 << 10
 
 	// formProblemLimit bounds the problems one refusal names.
 	formProblemLimit = 8

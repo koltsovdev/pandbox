@@ -842,3 +842,25 @@ it("keeps the waiting decision when an earlier acknowledgement arrives late", as
   expect(state().missed).toHaveLength(0);
   expect(state().drafts.get(mergeKey).text).toBe("");
 });
+
+it("sends large answers and decisions once without keepalive, counting outstanding UTF-8 bodies", async () => {
+  const first = deferred<Response>();
+  const fetch = vi.fn<(path: string, init: RequestInit) => Promise<Response>>(async () => new Response("{}"));
+  fetch.mockReturnValueOnce(first.promise);
+  vi.stubGlobal("fetch", fetch);
+  const medium = { choice: 0, text: "🌍".repeat(8000) };
+  const pending = api.answerQuestion("c1", 17, medium, "a");
+  const decision = { action: "return" as const, sha: "head", target_branch: "main", text: medium.text };
+  await api.decideMergeRequest("c1", 18, decision, "b");
+  first.resolve(new Response("{}"));
+  await pending;
+  await api.decideMergeRequest("c1", 19, decision, "c");
+  const text = "🌍".repeat(20000);
+  await api.decideMergeRequest("c1", 20, { ...decision, text }, "d");
+  fetch.mockRejectedValueOnce(new TypeError("connection lost"));
+  await expect(api.answerQuestion("c1", 21, { choice: 0, text }, "e")).rejects.toThrow("connection lost");
+  expect(fetch.mock.calls.map(([, init]) => init.keepalive)).toEqual([true, false, true, false, false]);
+  for (const [, init] of fetch.mock.calls.slice(-2)) {
+    expect(JSON.parse(String(init.body))).toMatchObject({ text, undo: true });
+  }
+});

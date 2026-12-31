@@ -858,3 +858,24 @@ func TestMergeActionFailureDuringChecks(t *testing.T) {
 		})
 	}
 }
+
+func TestLongMergeComment(t *testing.T) {
+	_, h := deferredMerge(t)
+	text := strings.Repeat("🌍", 20_000)
+	in := h.decisionRequest("long", MergeReturn)
+	in.Merge.Text = text + "!"
+	if _, err := h.service.ApplyQuestionAction(t.Context(), in); !errors.Is(err, ErrAnswerTooLong) {
+		t.Fatalf("over limit: %v", err)
+	}
+	in.Merge.Text = " " + text + "\n"
+	if a := h.action(in, AnswerPending); a.Text != text {
+		t.Fatal("pending comment changed")
+	}
+	h.action(undoKey(in), AnswerCancelled)
+	if err := h.decide(MergeReturn, "head", in.Merge.Text); err != nil {
+		t.Fatal(err)
+	}
+	if messages := h.texts(); len(messages) != 1 || !strings.Contains(messages[0], text) {
+		t.Fatal("missing return comment")
+	}
+}

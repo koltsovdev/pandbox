@@ -51,7 +51,7 @@ export function createDrafts() {
 
 /** The cards of the page: `open` holds the questions and the merge requests in the order they are shown. */
 export type PendingCard = PendingQuestion & { until?: number; local?: boolean };
-export type CardList = { open: OpenCard[]; closed: ClosedQuestion[]; pending: PendingCard[] };
+export type CardList = { answerMaxChars?: number; open: OpenCard[]; closed: ClosedQuestion[]; pending: PendingCard[] };
 
 export type WaitingDecision = {
   key: string; actionId: string; title: string; status: string;

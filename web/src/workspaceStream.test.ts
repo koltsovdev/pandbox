@@ -83,6 +83,28 @@ describe("WorkspaceCoordinator", () => {
     vi.restoreAllMocks();
   });
 
+  it("refreshes the owner view on each completed snapshot and on saved revisions", () => {
+    vi.useFakeTimers();
+    const refresh = vi.fn();
+    const coordinator = new WorkspaceCoordinator("owner", () => {}, refresh);
+    activeCoordinators.push(coordinator);
+    coordinator.start();
+    const socket = FakeSocket.instances[0];
+    socket.open();
+    const snapshot = { epoch: "views", snapshot_id: "initial", snapshot_boundary: 0 };
+    socket.message({ ...snapshot, type: "snapshot.begin" });
+    expect(refresh).not.toHaveBeenCalled();
+    socket.message({ ...snapshot, type: "snapshot.end" });
+    const signal = { epoch: "views", type: "resource.upsert", kind: "owner_view", id: "owner" };
+    socket.message({ ...signal, sequence: 1, data: { revision: 7 } });
+    socket.message({ ...signal, sequence: 2, data: { revision: 8 } });
+    const replacement = { ...snapshot, snapshot_id: "next", snapshot_boundary: 2 };
+    socket.message({ ...replacement, type: "snapshot.begin" });
+    socket.message({ ...replacement, type: "snapshot.end" });
+    expect(refresh.mock.calls).toEqual([[], [7], [8], []]);
+    expect(socket.readyState).toBe(1);
+  });
+
   it("publishes closure and removals only with their resource delta", () => {
     vi.useFakeTimers();
     const publications: WorkspaceProjection[] = [];

@@ -33,6 +33,7 @@ const (
 	mobileKindSession          = "session"
 	mobileKindProfile          = "environment_profile"
 	mobileKindConversationList = "conversation_list"
+	mobileKindOwnerView        = "owner_view"
 	mobileSourceProjection     = "projection"
 	mobileSourceProfiles       = "profiles"
 )
@@ -69,6 +70,9 @@ type mobileLimitsData struct{ mobileview.SubscriptionLimits }
 type mobileVoiceData struct{ mobileview.VoiceStatus }
 type mobileSessionData struct{ mobileview.SessionCard }
 type mobileProfileData struct{ mobileview.ProfileCard }
+type ownerViewRevision struct {
+	Revision int64 `json:"revision"`
+}
 type mobileHealthData struct {
 	Status string `json:"status"`
 }
@@ -93,6 +97,7 @@ func (mobileLimitsData) mobileData()  {}
 func (mobileVoiceData) mobileData()   {}
 func (mobileSessionData) mobileData() {}
 func (mobileProfileData) mobileData() {}
+func (ownerViewRevision) mobileData() {}
 func (mobileHealthData) mobileData()  {}
 func (mobileClockData) mobileData()   {}
 func (mobileBeginData) mobileData()   {}
@@ -171,6 +176,10 @@ func voiceResource(available bool) mobileResource {
 	return mobileResource{kind: mobileKindVoice, id: "owner", data: data, hash: sha256.Sum256(payload)}
 }
 
+func ownerViewSignal(revision int64) mobileResource {
+	return mobileResource{kind: mobileKindOwnerView, id: "owner", data: ownerViewRevision{Revision: revision}}
+}
+
 // conversationListSignal names a session whose conversation list changed.
 func conversationListSignal(sessionID string) (mobileResource, bool) {
 	id, ok := mobileview.ResourceID(sessionID)
@@ -208,8 +217,7 @@ func encodeMobileEnd(snapshotID string) (Frame, error) {
 	return encodeMobile(mobileEnvelope{Type: "snapshot.end", SnapshotID: snapshotID})
 }
 
-// encodeMobileUpsert is a changed card, or a conversation_list signal
-// without data.
+// encodeMobileUpsert carries a changed card or a refresh signal.
 func encodeMobileUpsert(sequence uint64, resource mobileResource) (Frame, error) {
 	return encodeMobile(mobileEnvelope{Type: "resource.upsert", Sequence: sequence, Kind: resource.kind, ID: resource.id, Data: resource.data})
 }

@@ -9,6 +9,22 @@ import (
 	"github.com/koltsovdev/pandbox/internal/tools"
 )
 
+// NotifyOwnerView signals a saved revision to current subscribers. Clients
+// also read the settings after each snapshot to cover gaps in delivery.
+func (m *Manager) NotifyOwnerView(ownerID string, revision int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	owner := m.owners[ownerID]
+	if owner == nil || len(owner.clients) == 0 {
+		return
+	}
+	signal := ownerViewSignal(revision)
+	m.broadcastLocked(owner, Message{Type: "resource.upsert", Kind: signal.kind, ID: signal.id, Data: signal.data})
+	m.broadcastMobileLocked(owner, func(sequence uint64) (Frame, error) {
+		return encodeMobileUpsert(sequence, signal)
+	})
+}
+
 // InvalidateConversations wakes browsers watching this sandbox after a
 // durable conversation or link change. Reconnecting browsers reread the
 // selected list after the replacement snapshot, including missed changes.

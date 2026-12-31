@@ -94,7 +94,7 @@ import { AuthGate, useAuthControls } from "./features/auth/AuthGate";
 import { OwnerTimeZoneProvider } from "./features/account/OwnerTimeZoneProvider";
 import { OwnerAvatar } from "./features/account/OwnerAvatar";
 import { OwnerAvatarProvider } from "./features/account/OwnerAvatarProvider";
-import { OwnerViewProvider } from "./features/account/OwnerViewProvider";
+import { OwnerViewProvider, useOwnerView } from "./features/account/OwnerViewProvider";
 import { accountColorSchemeManager, OwnerThemeProvider, useOwnerTheme } from "./features/account/OwnerThemeProvider";
 import { AppearanceSettings, ThemeStatus } from "./features/account/ThemeControls";
 import { TimeZoneSettings } from "./features/account/TimeZoneSettings";
@@ -313,6 +313,7 @@ function WorkspaceContent({
   onSidebarWidth: (width: number) => void;
 }) {
   const [sandboxes, setSandboxes] = useState<Session[]>([]);
+  const { refresh: refreshOwnerView } = useOwnerView();
   const latestWorkspace = useRef<WorkspaceProjection | undefined>(undefined);
   const questionState = useQuestionList(sandboxes, latestWorkspace.current);
   const showQuestion = useRef<(number: number) => void>(() => {});
@@ -896,7 +897,7 @@ function WorkspaceContent({
         }
         return next;
       });
-    });
+    }, refreshOwnerView);
     setWorkspaceCoordinator(coordinator);
     coordinator.start();
     return () => {
@@ -911,7 +912,7 @@ function WorkspaceContent({
         controller.abort();
       tabPageControllers.current.clear();
     };
-  }, [confirmTerminalClosed, owner.id]);
+  }, [confirmTerminalClosed, owner.id, refreshOwnerView]);
   const retiredCreations = useRef(new Set<string>());
   const readyCreations = useRef(new Set<string>());
   const retireCreation = useCallback(

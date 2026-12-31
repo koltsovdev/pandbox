@@ -8,11 +8,12 @@ import (
 
 // QuestionList preserves the service's order. Each group is always an array.
 type QuestionList struct {
-	ServerTime string     `json:"server_time"`
-	Pending    []Question `json:"pending"`
-	Open       []Question `json:"open"`
-	Closed     []Question `json:"closed"`
-	Merges     []Question `json:"merges"`
+	AnswerMaxChars int        `json:"answer_max_chars"`
+	ServerTime     string     `json:"server_time"`
+	Pending        []Question `json:"pending"`
+	Open           []Question `json:"open"`
+	Closed         []Question `json:"closed"`
+	Merges         []Question `json:"merges"`
 }
 
 // Question is the device allowlist for a form, an outcome or a merge card.
@@ -123,7 +124,8 @@ type MergePipeline struct {
 }
 
 func FromQuestions(list conversation.QuestionList) QuestionList {
-	return QuestionList{ServerTime: list.ServerTime, Pending: questions(list.Pending), Open: questions(list.Open), Closed: questions(list.Closed), Merges: questions(list.Merges)}
+	return QuestionList{AnswerMaxChars: list.AnswerMaxChars, ServerTime: list.ServerTime,
+		Pending: questions(list.Pending), Open: questions(list.Open), Closed: questions(list.Closed), Merges: questions(list.Merges)}
 }
 
 func questions(values []conversation.QuestionView) []Question {

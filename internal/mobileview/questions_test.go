@@ -26,8 +26,8 @@ func TestQuestionListContract(t *testing.T) {
 	list.Merges[0].Merge.Project = "private-project"
 	list.Merges[0].Merge.Choice = &conversation.MergeChoice{Text: "private-decision"}
 	Golden(t, "testdata", "questions.json", FromQuestions(list))
-	empty, err := json.Marshal(FromQuestions(conversation.QuestionList{}))
-	if err != nil || string(empty) != `{"server_time":"","pending":[],"open":[],"closed":[],"merges":[]}` {
+	empty, err := json.Marshal(FromQuestions(conversation.QuestionList{AnswerMaxChars: 20000}))
+	if err != nil || string(empty) != `{"answer_max_chars":20000,"server_time":"","pending":[],"open":[],"closed":[],"merges":[]}` {
 		t.Fatalf("empty questions: %s %v", empty, err)
 	}
 }

@@ -1238,3 +1238,25 @@ it.each(["  echo demo  ", "  echo demo  \n", "echo two\n\n"])("copies and manual
   expect(window.getSelection()?.toString()).toBe(code);
   expect(answer).not.toHaveBeenCalled();
 });
+
+it("counts Unicode code points against the advertised limit and keeps the draft on storage backlog", async () => {
+  const { ready, serve, answer } = renderQuestions();
+  await ready();
+  await serve({ ...listOf([limit, drafts]), answer_max_chars: 20000 });
+  const text = "🌍".repeat(20000);
+  fireEvent.change(field(), { target: { value: text + "!" } });
+  expect(card().getByText(/Too long by about 1 character/)).toBeVisible();
+  key("1");
+  expect(answer).not.toHaveBeenCalled();
+  fireEvent.change(field(), { target: { value: " " + text + " " } });
+  expect(card().getByText(/0 characters left/)).toBeVisible();
+  answer.mockRejectedValueOnce(refusal(503, "conversation_backlog"));
+  key("1");
+  await wait(5000);
+  expect(answer).toHaveBeenCalledTimes(1);
+  expect(answer.mock.calls[0][2]).toEqual({ choice: 1, text });
+  fireEvent.click(screen.getByRole("button", { name: "Show" }));
+  expect(field()).toHaveValue(" " + text + " ");
+  fireEvent.click(card().getByRole("button", { name: "Try again" }));
+  expect(answer.mock.calls[1]).toEqual(answer.mock.calls[0]);
+});
