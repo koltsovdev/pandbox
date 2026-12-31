@@ -80,17 +80,20 @@ func exampleProfile() environment.Profile {
 	definition := environment.Definition{ComponentOrder: []string{"tool:go", "service:mongo"},
 		Tools:    []environment.ToolChoice{{ID: "go", Selector: environment.Selector{Kind: environment.SelectLatest}}},
 		Services: []environment.ServiceChoice{{ID: "mongo", Selector: environment.Selector{Kind: environment.SelectLatest}}}}
-	ready := &environment.Resolution{ValidUntil: exampleTime(30),
+	ready := &environment.Resolution{ValidUntil: exampleTime(30), EnvironmentFingerprint: "5b0c97d2e41f",
 		Tools:    []environment.Tool{{ID: "go", Version: "1.26.1"}},
 		Services: []environment.Service{{ID: "mongo", Version: "8.0.4", MongoMode: "replica_set"}},
 		Browser:  &environment.BrowserChoice{ID: "chromium", Version: "140.0.7339.80"}}
+	desired := *ready
+	desired.EnvironmentFingerprint = "c81e60a7f935"
 	return environment.Profile{ID: "profile-1a2b", Name: "Go and Mongo", Revision: 3, Status: "preparing",
 		CreatedAt: exampleTime(0), UpdatedAt: exampleTime(8), Definition: definition,
 		Candidate: &environment.Candidate{Definition: definition, State: "verifying"},
 		Admission: &environment.Admission{State: "admitted", NextAttemptAt: &next},
 		Preparation: &environment.Preparation{Identity: "prep-9c1d", ProfileRevision: 3, State: "running", Stage: "service_images",
-			Attempt: 1, MaxAttempts: 3, CanRetry: false, Percentage: &percentage},
-		Ready: ready, Desired: ready}
+			Attempt: 1, MaxAttempts: 3, CanRetry: false, Percentage: &percentage,
+			DesiredFingerprint: desired.EnvironmentFingerprint, Component: "MongoDB", SelectorKind: "latest"},
+		Ready: ready, Desired: &desired}
 }
 
 // The mobile examples in testdata match what the server encodes.
@@ -105,9 +108,8 @@ func TestMobileExamplesMatchTheContract(t *testing.T) {
 	cleanup.Lifecycle.Delete = &session.DeleteLifecycle{OperationID: "op-cleanup", Step: session.StepDeleteResources}
 	Golden(t, "testdata", "session_cleanup_deletion.json", FromSession(cleanup, true))
 	Golden(t, "testdata", "environment_profile.json", FromProfile(exampleProfile()))
-	// A web configuration with the messenger, and one whose profile is
-	// archived, cannot be repeated from a device; the other is repeated on
-	// the profile's current revision.
+	// A configuration whose profile is archived cannot be repeated from a
+	// device; the others are repeated on the profile's current revision.
 	participants := []conversation.ConfiguredParticipant{
 		{Role: conversation.Primary, Agent: conversation.AgentSpec{Kind: "codex", Model: "gpt-5.5-codex", Effort: "high", ServiceTier: "fast"}},
 		{Role: conversation.Peer, Agent: conversation.AgentSpec{Kind: "claude", Model: "claude-opus-5-5", Effort: "high"}}}
@@ -115,7 +117,7 @@ func TestMobileExamplesMatchTheContract(t *testing.T) {
 	archived.ID, archived.ArchivedAt = "profile-old", &[]time.Time{exampleTime(15)}[0]
 	Golden(t, "testdata", "recent_configurations.json", FromRecentConfigurations([]conversation.RecentConfiguration{
 		{SucceededAt: exampleTime(20), Configuration: conversation.Configuration{ProfileID: "profile-1a2b", ProfileRevision: 3, RepositoryID: "gitlab:1234",
-			MessengerScope: "project", Participants: participants}},
+			MessengerScope: "project", AskQuestions: true, Participants: participants}},
 		{SucceededAt: exampleTime(15), Configuration: conversation.Configuration{ProfileID: "profile-old", ProfileRevision: 1, Participants: participants[:1]}},
 		{SucceededAt: exampleTime(10), Configuration: conversation.Configuration{ProfileID: "profile-1a2b", ProfileRevision: 2, ReleaseID: "release-2026-11-30",
 			AgentFullAccess: true, RepositoryID: "gitlab:1234", Participants: participants[:1]}},

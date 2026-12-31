@@ -17,7 +17,8 @@
       "state": "running",
       "stage": "service_images",
       "percentage": 60,
-      "can_retry": false
+      "can_retry": false,
+      "target_build": "c81e60a7"
     },
     "candidate": {
       "state": "verifying"

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/session"
 )
 
@@ -21,6 +22,9 @@ func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore) {
 		unavailableCode: "sandbox_count_unavailable", conflictMessage: "The sandbox maximum changed in another session.",
 		load:     store.LoadSandboxCount,
 		describe: func(saved session.SandboxCount) string { return strconv.Itoa(saved.Maximum) },
+		device: func(count session.SandboxCount) any {
+			return mobileview.SandboxCount{Used: count.Used, Maximum: count.Maximum}
+		},
 	}
 	setting.register(mux, auth, func(w http.ResponseWriter, r *http.Request, owner string) {
 		var input struct {

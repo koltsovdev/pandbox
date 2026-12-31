@@ -852,6 +852,9 @@ func (m *Manager) subscribe(ctx context.Context, ownerID, deviceID string) (*Sub
 			return nil, err
 		}
 		s.audience, s.deviceID, s.evicted, s.inventoryFreshUntil = audienceMobile, deviceID, make(chan struct{}), &owner.inventoryFreshUntil
+		// The snapshot carries the connection as it holds now, not at the
+		// last read.
+		m.refreshMobileCodexLocked(owner)
 		if err := m.admitMobileLocked(owner, s); err != nil {
 			m.mu.Unlock()
 			return nil, err
@@ -1221,22 +1224,28 @@ func integrationMessageForDelivery(message Message, now time.Time) Message {
 	default:
 		return message
 	}
-	if status.Codex.State == "connected" {
-		deadline := status.Codex.FreshUntil
-		if deadline == nil || status.Codex.AccessExpiresAt == nil || !now.Before(*deadline) || !now.Before(*status.Codex.AccessExpiresAt) {
-			status.Codex.State = "unavailable"
-			status.Codex.Reason = "verification_stale"
-			status.Codex.FreshForMS = 0
-		} else {
-			remaining := deadline.Sub(now)
-			if accessRemaining := status.Codex.AccessExpiresAt.Sub(now); accessRemaining < remaining {
-				remaining = accessRemaining
-			}
-			status.Codex.FreshForMS = max(0, remaining.Milliseconds())
-		}
-	}
+	status.Codex = codexConnectionAt(status.Codex, now)
 	message.Data = &status
 	return message
+}
+
+// codexConnectionAt is the connection as it holds now: a connected one past
+// its freshness or its access is unavailable until the next check.
+func codexConnectionAt(status CodexConnectionStatus, now time.Time) CodexConnectionStatus {
+	if status.State != "connected" {
+		return status
+	}
+	deadline := status.FreshUntil
+	if deadline == nil || status.AccessExpiresAt == nil || !now.Before(*deadline) || !now.Before(*status.AccessExpiresAt) {
+		return staleCodexConnection(status)
+	}
+	status.FreshForMS = max(0, min(deadline.Sub(now), status.AccessExpiresAt.Sub(now)).Milliseconds())
+	return status
+}
+
+func staleCodexConnection(status CodexConnectionStatus) CodexConnectionStatus {
+	status.State, status.Reason, status.FreshForMS = "unavailable", "verification_stale", 0
+	return status
 }
 
 func (s *Subscription) enqueueLocked(frame Frame, limit int) bool {

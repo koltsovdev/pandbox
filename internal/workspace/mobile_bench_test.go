@@ -45,7 +45,7 @@ func BenchmarkMobilePublicationUnderLock(b *testing.B) {
 	snapshot := benchmarkOwner()
 	b.ReportAllocs()
 	for b.Loop() {
-		mobileHashes(mobileResources(snapshot))
+		mobileHashes(mobileResources(snapshot, time.Now()))
 	}
 }
 
@@ -60,7 +60,7 @@ func BenchmarkWebPublicationUnderLock(b *testing.B) {
 
 // Encoding every changed card of the owner, the worst delta.
 func BenchmarkMobileEncodingOfEveryCard(b *testing.B) {
-	resources := mobileResources(benchmarkOwner())
+	resources := mobileResources(benchmarkOwner(), time.Now())
 	b.ReportAllocs()
 	for b.Loop() {
 		for i, resource := range resources {

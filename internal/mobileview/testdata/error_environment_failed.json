@@ -55,8 +55,10 @@
         "percentage": null,
         "profile_revision": 3,
         "reason_code": "tool_download_failed",
+        "rebuilding": false,
         "stage": "tools",
-        "state": "failed"
+        "state": "failed",
+        "target_build": "9d41e07b"
       },
       "ready": {
         "services": [],

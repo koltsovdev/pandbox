@@ -376,12 +376,6 @@ func (api conversationAPI) create(w http.ResponseWriter, r *http.Request, ownerI
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	// Linking a chat is not done from a phone: any messenger field, even
-	// false or null, is refused, before the rest of the form.
-	if _, call := mobileCaller(r); call == mobileCallVerified && (input.Messenger != nil || input.MessengerScope != nil) {
-		writeAPIError(w, http.StatusForbidden, "mobile_option_forbidden", "Messenger options are not available from the mobile app")
-		return
-	}
 	var legacy *bool
 	if input.Messenger != nil && json.Unmarshal(input.Messenger, &legacy) != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_json", "Request body must be valid JSON")
@@ -485,10 +479,10 @@ func (api conversationAPI) recentConfigurations(w http.ResponseWriter, r *http.R
 	if _, call := mobileCaller(r); call == mobileCallVerified {
 		// A device repeats a configuration on the profile's current state:
 		// whether the profile is still there is read here, once, and a
-		// failed read is no refusal. Without a configuration that needs
-		// them, the profiles are not read.
+		// failed read is no refusal. Without a configuration the profiles
+		// are not read.
 		var profiles []environment.Profile
-		if mobileview.NeedsProfiles(entries) {
+		if len(entries) > 0 {
 			if api.profiles == nil {
 				writeAPIError(w, http.StatusServiceUnavailable, "profiles_unavailable", "Environment profiles are unavailable")
 				return

@@ -40,7 +40,7 @@ type Session struct {
 	Recap            *SessionRecap    `json:"recap,omitempty"`
 	RuntimeReachable bool             `json:"runtime_reachable"`
 	ActiveExecutions int              `json:"active_executions"`
-	Provisioning     *StateReason     `json:"provisioning,omitempty"`
+	Provisioning     *Provisioning    `json:"provisioning,omitempty"`
 	Recovery         *StateReason     `json:"recovery,omitempty"`
 	Incompatibility  *Reason          `json:"incompatibility,omitempty"`
 	CurrentDeletion  *CurrentDeletion `json:"current_deletion,omitempty"`
@@ -91,6 +91,15 @@ type SessionRecap struct {
 type StateReason struct {
 	State      string `json:"state"`
 	ReasonCode string `json:"reason_code,omitempty"`
+}
+
+// Provisioning is the creation of a sandbox. Stage and ServiceID are there
+// only while it goes on; the app keeps the words and the percentages.
+type Provisioning struct {
+	State      string `json:"state"`
+	ReasonCode string `json:"reason_code,omitempty"`
+	Stage      string `json:"stage,omitempty"`
+	ServiceID  string `json:"service_id,omitempty"`
 }
 
 type Reason struct {
@@ -151,6 +160,30 @@ func Code(value string) string {
 	return UnknownCode
 }
 
+func provisioning(record session.Record) *Provisioning {
+	p := record.Provisioning
+	if p == nil {
+		return nil
+	}
+	view := &Provisioning{State: Code(p.State), ReasonCode: provisioningReason(p.ReasonCode)}
+	if p.State != "running" && p.State != "retry_wait" {
+		return view
+	}
+	view.Stage = Code(p.Stage)
+	// The browser tells this stage from two fields a device does not get.
+	if project := record.Lifecycle.ProjectPreparation; project != nil && p.Stage != "canceling" {
+		waiting := project.State == "pending" && (p.Stage == "project_preparation" || p.Stage == "finishing_setup")
+		if waiting || project.State == "running" && project.Phase == "accepted" {
+			view.Stage = "preparing_project"
+		}
+	}
+	// A cancellation while a service starts still names the service.
+	if view.Stage == "preparing_services" {
+		view.ServiceID = Code(p.ServiceID)
+	}
+	return view
+}
+
 func provisioningReason(reason string) string {
 	switch reason {
 	case "EACCES":
@@ -206,9 +239,7 @@ func FromSession(record session.Record, withReport bool) Session {
 	if recap := record.VisibleRecap(); recap != nil {
 		view.Recap = &SessionRecap{Summary: recap.Summary, UpdatedAt: recap.UpdatedAt}
 	}
-	if p := record.Provisioning; p != nil {
-		view.Provisioning = &StateReason{State: Code(p.State), ReasonCode: provisioningReason(p.ReasonCode)}
-	}
+	view.Provisioning = provisioning(record)
 	if p := record.Recovery; p != nil {
 		view.Recovery = &StateReason{State: Code(p.State), ReasonCode: Code(p.ReasonCode)}
 	}

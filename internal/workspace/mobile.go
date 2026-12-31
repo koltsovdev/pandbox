@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -53,11 +54,11 @@ func webViewersLocked(owner *ownerProjection) bool {
 }
 
 // mobileResources builds the mobile resources of a projection: one
-// session card per session, one profile card per visible profile, and
-// limits and voice status after the first successful integration read. Mode and
+// session card per session, one profile card per visible profile, and what
+// the owner has connected after the first successful integration read. Mode and
 // activity come from the projected session at this publication.
-func mobileResources(snapshot Snapshot) []mobileResource {
-	result := make([]mobileResource, 0, len(snapshot.Sessions)+len(snapshot.EnvironmentProfiles)+2)
+func mobileResources(snapshot Snapshot, now time.Time) []mobileResource {
+	result := make([]mobileResource, 0, len(snapshot.Sessions)+len(snapshot.EnvironmentProfiles)+5)
 	for _, value := range snapshot.Sessions {
 		if resource, ok := sessionResource(value); ok {
 			result = append(result, resource)
@@ -69,7 +70,8 @@ func mobileResources(snapshot Snapshot) []mobileResource {
 		}
 	}
 	if status := snapshot.Integrations; status != nil {
-		result = append(result, limitsResource(*status), voiceResource(status.OpenAI))
+		result = append(result, limitsResource(*status), voiceResource(status.OpenAI), repositoriesResource(*status),
+			codexResource(snapshot, now), claudeResource(status.Claude))
 	}
 	return result
 }
@@ -131,7 +133,7 @@ func (m *Manager) startMobileLocked(owner *ownerProjection) {
 	if owner.mobile != nil {
 		return
 	}
-	resources := mobileResources(owner.snapshot)
+	resources := mobileResources(owner.snapshot, m.cfg.Now())
 	owner.mobile = &mobilePublication{hashes: mobileHashes(resources), resources: resources, health: m.mobileHealthLocked(owner, owner.snapshot)}
 }
 
@@ -139,7 +141,7 @@ func (m *Manager) startMobileLocked(owner *ownerProjection) {
 // health, each frame with the next mobile sequence.
 func (m *Manager) publishMobileLocked(owner *ownerProjection, next Snapshot) {
 	mobile := owner.mobile
-	resources := mobileResources(next)
+	resources := mobileResources(next, m.cfg.Now())
 	hashes := mobileHashes(resources)
 	for _, resource := range resources {
 		key := resource.kind + ":" + resource.id
@@ -162,6 +164,30 @@ func (m *Manager) publishMobileLocked(owner *ownerProjection, next Snapshot) {
 	}
 	mobile.hashes, mobile.resources = hashes, resources
 	m.publishMobileHealthLocked(owner, next)
+}
+
+// refreshMobileCodexLocked sends the Codex connection when its deadline
+// passed between two reads. The heartbeat and a new subscription call it, so
+// the connection needs no timer of its own.
+func (m *Manager) refreshMobileCodexLocked(owner *ownerProjection) {
+	mobile := owner.mobile
+	if mobile == nil || owner.snapshot.Integrations == nil {
+		return
+	}
+	resource := codexResource(owner.snapshot, m.cfg.Now())
+	key := resource.kind + ":" + resource.id
+	index := slices.IndexFunc(mobile.resources, func(value mobileResource) bool { return value.kind == resource.kind && value.id == resource.id })
+	if index < 0 || mobile.hashes[key] == resource.hash {
+		return
+	}
+	m.broadcastMobileLocked(owner, func(sequence uint64) (Frame, error) { return encodeMobileUpsert(sequence, resource) })
+	if owner.mobile != mobile {
+		return
+	}
+	// Snapshots being read share the old slice.
+	mobile.resources = slices.Clone(mobile.resources)
+	mobile.resources[index] = resource
+	mobile.hashes[key] = resource.hash
 }
 
 // publishMobileHealthLocked announces each source whose health changed,

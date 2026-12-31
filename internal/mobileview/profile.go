@@ -53,11 +53,23 @@ type ProfilePreparation struct {
 	ReasonCode       string     `json:"reason_code,omitempty"`
 	CanRetry         bool       `json:"can_retry"`
 	Percentage       *int       `json:"percentage"`
+	// Component is the product name of the one component the state is about.
+	Component    string `json:"component,omitempty"`
+	SelectorKind string `json:"selector_kind,omitempty"`
+	// Source is what a retry_wait waits for, by its product name.
+	Source   string     `json:"source,omitempty"`
+	FailedAt *time.Time `json:"failed_at,omitempty"`
+	// ReasonGroup is absent for a code without one.
+	ReasonGroup string `json:"reason_group,omitempty"`
+	// TargetBuild is absent when the ready build is the target.
+	TargetBuild string `json:"target_build,omitempty"`
+	Rebuilding  bool   `json:"rebuilding"`
 }
 
 // ProfileResolved is what a release or the desired state actually chose,
 // for example under Latest.
 type ProfileResolved struct {
+	Build      string                   `json:"build,omitempty"`
 	Tools      []ProfileResolvedTool    `json:"tools"`
 	Services   []ProfileResolvedService `json:"services"`
 	Browser    *ProfileResolvedTool     `json:"browser,omitempty"`
@@ -97,7 +109,10 @@ func FromProfile(profile environment.Profile) Profile {
 		view.Preparation = &ProfilePreparation{Identity: p.Identity, ProfileRevision: p.ProfileRevision, State: Code(p.State),
 			Stage: Code(p.Stage), StageStartedAt: p.StageStartedAt, LastProgressAt: p.LastProgressAt, Attempt: p.Attempt,
 			MaxAttempts: p.MaxAttempts, NextAttemptAt: p.NextAttemptAt, RetryAvailableAt: p.RetryAvailableAt,
-			ReasonCode: Code(p.ReasonCode), CanRetry: p.CanRetry, Percentage: p.Percentage}
+			ReasonCode: Code(p.ReasonCode), CanRetry: p.CanRetry, Percentage: p.Percentage,
+			Component: p.Component, SelectorKind: Code(p.SelectorKind), Source: p.Source, FailedAt: p.FailedAt,
+			ReasonGroup: preparationReasonGroups[p.ReasonCode],
+			TargetBuild: buildNumber(targetFingerprint(profile)), Rebuilding: rebuilding(profile)}
 	}
 	return view
 }
@@ -111,7 +126,7 @@ func resolved(resolution *environment.Resolution) *ProfileResolved {
 	if resolution == nil {
 		return nil
 	}
-	view := &ProfileResolved{Tools: []ProfileResolvedTool{}, Services: []ProfileResolvedService{}}
+	view := &ProfileResolved{Build: buildNumber(resolution.EnvironmentFingerprint), Tools: []ProfileResolvedTool{}, Services: []ProfileResolvedService{}}
 	for _, tool := range resolution.Tools {
 		view.Tools = append(view.Tools, ProfileResolvedTool{ID: tool.ID, Version: tool.Version})
 	}

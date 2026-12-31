@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/recap"
@@ -84,7 +85,7 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 
 	working, since, activity := true, mobileExampleTime(9, 10), mobileExampleTime(9, 40)
 	record := mobileExampleRecord()
-	live := mobileview.SessionLive{Mode: SessionModePair, Integration: "telegram", LastActivityAt: &activity, Working: &working,
+	live := mobileview.SessionLive{Mode: SessionModePair, Integration: string(chatintegrations.IntegrationTelegram), LastActivityAt: &activity, Working: &working,
 		Observation: &mobileview.Observation{State: "observed", PendingBoundary: "provider_tool_pending", PendingSince: &since}}
 	frame, err = encodeMobileChunk(snapshotID, mobileExampleCard(t, record, live))
 	mobileFrameGolden(t, "workspace_snapshot_chunk_session.json", frame, err)
@@ -104,9 +105,10 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 	percentage := 60
 	profile := environment.Profile{ID: "profile-1a2b", Name: "Go and Mongo", Revision: 3, Status: "preparing",
 		CreatedAt: mobileExampleTime(0, 0), UpdatedAt: mobileExampleTime(8, 0), Failure: "never in a card",
-		Candidate:   &environment.Candidate{State: "verifying"},
-		Admission:   &environment.Admission{State: "admitted"},
-		Preparation: &environment.Preparation{Identity: "prep-9c1d", ProfileRevision: 3, State: "running", Stage: "service_images", Attempt: 1, MaxAttempts: 3, Percentage: &percentage}}
+		Candidate: &environment.Candidate{State: "verifying"},
+		Admission: &environment.Admission{State: "admitted"},
+		Preparation: &environment.Preparation{Identity: "prep-9c1d", ProfileRevision: 3, State: "running", Stage: "service_images", Attempt: 1, MaxAttempts: 3, Percentage: &percentage,
+			DesiredFingerprint: "c81e60a7f935"}}
 	resource, _ := profileResource(profile)
 	frame, err = encodeMobileChunk(snapshotID, resource)
 	mobileFrameGolden(t, "workspace_snapshot_chunk_environment_profile.json", frame, err)
@@ -128,6 +130,13 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 	closing.Lifecycle.PendingDelete = &session.DeleteIntent{OperationID: "op-b", RequestedAt: mobileExampleTime(12, 0)}
 	frame, err = encodeMobileUpsert(8, mobileExampleCard(t, closing, mobileview.SessionLive{Mode: SessionModePair, LastActivityAt: &activity, Working: &idle}))
 	mobileFrameGolden(t, "workspace_upsert_session_closing.json", frame, err)
+
+	// A creation names its stage and the service it waits for.
+	creating := mobileExampleRecord()
+	creating.Status, creating.Recap, creating.ActiveExecutions = session.StateProvisioning, nil, 0
+	creating.Provisioning = &session.ProvisioningProjection{State: "running", Stage: "preparing_services", ServiceID: "mongo", Message: "never in a card"}
+	frame, err = encodeMobileUpsert(20, mobileExampleCard(t, creating, mobileview.SessionLive{Mode: SessionModeSolo}))
+	mobileFrameGolden(t, "workspace_upsert_session_provisioning.json", frame, err)
 
 	// The server's own cleanup of a failed creation has no request time:
 	// the session stays failed, with its cleanup shown beside.

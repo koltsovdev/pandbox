@@ -46,9 +46,12 @@ func viewMobileDevice(device auth.MobileDevice) mobileDeviceView {
 }
 
 type mobileAccessState struct {
+	AgentConnections  bool   `json:"agent_connections"`
 	CheckedDeletion   bool   `json:"checked_deletion"`
 	MergeUndo         bool   `json:"merge_undo"`
+	MessengerOptions  bool   `json:"messenger_options"`
 	QuestionUndo      bool   `json:"question_undo"`
+	SandboxCount      bool   `json:"sandbox_count"`
 	SandboxDetails    bool   `json:"sandbox_details"`
 	TwoStepLogin      bool   `json:"two_step_login"`
 	Available         bool   `json:"available"`
@@ -59,7 +62,7 @@ type mobileAccessState struct {
 // versions answer and whether mobile access works here; nothing about the
 // owner or their second factor.
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
-	state := mobileAccessState{CheckedDeletion: true, Available: api.available, MergeUndo: true, QuestionUndo: true, SandboxDetails: true, TwoStepLogin: true}
+	state := mobileAccessState{AgentConnections: true, CheckedDeletion: true, Available: api.available, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true, SandboxDetails: true, TwoStepLogin: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason
 	}

@@ -133,10 +133,8 @@ func TestLargeMobileSnapshotStaysWithinTheLimit(t *testing.T) {
 			}
 		}
 		want := map[string]int{
-			mobileKindSession: len(source.sessions),
-			mobileKindProfile: len(source.profiles),
-			mobileKindLimits:  1,
-			mobileKindVoice:   1,
+			mobileKindSession: len(source.sessions), mobileKindProfile: len(source.profiles),
+			mobileKindLimits: 1, mobileKindVoice: 1, mobileKindRepositories: 1, mobileKindAgent: 2,
 		}
 		if !maps.Equal(chunks, want) {
 			t.Fatalf("snapshot chunks by kind: got %v, want %v", chunks, want)
