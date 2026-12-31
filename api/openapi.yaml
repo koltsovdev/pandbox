@@ -542,10 +542,11 @@ paths:
         stream's own and counts from the snapshot boundary within one connection;
         there is no epoch. Kinds are session (a session card), environment_profile
         (a profile card), conversation_list (the session id, no data), owner_view,
-        subscription_limits and voice. The last three use id owner and the
-        data shapes under x-pandbox-mobile-resources. An owner_view upsert signals
-        a saved view revision and never appears in a snapshot. Reread GET /v1/settings/view
-        on a newer revision and after every snapshot.end. Subscription limits and voice appear after the
+        session_groups, subscription_limits and voice. The last four use id owner and the
+        data shapes under x-pandbox-mobile-resources. The owner_view and session_groups
+        upserts signal saved revisions and never appear in snapshots. Reread GET /v1/settings/view
+        or GET /v1/settings/session-groups on a newer revision of the corresponding setting.
+        Read both after every snapshot.end. Subscription limits and voice appear after the
         first successful integrations read and retain their last values while
         degraded. Each subscription_limits frame replaces both providers.
         After the initial voice snapshot chunk or upsert, the server sends
@@ -581,6 +582,12 @@ paths:
         replaced by a newer stream of the same device (one per device; do not
         reconnect), 1002 protocol violation, 1011 server failure.
       x-pandbox-mobile-resources:
+        session_groups:
+          type: object
+          additionalProperties: false
+          required: [revision]
+          properties:
+            revision: { type: integer, format: int64, minimum: 1 }
         owner_view:
           type: object
           additionalProperties: false
@@ -2813,6 +2820,56 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
         "415": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/settings/session-groups:
+    get:
+      operationId: getSessionGroups
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: |
+        Returns the owner's groups in display order. The initial revision is 0 with an empty array.
+        Deleted sessions disappear without a new revision. Sessions being deleted remain until deletion completes.
+        A failed read returns 503 session_groups_unavailable.
+      responses:
+        "200":
+          description: The current groups and revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionGroupSettings" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    put:
+      operationId: saveSessionGroups
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: |
+        Replaces all groups at the expected revision. Browser sessions require a trusted origin.
+        Edit the full list from GET, including sessions hidden by filters. Omitted sessions become ungrouped.
+        Unknown, foreign and deleted session IDs are discarded. Duplicate group or session IDs, invalid
+        groups and more than 1000 session IDs in total return 400 invalid_groups. On 409 revision_conflict
+        or a lost response, reread the groups before retrying. A successful save signals the new revision
+        to the owner's mobile streams only. Storage failures return 503 session_groups_unavailable.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_revision, groups]
+              properties:
+                expected_revision: { type: integer, format: int64, minimum: 0 }
+                groups: { $ref: "#/components/schemas/SessionGroups" }
+      responses:
+        "200":
+          description: The saved groups and new revision.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionGroupSettings" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/settings/view:
     get:
       operationId: getOwnerViewSettings
@@ -2834,9 +2891,15 @@ paths:
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: |
         Saves the owner view at the expected revision. Browser sessions require a trusted origin and the
-        complete OwnerView. Devices may send the same view or omit hidden_feed_sources (MobileOwnerView)
+        required OwnerView fields. Devices may send the same view or omit hidden_feed_sources (MobileOwnerView)
         to preserve the filters at the expected revision. An array replaces all filters and an empty array
         shows every source. Null, unknown sources and duplicates return 400 invalid_view.
+        Omitted show_automatic and collapsed_sections keep their saved values.
+        Compare grouping and ordering separately with the expected revision. A changed session_group or
+        session_order takes precedence. Otherwise a changed group_by_repository selects repository or none,
+        and a changed session_sort selects activity or name. Omitted session_sort means activity.
+        With no change, the saved mode remains, including groups and created. Send both representations
+        together. The response always reflects the saved modes.
         On revision_conflict, reread the settings before retrying. A successful save signals the new
         revision to the owner's workspace streams with an owner_view upsert.
       requestBody:
@@ -5729,14 +5792,47 @@ components:
             version: { type: string, example: v1.2.4 }
             notes_url: { type: string, format: uri }
             command: { type: string, description: The manual update command to run on the installation host. }
+    SessionGroupSettings:
+      type: object
+      additionalProperties: false
+      required: [revision, groups]
+      properties:
+        revision: { type: integer, format: int64, minimum: 0 }
+        groups: { $ref: "#/components/schemas/SessionGroups" }
+    SessionGroups:
+      type: array
+      maxItems: 50
+      items:
+        type: object
+        additionalProperties: false
+        required: [id, name, session_ids]
+        properties:
+          id:
+            type: string
+            description: A unique lowercase UUID generated by the client.
+            pattern: '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+          name:
+            type: string
+            description: 1 to 80 characters after trimming surrounding whitespace. Names may repeat.
+          session_ids:
+            type: array
+            description: Membership only. A session may belong to at most one group.
+            maxItems: 1000
+            uniqueItems: true
+            items: { type: string, minLength: 1 }
     OwnerViewSettings:
-      description: At revision 0, view is absent. Defaults are group_by_repository true, session_sort activity and session_show all. No feed sources are hidden.
+      description: >-
+        At revision 0, view is absent. Defaults are grouping by repository, ordering by activity,
+        session_show all, automatic sandboxes hidden, no collapsed sections and no hidden feed sources.
+        Earlier records derive the modes from group_by_repository and session_sort.
       type: object
       additionalProperties: false
       required: [revision]
       properties:
         revision: { type: integer, format: int64, minimum: 0 }
-        view: { $ref: "#/components/schemas/OwnerView" }
+        view:
+          $ref: "#/components/schemas/OwnerView"
+          required: [hidden_feed_sources, group_by_repository, session_sort, session_show, session_group, session_order, show_automatic, collapsed_sections]
     OwnerView:
       type: object
       additionalProperties: false
@@ -5747,25 +5843,42 @@ components:
           uniqueItems: true
           maxItems: 7
           items: { type: string, enum: [primary, peer, input, tools, peers, sandbox, system] }
-        group_by_repository: { type: boolean }
+        group_by_repository: { type: boolean, description: True only for repository grouping. }
         session_sort:
           type: string
           enum: [activity, name]
           default: activity
-          description: When absent, the sidebar sorts by last activity.
+          description: Defaults to activity. Reports activity for created order.
         session_show: { type: string, enum: [all, pairs, solo] }
+        session_group: { type: string, enum: [repository, groups, none] }
+        session_order: { type: string, enum: [activity, created, name] }
+        show_automatic: { type: boolean, description: Show automatically managed sandboxes. }
+        collapsed_sections:
+          type: array
+          uniqueItems: true
+          description: >-
+            Ordered section keys. An empty array expands all sections. The server retains the last
+            200 keys and rejects duplicates or keys longer than 300 UTF-8 bytes with 400 invalid_view.
+            Keep keys for sections hidden by filters.
+          items:
+            type: string
+            description: 'repository:<repository_path>, no_repository, repository_unavailable, group:<lowercase UUID> or other.'
     MobileOwnerView:
       type: object
       additionalProperties: false
       required: [group_by_repository, session_show]
       properties:
-        group_by_repository: { type: boolean }
+        group_by_repository: { type: boolean, description: True only for repository grouping. }
         session_sort:
           type: string
           enum: [activity, name]
           default: activity
-          description: When absent, the sidebar sorts by last activity.
+          description: Defaults to activity. Reports activity for created order.
         session_show: { type: string, enum: [all, pairs, solo] }
+        session_group: { $ref: "#/components/schemas/OwnerView/properties/session_group" }
+        session_order: { $ref: "#/components/schemas/OwnerView/properties/session_order" }
+        show_automatic: { $ref: "#/components/schemas/OwnerView/properties/show_automatic" }
+        collapsed_sections: { $ref: "#/components/schemas/OwnerView/properties/collapsed_sections" }
     TimeZoneSettings:
       type: object
       additionalProperties: false

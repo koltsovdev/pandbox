@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -36,8 +37,45 @@ func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore, st
 	respondConflict := func(w http.ResponseWriter) {
 		writeAPIError(w, http.StatusConflict, "revision_conflict", "View settings changed in another session.")
 	}
-	save := func(w http.ResponseWriter, r *http.Request, owner string, revision int64, view installation.OwnerView) {
-		saved, err := store.SaveOwnerView(r.Context(), owner, revision, view)
+	put := func(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+		var input struct {
+			Revision *int64          `json:"expected_revision"`
+			View     *ownerViewInput `json:"view"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		invalid := func() {
+			writeAPIError(w, http.StatusBadRequest, "invalid_view", "Provide a valid view and its expected revision.")
+		}
+		if input.Revision == nil || *input.Revision < 0 || input.View == nil || input.View.GroupByRepository == nil ||
+			(principal.Device == nil && input.View.HiddenFeedSources == nil) {
+			invalid()
+			return
+		}
+		owner := principal.Owner.ID
+		current, err := setting.load(r.Context(), owner)
+		if err != nil {
+			respond(w, r, current, err)
+			return
+		}
+		if current.Revision != *input.Revision {
+			respondConflict(w)
+			return
+		}
+		view, ok := input.View.resolve(current.View)
+		if !ok {
+			invalid()
+			return
+		}
+		if principal.Device != nil {
+			if refusal := api.recheckDevice(r, principal); refusal != nil {
+				refusal.write(w)
+				return
+			}
+		}
+		// The store checks the revision again in the write itself.
+		saved, err := store.SaveOwnerView(r.Context(), owner, *input.Revision, view)
 		if errors.Is(err, installation.ErrOwnerViewConflict) {
 			respondConflict(w)
 			return
@@ -47,77 +85,46 @@ func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore, st
 		}
 		respond(w, r, saved, err)
 	}
-	invalidView := func(w http.ResponseWriter) {
-		writeAPIError(w, http.StatusBadRequest, "invalid_view", "Provide a valid view and its expected revision.")
+	browser := api.mutation(api.authorizeOwnerPrincipal(setting.title, put))
+	mux.HandleFunc("PUT "+setting.path, principalOrMobile(browser, put))
+}
+
+type ownerViewInput struct {
+	HiddenFeedSources json.RawMessage `json:"hidden_feed_sources"`
+	GroupByRepository *bool           `json:"group_by_repository"`
+	SessionSort       string          `json:"session_sort"`
+	SessionShow       string          `json:"session_show"`
+	SessionGroup      json.RawMessage `json:"session_group"`
+	SessionOrder      json.RawMessage `json:"session_order"`
+	ShowAutomatic     json.RawMessage `json:"show_automatic"`
+	CollapsedSections json.RawMessage `json:"collapsed_sections"`
+}
+
+// Omission keeps the saved value. Null is not a request to reset a field.
+func readViewField[T any](raw json.RawMessage, saved T, dest *T) bool {
+	if raw == nil {
+		*dest = saved
+		return true
 	}
-	browser := api.mutation(api.authorizeOwnerBrowser(setting.title, func(w http.ResponseWriter, r *http.Request, owner string) {
-		var input struct {
-			Revision *int64 `json:"expected_revision"`
-			View     *struct {
-				installation.OwnerView
-				GroupByRepository *bool `json:"group_by_repository"`
-			} `json:"view"`
-		}
-		if !decodeJSON(w, r, &input) {
-			return
-		}
-		if input.Revision == nil || *input.Revision < 0 || input.View == nil || input.View.GroupByRepository == nil || !input.View.Valid() {
-			invalidView(w)
-			return
-		}
-		view := input.View.OwnerView
-		view.GroupByRepository = *input.View.GroupByRepository
-		save(w, r, owner, *input.Revision, view)
-	}))
-	mux.HandleFunc("PUT "+setting.path, principalOrMobile(browser, func(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
-		var input struct {
-			Revision *int64 `json:"expected_revision"`
-			View     *struct {
-				HiddenFeedSources json.RawMessage `json:"hidden_feed_sources"`
-				GroupByRepository *bool           `json:"group_by_repository"`
-				SessionSort       string          `json:"session_sort"`
-				SessionShow       string          `json:"session_show"`
-			} `json:"view"`
-		}
-		if !decodeJSON(w, r, &input) {
-			return
-		}
-		if input.Revision == nil || *input.Revision < 0 || input.View == nil || input.View.GroupByRepository == nil {
-			invalidView(w)
-			return
-		}
-		view := installation.OwnerView{HiddenFeedSources: []string{}, GroupByRepository: *input.View.GroupByRepository,
-			SessionSort: input.View.SessionSort, SessionShow: input.View.SessionShow}
-		sources := input.View.HiddenFeedSources
-		if sources != nil && json.Unmarshal(sources, &view.HiddenFeedSources) != nil {
-			invalidView(w)
-			return
-		}
-		if !view.Valid() {
-			invalidView(w)
-			return
-		}
-		owner := principal.Owner.ID
-		if sources == nil {
-			// Older devices omit the filters. Preserve them from the revision
-			// being edited. SaveOwnerView checks it again against concurrent writes.
-			current, err := setting.load(r.Context(), owner)
-			if err != nil {
-				respond(w, r, current, err)
-				return
-			}
-			if current.Revision != *input.Revision {
-				respondConflict(w)
-				return
-			}
-			if current.View != nil {
-				view.HiddenFeedSources = current.View.HiddenFeedSources
-			}
-		}
-		if refusal := api.recheckDevice(r, principal); refusal != nil {
-			refusal.write(w)
-			return
-		}
-		save(w, r, owner, *input.Revision, view)
-	}))
+	return string(raw) != "null" && json.Unmarshal(raw, dest) == nil
+}
+
+func (in ownerViewInput) resolve(saved *installation.OwnerView) (installation.OwnerView, bool) {
+	previous := installation.OwnerView{HiddenFeedSources: []string{}, GroupByRepository: true}
+	if saved != nil {
+		previous = *saved
+	}
+	previous = previous.WithDefaults()
+	view := installation.OwnerView{
+		GroupByRepository: *in.GroupByRepository, SessionSort: cmp.Or(in.SessionSort, "activity"), SessionShow: in.SessionShow,
+	}
+	if !readViewField(in.HiddenFeedSources, previous.HiddenFeedSources, &view.HiddenFeedSources) ||
+		!readViewField(in.SessionGroup, previous.SessionGroup, &view.SessionGroup) ||
+		!readViewField(in.SessionOrder, previous.SessionOrder, &view.SessionOrder) ||
+		!readViewField(in.ShowAutomatic, previous.ShowAutomatic, &view.ShowAutomatic) ||
+		!readViewField(in.CollapsedSections, previous.CollapsedSections, &view.CollapsedSections) || !view.Valid() {
+		return installation.OwnerView{}, false
+	}
+	view.Reconcile(previous)
+	return view, true
 }

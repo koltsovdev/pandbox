@@ -38,6 +38,13 @@ func TestOwnerThemeCASAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	pair := seedRetiredPairSettings(t, store, owner, 900)
+	// A theme write must leave a previous release's sidebar preferences intact.
+	legacy := bson.M{"revision": int64(1), "view": bson.M{
+		"group_by_repository": false, "session_sort": "name", "session_show": "pairs", "hidden_feed_sources": bson.A{"tools"},
+	}}
+	if ok, err := store.replaceInstallationSetting(ctx, viewSettingsField+"."+pairSettingsKey(owner), 0, legacy); err != nil || !ok {
+		t.Fatalf("seed legacy view: %v, %v", ok, err)
+	}
 
 	// Exercise the exact independent time-zone write used before theme existed.
 	path := "time_zone_settings." + pairSettingsKey(owner)
@@ -72,4 +79,22 @@ func TestOwnerThemeCASAndRollback(t *testing.T) {
 		t.Fatalf("time zone after saving theme = %+v: %v", got, err)
 	}
 	assertRetiredPairSettings(t, store, owner, pair)
+
+	settings, err := store.LoadOwnerView(ctx, owner)
+	if err != nil || settings.Revision != 1 || settings.View == nil {
+		t.Fatalf("load legacy view: %+v, %v", settings, err)
+	}
+	view := *settings.View
+	if view.SessionGroup != "none" || view.SessionOrder != "name" || view.ShowAutomatic || view.CollapsedSections == nil || len(view.CollapsedSections) != 0 {
+		t.Fatalf("legacy view defaults: %+v", view)
+	}
+	view.SessionOrder = "created"
+	view.Reconcile(*settings.View)
+	if _, err := store.SaveOwnerView(ctx, owner, settings.Revision, view); err != nil {
+		t.Fatal(err)
+	}
+	stored, _, err := loadOwnerInstallationSetting[installation.OwnerViewSettings](ctx, store, viewSettingsField, owner)
+	if err != nil || stored.View == nil || stored.View.SessionSort != "activity" || stored.View.SessionOrder != "created" {
+		t.Fatalf("stored view = %+v, %v", stored.View, err)
+	}
 }

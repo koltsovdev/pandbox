@@ -25,6 +25,17 @@ func (m *Manager) NotifyOwnerView(ownerID string, revision int64) {
 	})
 }
 
+// NotifySessionGroups only signals devices. Browsers do not recognize this kind.
+func (m *Manager) NotifySessionGroups(ownerID string, revision int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if owner := m.owners[ownerID]; owner != nil {
+		m.broadcastMobileLocked(owner, func(sequence uint64) (Frame, error) {
+			return encodeMobileUpsert(sequence, sessionGroupsSignal(revision))
+		})
+	}
+}
+
 // InvalidateConversations wakes browsers watching this sandbox after a
 // durable conversation or link change. Reconnecting browsers reread the
 // selected list after the replacement snapshot, including missed changes.

@@ -763,6 +763,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	sandboxNames, _ := store.(httpapi.SandboxNamesStore)
 	themeSettings, _ := store.(httpapi.ThemeSettingsStore)
 	ownerView, _ := store.(httpapi.OwnerViewSettingsStore)
+	sessionGroups, _ := store.(httpapi.SessionGroupsStore)
 	var releaseChecker *publicrelease.Checker
 	var releaseUpdates httpapi.ReleaseUpdates
 	if preferences, ok := store.(publicrelease.PreferenceStore); ok {
@@ -818,6 +819,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		SandboxNames:           sandboxNames,
 		ThemeSettings:          themeSettings,
 		OwnerViewSettings:      ownerView,
+		SessionGroups:          sessionGroups,
 		ReleaseUpdates:         releaseUpdates,
 		IntegrationIcons:       icons,
 		Storage:                storageService(store, getenv("PANDBOX_ENGINE_ID")),

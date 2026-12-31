@@ -25,8 +25,8 @@ const MobileSubprotocol = "pandbox.mobile.workspace.v1"
 // its envelope.
 const mobileFrameLimit = 64 << 10
 
-// Mobile resource and source kinds. The lists are closed: nothing else is
-// ever named in a mobile frame.
+// The mobile encoder admits only these resource and source kinds.
+// Owner view and session groups are revision signals, never snapshot data.
 const (
 	mobileKindLimits           = "subscription_limits"
 	mobileKindVoice            = "voice"
@@ -35,6 +35,7 @@ const (
 	mobileKindProfile          = "environment_profile"
 	mobileKindConversationList = "conversation_list"
 	mobileKindOwnerView        = "owner_view"
+	mobileKindSessionGroups    = "session_groups"
 	mobileSourceProjection     = "projection"
 	mobileSourceProfiles       = "profiles"
 )
@@ -71,7 +72,7 @@ type mobileLimitsData struct{ mobileview.SubscriptionLimits }
 type mobileVoiceData struct{ mobileview.VoiceStatus }
 type mobileSessionData struct{ mobileview.SessionCard }
 type mobileProfileData struct{ mobileview.ProfileCard }
-type ownerViewRevision struct {
+type ownerSettingRevision struct {
 	Revision int64 `json:"revision"`
 }
 type mobileHealthData struct {
@@ -94,14 +95,14 @@ type mobileSourceState struct {
 	Integrations string `json:"integrations"`
 }
 
-func (mobileLimitsData) mobileData()  {}
-func (mobileVoiceData) mobileData()   {}
-func (mobileSessionData) mobileData() {}
-func (mobileProfileData) mobileData() {}
-func (ownerViewRevision) mobileData() {}
-func (mobileHealthData) mobileData()  {}
-func (mobileClockData) mobileData()   {}
-func (mobileBeginData) mobileData()   {}
+func (mobileLimitsData) mobileData()     {}
+func (mobileVoiceData) mobileData()      {}
+func (mobileSessionData) mobileData()    {}
+func (mobileProfileData) mobileData()    {}
+func (ownerSettingRevision) mobileData() {}
+func (mobileHealthData) mobileData()     {}
+func (mobileClockData) mobileData()      {}
+func (mobileBeginData) mobileData()      {}
 
 // mobileEnvelope is the whole mobile frame. snapshot_boundary is a pointer
 // so that a boundary of 0 is still sent.
@@ -178,7 +179,11 @@ func voiceResource(available bool) mobileResource {
 }
 
 func ownerViewSignal(revision int64) mobileResource {
-	return mobileResource{kind: mobileKindOwnerView, id: "owner", data: ownerViewRevision{Revision: revision}}
+	return mobileResource{kind: mobileKindOwnerView, id: "owner", data: ownerSettingRevision{Revision: revision}}
+}
+
+func sessionGroupsSignal(revision int64) mobileResource {
+	return mobileResource{kind: mobileKindSessionGroups, id: "owner", data: ownerSettingRevision{Revision: revision}}
 }
 
 // conversationListSignal names a session whose conversation list changed.
