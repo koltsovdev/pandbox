@@ -948,6 +948,9 @@ paths:
         "202": { description: Saved for asynchronous publication. }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "503":
+          description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/v1/integrations/claude/context:
     put:
       operationId: setClaudeContextSettings
@@ -963,7 +966,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "503":
-          description: Error code delivery_pending means the settings were saved and delivery retries automatically; dependency_unavailable means they were not saved.
+          description: Error code delivery_pending means the settings were saved and delivery retries automatically; dependency_unavailable means Pandbox could not confirm that they were saved, so read them again.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -985,6 +988,9 @@ paths:
         "200": { description: Token validated and encrypted. }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "503":
+          description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/v1/integrations/github:
     put:
       operationId: connectGitHub
@@ -1019,6 +1025,9 @@ paths:
                   token_type: { type: string, enum: [classic, fine_grained] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "503":
+          description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/v1/integrations/openai:
     put:
       operationId: connectOpenAI
@@ -1054,7 +1063,7 @@ paths:
         "400": { description: "Error code invalid_openai_key or openai_key_rejected.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "503": { description: "Error code openai_check_unavailable: OpenAI could not be asked; nothing was saved.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+        "503": { description: "Error code openai_check_unavailable: OpenAI could not be asked; nothing was saved. Error code dependency_unavailable: Pandbox could not confirm that the key was saved, so read the integrations again.", content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
   /api/v1/voice/transcriptions:
     post:
       operationId: transcribeVoice
@@ -1120,8 +1129,12 @@ paths:
       parameters:
         - { name: kind, in: path, required: true, schema: { oneOf: [{ $ref: '#/components/schemas/AgentKind' }, { type: string, enum: [gitlab, github, openai] }] } }
       responses:
-        "204": { description: Credential deleted. }
+        "204": { description: "The disconnect is accepted, also when nothing was connected. Its cleanup may still be running: Codex is not disconnected until its state says so, and a sandbox can keep using a token it already has." }
+        "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "503":
+          description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
+          content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/v1/integrations/codex/login:
     post:
       operationId: startCodexLogin

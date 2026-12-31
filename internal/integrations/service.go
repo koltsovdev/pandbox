@@ -710,11 +710,19 @@ func (s *Service) CheckCodexLaunch(ctx context.Context, ownerID string) (decisio
 	}
 }
 
+// ErrTokenRefused is a token that is malformed or that its provider did not
+// verify; nothing was written. Any other failure to connect or disconnect
+// comes from Pandbox, and the change may have been saved.
+var ErrTokenRefused = errors.New("the token was not verified")
+
+// ErrUnknownIntegration names no integration that can be disconnected.
+var ErrUnknownIntegration = errors.New("unknown integration")
+
 func (s *Service) ConnectGitLab(ctx context.Context, ownerID, token string) error {
 	ctx, releaseGuard := s.guardMutation(ctx)
 	defer releaseGuard()
 	if err := s.gitlab.ValidateToken(ctx, token); err != nil {
-		return fmt.Errorf("validate GitLab token: %w", err)
+		return fmt.Errorf("%w: GitLab: %w", ErrTokenRefused, err)
 	}
 	_, err := s.credentials.Put(ctx, ownerID, "gitlab", "default", []byte(strings.TrimSpace(token)))
 	return err
@@ -733,7 +741,7 @@ func (s *Service) ConnectGitHub(ctx context.Context, ownerID, token string) (git
 	}
 	kind, err := s.github.ValidateToken(ctx, token)
 	if err != nil {
-		return "", fmt.Errorf("validate GitHub token: %w", err)
+		return "", fmt.Errorf("%w: GitHub: %w", ErrTokenRefused, err)
 	}
 	if _, err := s.credentials.Put(ctx, ownerID, "github", "default", []byte(strings.TrimSpace(token))); err != nil {
 		return "", err
@@ -748,7 +756,7 @@ func (s *Service) Disconnect(ctx context.Context, ownerID, kind string) error {
 		return s.replaceClaude(ctx, ownerID, "")
 	}
 	if kind != "gitlab" && kind != "github" && kind != "openai" && !agents.IsAgent(kind) {
-		return errors.New("unknown integration")
+		return ErrUnknownIntegration
 	}
 	if kind != agents.Codex {
 		return s.credentials.Delete(ctx, ownerID, kind+":default")
@@ -831,9 +839,22 @@ func (s *Service) Disconnect(ctx context.Context, ownerID, kind string) error {
 	return nil
 }
 
+var errDisconnectWaitEnded = errors.New("the cleanup of the Codex sign-in takes longer than the wait")
+
+// awaitCodexDisconnected waits for the cleanup of a disconnect whose intent is
+// saved. The cleanup goes on when the wait runs out, so that is no failure. An
+// ended parent is one, also by its deadline: the coordinator stops with it.
 func (s *Service) awaitCodexDisconnected(ownerID, generation string) error {
-	waitCtx, cancel := context.WithTimeout(s.mutationCtx, s.disconnectTimeout)
+	waitCtx, cancel := context.WithTimeoutCause(s.mutationCtx, s.disconnectTimeout, errDisconnectWaitEnded)
 	defer cancel()
+	unfinished := func() bool {
+		if !errors.Is(context.Cause(waitCtx), errDisconnectWaitEnded) {
+			return false
+		}
+		s.connectionObservation(waitCtx, ownerID+":disconnect", "codex_disconnect_wait", generation, []slog.Attr{slog.String("owner_id", diagnostics.ID(ownerID)),
+			slog.String("connection_generation", diagnostics.ID(generation)), slog.String("stage", "cleanup"), slog.String("outcome", "unfinished")}, waitCtx.Err())
+		return true
+	}
 	// Observation cannot outlive the coordinator that can complete cleanup.
 	// The durable Closing intent remains for the next service incarnation.
 	stop := context.AfterFunc(s.ctx, cancel)
@@ -842,7 +863,7 @@ func (s *Service) awaitCodexDisconnected(ownerID, generation string) error {
 	defer ticker.Stop()
 	for {
 		stored, err := s.connections.load(waitCtx, ownerID)
-		if errors.Is(err, credentials.ErrNotFound) {
+		if errors.Is(err, credentials.ErrNotFound) || errors.Is(err, context.DeadlineExceeded) && unfinished() {
 			return nil
 		}
 		if err != nil {
@@ -853,6 +874,9 @@ func (s *Service) awaitCodexDisconnected(ownerID, generation string) error {
 		}
 		select {
 		case <-waitCtx.Done():
+			if unfinished() {
+				return nil
+			}
 			return waitCtx.Err()
 		case <-ticker.C:
 			s.wakeCodexConnectionCoordinator()

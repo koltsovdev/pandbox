@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	"github.com/koltsovdev/pandbox/internal/session"
+	"github.com/koltsovdev/pandbox/internal/writeoutcome"
 )
 
 type ClaudeConnectionStatus struct {
@@ -101,10 +103,14 @@ func (s *Service) claudeStatus(ctx context.Context, owner string) (ClaudeConnect
 	status.CanLaunch = c.Token != "" && c.RejectedRevision != c.Revision && c.Health.Reason != "provider_authentication_failed" && status.Published
 	return status, nil
 }
+
+// ClaudeTokenLimit is the longest subscription token, in characters.
+const ClaudeTokenLimit = 16384
+
 func (s *Service) ConnectClaude(ctx context.Context, owner, token string) error {
 	token = strings.TrimSpace(token)
-	if len(token) == 0 || len(token) > 16384 || strings.ContainsAny(token, "\r\n\t ") {
-		return credentials.ErrInvalidInput
+	if len(token) == 0 || len(token) > ClaudeTokenLimit || strings.ContainsAny(token, "\r\n\t ") {
+		return fmt.Errorf("%w: %w", ErrTokenRefused, credentials.ErrInvalidInput)
 	}
 	return s.replaceClaude(ctx, owner, token)
 }
@@ -142,6 +148,7 @@ func (s *Service) saveClaudeToken(ctx context.Context, owner, token string) erro
 			_, outcome, err = s.credentials.ReplaceIfCurrent(ctx, owner, record, value)
 		}
 		if err != nil {
+			s.deliverUnconfirmedClaude(ctx, owner, "save", err)
 			return err
 		}
 		if outcome == credentials.WriteApplied {
@@ -153,6 +160,18 @@ func (s *Service) saveClaudeToken(ctx context.Context, owner, token string) erro
 			return err
 		}
 	}
+}
+
+// deliverUnconfirmedClaude follows a failed write that may have been saved. The
+// coordinator delivers whatever the store holds now; the
+// write itself is never repeated. A disconnect saved this way would otherwise
+// leave the old token in the sandboxes' volume until the next launch.
+func (s *Service) deliverUnconfirmedClaude(ctx context.Context, owner, stage string, err error) {
+	if !writeoutcome.MayHaveSaved(err) {
+		return
+	}
+	s.claudeLog(ctx, owner, stage, "unconfirmed", 0, "", err)
+	s.wakeClaudeCoordinator()
 }
 
 func (s *Service) CheckClaudeLaunch(ctx context.Context, owner string) error {

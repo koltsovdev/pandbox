@@ -1493,7 +1493,10 @@ func (s *Store) UpsertCredential(ctx context.Context, record credentials.Record)
 		"$set":         bson.M{"kind": record.Kind, "name": record.Name, "ciphertext": record.Ciphertext, "updated_at": record.UpdatedAt},
 		"$setOnInsert": bson.M{"owner_id": record.OwnerID, "created_at": record.CreatedAt},
 	}, options.UpdateOne().SetUpsert(true))
-	return err
+	if err != nil {
+		return &writeoutcome.UnconfirmedError{Err: err}
+	}
+	return nil
 }
 
 func (s *Store) InsertCredential(ctx context.Context, record credentials.Record) (bool, error) {
@@ -1504,7 +1507,10 @@ func (s *Store) InsertCredential(ctx context.Context, record credentials.Record)
 	if mongo.IsDuplicateKeyError(err) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, &writeoutcome.UnconfirmedError{Err: err}
+	}
+	return true, nil
 }
 
 func (s *Store) ReplaceCredentialVersion(ctx context.Context, record credentials.Record, previousCiphertext []byte) (bool, error) {
@@ -1521,6 +1527,8 @@ func (s *Store) ReplaceCredentialVersion(ctx context.Context, record credentials
 	return result.ModifiedCount == 1, nil
 }
 
+// credentialVersionWriteError tells the one failure that proves the version
+// unchanged from every other, whose result is unknown.
 func credentialVersionWriteError(err error) error {
 	var rejected mongo.WriteException
 	// A single validation error on UpdateOne, without a write-concern
@@ -1529,7 +1537,7 @@ func credentialVersionWriteError(err error) error {
 		len(rejected.WriteErrors) == 1 && rejected.WriteErrors[0].Code == 121 {
 		return fmt.Errorf("%w: %w", credentials.ErrWriteRejected, err)
 	}
-	return err
+	return &writeoutcome.UnconfirmedError{Err: err}
 }
 
 // credentialVersionUpdate changes the ciphertext and its open image binding
@@ -1568,7 +1576,10 @@ func (s *Store) DeleteCredential(ctx context.Context, ownerID, id string) error 
 		return err
 	}
 	_, err := s.database.Collection(CredentialsCollection).DeleteOne(ctx, bson.M{"_id": id, "owner_id": ownerID})
-	return err
+	if err != nil {
+		return &writeoutcome.UnconfirmedError{Err: err}
+	}
+	return nil
 }
 
 func (s *Store) DeleteCredentialVersion(ctx context.Context, ownerID, id string, ciphertext []byte) (bool, error) {
@@ -1576,7 +1587,10 @@ func (s *Store) DeleteCredentialVersion(ctx context.Context, ownerID, id string,
 		return false, err
 	}
 	result, err := s.database.Collection(CredentialsCollection).DeleteOne(ctx, bson.M{"_id": id, "owner_id": ownerID, "ciphertext": ciphertext})
-	return err == nil && result.DeletedCount == 1, err
+	if err != nil {
+		return false, &writeoutcome.UnconfirmedError{Err: err}
+	}
+	return result.DeletedCount == 1, nil
 }
 
 func (s *Store) SessionByID(ctx context.Context, id string) (session.Record, error) {

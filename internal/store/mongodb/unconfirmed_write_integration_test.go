@@ -3,14 +3,23 @@
 package mongodb
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/artifact"
 	"github.com/koltsovdev/pandbox/internal/auth"
+	"github.com/koltsovdev/pandbox/internal/credentials"
+	"github.com/koltsovdev/pandbox/internal/cryptoutil"
 	"github.com/koltsovdev/pandbox/internal/installation"
+	"github.com/koltsovdev/pandbox/internal/integrations"
 	"github.com/koltsovdev/pandbox/internal/recap"
+	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/writeoutcome"
 	"go.mongodb.org/mongo-driver/v2/event"
@@ -31,7 +40,7 @@ func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 	// The request ends as the driver sends its write.
 	var end context.CancelFunc
 	interrupted := storeWith(t, store, "interrupted-write", &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
-		if e.CommandName == "update" && end != nil {
+		if slices.Contains([]string{"insert", "update", "delete"}, e.CommandName) && end != nil {
 			end()
 		}
 	}})
@@ -117,5 +126,120 @@ func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 	heard = 0
 	if err := service(store).SetDeleteOnLastTab(t.Context(), auth.OwnerID, nil, false); err != nil || heard != 1 {
 		t.Fatalf("choice = %v, heard %d times", err, heard)
+	}
+}
+
+// integrationRuntime is never called: no sign-in runs and Claude's token is
+// not delivered.
+type integrationRuntime struct {
+	appRuntime.SandboxRuntime
+	appRuntime.AgentRuntime
+	appRuntime.RoleProvisioningRuntime
+	appRuntime.RoleProvisioningSpecFreezer
+}
+
+type noCodexImage struct{}
+
+func (noCodexImage) ReadyMountedCodex(context.Context) (artifact.LocalImage, *artifact.ToolUnit, error) {
+	return artifact.LocalImage{}, nil, errors.New("not used")
+}
+
+type anyIntegrationToken struct{}
+
+func (anyIntegrationToken) ValidateToken(context.Context, string) error { return nil }
+
+type anyOwnerVersion struct{}
+
+func (anyOwnerVersion) SessionVersion(context.Context, string) (int64, error) { return 1, nil }
+
+// A credential write whose answer never came is told of, and Claude's
+// coordinator is woken. A store that lost its lease wrote nothing: silence.
+func TestCredentialWritesTellAnUnconfirmedOne(t *testing.T) {
+	store, _ := providerMongoStore(t)
+	var end context.CancelFunc
+	interrupted := storeWith(t, store, "interrupted-credential", &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
+		if slices.Contains([]string{"insert", "update", "delete"}, e.CommandName) && end != nil {
+			end()
+		}
+	}})
+	fencedCtx, fence := context.WithCancel(t.Context())
+	fence()
+	fenced := storeWith(t, store, "fenced-credential", nil)
+	fenced.mutationCtx = fencedCtx
+	vault, err := cryptoutil.NewAEAD(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := func(s *Store) *credentials.Service {
+		service, err := credentials.NewService(s, vault)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return service
+	}
+	saved, err := service(store).Put(t.Context(), auth.OwnerID, "gitlab", "default", []byte("token"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude := func(ctx context.Context, s *credentials.Service, change func(*integrations.Service) error) error {
+		var logs bytes.Buffer
+		service, err := integrations.NewServiceWithCatalog(ctx, t.Context(), s, anyIntegrationToken{}, anyOwnerVersion{}, integrationRuntime{}, noCodexImage{}, slog.New(slog.NewJSONHandler(&logs, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = change(service)
+		// The line and the wake are one step.
+		if woken := strings.Contains(logs.String(), `"outcome":"unconfirmed"`); woken != writeoutcome.MayHaveSaved(err) {
+			t.Errorf("the coordinator was woken = %t after %v: %s", woken, err, &logs)
+		}
+		return err
+	}
+	for _, write := range []struct {
+		name string
+		run  func(context.Context, *credentials.Service) error
+	}{
+		{"put", func(ctx context.Context, s *credentials.Service) error {
+			_, err := s.Put(ctx, auth.OwnerID, "github", "default", []byte("token"))
+			return err
+		}},
+		{"create", func(ctx context.Context, s *credentials.Service) error {
+			_, _, err := s.Create(ctx, auth.OwnerID, "openai", "default", []byte("key"))
+			return err
+		}},
+		{"replace", func(ctx context.Context, s *credentials.Service) error {
+			_, _, err := s.ReplaceIfCurrent(ctx, auth.OwnerID, saved, []byte("other"))
+			return err
+		}},
+		{"delete if current", func(ctx context.Context, s *credentials.Service) error {
+			_, err := s.DeleteIfCurrent(ctx, auth.OwnerID, saved)
+			return err
+		}},
+		{"delete", func(ctx context.Context, s *credentials.Service) error { return s.Delete(ctx, auth.OwnerID, saved.ID) }},
+		{"Claude token", func(ctx context.Context, s *credentials.Service) error {
+			return claude(ctx, s, func(i *integrations.Service) error { return i.ConnectClaude(ctx, auth.OwnerID, "token") })
+		}},
+		{"Claude context", func(ctx context.Context, s *credentials.Service) error {
+			return claude(ctx, s, func(i *integrations.Service) error {
+				return i.SetClaudeContextSettings(ctx, auth.OwnerID, appRuntime.DefaultClaudeContextSettings())
+			})
+		}},
+	} {
+		t.Run(write.name, func(t *testing.T) {
+			for name, test := range map[string]struct {
+				store *Store
+				want  int
+			}{"fenced": {fenced, 0}, "interrupted": {interrupted, 1}} {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				end = cancel
+				heard := 0
+				s := service(test.store)
+				s.SetChangeNotifier(func(string) { heard++ })
+				err := write.run(ctx, s)
+				if err == nil || heard != test.want || writeoutcome.MayHaveSaved(err) != (test.want == 1) || errors.Is(err, credentials.ErrWriteRejected) {
+					t.Errorf("%s = %v, heard %d times", name, err, heard)
+				}
+			}
+		})
 	}
 }

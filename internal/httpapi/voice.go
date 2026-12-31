@@ -75,7 +75,7 @@ func (api voiceAPI) checkAndSave(r *http.Request, ownerID, key string) (openai.K
 	}
 	if _, err := api.credentials.Put(r.Context(), ownerID, openAICredentialKind, openAICredentialName, []byte(key)); err != nil {
 		logRequestError(r, "save OpenAI key", err)
-		return "", errOpenAIKeyNotSaved
+		return "", errOpenAIKeyUnconfirmed
 	}
 	return check, nil
 }
