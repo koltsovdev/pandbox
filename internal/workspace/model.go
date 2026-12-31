@@ -51,6 +51,9 @@ type SessionConversation struct {
 
 type ConversationActivity struct {
 	Working *bool `json:"working"` // null when the metadata read failed
+	// Background and Uncertain: conversation.WorkSummary.
+	Background bool `json:"background,omitempty"`
+	Uncertain  bool `json:"uncertain,omitempty"`
 }
 
 type PIDSource interface {

@@ -51,8 +51,10 @@ it("freezes order by ID without freezing session data", () => {
 
 it("counts waiting and active sandboxes once and ignores shell processes", () => {
   const sessions = [sandbox("one", { launch_mode: "headless", open_questions: [1, 2] }),
-    sandbox("two", { launch_mode: "headless", conversation_activity: { working: true } }), sandbox("agent"), sandbox("shell")];
+    sandbox("two", { launch_mode: "headless", conversation_activity: { working: true } }), sandbox("agent"), sandbox("shell"),
+    sandbox("command", { launch_mode: "headless", conversation_activity: { working: false, background: true } }),
+    sandbox("quiet", { launch_mode: "headless", conversation_activity: { working: false } })];
   const tab = { launch_kind: "codex", state: "running", agent: { activity: "working" } } as TerminalResource;
   expect(sectionActivity(sessions, { agent: [tab, tab], shell: [{ ...tab, launch_kind: "terminal" }] }))
-    .toEqual({ waiting: 1, active: 2 });
+    .toEqual({ waiting: 1, active: 3 });
 });

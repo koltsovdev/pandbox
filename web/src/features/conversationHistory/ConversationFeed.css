@@ -325,6 +325,13 @@
   font-size: .8rem;
 }
 .history-bubble > :is(.history-anchor-status, .history-continuation, .history-hint) { color: var(--color-muted); }
+/* The blocks fit the line of text, so the row keeps its height. */
+.app-shell .history-anchor-status .activity-indicator.working {
+  display: inline-grid;
+  margin-inline-end: .5rem;
+  color: var(--color-accent);
+  vertical-align: middle;
+}
 .history-card, .history-details { display: grid; min-width: 0; }
 .history-card {
   box-sizing: border-box;

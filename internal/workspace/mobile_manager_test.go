@@ -241,6 +241,62 @@ func TestMessengerLinkReachesADevice(t *testing.T) {
 	})
 }
 
+// A turn that leaves work behind, and the end of that work, each reach the
+// browser and the device as one event.
+func TestBackgroundWorkReachesBothStreams(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := standWorkspace()
+		s := newStand(t, source)
+		browser, device := s.mustSubscribe(""), s.mustSubscribe("device")
+		available(t, browser)
+		available(t, device)
+		for _, step := range []struct {
+			work        conversation.WorkSummary
+			web, mobile string
+		}{
+			{conversation.WorkSummary{BackgroundOnly: true}, `{"working":false,"background":true}`, `{"state":"working","code":"background","live":true}`},
+			{conversation.WorkSummary{Working: true, BackgroundOnly: true}, `{"working":true,"background":true}`, ""},
+			// The provider answered the next turn, its start is not read yet:
+			// the snake follows with no idle between.
+			{conversation.WorkSummary{TurnRunning: true}, `{"working":true}`, `{"state":"working","code":"working","live":true}`},
+			{conversation.WorkSummary{Working: true, TurnRunning: true}, "", ""},
+			{conversation.WorkSummary{Working: true, Uncertain: true}, `{"working":true,"uncertain":true}`, ""},
+			{conversation.WorkSummary{}, `{"working":false}`, `{"state":"idle","code":"idle","live":true}`},
+		} {
+			source.change(func(source *standSource) {
+				v := source.conversations["headless"]
+				v.Work = &step.work
+				source.conversations["headless"] = v
+			})
+			s.manager.Invalidate("owner")
+			s.flush()
+			var web, mobile []string
+			for _, frame := range available(t, browser) {
+				var message struct {
+					Kind string
+					Data struct {
+						Activity json.RawMessage `json:"conversation_activity"`
+					}
+				}
+				if err := json.Unmarshal(frame.Payload, &message); err == nil && message.Kind == "session" {
+					web = append(web, string(message.Data.Activity))
+				}
+			}
+			for _, frame := range numbered(decodeMobile(t, available(t, device))) {
+				var card struct{ Presentation json.RawMessage }
+				if err := json.Unmarshal(frame.Data, &card); err != nil {
+					t.Fatal(err)
+				}
+				mobile = append(mobile, string(card.Presentation))
+			}
+			// A device does not tell the two kinds of background work apart.
+			if strings.Join(web, " ") != step.web || strings.Join(mobile, " ") != step.mobile {
+				t.Fatalf("%+v: web %q, device %q", step.work, web, mobile)
+			}
+		}
+	})
+}
+
 // Each change of a creation's stage is one event with the card; a stage read
 // again with a newer revision is none.
 func TestMobileCreationStages(t *testing.T) {

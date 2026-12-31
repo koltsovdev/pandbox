@@ -66,7 +66,7 @@ export function sessionSections({ sandboxes, repositories, groups, view, selecte
 export function sectionActivity(sessions: Session[], tabs: Record<string, TerminalResource[]>) {
   const waiting = sessions.filter(s => s.open_questions?.length).length;
   const active = sessions.filter(s => s.launch_mode === "headless"
-    ? s.conversation_activity?.working ?? ((s.active_executions ?? 0) > 0)
+    ? s.conversation_activity?.background || (s.conversation_activity?.working ?? ((s.active_executions ?? 0) > 0))
     : tabs[s.id]?.some(tab => isAgentTab(tab) && tab.state === "running" && tab.agent?.activity === "working")).length;
   return { waiting, active };
 }

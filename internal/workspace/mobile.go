@@ -83,6 +83,7 @@ func mobileLive(value Session) mobileview.SessionLive {
 	if activity := value.ConversationActivity; activity != nil {
 		live.Working = activity.Working
 		live.ActivityFailed = activity.Working == nil
+		live.Background = activity.Background
 	}
 	if o := value.ExecutionObservation; o != nil {
 		live.Observation = &mobileview.Observation{State: o.State, PendingBoundary: o.PendingBoundary, PendingSince: o.PendingSince, LastProgressAt: o.LastProgressAt}

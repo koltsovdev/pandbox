@@ -58,6 +58,19 @@ it("labels a completed peer bubble when its message is filtered out", async () =
   expect(tooltip.getByText("1.2s")).toBeVisible();
 });
 
+it("moves the blocks beside a running tool only", () => {
+  const start: HistoryEvent = { ...peer, seq: 3, type: "agent.tool", data: { tool_id: "tool", phase: "started", name: "Bash", input: "make" },
+    placement: { anchor_seq: 1, anchor_kind: "text", part: "tool_start" } };
+  const rerender = renderRow(projectFeed([message, start])[0]);
+  const status = screen.getByText(/^Running Bash/);
+  const blocks = status.querySelector(".activity-indicator.working");
+  expect(blocks).toHaveAttribute("aria-hidden", "true");
+  expect(blocks?.children).toHaveLength(9);
+  rerender(projectFeed([message, start, outcome])[0]);
+  expect(screen.queryByText(/^Running Bash/)).toBeNull();
+  expect(document.querySelector(".activity-indicator")).toBeNull();
+});
+
 const attachments = [{ file: "verification.txt" }, { file: "preview.png" }];
 const attachmentBlock = "\n\n[Attached files — read them to see the content]\n" +
   "- /workspace/attachments/verification.txt\n- /workspace/attachments/preview.png\n";

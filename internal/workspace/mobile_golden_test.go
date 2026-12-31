@@ -131,6 +131,10 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 	frame, err = encodeMobileUpsert(8, mobileExampleCard(t, closing, mobileview.SessionLive{Mode: SessionModePair, LastActivityAt: &activity, Working: &idle}))
 	mobileFrameGolden(t, "workspace_upsert_session_closing.json", frame, err)
 
+	// The turn ended and a command it started still runs.
+	frame, err = encodeMobileUpsert(21, mobileExampleCard(t, record, mobileview.SessionLive{Mode: SessionModePair, LastActivityAt: &activity, Working: &idle, Background: true}))
+	mobileFrameGolden(t, "workspace_upsert_session_background.json", frame, err)
+
 	// A creation names its stage and the service it waits for.
 	creating := mobileExampleRecord()
 	creating.Status, creating.Recap, creating.ActiveExecutions = session.StateProvisioning, nil, 0
