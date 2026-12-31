@@ -8,8 +8,10 @@ import (
 
 // Profile is the only form in which an environment profile reaches a
 // mobile device. The definition is sent whole: it is the owner's input and
-// the body the app sends back on update. API connections, failure text,
-// images, digests and build keys are never sent.
+// the body the app sends back on update. Of the API connections only the ids
+// of the chosen ones and the revision of that choice are sent. Their address,
+// documentation and key are never sent, nor are failure text, images, digests
+// and build keys.
 type Profile struct {
 	ID          string                 `json:"id"`
 	Name        string                 `json:"name"`

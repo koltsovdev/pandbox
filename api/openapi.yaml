@@ -346,7 +346,7 @@ paths:
   /api/v1/mobile/auth/session:
     get:
       operationId: getMobileSession
-      description: The calling device and when its token expires. Errors are those of mobileBearer.
+      description: The calling device, when its token expires, and the owner's second factor. Errors are those of mobileBearer.
       security: [{ mobileBearer: [] }]
       responses:
         "200":
@@ -546,10 +546,17 @@ paths:
         stream's own and counts from the snapshot boundary within one connection;
         there is no epoch. Kinds are session (a session card), environment_profile
         (a profile card), conversation_list (the session id, no data), owner_view,
-        session_groups, subscription_limits, voice, repository_sources, agent_connection and
-        component_catalog. agent_connection uses id codex or claude, component_catalog the
-        component's kind and id as in tools:go, the other kinds from owner_view on use id owner; their
-        data shapes are under x-pandbox-mobile-resources. A component_catalog upsert says that a
+        session_groups, subscription_limits, voice, repository_sources, agent_connection,
+        component_catalog and settings. agent_connection uses id codex or claude, component_catalog the
+        component's kind and id as in tools:go, settings the section, the other kinds from owner_view on use id
+        owner; their data shapes are under x-pandbox-mobile-resources. A settings upsert says that a section
+        changed: reread its page if it is open. integrations is GET /api/v1/integrations; its events come from
+        comparing the server's own reads, so changes close together are one event, times alone are none, and a read
+        that fails sends nothing. icons is GET /v1/settings/integration-icons and /v1/settings/owner-avatar, after an
+        icon was saved or reset. account is two_factor of GET /api/v1/mobile/auth/session, after a recovery
+        code was used or the codes were replaced; last_used_at alone is no event. Skip an unknown section. settings
+        never appears in snapshots and is not repeated: reread the open page once after every snapshot.end.
+        A component_catalog upsert says that a
         requested refresh of a component's versions moved on: reread
         GET /v1/components/{kind}/{id}/versions. It never appears in snapshots, so reread the versions
         on screen after every snapshot.end; work the server started by itself is not announced. The
@@ -593,7 +600,9 @@ paths:
         grow. A finished deletion is a removal, not a card. A profile card is id,
         name and name_truncated, revision, status, updated_at, admission,
         preparation (identity, state, stage, percentage, reason_code, can_retry,
-        failed_at, target_build), candidate, api_connections_revision and service_images_revision (an opaque string that
+        failed_at, target_build), candidate, api_connections_revision (an integer, always present, that changes with
+        the profile's choice of API connections: read the profile again when it differs) and
+        service_images_revision (an opaque string that
         changes with any field of the profile's service_images, absent without them: read the
         profile again when it differs). A client treats 15 seconds without a frame as a dead
         stream. Close codes are best effort: 1008 access ended, 1013 try again
@@ -601,6 +610,12 @@ paths:
         replaced by a newer stream of the same device (one per device; do not
         reconnect), 1002 protocol violation, 1011 server failure.
       x-pandbox-mobile-resources:
+        settings:
+          type: object
+          additionalProperties: false
+          required: [revision]
+          properties:
+            revision: { type: integer, format: int64, minimum: 1, description: For logs only. It starts again with the server. }
         component_catalog:
           type: object
           additionalProperties: false
@@ -669,7 +684,8 @@ paths:
               type: string
               description: "For example owner_recovering, verification_stale or migration_required. Absent without a reason."
             can_launch: { type: boolean }
-            check_running: { type: boolean, description: A connection check of Claude is running. Always false for Codex. }
+            check_running: { type: boolean, description: "A connection check of Claude is running, its cleanup included. Always false for Codex." }
+            check_stage: { type: string, description: "Present while check_running: prepare, request or cleanup. The set may grow. Older servers omit it." }
         subscription_limits:
           type: object
           additionalProperties: false
@@ -869,7 +885,10 @@ paths:
   /api/v1/integrations:
     get:
       operationId: getIntegrationStatus
-      security: [{ cookieAuth: [] }]
+      description: >-
+        With mobileBearer the answer is a MobileIntegrations; mobile_access.integration_status says that the server has
+        it. A failed read is 503 dependency_unavailable; a Codex sign-in alone that cannot be read is only left out.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Provider-verified connection state for supported integrations.
@@ -879,8 +898,10 @@ paths:
                 type: object
                 additionalProperties: false
                 required: [integrations]
-                properties: { integrations: { $ref: "#/components/schemas/IntegrationStatus" } }
+                properties: { integrations: { anyOf: [{ $ref: "#/components/schemas/IntegrationStatus" }, { $ref: "#/components/schemas/MobileIntegrations" }] } }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/integrations/codex/check:
     post:
       operationId: checkCodexConnection
@@ -2766,8 +2787,11 @@ paths:
   /v1/settings/integration-icons:
     get:
       operationId: listIntegrationIcons
-      security: [{ cookieAuth: [] }]
-      description: Lists the six integration icon slots in the owner browser session.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        Lists the six integration icon slots in the owner browser session or for a device, for which
+        mobile_access.integration_icons says that the server has it. An empty URL means the slot has no image here:
+        show the client's own icon.
       responses:
         "200":
           description: Slot metadata.
@@ -2788,8 +2812,8 @@ paths:
   /v1/settings/owner-avatar:
     get:
       operationId: getOwnerAvatar
-      security: [{ cookieAuth: [] }]
-      description: Returns the owner's avatar metadata. An empty URL means the browser uses the owner's initial.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Returns the owner's avatar metadata. An empty URL means the client uses the owner's initial.
       responses:
         "200": { $ref: "#/components/responses/IntegrationIcon" }
         "401": { $ref: "#/components/responses/Error" }
@@ -2841,7 +2865,7 @@ paths:
   /v1/settings/integration-icons/{service}/image:
     get:
       operationId: getPrivateIntegrationIcon
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Returns an uploaded icon with private revalidation. Agent icons have dedicated public routes.
       parameters:
         - { name: service, in: path, required: true, schema: { type: string, enum: [github, gitlab, openai, mattermost, owner] } }
@@ -6871,7 +6895,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete]
+          required: [available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_icons, integration_status, two_factor_status]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6897,6 +6921,9 @@ components:
             environment_create: { type: boolean, description: createEnvironmentProfile and retryEnvironmentProfile accept a device. Older servers omit this flag. }
             environment_edit: { type: boolean, description: updateEnvironmentProfile and discardEnvironmentProfileCandidate accept a device. Older servers omit this flag. }
             environment_delete: { type: boolean, description: archiveEnvironmentProfile accepts a device. Older servers omit this flag. }
+            integration_icons: { type: boolean, description: "listIntegrationIcons, getOwnerAvatar and getPrivateIntegrationIcon answer a device, and the workspace stream carries settings with id icons. Older servers omit this flag." }
+            integration_status: { type: boolean, description: "getIntegrationStatus answers a device, and the workspace stream carries settings with id integrations. Older servers omit this flag." }
+            two_factor_status: { type: boolean, description: "getMobileSession carries two_factor, and the workspace stream carries settings with id account. Older servers omit this flag." }
             agent_connections:
               type: boolean
               description: >-
@@ -6976,7 +7003,7 @@ components:
     MobileDeviceSession:
       type: object
       additionalProperties: false
-      required: [device, expires_at, owner]
+      required: [device, expires_at, owner, two_factor]
       properties:
         device: { $ref: "#/components/schemas/MobileDevice" }
         expires_at: { type: string, format: date-time }
@@ -6986,6 +7013,67 @@ components:
           required: [username]
           properties:
             username: { type: string }
+        two_factor:
+          type: object
+          additionalProperties: false
+          required: [enabled, recovery_codes_remaining]
+          description: The owner's second factor. It is turned on, replaced and turned off only in the browser. Older servers omit it.
+          properties:
+            enabled: { type: boolean }
+            connected_at: { type: string, format: date-time, description: Absent when the server has no record of the time. }
+            recovery_codes_remaining: { type: integer, minimum: 0 }
+            recovery_codes_generated_at: { type: string, format: date-time }
+            last_used_at: { type: string, format: date-time, description: Any use of the second factor. A change of it alone sends no event. }
+    MobileIntegrations:
+      type: object
+      additionalProperties: false
+      required: [gitlab, github, openai, claude, codex]
+      description: >-
+        What a device sees of the integrations. state, reason_code, can_launch, check_running and check_stage mean what
+        they mean in agent_connection of the workspace stream. The account, the key's expiry, the sign-in's identity and
+        the provider's text are not here.
+      properties:
+        gitlab: { $ref: "#/components/schemas/MobileIntegrationConnected" }
+        github: { $ref: "#/components/schemas/MobileIntegrationConnected" }
+        openai: { $ref: "#/components/schemas/MobileIntegrationConnected" }
+        claude:
+          type: object
+          additionalProperties: false
+          required: [state, can_launch, check_running, published, context]
+          properties:
+            state: { type: string }
+            reason_code: { type: string }
+            can_launch: { type: boolean }
+            check_running: { type: boolean }
+            check_stage: { type: string }
+            checked_at: { type: string, format: date-time }
+            published: { type: boolean, description: "The token was delivered; only then does checkClaudeConnection accept a check." }
+            context:
+              type: object
+              additionalProperties: false
+              required: [auto_compact, threshold, percentage_base]
+              properties:
+                auto_compact: { type: boolean }
+                threshold: { type: integer }
+                percentage_base: { type: string, description: threshold or window. }
+        codex:
+          type: object
+          additionalProperties: false
+          required: [state, can_launch, check_running]
+          properties:
+            state: { type: string }
+            reason_code: { type: string }
+            can_launch: { type: boolean }
+            check_running: { type: boolean }
+            check_stage: { type: string }
+            checked_at: { type: string, format: date-time }
+            sign_in_running: { type: boolean, description: "A sign-in is starting, waiting, being canceled or cleaned up. It is continued only in the browser. Absent when the server could not read it: treat that as not running, never as an error." }
+    MobileIntegrationConnected:
+      type: object
+      additionalProperties: false
+      required: [connected]
+      properties:
+        connected: { type: boolean }
     SandboxResourceWindow:
       type: object
       additionalProperties: false

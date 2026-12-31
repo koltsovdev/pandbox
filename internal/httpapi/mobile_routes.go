@@ -64,7 +64,8 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // conversation; creating, editing, retrying and deleting a profile and
 // choosing its API connections by name; refreshing a component's versions;
 // sidebar settings; the number of sandboxes and its maximum; questions;
-// dictation; checking an agent's connection; and the workspace stream. What
+// dictation; the state of the integrations, their icons and checking an
+// agent's connection; and the workspace stream. What
 // a device receives is built by internal/mobileview; the workspace stream
 // sends a device only its own frames. Dictation answers a device as the
 // browser: its answer holds the text alone.
@@ -74,6 +75,9 @@ var mobileOpenRoutes = []string{
 	"GET /v1/settings/session-groups",
 	"PUT /v1/settings/session-groups",
 	"GET /v1/settings/sandbox-count",
+	"GET /v1/settings/integration-icons",
+	"GET /v1/settings/integration-icons/{service}/image",
+	"GET /v1/settings/owner-avatar",
 	"GET /v1/questions",
 	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",
@@ -123,6 +127,7 @@ var mobileOpenRoutes = []string{
 	"GET /v1/tools/{name}/versions",
 	"GET /v1/workspace/stream",
 	"POST /api/v1/voice/transcriptions",
+	"GET /api/v1/integrations",
 	"POST /api/v1/integrations/codex/check",
 	"POST /api/v1/integrations/claude/check",
 }
@@ -185,9 +190,6 @@ var mobileClosedRoutes = []string{
 	"PUT /v1/settings/theme",
 	"GET /v1/settings/updates",
 	"PUT /v1/settings/updates",
-	"GET /v1/settings/integration-icons",
-	"GET /v1/settings/owner-avatar",
-	"GET /v1/settings/integration-icons/{service}/image",
 	"PUT /v1/settings/integration-icons/{service}",
 	"DELETE /v1/settings/integration-icons/{service}",
 	"GET /v1/settings/storage",
@@ -199,7 +201,6 @@ var mobileClosedRoutes = []string{
 	"PUT /api/v1/api-connections/{id}",
 	"DELETE /api/v1/api-connections/{id}",
 	"DELETE /api/v1/api-connections/{id}/token",
-	"GET /api/v1/integrations",
 	"PUT /api/v1/integrations/claude/context",
 	"PUT /api/v1/integrations/claude",
 	"PUT /api/v1/integrations/gitlab",

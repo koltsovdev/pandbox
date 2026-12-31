@@ -92,8 +92,10 @@ func (a *activityMarks) take() map[string]map[string]struct{} {
 	return marks
 }
 
+const scopeIntegrations = "@integrations"
+
 func (m *Manager) InvalidateIntegrations(ownerID string) {
-	m.invalidateScope(ownerID, "@integrations", causeIntegrations)
+	m.invalidateScope(ownerID, scopeIntegrations, causeIntegrations)
 }
 
 // flushInvalidations retires owners past idle retention and dispatches every
@@ -155,7 +157,7 @@ func (m *Manager) dispatchPendingLocked(id string, owner *ownerProjection) {
 	}
 	m.refreshSessionSummariesLocked(id, owner, summaries)
 	for sessionID := range scopes {
-		if sessionID == "@integrations" {
+		if sessionID == scopeIntegrations {
 			m.startIntegrationsLocked(id, owner)
 		} else {
 			m.startSessionLocked(id, owner, sessionID)

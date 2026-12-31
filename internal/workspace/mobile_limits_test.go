@@ -90,10 +90,10 @@ func TestMobileLimitAndQuestionUpdates(t *testing.T) {
 				t.Fatalf("%s before the first read", f.Kind)
 			}
 		}
-		// Connections have their own test.
+		// Connections and settings events have their own tests.
 		frames := func() []mobileFrame {
 			return slices.DeleteFunc(numbered(decodeMobile(t, available(t, phone))), func(f mobileFrame) bool {
-				return f.Kind == mobileKindRepositories || f.Kind == mobileKindAgent
+				return f.Kind == mobileKindRepositories || f.Kind == mobileKindAgent || f.Kind == mobileKindSettings
 			})
 		}
 		update := func(change func(*standSource)) []mobileFrame {
@@ -183,7 +183,7 @@ func TestMobileVoiceUpdates(t *testing.T) {
 			source.change(func(src *standSource) { src.integration, src.integrationErr = status, err })
 			s.manager.InvalidateIntegrations("owner")
 			s.flush()
-			return slices.DeleteFunc(numbered(read(phone)), func(f mobileFrame) bool { return f.Kind == mobileKindAgent })
+			return slices.DeleteFunc(numbered(read(phone)), func(f mobileFrame) bool { return f.Kind == mobileKindAgent || f.Kind == mobileKindSettings })
 		}
 		checkVoice := func(frames []mobileFrame, data string) {
 			t.Helper()

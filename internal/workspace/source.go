@@ -40,14 +40,32 @@ func (s ServiceSource) IntegrationStatus(ctx context.Context, ownerID string) (I
 	if err != nil {
 		return IntegrationStatus{}, err
 	}
-	return IntegrationStatus{Login: s.loginFlow(ownerID), GitLab: status.GitLab, GitHub: status.GitHub, OpenAI: status.OpenAI,
+	result := newIntegrationStatus(status)
+	result.Login, result.signIn = s.loginFlow(ownerID), s.signIn(ctx, ownerID)
+	return result, nil
+}
+
+func newIntegrationStatus(status integrations.Status) IntegrationStatus {
+	return IntegrationStatus{GitLab: status.GitLab, GitHub: status.GitHub, OpenAI: status.OpenAI,
 		VoiceMaxSeconds: status.VoiceMaxSeconds, Claude: ClaudeConnectionStatus(status.Claude), Codex: CodexConnectionStatus{
 			credentialsSaved: status.Codex.CredentialsSaved, CanLaunch: status.Codex.CanLaunch, InstanceID: status.Codex.InstanceID, RecoveryReason: status.Codex.RecoveryReason, State: status.Codex.State, Reason: status.Codex.Reason, Generation: status.Codex.Generation,
 			RuntimeRevision: status.Codex.RuntimeRevision, Revision: status.Codex.Revision, CredentialRevision: status.Codex.CredentialRevision,
 			CheckedAt: status.Codex.CheckedAt, LastSuccessAt: status.Codex.LastSuccessAt,
 			FreshUntil: status.Codex.FreshUntil, AccessExpiresAt: status.Codex.AccessExpiresAt,
 			FreshForMS: status.Codex.FreshForMS, SubscriptionLimits: status.Codex.SubscriptionLimits,
-		}}, nil
+		}}
+}
+
+// signIn tells a sign-in that is not there from one that could not be read.
+func (s ServiceSource) signIn(ctx context.Context, ownerID string) signInState {
+	reader, ok := s.Integrations.(interface {
+		SignInRunning(context.Context, string) (bool, error)
+	})
+	if !ok {
+		return signInState{}
+	}
+	running, err := reader.SignInRunning(ctx, ownerID)
+	return signInState{running: running, err: err}
 }
 
 func (s ServiceSource) LatestPIDSample(ctx context.Context, sessionID string) (*observability.PIDSample, error) {

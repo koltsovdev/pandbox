@@ -998,16 +998,9 @@ func (s *Service) LoginFlow(ownerID, id string) (LoginFlow, error) {
 }
 
 func (s *Service) CurrentLoginFlow(ownerID string) (LoginFlow, error) {
-	s.mu.Lock()
-	s.pruneFlowsLocked(time.Now().UTC())
-	for _, state := range s.flows {
-		if state.ownerID == ownerID && (state.flow.Status == "starting" || state.flow.Status == "waiting" || state.flow.Status == "canceling" || state.flow.Status == "cleanup_pending") {
-			flow := state.flow
-			s.mu.Unlock()
-			return s.withLoginTerminal(ownerID, flow), nil
-		}
+	if flow, ok := s.runningLoginFlow(ownerID); ok {
+		return s.withLoginTerminal(ownerID, flow), nil
 	}
-	s.mu.Unlock()
 	stored, err := s.connections.load(s.ctx, ownerID)
 	if err != nil {
 		if errors.Is(err, credentials.ErrNotFound) {
@@ -1016,6 +1009,55 @@ func (s *Service) CurrentLoginFlow(ownerID string) (LoginFlow, error) {
 		return LoginFlow{}, err
 	}
 	return s.withLoginTerminal(ownerID, codexLoginFlowReadModel(normalizeCodexConnection(stored.Metadata))), nil
+}
+
+// SignInRunning reports whether a Codex sign-in waits to be finished or
+// cleaned up. It does not read the sign-in's terminal.
+func (s *Service) SignInRunning(ctx context.Context, ownerID string) (bool, error) {
+	if _, ok := s.runningLoginFlow(ownerID); ok {
+		return true, nil
+	}
+	stored, err := s.connections.load(ctx, ownerID)
+	if errors.Is(err, credentials.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && signingIn(normalizeCodexConnection(stored.Metadata)), err
+}
+
+// signingIn tells the cleanup of a canceled sign-in from the disconnect of a
+// connection that worked: the saved flow is canceling in both.
+func signingIn(metadata codexConnectionMetadata) bool {
+	phase := metadata.Phase
+	if phase == connectionClosing {
+		phase = metadata.CloseFromPhase
+	}
+	switch phase {
+	case connectionProvisioning, connectionAuthorizing, connectionVerifying:
+		return true
+	default:
+		return false
+	}
+}
+
+func (f LoginFlow) running() bool {
+	switch f.Status {
+	case "starting", "waiting", "canceling", "cleanup_pending":
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *Service) runningLoginFlow(ownerID string) (LoginFlow, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pruneFlowsLocked(time.Now().UTC())
+	for _, state := range s.flows {
+		if state.ownerID == ownerID && state.flow.running() {
+			return state.flow, true
+		}
+	}
+	return LoginFlow{}, false
 }
 
 func (s *Service) withLoginTerminal(ownerID string, flow LoginFlow) LoginFlow {

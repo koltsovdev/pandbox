@@ -49,6 +49,7 @@ type Service struct {
 	now           func() time.Time
 	passwordSlots chan struct{}
 	audit         func(AuditEvent)
+	codesChanged  func(ownerID string)
 	// Keep all password operations together so tests can substitute them
 	// on one service and count both browser and mobile verifications.
 	hashPassword       func(password string) (string, error)
@@ -117,6 +118,28 @@ func NewServiceWithCipher(repository Repository, cipher *cryptoutil.AEAD) (*Serv
 }
 
 func (s *Service) SetAuditRecorder(recorder func(AuditEvent)) { s.audit = recorder }
+
+// SetRecoveryCodesNotifier installs what hears that the saved recovery codes
+// changed: one was used or all were replaced. Call it before serving requests.
+func (s *Service) SetRecoveryCodesNotifier(notify func(ownerID string)) { s.codesChanged = notify }
+
+// recordRecoveryCodes follows the saved owner at once: issuing the session or
+// the device may still fail, and the codes stay as saved.
+func (s *Service) recordRecoveryCodes(action, ownerID string) {
+	s.record(AuditEvent{Action: action, ActorID: ownerID, Outcome: "completed"})
+	if s.codesChanged != nil {
+		s.codesChanged(ownerID)
+	}
+}
+
+func (s *Service) recordFactor(ownerID string, recoveryUsed bool) {
+	if recoveryUsed {
+		s.recordRecoveryCodes("recovery_code_used", ownerID)
+		return
+	}
+	s.record(AuditEvent{Action: "second_factor_verified", ActorID: ownerID, Outcome: "completed"})
+}
+
 func (s *Service) record(event AuditEvent) {
 	if s.audit != nil {
 		s.audit(event)
@@ -586,7 +609,7 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, principal Princip
 	if err := s.durable.ReplaceOwnerCAS(ctx, expected, owner); err != nil {
 		return MFAActivationResult{}, ErrConflict
 	}
-	s.record(AuditEvent{Action: "recovery_codes_regenerated", ActorID: owner.ID, Outcome: "completed"})
+	s.recordRecoveryCodes("recovery_codes_regenerated", owner.ID)
 	return MFAActivationResult{RecoveryCodes: codes, LoginResult: LoginResult{Owner: owner}}, nil
 }
 
@@ -668,11 +691,7 @@ func (s *Service) consumeFactor(ctx context.Context, owner *Owner, value string,
 	if err := s.durable.ReplaceOwnerCAS(ctx, expected, *owner); err != nil {
 		return time.Time{}, ErrInvalidCredentials
 	}
-	action := "second_factor_verified"
-	if recoveryUsed {
-		action = "recovery_code_used"
-	}
-	s.record(AuditEvent{Action: action, ActorID: owner.ID, Outcome: "completed"})
+	s.recordFactor(owner.ID, recoveryUsed)
 	return now, nil
 }
 

@@ -215,6 +215,9 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			registerReleaseUpdates(mux, authEndpoints, cfg.ReleaseUpdates)
 		}
 		if cfg.IntegrationIcons.Store != nil {
+			if cfg.Workspace != nil {
+				iconAPI.changed = func(owner string) { cfg.Workspace.NotifySettings(owner, workspace.SettingsIcons) }
+			}
 			iconAPI.register(mux, authEndpoints)
 		}
 		if cfg.Storage != nil {
