@@ -107,4 +107,24 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 	if err != nil || got["api"].ServiceControlled || got["api"].Work == nil {
 		t.Fatalf("new ordinary conversation = %+v, err = %v", got, err)
 	}
+
+	// The summary read from the projection is the one the runner compares:
+	// a Codex command that outlived its turn, then a turn beside it.
+	ordinary, err := store.ConversationByID(t.Context(), "ordinary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinary.Participants[0].Spec, ordinary.Participants[0].State = conversation.AgentSpec{Kind: "codex"}, conversation.AgentReady
+	ordinary.Participants[0].ActiveTools = []conversation.ActiveTool{{ID: "c9", TurnID: "ended", Name: "shell", Input: "npm run dev"}}
+	for _, turn := range []string{"", "turn-B"} {
+		ordinary.Participants[0].TurnID = turn
+		ordinary.Revision++
+		if ok, err := store.ReplaceConversation(t.Context(), ordinary); err != nil || !ok {
+			t.Fatalf("save the command: %v %v", ok, err)
+		}
+		got, err = store.SessionConversations(t.Context(), "owner", []string{"api"}, links)
+		if work := got["api"].Work; err != nil || work == nil || *work != ordinary.WorkSummary() || work.BackgroundOnly != (turn == "") {
+			t.Fatalf("turn %q: work = %+v, err = %v", turn, got["api"].Work, err)
+		}
+	}
 }

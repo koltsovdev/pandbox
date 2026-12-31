@@ -174,7 +174,9 @@ type SessionLive struct {
 	ActivityFailed bool
 	// Working is the conversation's answer; nil when the read found no
 	// conversation, and active executions decide.
-	Working     *bool
+	Working *bool
+	// Background: no turn runs, only work that outlived one.
+	Background  bool
 	Observation *Observation
 }
 
@@ -331,6 +333,9 @@ func (f sessionFacts) presentation(live SessionLive) Presentation {
 		case "stopping":
 			return observed(PresentationWorking, "stopping")
 		}
+	}
+	if live.Background {
+		return observed(PresentationWorking, "background")
 	}
 	working := f.activeExecutions > 0
 	if live.Working != nil {

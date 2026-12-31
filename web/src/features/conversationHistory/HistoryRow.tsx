@@ -1,5 +1,6 @@
 import { memo, useEffect, useState, type RefObject } from "react";
 import { IconUser } from "@tabler/icons-react";
+import { ActivityBlocks } from "../../AgentStatus";
 import { AGENTS, agentBadgeURL, isAgentKind } from "../../agents";
 import { api, APIError } from "../../api";
 import { Attachments } from "../../ui/Attachments";
@@ -391,7 +392,7 @@ function AnchorStatus({ row, expansion }: { row: FeedPost; expansion: Expansion 
   const active = tools.find(({ tool, data }) => !tool.toolStatus && data?.phase === "started");
   if (!active) return null;
   const { data, tool } = active;
-  return <p className="history-anchor-status">Running {textField(data, "name") ?? "tool"}
+  return <p className="history-anchor-status"><ActivityBlocks kind="working" />Running {textField(data, "name") ?? "tool"}
     <ToolClock started={textField(data, "started_at") ?? tool.event.at} />
   </p>;
 }

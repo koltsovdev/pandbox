@@ -69,6 +69,21 @@ it('shows the last confirmed activity and how long it has lasted',()=>{
  expect(headlessPresentation({...sandbox,active_executions:0,execution_observation:tool},source,now,'UTC').label).toBe('Idle');
 });
 
+it('tells background work from a turn, after what matters more',()=>{
+ const source={connected:true,health:'healthy',observedAt:new Date(now).toISOString()};
+ const view=(conversation_activity:Session['conversation_activity'],more:Partial<Session>={})=>apiSessionActivity({...sandbox,active_executions:1,conversation_activity,...more},source,now,'UTC');
+ const background={kind:'background',label:'Background work',hint:'Background work'};
+ expect(view({working:true,background:true})).toMatchObject(background);
+ expect(view({working:false,background:true})).toMatchObject(background);
+ expect(view({working:true,uncertain:true})).toMatchObject({kind:'working',label:'Working',hint:'Activity uncertain'});
+ expect(view({working:false})).toMatchObject({kind:'idle',label:'Idle'});
+ const observation={observation_state:'stopping'};
+ expect(view({working:true,background:true},{execution_observation:observation})).toMatchObject({kind:'working',label:'Stopping'});
+ expect(view({working:true,background:true},{status:'failed'})).toMatchObject({kind:'error'});
+ expect(view({working:true,background:true},{status:'deleting'})).toMatchObject({label:'Closing'});
+ expect(apiSessionActivity({...sandbox,conversation_activity:{working:true,background:true}},{...source,connected:false},now,'UTC')).toMatchObject({...background,stale:true});
+});
+
 it('uses the three workspace activity cases and preserves an explicit clear',()=>{
  const source={connected:true,health:'healthy',observedAt:new Date(now).toISOString()};
  const room={...sandbox,conversation_activity:{working:false}};

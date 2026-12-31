@@ -494,8 +494,11 @@ paths:
         Delivery status or merge details can change without changing the open numbers.
         Session resources include the optional custom title and may include session_mode (pair or solo) and
         last_activity_at (the latest visible conversation's activity time).
-        conversation_activity contains the open Conversation's working bit. A null bit means its metadata could not be read,
-        while a null conversation_activity means standalone execution activity. execution_observation carries diagnostics for the current activity source.
+        conversation_activity contains the open Conversation's working bit: a participant runs a turn, from the provider's
+        first answer on, a Claude background task runs, or a list of such tasks is incomplete. A null bit means its metadata could not be read,
+        while a null conversation_activity means standalone execution activity. Its background is true when no participant runs a
+        turn and known work outlived one: a Claude background task or a Codex command. working may be false beside it. Its uncertain
+        is true when neither is known and only the list of background tasks is incomplete. Both are omitted when false. execution_observation carries diagnostics for the current activity source.
         asks_questions is true when the sandbox's latest conversation was created with questions to the user. open_questions
         lists the numbers of the open cards of its open conversation: questions, and merge requests that wait for a decision.
         Both are omitted when false or empty. Read GET /v1/questions again when open_questions changes.
@@ -577,7 +580,8 @@ paths:
         describe current message availability. presentation is the server's meaning of the
         state: state (error, ended, starting, unknown, working, idle), code
         (unavailable_after_update, closing, deleted, failed, preparing,
-        status_unavailable, termination_unconfirmed, stopping, working, idle),
+        status_unavailable, termination_unconfirmed, stopping, working, background, idle;
+        background has state working: no turn runs, only work that outlived one),
         live, and for a working session an optional activity (code
         running_command, waiting_for_model, running_code, no_recent_progress or
         progress_unavailable, with since or last_progress_at). These sets only

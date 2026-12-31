@@ -642,7 +642,9 @@ export interface Session {
   title?: string;
   session_mode?: "pair" | "solo";
   session_integration?: "api" | "mattermost" | "telegram" | "none" | "unknown";
-  conversation_activity?: { working: boolean | null } | null;
+  /** `background`: no turn runs, only work that outlived one; `working` may be false beside it.
+   * `uncertain`: only an incomplete task list says that work may still run. */
+  conversation_activity?: { working: boolean | null; background?: boolean; uncertain?: boolean } | null;
   last_activity_at?: string;
   /** Its agent can put questions to the user. */
   asks_questions?: boolean;

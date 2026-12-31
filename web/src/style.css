@@ -317,11 +317,14 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .app-shell .status-dot.starting, .app-shell .status-dot.waiting, .app-shell .status-dot.provisioning, .app-shell .status-dot.checking_close, .app-shell .status-dot.deleting { background: var(--color-muted); box-shadow: none; }
 .app-shell .status-dot.failed, .app-shell .status-dot.ended { background: var(--color-danger); }
 .app-shell .activity-indicator { width: .75rem; height: .9rem; flex: 0 0 .75rem; color: var(--color-muted); }
-.app-shell .activity-indicator.working { display: grid; width: 13px; height: 13px; flex-basis: 13px; grid-template: repeat(3, 3px) / repeat(3, 3px); gap: 2px; color: var(--color-success); }
-.app-shell .activity-indicator.working::before, .app-shell .activity-indicator.needs-input::before, .app-shell .activity-indicator.terminal-status::before { display: none; }
-.app-shell .activity-indicator.working i { position: relative; width: 3px; height: 3px; border-radius: 0; background: currentColor; opacity: .22; transform: scale(1); animation: none; }
+.app-shell .activity-indicator:is(.working, .background) { display: grid; width: 13px; height: 13px; flex-basis: 13px; grid-template: repeat(3, 3px) / repeat(3, 3px); gap: 2px; color: var(--color-success); }
+.app-shell .activity-indicator:is(.working, .background)::before, .app-shell .activity-indicator.needs-input::before, .app-shell .activity-indicator.terminal-status::before { display: none; }
+.app-shell .activity-indicator:is(.working, .background) i { position: relative; width: 3px; height: 3px; border-radius: 0; background: currentColor; opacity: .22; transform: scale(1); animation: none; }
 .app-shell .activity-indicator.working i:not(:nth-child(5)) { animation: workspace-activity-block-cycle 1.2s steps(1, end) infinite; }
 .app-shell .activity-indicator.working i:nth-child(1) { animation-delay: 0s; }.app-shell .activity-indicator.working i:nth-child(2) { animation-delay: -.15s; }.app-shell .activity-indicator.working i:nth-child(3) { animation-delay: -.3s; }.app-shell .activity-indicator.working i:nth-child(6) { animation-delay: -.45s; }.app-shell .activity-indicator.working i:nth-child(9) { animation-delay: -.6s; }.app-shell .activity-indicator.working i:nth-child(8) { animation-delay: -.75s; }.app-shell .activity-indicator.working i:nth-child(7) { animation-delay: -.9s; }.app-shell .activity-indicator.working i:nth-child(4) { animation-delay: -1.05s; }
+/* Background work: a light crosses the middle row, then a pause. A column is brightest at .22, .42 and .62 of the period. */
+.app-shell .activity-indicator.background i:is(:nth-child(4), :nth-child(5), :nth-child(6)) { animation: workspace-background-belt 2.2s cubic-bezier(.3642, 0, .6358, 1) infinite; }
+.app-shell .activity-indicator.background i:nth-child(4) { animation-delay: -2.156s; }.app-shell .activity-indicator.background i:nth-child(5) { animation-delay: -1.716s; }.app-shell .activity-indicator.background i:nth-child(6) { animation-delay: -1.276s; }
 .app-shell .activity-indicator.needs-input { color: var(--color-muted); }
 .app-shell .activity-indicator.error { color: var(--color-danger); }
 .app-shell .activity-indicator.lifecycle { color: var(--color-muted); }
@@ -360,6 +363,7 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .app-shell .terminal-shell { gap: .7rem; }
 .app-shell .terminal-viewport { border: 0; border-radius: 0; background: var(--color-terminal); }
 .app-shell .terminal .xterm-scrollable-element { overscroll-behavior: contain; touch-action: pan-x pinch-zoom; }
+@keyframes workspace-background-belt { 0%, 40%, 100% { opacity: .22; transform: scale(1); } 20% { opacity: 1; transform: scale(1.3); } }
 @keyframes workspace-activity-block-cycle { 0%, 49.999% { z-index: 1; opacity: 1; transform: scale(1.45); } 50%, 100% { z-index: 0; opacity: .22; transform: scale(1); } }
 @media (max-width: 760px) {
   body.mobile-navigation-visible { overflow: hidden; }
@@ -394,7 +398,8 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
   .app-shell .creation-overlay { padding-left: max(4rem, calc(env(safe-area-inset-left) + 4rem)); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .app-shell .activity-indicator.working i { animation: none !important; opacity: .22; transform: scale(1); }
+  .app-shell .activity-indicator:is(.working, .background) i { animation: none !important; opacity: .22; transform: scale(1); }
+  .app-shell .activity-indicator.background i:nth-child(5) { opacity: 1; transform: scale(1.3); }
   .app-shell .activity-indicator.working i:nth-child(1), .app-shell .activity-indicator.working i:nth-child(2), .app-shell .activity-indicator.working i:nth-child(3), .app-shell .activity-indicator.working i:nth-child(6) { z-index: 1; opacity: 1; transform: scale(1.45); }
 }
 

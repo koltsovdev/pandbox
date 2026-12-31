@@ -121,7 +121,8 @@ func applySessionConversation(value *Session, read sessionConversationRead) {
 	}
 	if read.err == nil {
 		if metadata.Work != nil {
-			value.ConversationActivity = &ConversationActivity{Working: &metadata.Work.Working}
+			working := metadata.Work.Working || metadata.Work.TurnRunning
+			value.ConversationActivity = &ConversationActivity{Working: &working, Background: metadata.Work.BackgroundOnly, Uncertain: metadata.Work.Uncertain}
 		}
 		if observation := value.executionObservation; observation != nil {
 			stopping := observation.State == "stopping" || observation.State == "termination_unconfirmed"
