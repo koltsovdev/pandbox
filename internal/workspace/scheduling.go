@@ -12,28 +12,25 @@ import (
 // NotifyOwnerView signals a saved revision to current subscribers. Clients
 // also read the settings after each snapshot to cover gaps in delivery.
 func (m *Manager) NotifyOwnerView(ownerID string, revision int64) {
+	m.notifyOwnerSetting(ownerID, ownerViewSignal(revision))
+}
+
+// NotifySessionGroups signals a saved group list to browsers and devices.
+func (m *Manager) NotifySessionGroups(ownerID string, revision int64) {
+	m.notifyOwnerSetting(ownerID, sessionGroupsSignal(revision))
+}
+
+func (m *Manager) notifyOwnerSetting(ownerID string, signal mobileResource) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	owner := m.owners[ownerID]
 	if owner == nil || len(owner.clients) == 0 {
 		return
 	}
-	signal := ownerViewSignal(revision)
 	m.broadcastLocked(owner, Message{Type: "resource.upsert", Kind: signal.kind, ID: signal.id, Data: signal.data})
 	m.broadcastMobileLocked(owner, func(sequence uint64) (Frame, error) {
 		return encodeMobileUpsert(sequence, signal)
 	})
-}
-
-// NotifySessionGroups only signals devices. Browsers do not recognize this kind.
-func (m *Manager) NotifySessionGroups(ownerID string, revision int64) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if owner := m.owners[ownerID]; owner != nil {
-		m.broadcastMobileLocked(owner, func(sequence uint64) (Frame, error) {
-			return encodeMobileUpsert(sequence, sessionGroupsSignal(revision))
-		})
-	}
 }
 
 // InvalidateConversations wakes browsers watching this sandbox after a

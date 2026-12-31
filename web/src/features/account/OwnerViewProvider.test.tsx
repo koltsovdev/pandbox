@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, APIError, type OwnerView, type OwnerViewSettings } from "../../api";
 import { OwnerViewProvider, useOwnerView } from "./OwnerViewProvider";
+import { SessionGroupsContext, useSessionGroups } from "../sessionGroups";
 
 const defaults: OwnerView = { hidden_feed_sources: [], session_show: "all", session_sort: "activity", group_by_repository: true };
 const cacheKey = (owner: string) => `pandbox-owner-view:${window.location.origin}:${owner}`;
@@ -18,8 +19,8 @@ function Controls() {
   const { view, available, busy, error, save, setFeedSourcesHidden } = useOwnerView();
   return <>
     <output aria-label="View">{JSON.stringify(view)}</output>
-    <button disabled={!available} onClick={() => save({ session_show: "pairs" })}>Show pairs</button>
-    <button disabled={!available} onClick={() => save({ session_show: "solo" })}>Show solo</button>
+    <button disabled={!available} onClick={() => save({ session_group: "none" })}>Ungroup</button>
+    <button disabled={!available} onClick={() => save({ session_group: "repository" })}>Group by repository</button>
     <button onClick={() => setFeedSourcesHidden(["primary"], true)}>Hide Primary</button>
     <button onClick={() => setFeedSourcesHidden(["primary"], false)}>Show Primary</button>
     <output aria-label="Saving">{busy ? "Saving" : "Idle"}</output>
@@ -40,16 +41,16 @@ it("serializes local changes and rebases explicit values onto a conflicting remo
     .mockImplementationOnce(() => new Promise((_, reject) => { rejectFirst = reject; }))
     .mockImplementation(async (revision, view) => ({ revision: revision + 1, view }));
   render(account("owner"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
 
   fireEvent.click(screen.getByRole("button", { name: "Hide Primary" }));
-  fireEvent.click(screen.getByRole("button", { name: "Show pairs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ungroup" }));
   fireEvent.click(screen.getByRole("button", { name: "Show Primary" }));
   expect(write).toHaveBeenCalledTimes(1);
   expect(write).toHaveBeenCalledWith(0, { ...defaults, hidden_feed_sources: ["primary"] }, expect.any(AbortSignal));
 
   await act(async () => rejectFirst(new APIError({ status: 409, code: "revision_conflict", body: {}, message: "Stale" })));
-  const saved = { ...remote, hidden_feed_sources: ["peers"], session_show: "pairs" };
+  const saved = { ...remote, hidden_feed_sources: ["peers"], group_by_repository: false };
   expect(read).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenLastCalledWith(2, saved, expect.any(AbortSignal));
@@ -67,13 +68,13 @@ it("confirms a committed save after a lost response while preserving the queued 
     .mockImplementationOnce(() => new Promise((_, reject) => { loseResponse = () => reject(new TypeError("Response lost")); }))
     .mockImplementation(async (revision, view) => ({ revision: revision + 1, view }));
   render(account("owner"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Hide Primary" }));
-  fireEvent.click(screen.getByRole("button", { name: "Show pairs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ungroup" }));
   expect(write).toHaveBeenCalledTimes(1);
   await act(async () => loseResponse());
 
-  const saved = { ...committed, session_show: "pairs" };
+  const saved = { ...committed, group_by_repository: false };
   expect(read).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenLastCalledWith(1, saved, expect.any(AbortSignal));
@@ -109,7 +110,7 @@ it.each(["delayed PUT", "corrective CAS"])("keeps a queued undo when the %s comm
       return stored;
     });
   render(account("owner"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Hide Primary" }));
   fireEvent.click(screen.getByRole("button", { name: "Show Primary" }));
   await act(async () => loseResponse());
@@ -135,7 +136,7 @@ it.each(["delayed PUT", "corrective CAS"])("keeps a queued undo when the %s comm
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   cleanup();
   render(account("owner"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
   expect(screen.getByLabelText("View")).toHaveTextContent('"hidden_feed_sources":[]');
 });
 
@@ -151,15 +152,15 @@ it("keeps both local edits while a conflict read fails transiently", async () =>
     }))
     .mockImplementation(async (revision, view) => ({ revision: revision + 1, view }));
   render(account("owner"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Hide Primary" }));
-  fireEvent.click(screen.getByRole("button", { name: "Show pairs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ungroup" }));
   await act(async () => conflict());
-  expect(screen.getByLabelText("View")).toHaveTextContent('"session_show":"pairs"');
+  expect(screen.getByLabelText("View")).toHaveTextContent('"group_by_repository":false');
   expect(screen.getByLabelText("View")).toHaveTextContent('"hidden_feed_sources":["primary"]');
   await waitFor(() => expect(screen.getByLabelText("Saving")).toHaveTextContent("Idle"));
 
-  const saved = { ...remote, session_show: "pairs", hidden_feed_sources: ["primary", "peers"] };
+  const saved = { ...remote, group_by_repository: false, hidden_feed_sources: ["primary", "peers"] };
   expect(read).toHaveBeenCalledTimes(3);
   expect(write).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenLastCalledWith(2, saved, expect.any(AbortSignal));
@@ -199,7 +200,7 @@ it("scopes the confirmed device cache to the authenticated owner", async () => {
   expect(screen.getByLabelText("View")).toHaveTextContent('"session_show":"pairs"');
   expect(screen.getByLabelText("View")).toHaveTextContent('"session_sort":"activity"');
   view.rerender(account("second"));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
   expect(read.mock.calls[0][0]?.aborted).toBe(true);
   await act(async () => finish({ revision: 1, view: { ...defaults, session_show: "pairs" } }));
   expect(screen.getByLabelText("View")).toHaveTextContent('"session_show":"all"');
@@ -210,7 +211,7 @@ const viewOnScreen = () => JSON.parse(screen.getByLabelText("View").textContent 
 const savedInCache = (owner: string) => JSON.parse(window.localStorage.getItem(cacheKey(owner)) ?? "null");
 
 async function ready() {
-  await waitFor(() => expect(screen.getByRole("button", { name: "Show pairs" })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Ungroup" })).toBeEnabled());
 }
 
 it("lets a newer choice supersede the pending retry of an uncertain save", async () => {
@@ -222,14 +223,14 @@ it("lets a newer choice supersede the pending retry of an uncertain save", async
   render(account("owner"));
   await ready();
 
-  fireEvent.click(screen.getByRole("button", { name: "Show pairs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ungroup" }));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
-  fireEvent.click(screen.getByRole("button", { name: "Show solo" }));
+  fireEvent.click(screen.getByRole("button", { name: "Group by repository" }));
   expect(write).toHaveBeenCalledTimes(1);
-  expect(viewOnScreen()).toEqual({ ...defaults, session_show: "solo" });
+  expect(viewOnScreen()).toEqual(defaults);
   await act(async () => finishRetryRead({ revision: 0 }));
 
-  const saved = { ...defaults, session_show: "solo" };
+  const saved = defaults;
   await waitFor(() => expect(screen.getByLabelText("Saving")).toHaveTextContent("Idle"));
   expect(write).toHaveBeenCalledTimes(2);
   expect(write).toHaveBeenLastCalledWith(0, saved, expect.any(AbortSignal));
@@ -244,9 +245,9 @@ it("stops retrying an unconfirmable save, keeps the choice, and resumes it on fo
   render(account("owner"));
   await ready();
 
-  fireEvent.click(screen.getByRole("button", { name: "Show pairs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ungroup" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("View changes could not be confirmed.");
-  const choice = { ...defaults, session_show: "pairs" };
+  const choice = { ...defaults, group_by_repository: false };
   expect(write).toHaveBeenCalledTimes(3);
   expect(read).toHaveBeenCalledTimes(4);
   expect(screen.getByLabelText("Saving")).toHaveTextContent("Idle");
@@ -274,9 +275,9 @@ it("reverts a definitely rejected choice, reports it, and still saves the queued
   render(account("owner"));
   await ready();
 
-  fireEvent.click(screen.getByRole("button", { name: "Show pairs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ungroup" }));
   fireEvent.click(screen.getByRole("button", { name: "Hide Primary" }));
-  expect(viewOnScreen()).toEqual({ ...defaults, session_show: "pairs", hidden_feed_sources: ["primary"] });
+  expect(viewOnScreen()).toEqual({ ...defaults, group_by_repository: false, hidden_feed_sources: ["primary"] });
   await act(async () => rejectSave());
 
   const saved = { ...defaults, hidden_feed_sources: ["primary"] };
@@ -382,7 +383,7 @@ it("waits for the PUT and rebases queued edits on the newest remote revision", a
   const result = liveView();
   await waitFor(() => expect(result.current.available).toBe(true));
   act(() => {
-    result.current.save({ session_show: "pairs" });
+    result.current.save({ session_group: "none" });
     result.current.refresh(4);
     result.current.refresh(1);
     result.current.setFeedSourcesHidden(["primary"], true);
@@ -406,4 +407,32 @@ it("retries a failed refresh on focus without a pending edit", async () => {
   await waitFor(() => expect(result.current.view.hidden_feed_sources).toEqual(["system"]));
   expect(read).toHaveBeenCalledTimes(4);
   expect(result.current.error).toBe("");
+});
+
+it("rebases individual section edits on another view and preserves unrelated preferences", async () => {
+  const initial = { ...defaults, session_show: "solo", session_group: "groups", group_by_repository: false,
+    session_order: "created", collapsed_sections: ["other"] } as OwnerView;
+  const remote = { ...initial, show_automatic: true, collapsed_sections: ["other", "repository:team/new"] };
+  vi.spyOn(api, "ownerViewSettings").mockResolvedValueOnce({ revision: 1, view: initial })
+    .mockResolvedValueOnce({ revision: 2, view: remote });
+  const write = vi.spyOn(api, "saveOwnerViewSettings")
+    .mockRejectedValueOnce(new APIError({ status: 409, code: "revision_conflict", body: {}, message: "Stale" }))
+    .mockImplementation(async (revision, view) => ({ revision: revision + 1, view }));
+  const { result } = renderHook(useOwnerView, { wrapper: ({ children }) => {
+    const data = useSessionGroups();
+    return <SessionGroupsContext.Provider value={{ ...data, status: "ready" }}>
+      <OwnerViewProvider ownerID="extended">{children}</OwnerViewProvider>
+    </SessionGroupsContext.Provider>;
+  } });
+  await waitFor(() => expect(result.current.available).toBe(true));
+  act(() => {
+    result.current.setCollapsed("other", false);
+    result.current.setCollapsed("no_repository", true);
+  });
+  await waitFor(() => expect(result.current.busy).toBe(false));
+  const merged = { ...remote, collapsed_sections: ["repository:team/new", "no_repository"] };
+  expect(write).toHaveBeenLastCalledWith(2, merged, expect.any(AbortSignal));
+  act(() => result.current.save({ session_group: "none", session_order: "activity" }));
+  await waitFor(() => expect(result.current.busy).toBe(false));
+  expect(write).toHaveBeenLastCalledWith(3, { ...merged, session_group: "none", session_order: "activity" }, expect.any(AbortSignal));
 });

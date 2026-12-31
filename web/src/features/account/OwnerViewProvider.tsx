@@ -2,12 +2,13 @@ import { createContext, useCallback, useContext, useLayoutEffect, useRef, useSta
 import { api, APIError, type OwnerFeedSource, type OwnerView, type OwnerViewSettings } from "../../api";
 import { isAuthInterruption, resourceError } from "../auth/authOutcome";
 import { useProtectedRead } from "../auth/useProtectedRead";
+import { useSessionGroups } from "../sessionGroups";
 import { messageFilterCategories } from "../conversationHistory/messageFilterCategories";
 
-type SidebarEdit = Partial<Omit<OwnerView, "hidden_feed_sources">>;
+type SidebarEdit = Partial<Pick<OwnerView, "session_group" | "session_order" | "show_automatic">>;
 type SourceEdits = Partial<Record<OwnerFeedSource, boolean>>;
-type ViewEdit = { sidebar?: SidebarEdit; sources?: SourceEdits };
-type ResolvedOwnerView = OwnerView & Required<Pick<OwnerView, "session_sort">>;
+type ViewEdit = { sidebar?: SidebarEdit; sources?: SourceEdits; collapsed?: Record<string, boolean> };
+type ResolvedOwnerView = Required<OwnerView>;
 
 const sources: ReadonlySet<OwnerFeedSource> = new Set(messageFilterCategories.flatMap<OwnerFeedSource>(category => category.ownerSources));
 const sessionSorts: ReadonlyArray<OwnerView["session_sort"]> = ["activity", "name"];
@@ -21,10 +22,11 @@ const unconfirmedMessage = "View changes could not be confirmed.";
 const unavailableMessage = "View settings could not be loaded.";
 const defaults: ResolvedOwnerView = {
   hidden_feed_sources: [], group_by_repository: true, session_sort: "activity", session_show: "all",
+  session_group: "repository", session_order: "activity", show_automatic: false, collapsed_sections: [],
 };
 
 const OwnerViewContext = createContext({
-  view: defaults, available: false, busy: false, error: "",
+  view: defaults as OwnerView & Required<Pick<OwnerView, "session_sort">>, extended: false, setCollapsed: (_key: string, _collapsed: boolean) => {}, available: false, busy: false, error: "",
   refresh: (_revision?: number) => {},
   save: (_patch: SidebarEdit) => {}, setFeedSourcesHidden: (_sources: readonly OwnerFeedSource[], _hidden: boolean) => {},
 });
@@ -32,6 +34,10 @@ const OwnerViewContext = createContext({
 function validView(view: OwnerView | undefined): view is OwnerView {
   return Boolean(view && typeof view.group_by_repository === "boolean" &&
     (view.session_sort === undefined || sessionSorts.includes(view.session_sort)) && sessionShows.includes(view.session_show) &&
+    (view.session_group === undefined || ["repository", "groups", "none"].includes(view.session_group)) &&
+    (view.session_order === undefined || ["activity", "name", "created"].includes(view.session_order)) &&
+    (view.show_automatic === undefined || typeof view.show_automatic === "boolean") &&
+    (view.collapsed_sections === undefined || (Array.isArray(view.collapsed_sections) && view.collapsed_sections.every(key => typeof key === "string"))) &&
     Array.isArray(view.hidden_feed_sources) && view.hidden_feed_sources.every(source => sources.has(source)) &&
     new Set(view.hidden_feed_sources).size === view.hidden_feed_sources.length);
 }
@@ -45,7 +51,17 @@ function validated(settings: OwnerViewSettings) {
 }
 
 function withDefaults(view?: OwnerView): ResolvedOwnerView {
-  return view ? { ...view, session_sort: view.session_sort ?? defaults.session_sort } : defaults;
+  if (!view) return defaults;
+  const group = view.session_group ?? (view.group_by_repository ? "repository" : "none");
+  const order = view.session_order ?? view.session_sort ?? "activity";
+  return {
+    ...defaults, ...view, session_group: group, session_order: order,
+    group_by_repository: group === "repository", session_sort: order === "name" ? "name" : "activity",
+  };
+}
+
+function legacyView({ group_by_repository, session_sort, session_show, hidden_feed_sources }: ResolvedOwnerView) {
+  return { group_by_repository, session_sort, session_show, hidden_feed_sources };
 }
 
 function cachedView(key: string) {
@@ -61,19 +77,28 @@ function cachedView(key: string) {
 function mergeEdits(earlier: ViewEdit | undefined, later: ViewEdit | undefined): ViewEdit {
   return {
     sidebar: { ...earlier?.sidebar, ...later?.sidebar },
+    collapsed: { ...earlier?.collapsed, ...later?.collapsed },
     sources: { ...earlier?.sources, ...later?.sources },
   };
 }
 
 function applyEdit(view: ResolvedOwnerView, edit?: ViewEdit): ResolvedOwnerView {
   if (!edit) return view;
-  return {
-    ...view, ...edit.sidebar,
+  const collapsed = new Set(view.collapsed_sections);
+  for (const [key, hide] of Object.entries(edit.collapsed ?? {})) {
+    if (hide) collapsed.add(key);
+    else collapsed.delete(key);
+  }
+  return withDefaults({
+    ...view, ...edit.sidebar, collapsed_sections: [...collapsed].slice(-200),
     hidden_feed_sources: [...sources].filter(source => edit.sources?.[source] ?? view.hidden_feed_sources.includes(source)),
-  };
+  });
 }
 
-function sameView(a: OwnerView, b: OwnerView) {
+function sameView(a: ResolvedOwnerView, b: ResolvedOwnerView) {
+  if (a.session_group !== b.session_group || a.session_order !== b.session_order || a.show_automatic !== b.show_automatic ||
+      a.collapsed_sections.length !== b.collapsed_sections.length ||
+      a.collapsed_sections.some((key, i) => key !== b.collapsed_sections[i])) return false;
   return a.group_by_repository === b.group_by_repository && a.session_sort === b.session_sort && a.session_show === b.session_show &&
     a.hidden_feed_sources.length === b.hidden_feed_sources.length &&
     a.hidden_feed_sources.every(source => b.hidden_feed_sources.includes(source));
@@ -100,6 +125,8 @@ async function readViewWithRetry(signal: AbortSignal) {
 }
 
 export function OwnerViewProvider({ ownerID, children }: { ownerID: string; children: ReactNode }) {
+  const { status: groupStatus } = useSessionGroups();
+  const extended = groupStatus !== "unsupported";
   const cacheKey = `${cachePrefix}:${window.location.origin}:${ownerID}`;
   const [view, setView] = useState(() => cachedView(cacheKey));
   const [status, setStatus] = useState<"loading" | "ready" | "unavailable" | "unsupported">("loading");
@@ -120,7 +147,7 @@ export function OwnerViewProvider({ ownerID, children }: { ownerID: string; chil
       uncertainRevision.current = undefined;
     }
     const persisted = withDefaults(saved.view);
-    try { window.localStorage.setItem(cacheKey, JSON.stringify(persisted)); } catch { /* Storage is optional. */ }
+    try { window.localStorage.setItem(cacheKey, JSON.stringify(extended ? persisted : legacyView(persisted))); } catch { /* Storage is optional. */ }
     setView(applyEdit(persisted, pending.current));
     setStatus("ready");
   };
@@ -146,13 +173,19 @@ export function OwnerViewProvider({ ownerID, children }: { ownerID: string; chil
     return () => controller.abort();
   }, [settled, retry]);
 
+  useLayoutEffect(() => {
+    if (groupStatus !== "loading") startFlush();
+  }, [groupStatus]);
+
+  const flushRef = useRef(startFlush);
+  useLayoutEffect(() => { flushRef.current = startFlush; });
   const reload = useCallback(() => {
     if (initialReadFailed.current) {
       initialReadFailed.current = false;
       setRetry(value => value + 1);
       return;
     }
-    startFlush();
+    flushRef.current();
   }, [cacheKey]);
 
   useLayoutEffect(() => {
@@ -191,7 +224,7 @@ export function OwnerViewProvider({ ownerID, children }: { ownerID: string; chil
         if (recoveries >= maxSaveRecoveries) throw new Error(unconfirmedMessage);
         pending.current = undefined;
         try {
-          const saved = validated(await api.saveOwnerViewSettings(current.revision, next, requestSignal(signal)));
+          const saved = validated(await api.saveOwnerViewSettings(current.revision, extended ? next : legacyView(next), requestSignal(signal)));
           if (!signal.aborted) apply(saved);
           recoveries = 0;
         } catch (reason) {
@@ -224,7 +257,7 @@ export function OwnerViewProvider({ ownerID, children }: { ownerID: string; chil
   }
 
   function startFlush() {
-    if (!confirmed.current || writer.current) return;
+    if (groupStatus === "loading" || !confirmed.current || writer.current) return;
     if (!pending.current && !needsRead.current && requiredRevision.current <= confirmed.current.revision) return;
     const controller = new AbortController();
     writer.current = controller;
@@ -248,7 +281,9 @@ export function OwnerViewProvider({ ownerID, children }: { ownerID: string; chil
   }
 
   return <OwnerViewContext.Provider value={{
-    view, available: status === "ready", busy, refresh,
+    view: extended ? view : legacyView(view), extended,
+    available: status === "ready" && groupStatus !== "loading", busy, refresh,
+    setCollapsed: (key, collapsed) => schedule({ collapsed: { [key]: collapsed } }),
     error: status === "unavailable" || status === "unsupported" ? unavailableMessage : error,
     save: sidebar => schedule({ sidebar }),
     setFeedSourcesHidden: (sources, hidden) => schedule({ sources: Object.fromEntries(sources.map(source => [source, hidden])) }),

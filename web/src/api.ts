@@ -1,5 +1,6 @@
 import type { ConversationSnapshot, ConversationSummary, HistoryCursor, HistoryPage } from "./features/conversationHistory/types";
 import type { MessageFilterCategory } from "./features/conversationHistory/messageFilterCategories";
+import type { SessionGroup } from "./features/sessionGroups";
 import type { StorageView } from "./features/statistics/types";
 import type { AgentKind, LaunchKind } from "./agents";
 import {
@@ -120,11 +121,20 @@ export interface SandboxPool {
 
 export type OwnerFeedSource = MessageFilterCategory["ownerSources"][number];
 
+export interface SessionGroupSettings {
+  revision: number;
+  groups: SessionGroup[];
+}
+
 export interface OwnerView {
   hidden_feed_sources: OwnerFeedSource[];
   group_by_repository: boolean;
   session_sort?: "activity" | "name";
   session_show: "all" | "pairs" | "solo";
+  session_group?: "repository" | "groups" | "none";
+  session_order?: "activity" | "created" | "name";
+  show_automatic?: boolean;
+  collapsed_sections?: string[];
 }
 
 export interface OwnerViewSettings {
@@ -1675,6 +1685,14 @@ export const api = {
         }),
       },
     ),
+  sessionGroups: (signal?: AbortSignal) =>
+    request<SessionGroupSettings>("/v1/settings/session-groups", { signal, cache: "no-store" }),
+  saveSessionGroups: (expected_revision: number, groups: SessionGroup[], signal?: AbortSignal) =>
+    request<SessionGroupSettings>("/v1/settings/session-groups", {
+      method: "PUT",
+      body: JSON.stringify({ expected_revision, groups }),
+      signal,
+    }),
   ownerViewSettings: (signal?: AbortSignal) =>
     request<OwnerViewSettings>("/v1/settings/view", { signal, cache: "no-store" }),
   saveOwnerViewSettings: (expected_revision: number, view: OwnerView, signal?: AbortSignal) =>

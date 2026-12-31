@@ -176,6 +176,7 @@ export class WorkspaceCoordinator {
     private ownerID: string,
     private publish: (value: WorkspaceProjection) => void,
     private refreshOwnerView?: (revision?: number) => void,
+    private refreshSessionGroups?: (revision?: number) => void,
   ) {}
 
   start() {
@@ -631,6 +632,7 @@ export class WorkspaceCoordinator {
       this.commit(next, true);
       // A save can land between the initial settings read and subscription.
       this.refreshOwnerView?.();
+      this.refreshSessionGroups?.();
       return;
     }
     if (message.type === "heartbeat") {
@@ -781,11 +783,12 @@ export class WorkspaceCoordinator {
         target.preparation = value;
       return true;
     }
-    if (message.kind === "owner_view") {
+    if (message.kind === "owner_view" || message.kind === "session_groups") {
       const revision = (message.data as { revision?: number } | undefined)?.revision;
       if (snapshot || message.id !== "owner" || !Number.isSafeInteger(message.sequence) ||
         revision === undefined || !Number.isSafeInteger(revision) || revision < 1) return false;
-      this.refreshOwnerView?.(revision);
+      if (message.kind === "session_groups") this.refreshSessionGroups?.(revision);
+      else this.refreshOwnerView?.(revision);
       return true;
     }
     if (message.kind === "conversation_list") {

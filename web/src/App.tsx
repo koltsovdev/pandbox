@@ -94,6 +94,8 @@ import { AuthGate, useAuthControls } from "./features/auth/AuthGate";
 import { OwnerTimeZoneProvider } from "./features/account/OwnerTimeZoneProvider";
 import { OwnerAvatar } from "./features/account/OwnerAvatar";
 import { OwnerAvatarProvider } from "./features/account/OwnerAvatarProvider";
+import { useSessionGroups } from "./features/sessionGroups";
+import { SessionGroupsProvider } from "./features/sessionGroups/SessionGroupsProvider";
 import { OwnerViewProvider, useOwnerView } from "./features/account/OwnerViewProvider";
 import { accountColorSchemeManager, OwnerThemeProvider, useOwnerTheme } from "./features/account/OwnerThemeProvider";
 import { AppearanceSettings, ThemeStatus } from "./features/account/ThemeControls";
@@ -257,20 +259,22 @@ export function App() {
       <AuthGate>
         {(owner, controls) => (
           <OwnerThemeProvider key={owner.id}>
-            <OwnerViewProvider ownerID={owner.id}>
-              <OwnerTimeZoneProvider>
-                <OwnerAvatarProvider>
-                  <ReleaseUpdatesProvider>
-                    <Workspace
-                      owner={owner}
-                      onLogout={controls.logout}
-                      onSecureAccount={controls.secureAccount}
-                      onDisableMFA={controls.disableMFA}
-                    />
-                  </ReleaseUpdatesProvider>
-                </OwnerAvatarProvider>
-              </OwnerTimeZoneProvider>
-            </OwnerViewProvider>
+            <SessionGroupsProvider>
+              <OwnerViewProvider ownerID={owner.id}>
+                <OwnerTimeZoneProvider>
+                  <OwnerAvatarProvider>
+                    <ReleaseUpdatesProvider>
+                      <Workspace
+                        owner={owner}
+                        onLogout={controls.logout}
+                        onSecureAccount={controls.secureAccount}
+                        onDisableMFA={controls.disableMFA}
+                      />
+                    </ReleaseUpdatesProvider>
+                  </OwnerAvatarProvider>
+                </OwnerTimeZoneProvider>
+              </OwnerViewProvider>
+            </SessionGroupsProvider>
           </OwnerThemeProvider>
         )}
       </AuthGate>
@@ -314,6 +318,7 @@ function WorkspaceContent({
 }) {
   const [sandboxes, setSandboxes] = useState<Session[]>([]);
   const { refresh: refreshOwnerView } = useOwnerView();
+  const { refresh: refreshSessionGroups } = useSessionGroups();
   const latestWorkspace = useRef<WorkspaceProjection | undefined>(undefined);
   const questionState = useQuestionList(sandboxes, latestWorkspace.current);
   const showQuestion = useRef<(number: number) => void>(() => {});
@@ -897,7 +902,7 @@ function WorkspaceContent({
         }
         return next;
       });
-    }, refreshOwnerView);
+    }, refreshOwnerView, refreshSessionGroups);
     setWorkspaceCoordinator(coordinator);
     coordinator.start();
     return () => {
@@ -912,7 +917,7 @@ function WorkspaceContent({
         controller.abort();
       tabPageControllers.current.clear();
     };
-  }, [confirmTerminalClosed, owner.id, refreshOwnerView]);
+  }, [confirmTerminalClosed, owner.id, refreshOwnerView, refreshSessionGroups]);
   const retiredCreations = useRef(new Set<string>());
   const readyCreations = useRef(new Set<string>());
   const retireCreation = useCallback(
