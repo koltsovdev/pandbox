@@ -192,6 +192,14 @@ type ComponentCatalog struct {
 	Refresh        CatalogRefresh `bson:"refresh" json:"refresh"`
 }
 
+// ComponentCatalogState is how far a catalog is, without its releases.
+type ComponentCatalogState struct {
+	Revision int64
+	Phase    string
+	// Attempts tells a repeated failure from an unchanged wait.
+	Attempts int64
+}
+
 func (c ComponentCatalog) Fresh(now time.Time) bool {
 	return c.Latest != nil && now.Before(c.Latest.ValidUntil)
 }

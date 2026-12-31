@@ -106,7 +106,14 @@ func (g mobileGate) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx = context.WithValue(context.WithValue(ctx, mobilePrincipalKey{}, principal), requestAuthKindKey{}, authMobile)
-	g.next.ServeHTTP(w, r.WithContext(ctx))
+	r = r.WithContext(ctx)
+	if !journaledRoute(pattern) {
+		g.next.ServeHTTP(w, r)
+		return
+	}
+	journal := &mobileJournal{ResponseWriter: w}
+	g.next.ServeHTTP(journal, r)
+	journal.record(r, pattern, principal.Device)
 }
 
 // carriesMobileCredential reports whether any Authorization value holds a

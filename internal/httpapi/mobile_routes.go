@@ -61,11 +61,13 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // catalog; deleting a session and uploading its files; creating a
 // conversation (a new headless sandbox or the adoption of a free one),
 // sending a message, canceling a participant's turn and stopping a
-// conversation; sidebar settings; the number of sandboxes and its maximum;
-// questions; dictation; checking an agent's connection; and the workspace
-// stream. What a device receives is built by internal/mobileview; the
-// workspace stream sends a device only its own frames. Dictation answers a
-// device as the browser: its answer holds the text alone.
+// conversation; creating, editing, retrying and deleting a profile and
+// choosing its API connections by name; refreshing a component's versions;
+// sidebar settings; the number of sandboxes and its maximum; questions;
+// dictation; checking an agent's connection; and the workspace stream. What
+// a device receives is built by internal/mobileview; the workspace stream
+// sends a device only its own frames. Dictation answers a device as the
+// browser: its answer holds the text alone.
 var mobileOpenRoutes = []string{
 	"GET /v1/settings/view",
 	"PUT /v1/settings/view",
@@ -102,12 +104,20 @@ var mobileOpenRoutes = []string{
 	"GET /v1/conversations/recent-configurations",
 	"GET /v1/environment-profiles",
 	"GET /v1/environment-profiles/{id}",
+	"POST /v1/environment-profiles",
+	"PUT /v1/environment-profiles/{id}",
+	"DELETE /v1/environment-profiles/{id}",
+	"POST /v1/environment-profiles/{id}/retry",
+	"DELETE /v1/environment-profiles/{id}/candidate",
+	"GET /api/v1/api-connections",
+	"PUT /api/v1/environment-profiles/{id}/api-connections",
 	"GET /v1/agents",
 	"GET /v1/repositories",
 	"GET /v1/repositories/recent",
 	"GET /v1/repositories/{id}",
 	"GET /v1/components/search",
 	"GET /v1/components/{kind}/{id}/versions",
+	"POST /v1/components/{kind}/{id}/versions/refresh",
 	"GET /v1/tools",
 	"GET /v1/tools/search",
 	"GET /v1/tools/{name}/versions",
@@ -185,7 +195,6 @@ var mobileClosedRoutes = []string{
 	"POST /v1/settings/storage/refresh",
 	"GET /v1/settings/storage/images",
 	"POST /v1/settings/storage/images/removals",
-	"GET /api/v1/api-connections",
 	"POST /api/v1/api-connections",
 	"PUT /api/v1/api-connections/{id}",
 	"DELETE /api/v1/api-connections/{id}",
@@ -209,12 +218,6 @@ var mobileClosedRoutes = []string{
 	"POST /v1/sessions",
 	"PATCH /v1/sessions/{id}/agent-selection",
 	"POST /v1/sessions/{id}/services/{service_id}/retry",
-	"POST /v1/components/{kind}/{id}/versions/refresh",
-	"POST /v1/environment-profiles",
-	"PUT /v1/environment-profiles/{id}",
-	"DELETE /v1/environment-profiles/{id}",
-	"POST /v1/environment-profiles/{id}/retry",
-	"DELETE /v1/environment-profiles/{id}/candidate",
 	"GET /v1/preparation",
 	"POST /v1/sessions/{id}/executions",
 	"GET /v1/sessions/{id}/executions",

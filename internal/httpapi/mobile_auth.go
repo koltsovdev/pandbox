@@ -46,23 +46,30 @@ func viewMobileDevice(device auth.MobileDevice) mobileDeviceView {
 }
 
 type mobileAccessState struct {
-	AgentConnections  bool   `json:"agent_connections"`
-	CheckedDeletion   bool   `json:"checked_deletion"`
-	MergeUndo         bool   `json:"merge_undo"`
-	MessengerOptions  bool   `json:"messenger_options"`
-	QuestionUndo      bool   `json:"question_undo"`
-	SandboxCount      bool   `json:"sandbox_count"`
-	SandboxDetails    bool   `json:"sandbox_details"`
-	TwoStepLogin      bool   `json:"two_step_login"`
-	Available         bool   `json:"available"`
-	UnavailableReason string `json:"unavailable_reason,omitempty"`
+	AgentConnections       bool   `json:"agent_connections"`
+	CheckedDeletion        bool   `json:"checked_deletion"`
+	ComponentRefresh       bool   `json:"component_refresh"`
+	EnvironmentConnections bool   `json:"environment_connections"`
+	EnvironmentCreate      bool   `json:"environment_create"`
+	EnvironmentDelete      bool   `json:"environment_delete"`
+	EnvironmentEdit        bool   `json:"environment_edit"`
+	MergeUndo              bool   `json:"merge_undo"`
+	MessengerOptions       bool   `json:"messenger_options"`
+	QuestionUndo           bool   `json:"question_undo"`
+	SandboxCount           bool   `json:"sandbox_count"`
+	SandboxDetails         bool   `json:"sandbox_details"`
+	TwoStepLogin           bool   `json:"two_step_login"`
+	Available              bool   `json:"available"`
+	UnavailableReason      string `json:"unavailable_reason,omitempty"`
 }
 
 // config is public and reads no credential. It says which product and API
 // versions answer and whether mobile access works here; nothing about the
 // owner or their second factor.
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
-	state := mobileAccessState{AgentConnections: true, CheckedDeletion: true, Available: api.available, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true, SandboxDetails: true, TwoStepLogin: true}
+	state := mobileAccessState{AgentConnections: true, CheckedDeletion: true, Available: api.available,
+		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
+		MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true, SandboxDetails: true, TwoStepLogin: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason
 	}

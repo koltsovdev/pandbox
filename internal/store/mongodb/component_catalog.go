@@ -24,6 +24,29 @@ func (s *Store) ReadComponentCatalog(ctx context.Context, key tools.ComponentCat
 	return c, err
 }
 
+// ComponentCatalogStates reads only the fields of the state: a catalog
+// document holds up to thousands of releases.
+func (s *Store) ComponentCatalogStates(ctx context.Context, keys []tools.ComponentCatalogKey) (map[tools.ComponentCatalogKey]tools.ComponentCatalogState, error) {
+	ids := make(bson.A, 0, len(keys))
+	for _, key := range keys {
+		ids = append(ids, key.StorageID())
+	}
+	cursor, err := s.database.Collection(ToolCatalogsCollection).Find(ctx, bson.M{"_id": bson.M{"$in": ids}},
+		options.Find().SetProjection(bson.M{"key": 1, "revision": 1, "refresh.phase": 1, "refresh.attempts": 1}))
+	if err != nil {
+		return nil, err
+	}
+	var catalogs []tools.ComponentCatalog
+	if err := cursor.All(ctx, &catalogs); err != nil {
+		return nil, err
+	}
+	states := make(map[tools.ComponentCatalogKey]tools.ComponentCatalogState, len(catalogs))
+	for _, catalog := range catalogs {
+		states[catalog.Key] = tools.ComponentCatalogState{Revision: catalog.Revision, Phase: catalog.Refresh.Phase, Attempts: catalog.Refresh.Attempts}
+	}
+	return states, nil
+}
+
 func (s *Store) ListPublishedComponentCatalogKeys(ctx context.Context, platform string, now time.Time) ([]tools.ComponentCatalogKey, error) {
 	cursor, err := s.database.Collection(ToolCatalogsCollection).Find(ctx,
 		bson.M{"key.platform": platform, "latest.valid_until": bson.M{"$gt": now.UTC()}},

@@ -14,6 +14,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/recap"
 	"github.com/koltsovdev/pandbox/internal/session"
+	"github.com/koltsovdev/pandbox/internal/tools"
 )
 
 var updateMobileFrames = flag.Bool("update-mobile", false, "rewrite the golden mobile workspace frames")
@@ -108,7 +109,9 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 		Candidate: &environment.Candidate{State: "verifying"},
 		Admission: &environment.Admission{State: "admitted"},
 		Preparation: &environment.Preparation{Identity: "prep-9c1d", ProfileRevision: 3, State: "running", Stage: "service_images", Attempt: 1, MaxAttempts: 3, Percentage: &percentage,
-			DesiredFingerprint: "c81e60a7f935"}}
+			DesiredFingerprint: "c81e60a7f935"},
+		APIConnectionIDs: []string{"never-in-a-card"}, APIConnectionsRevision: 2,
+		ServiceImages: []environment.ServiceImageStatus{{ID: "mongo", Version: "8.0.4", Image: "never/in/a/card", State: "pulling"}}}
 	resource, _ := profileResource(profile)
 	frame, err = encodeMobileChunk(snapshotID, resource)
 	mobileFrameGolden(t, "workspace_snapshot_chunk_environment_profile.json", frame, err)
@@ -153,6 +156,10 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 	signal, _ := conversationListSignal("session-7f3c")
 	frame, err = encodeMobileUpsert(10, signal)
 	mobileFrameGolden(t, "workspace_upsert_conversation_list.json", frame, err)
+
+	signal, _ = catalogSignal(CatalogName{"tools", "go"}, tools.ComponentCatalogState{Revision: 12, Phase: tools.CatalogIdle})
+	frame, err = encodeMobileUpsert(11, signal)
+	mobileFrameGolden(t, "workspace_upsert_component_catalog.json", frame, err)
 
 	frame, err = encodeMobileRemove(11, mobileExampleCard(t, record, live))
 	mobileFrameGolden(t, "workspace_remove_session.json", frame, err)

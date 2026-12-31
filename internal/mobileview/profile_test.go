@@ -22,7 +22,7 @@ func secretProfile() environment.Profile {
 		Services: []environment.Service{{ID: "mongo", Version: "8.0.4", Image: secret, PlatformDigest: secret, MongoMode: "replica_set"}},
 		Browser:  &environment.BrowserChoice{ID: "chromium", Version: "140", Integrity: secret}}
 	return environment.Profile{ID: "p1", Name: "Main", Revision: 3, Status: "failed", CreatedAt: now, UpdatedAt: now, Definition: definition,
-		APIConnectionIDs: []string{secret}, APIConnectionsRevision: 9, Failure: "resolve go: " + secret,
+		APIConnectionIDs: []string{"api-1"}, APIConnectionsRevision: 9, Failure: "resolve go: " + secret,
 		Candidate: &environment.Candidate{Definition: definition, State: "failed", Reason: "text " + secret},
 		Admission: &environment.Admission{State: "rejected", ReasonCode: "environment_failed", ReleaseID: secret, PreparationID: secret},
 		Preparation: &environment.Preparation{Identity: "prep-1", ProfileRevision: 3, DesiredFingerprint: "3333cccc" + secret, State: "failed", Stage: "resolving_versions",
@@ -36,7 +36,7 @@ func secretProfile() environment.Profile {
 func TestProfileViewIsAnAllowlist(t *testing.T) {
 	profile := secretProfile()
 	view := FromProfile(profile)
-	if got, want := keys(t, view), []string{"admission", "candidate", "created_at", "definition", "desired", "id", "name", "preparation", "ready", "revision", "status", "updated_at"}; !slices.Equal(got, want) {
+	if got, want := keys(t, view), []string{"admission", "api_connection_ids", "api_connections_revision", "candidate", "created_at", "definition", "desired", "id", "name", "preparation", "ready", "revision", "status", "updated_at"}; !slices.Equal(got, want) {
 		t.Fatalf("fields = %q, want %q", got, want)
 	}
 	if got, want := keys(t, view.Preparation), []string{"attempt", "can_retry", "component", "failed_at", "identity", "max_attempts", "percentage",
@@ -44,7 +44,7 @@ func TestProfileViewIsAnAllowlist(t *testing.T) {
 		t.Fatalf("preparation fields = %q, want %q", got, want)
 	}
 	body := encoded(t, view)
-	if strings.Contains(body, secret) || strings.Contains(body, "api_connection") || strings.Contains(body, "failure") {
+	if strings.Contains(body, secret) || strings.Contains(body, "failure") {
 		t.Fatalf("a hidden field reached the view: %s", body)
 	}
 	if encoded(t, view.Definition) != encoded(t, profile.Definition) || !strings.Contains(body, `"componentOrder":["tool:go","service:mongo"]`) {
@@ -55,6 +55,13 @@ func TestProfileViewIsAnAllowlist(t *testing.T) {
 	}
 	if p := view.Preparation; p.Component != "Go" || p.SelectorKind != "latest" || p.Source != "mise versions" || !p.FailedAt.Equal(profile.UpdatedAt) {
 		t.Fatalf("preparation = %+v", p)
+	}
+	if !slices.Equal(view.APIConnectionIDs, []string{"api-1"}) || view.APIConnectionsRevision != 9 || NewProfileCard(profile).APIConnectionsRevision != 9 {
+		t.Fatalf("connections = %q at %d", view.APIConnectionIDs, view.APIConnectionsRevision)
+	}
+	profile.APIConnectionIDs, profile.APIConnectionsRevision = nil, 0
+	if none := encoded(t, FromProfile(profile)); !strings.Contains(none, `"api_connection_ids":[],"api_connections_revision":0`) {
+		t.Fatalf("a profile without connections = %s", none)
 	}
 	ready := view.Ready
 	if len(ready.Tools) != 1 || ready.Tools[0] != (ProfileResolvedTool{ID: "go", Version: "1.26.1"}) ||

@@ -391,6 +391,9 @@ type ProfileCard struct {
 	Admission     *StateReason            `json:"admission,omitempty"`
 	Preparation   *ProfileCardPreparation `json:"preparation,omitempty"`
 	Candidate     *StateReason            `json:"candidate,omitempty"`
+	// These two tell a device to read the profile again.
+	ServiceImagesRevision  string `json:"service_images_revision,omitempty"`
+	APIConnectionsRevision int64  `json:"api_connections_revision"`
 }
 
 type ProfileCardPreparation struct {
@@ -409,7 +412,8 @@ type ProfileCardPreparation struct {
 // reasons are decided in one place.
 func NewProfileCard(profile environment.Profile) ProfileCard {
 	view := FromProfile(profile)
-	card := ProfileCard{ID: identifier(view.ID), Revision: view.Revision, Status: view.Status, UpdatedAt: view.UpdatedAt}
+	card := ProfileCard{ID: identifier(view.ID), Revision: view.Revision, Status: view.Status, UpdatedAt: view.UpdatedAt,
+		ServiceImagesRevision: serviceImagesRevision(view.ServiceImages), APIConnectionsRevision: view.APIConnectionsRevision}
 	card.Name, card.NameTruncated = cut(view.Name, CardNameBytes)
 	if a := view.Admission; a != nil {
 		card.Admission = &StateReason{State: a.State, ReasonCode: a.ReasonCode}

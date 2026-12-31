@@ -65,6 +65,9 @@ type Manager struct {
 	publications uint64
 	// mobileDevices is the one stream each mobile device holds.
 	mobileDevices map[string]*Subscription
+	// catalogs are the accepted version refreshes devices wait for.
+	catalogs        map[catalogWatchKey]*catalogWatch
+	catalogsReading bool
 }
 
 type Stats struct {
@@ -189,7 +192,7 @@ func NewManager(parent context.Context, source Source, cfg Config) (*Manager, er
 		cfg.Now = time.Now
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &Manager{ctx: ctx, cancel: cancel, source: source, cfg: cfg, epoch: randomEpoch(), owners: map[string]*ownerProjection{}, done: make(chan struct{}), mobileDevices: map[string]*Subscription{}}
+	m := &Manager{ctx: ctx, cancel: cancel, source: source, cfg: cfg, epoch: randomEpoch(), owners: map[string]*ownerProjection{}, done: make(chan struct{}), mobileDevices: map[string]*Subscription{}, catalogs: map[catalogWatchKey]*catalogWatch{}}
 	go m.run()
 	return m, nil
 }

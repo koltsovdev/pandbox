@@ -76,7 +76,7 @@ func exampleSession() session.Record {
 
 func exampleProfile() environment.Profile {
 	percentage := 60
-	next := exampleTime(9)
+	next, started, exit := exampleTime(9), exampleTime(7), 1
 	definition := environment.Definition{ComponentOrder: []string{"tool:go", "service:mongo"},
 		Tools:    []environment.ToolChoice{{ID: "go", Selector: environment.Selector{Kind: environment.SelectLatest}}},
 		Services: []environment.ServiceChoice{{ID: "mongo", Selector: environment.Selector{Kind: environment.SelectLatest}}}}
@@ -93,7 +93,10 @@ func exampleProfile() environment.Profile {
 		Preparation: &environment.Preparation{Identity: "prep-9c1d", ProfileRevision: 3, State: "running", Stage: "service_images",
 			Attempt: 1, MaxAttempts: 3, CanRetry: false, Percentage: &percentage,
 			DesiredFingerprint: desired.EnvironmentFingerprint, Component: "MongoDB", SelectorKind: "latest"},
-		Ready: ready, Desired: &desired}
+		Ready: ready, Desired: &desired, APIConnectionIDs: []string{"api-0f3a5c7e9b1d2f4a6c8e0b2d4f6a8c0e"}, APIConnectionsRevision: 2,
+		ServiceImages: []environment.ServiceImageStatus{{ID: "mongo", Version: "8.0.4", Image: "never/in/a/view", Reason: "never in a view",
+			State: "waiting", ReasonCode: "service_registry_unavailable", NextAttemptAt: &next,
+			LastStart: &environment.ServiceStartMark{Outcome: "failed", Stage: "exited", ReasonCode: "service_exited", ExitCode: &exit, At: &started}}}}
 }
 
 // The mobile examples in testdata match what the server encodes.
