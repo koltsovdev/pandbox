@@ -546,7 +546,7 @@ paths:
         first successful integrations read and retain their last values while
         degraded. Each subscription_limits frame replaces both providers.
         After the initial voice snapshot chunk or upsert, the server sends
-        a voice upsert only when available changes. Absence means unknown.
+        a voice upsert only when available or max_seconds changes. Absence means unknown.
         Each session card may carry open_questions (up to 16 int64 numbers of
         open questions and merge requests, absent when empty). Read GET
         /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
@@ -585,11 +585,16 @@ paths:
         voice:
           type: object
           additionalProperties: false
-          required: [available]
+          required: [available, max_seconds]
           properties:
             available:
               type: boolean
               description: True when the owner has saved an OpenAI key. Transcription may still fail.
+            max_seconds:
+              type: integer
+              minimum: 1
+              example: 900
+              description: Maximum length of one recording in seconds, enforced by the client.
         subscription_limits:
           type: object
           additionalProperties: false
@@ -955,9 +960,17 @@ paths:
         body is read at most until its token expires (401 expired). Forwards exactly one audio part to
         OpenAI POST /v1/audio/transcriptions with the server-fixed model gpt-transcribe, automatic language and
         response_format json, using the owner's OpenAI key. One transcription per owner and a small global
-        limit, without a queue. No automatic retry. Audio and text are neither stored nor logged. OpenAI
-        failures never produce 401 unauthorized or mfa_required.
+        limit, without a queue. The OpenAI request times out after 180 seconds. No automatic retry.
+        Clients enforce the recording duration limit. The server may log the reported duration and
+        transcript length in Unicode code points. Audio and text are neither stored nor logged.
+        OpenAI failures never produce 401 unauthorized or mfa_required.
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      parameters:
+        - name: recording_ms
+          in: query
+          required: false
+          schema: { type: integer, minimum: 1, maximum: 3600000 }
+          description: Recording duration in milliseconds for diagnostics only. Missing or invalid values are ignored.
       requestBody:
         required: true
         content:
@@ -6199,6 +6212,11 @@ components:
         gitlab: { type: boolean }
         github: { type: boolean }
         openai: { type: boolean, description: The user's OpenAI API key for browser voice transcription is saved. It is never delivered to a Sandbox. }
+        voice_max_seconds:
+          type: integer
+          minimum: 1
+          example: 900
+          description: Maximum length of one recording in seconds, enforced by the browser.
         claude_connection: { $ref: "#/components/schemas/ClaudeConnectionStatus" }
         codex_connection: { $ref: "#/components/schemas/CodexConnectionStatus" }
     ClaudeContextSettings:

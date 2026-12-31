@@ -152,12 +152,13 @@ describe("WorkspaceCoordinator", () => {
     socket.message({
       ...snapshot, type: "snapshot.chunk", kind: "integrations",
       data: {
-        gitlab: false, github: false, openai: false,
+        gitlab: false, github: false, openai: false, voice_max_seconds: 900,
         codex_connection: { ...codex, instance_id: "runtime", generation: "generation", revision: 7, subscription_limits: { plan: "pro", measured_at: "2026-09-14T00:00:00Z", windows } },
         claude_connection: { state: "verified", reason: "", can_launch: true, revision: 1, checked_at: null, published: true, check_running: false, subscription_limits: { plan: "pro", measured_at: "2026-09-14T00:00:00Z", windows } },
       },
     });
     socket.message({ ...snapshot, type: "snapshot.end", cursor: "one" });
+    expect(integrations.voice_max_seconds).toBe(900);
     expect(integrations.codex_connection.credentials_saved).toBeUndefined();
     expect(connectedLimits(integrations, now)).toMatchObject([{ kind: "codex", plan: "Pro", windows }, { kind: "claude", windows }]);
   });

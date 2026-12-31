@@ -961,6 +961,7 @@ export interface ClaudeContextSettings {
  percentage_base: "threshold" | "window";
 }
 export interface IntegrationStatus {
+  voice_max_seconds?: number;
   login?: CodexLogin;
   gitlab: boolean;
   github?: boolean;
@@ -1329,10 +1330,11 @@ export const api = {
       "/api/v1/integrations/openai",
       { method: "PUT", body: JSON.stringify({ key }) },
     ),
-  transcribe: (audio: Blob, fileName: string, signal?: AbortSignal) => {
+  transcribe: (audio: Blob, fileName: string, signal?: AbortSignal, recordingMs?: number) => {
     const body = new FormData();
     body.append("audio", audio, fileName);
-    return request<{ text: string }>("/api/v1/voice/transcriptions", {
+    const query = recordingMs ? `?recording_ms=${recordingMs}` : "";
+    return request<{ text: string }>(`/api/v1/voice/transcriptions${query}`, {
       method: "POST",
       body,
       signal,

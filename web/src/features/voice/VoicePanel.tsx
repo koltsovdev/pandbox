@@ -5,7 +5,7 @@ import { Button } from "../../ui/Button";
 import { TextArea } from "../../ui/Input";
 import type { VoiceController } from "./voiceController";
 import type { VoiceResult, VoiceSnapshot } from "./voiceTypes";
-import { useElapsed, useVoiceSnapshot } from "./useVoice";
+import { useRecordingTime, useVoiceSnapshot } from "./useVoice";
 import { useDockInDialogTabCycle } from "./voiceDockFocus";
 import "./voice.css";
 
@@ -49,7 +49,7 @@ export function VoicePanel({
 type Act = (action: () => void) => () => void;
 
 function VoiceStatus({ controller, snapshot, act }: { controller: VoiceController; snapshot: VoiceSnapshot; act: Act }) {
-  const elapsed = useElapsed(snapshot.phase === "recording" ? snapshot.startedAt : 0);
+  const time = useRecordingTime(snapshot);
   const cancel = (label: string) => <button type="button" className="small secondary" onClick={act(() => controller.cancel())}>{label}</button>;
   switch (snapshot.phase) {
     case "permission":
@@ -57,13 +57,13 @@ function VoiceStatus({ controller, snapshot, act }: { controller: VoiceControlle
     case "recording":
       return (
         <div className="voice-status">
-          <span>Recording {elapsed}. Press Esc to cancel.</span>
+          <span>Recording {time.elapsed} / {time.limit}. Press Esc to cancel.</span>
           <button type="button" className="small" onClick={act(() => controller.stop())}>Stop</button>
           {cancel("Cancel")}
         </div>
       );
     case "transcribing":
-      return <div className="voice-status"><span>Transcribing…</span>{cancel("Cancel")}</div>;
+      return <div className="voice-status"><span>{snapshot.message || "Transcribing…"}</span>{cancel("Cancel")}</div>;
     case "error":
       return <div className="voice-status"><span role="alert">{snapshot.message}</span>
         {snapshot.hasDraft ? <VoiceRecoveryActions controller={controller} act={act} /> : cancel("Dismiss")}

@@ -4,6 +4,7 @@
   "kind": "voice",
   "id": "owner",
   "data": {
-    "available": true
+    "available": true,
+    "max_seconds": 900
   }
 }

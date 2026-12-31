@@ -2,10 +2,14 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/koltsovdev/pandbox/internal/openai"
 )
@@ -104,6 +108,72 @@ func TestVoiceTranscriptionMapsOpenAIFailuresToOwnCodes(t *testing.T) {
 		}
 		if strings.Contains(response.Body.String(), "upstream detail") || strings.Contains(response.Body.String(), voiceKey) {
 			t.Errorf("raw OpenAI body exposed: %s", response.Body)
+		}
+	}
+}
+
+type voiceDeadlineProbe struct {
+	openAITranscriber
+	remaining time.Duration
+}
+
+func (p *voiceDeadlineProbe) Transcribe(ctx context.Context, _ string, _ openai.Audio) (openai.Transcript, error) {
+	deadline, _ := ctx.Deadline()
+	p.remaining = time.Until(deadline)
+	return openai.Transcript{Text: voiceTranscript}, nil
+}
+
+func TestVoiceTranscriptionDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		probe := &voiceDeadlineProbe{}
+		api := voiceAPI{openai: probe}
+		_, failure := api.recognize(voiceRequest(), []byte(voiceKey), openai.Audio{})
+		if failure != nil || probe.remaining != 180*time.Second {
+			t.Fatalf("OpenAI time left = %v, failure = %v", probe.remaining, failure)
+		}
+	})
+}
+
+func TestVoiceRecordingDurationIsOptionalMetadata(t *testing.T) {
+	const text = "Hello 🌍"
+	v := newMobileVoice(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"text":"`+text+`"}`)
+	})
+	v.connectKey()
+	token := v.f.signIn()
+	for _, tc := range []struct {
+		query string
+		want  int
+	}{
+		{"recording_ms=1", 1}, {"recording_ms=3600000", 3600000},
+		{"", 0}, {"recording_ms=", 0}, {"recording_ms=-1", 0}, {"recording_ms=0", 0},
+		{"recording_ms=3600001", 0}, {"recording_ms=1.5", 0}, {"recording_ms=invalid", 0},
+		{"recording_ms=1&recording_ms=2", 0},
+	} {
+		v.logs.Reset()
+		req := withBearer(voiceRequest(appAudio(voiceAudio)), token)
+		req.URL.RawQuery = tc.query
+		response := serveVoiceWith(v.handler, req)
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), text) {
+			t.Fatalf("%q: transcription failed: %d %s", tc.query, response.Code, response.Body)
+		}
+		if strings.Contains(v.logs.String(), text) {
+			t.Fatal("the log contains transcript text")
+		}
+		var found bool
+		for _, line := range strings.Split(v.logs.String(), "\n") {
+			var record map[string]any
+			if json.Unmarshal([]byte(line), &record) != nil || record["event"] != "voice_transcription" {
+				continue
+			}
+			found = true
+			ms, present := record["recording_ms"]
+			if record["transcript_chars"] != float64(7) || present != (tc.want > 0) || present && ms != float64(tc.want) {
+				t.Errorf("%q: unexpected metadata: %v", tc.query, record)
+			}
+		}
+		if !found {
+			t.Fatalf("%q: missing transcription log", tc.query)
 		}
 	}
 }

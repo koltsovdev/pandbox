@@ -8,6 +8,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/integrations"
 	"github.com/koltsovdev/pandbox/internal/observability"
+	"github.com/koltsovdev/pandbox/internal/openai"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
 	"github.com/koltsovdev/pandbox/internal/tools"
@@ -33,19 +34,20 @@ type ServiceSource struct {
 
 func (s ServiceSource) IntegrationStatus(ctx context.Context, ownerID string) (IntegrationStatus, error) {
 	if s.Integrations == nil {
-		return IntegrationStatus{Codex: CodexConnectionStatus{State: "not_connected"}, Claude: ClaudeConnectionStatus{State: "not_connected"}}, nil
+		return IntegrationStatus{VoiceMaxSeconds: openai.MaxRecordingSeconds, Codex: CodexConnectionStatus{State: "not_connected"}, Claude: ClaudeConnectionStatus{State: "not_connected"}}, nil
 	}
 	status, err := s.Integrations.Status(ctx, ownerID)
 	if err != nil {
 		return IntegrationStatus{}, err
 	}
-	return IntegrationStatus{Login: s.loginFlow(ownerID), GitLab: status.GitLab, GitHub: status.GitHub, OpenAI: status.OpenAI, Claude: ClaudeConnectionStatus(status.Claude), Codex: CodexConnectionStatus{
-		credentialsSaved: status.Codex.CredentialsSaved, CanLaunch: status.Codex.CanLaunch, InstanceID: status.Codex.InstanceID, RecoveryReason: status.Codex.RecoveryReason, State: status.Codex.State, Reason: status.Codex.Reason, Generation: status.Codex.Generation,
-		RuntimeRevision: status.Codex.RuntimeRevision, Revision: status.Codex.Revision, CredentialRevision: status.Codex.CredentialRevision,
-		CheckedAt: status.Codex.CheckedAt, LastSuccessAt: status.Codex.LastSuccessAt,
-		FreshUntil: status.Codex.FreshUntil, AccessExpiresAt: status.Codex.AccessExpiresAt,
-		FreshForMS: status.Codex.FreshForMS, SubscriptionLimits: status.Codex.SubscriptionLimits,
-	}}, nil
+	return IntegrationStatus{Login: s.loginFlow(ownerID), GitLab: status.GitLab, GitHub: status.GitHub, OpenAI: status.OpenAI,
+		VoiceMaxSeconds: status.VoiceMaxSeconds, Claude: ClaudeConnectionStatus(status.Claude), Codex: CodexConnectionStatus{
+			credentialsSaved: status.Codex.CredentialsSaved, CanLaunch: status.Codex.CanLaunch, InstanceID: status.Codex.InstanceID, RecoveryReason: status.Codex.RecoveryReason, State: status.Codex.State, Reason: status.Codex.Reason, Generation: status.Codex.Generation,
+			RuntimeRevision: status.Codex.RuntimeRevision, Revision: status.Codex.Revision, CredentialRevision: status.Codex.CredentialRevision,
+			CheckedAt: status.Codex.CheckedAt, LastSuccessAt: status.Codex.LastSuccessAt,
+			FreshUntil: status.Codex.FreshUntil, AccessExpiresAt: status.Codex.AccessExpiresAt,
+			FreshForMS: status.Codex.FreshForMS, SubscriptionLimits: status.Codex.SubscriptionLimits,
+		}}, nil
 }
 
 func (s ServiceSource) LatestPIDSample(ctx context.Context, sessionID string) (*observability.PIDSample, error) {

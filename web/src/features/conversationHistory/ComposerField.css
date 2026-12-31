@@ -100,7 +100,40 @@
 .conversation-composer-notices { display: grid; gap: .25rem; margin-inline-end: auto; min-width: 0; overflow-wrap: anywhere; }
 .composer-voice-error { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; color: var(--color-danger); }
 .conversation-composer-actions .voice-popover { top: auto; bottom: calc(100% + .35rem); }
-.composer-voice-state { align-items: center; }
+.composer-voice-state { position: relative; align-items: center; }
+.composer-voice-notice { font-size: 13px; line-height: 1.45; color: var(--color-secondary); text-wrap: balance; }
+.composer-voice-clock, .composer-voice-limit {
+  margin-inline: 4px 9px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.composer-voice-clock {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.composer-voice-clock i {
+  width: 8px;
+  height: 8px;
+  margin-right: 3px;
+  border-radius: 50%;
+  background: var(--color-danger);
+}
+.composer-voice-clock b { font-weight: 600; }
+.composer-voice-clock span { color: var(--color-secondary); }
+.composer-voice-progress {
+  position: absolute;
+  inset: auto 8px 1px;
+  height: 3px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--color-accent) 15%, var(--color-input));
+}
+.composer-voice-progress i { display: block; height: 100%; background: var(--color-accent); border-radius: inherit; }
+.composer-voice-state[data-ending] .composer-voice-clock b { color: var(--color-danger); }
+.composer-voice-state[data-ending] .composer-voice-progress i { background: var(--color-danger); }
 .composer-voice-state .composer-voice-cancel[data-appearance="icon"] { border-radius: 50%; }
 .composer-voice-state .ui-button[data-appearance="dialog"] {
   display: inline-flex;
@@ -115,6 +148,7 @@
 }
 .composer-voice-action > svg { display: none; }
 .composer-voice-wave {
+  margin-right: 9px;
   display: flex;
   min-width: 16px;
   height: 1.5rem;
@@ -198,6 +232,10 @@
 }
 
 @media (max-width: 760px) {
+  .composer-voice-clock, .composer-voice-limit { font-size: 13px; margin-inline: 0 4px; }
+  .composer-voice-clock { gap: 3px; }
+  .composer-voice-clock i { width: 7px; height: 7px; }
+  .composer-voice-wave { margin-right: 4px; }
   .composer-voice-state .composer-voice-action[data-appearance="dialog"] {
     flex: 0 0 48px;
     min-width: 48px;

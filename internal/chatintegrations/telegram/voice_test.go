@@ -82,6 +82,9 @@ func (f *chatFixture) postedTo(chatID int64) []sendMessage {
 }
 
 func TestTelegramVoiceIsTranscribedForTheAgent(t *testing.T) {
+	if voiceAllowance != 60*time.Second+180*time.Second {
+		t.Fatalf("unexpected transcription allowance: %v", voiceAllowance)
+	}
 	for _, chatKind := range []string{chatPrivate, chatSupergroup} {
 		t.Run(chatKind, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -111,6 +114,7 @@ func TestTelegramVoiceIsTranscribedForTheAgent(t *testing.T) {
 					t.Fatalf("transcript title is not bold or the body is not a code block: %+v", posts[0].Entities)
 				}
 				if !strings.Contains(logs.String(), "event=telegram_voice_transcription") || !strings.Contains(logs.String(), "outcome=success") ||
+					!strings.Contains(logs.String(), "transcript_chars=28") ||
 					strings.Contains(logs.String(), "staging") || strings.Contains(logs.String(), "sk-owner") {
 					t.Fatalf("transcription log is missing or exposes text or key: %s", logs.String())
 				}

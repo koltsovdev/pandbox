@@ -19,6 +19,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	"github.com/koltsovdev/pandbox/internal/diagnostics"
 	"github.com/koltsovdev/pandbox/internal/github"
+	"github.com/koltsovdev/pandbox/internal/openai"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 	"github.com/koltsovdev/pandbox/internal/terminal"
 )
@@ -61,8 +62,9 @@ type Status struct {
 	GitHub bool                   `json:"github"`
 	// OpenAI is the user's key for browser voice transcription only. It is
 	// not an agent or capability and is never delivered to a Sandbox.
-	OpenAI bool                  `json:"openai"`
-	Codex  CodexConnectionStatus `json:"codex_connection"`
+	OpenAI          bool                  `json:"openai"`
+	VoiceMaxSeconds int                   `json:"voice_max_seconds"`
+	Codex           CodexConnectionStatus `json:"codex_connection"`
 }
 
 type CodexConnectionStatus struct {
@@ -385,7 +387,7 @@ func (s *Service) Status(ctx context.Context, ownerID string) (result Status, re
 	if err != nil {
 		return Status{}, err
 	}
-	status := Status{Codex: CodexConnectionStatus{State: "not_connected"}}
+	status := Status{VoiceMaxSeconds: openai.MaxRecordingSeconds, Codex: CodexConnectionStatus{State: "not_connected"}}
 	status.Claude, err = s.claudeStatus(ctx, ownerID)
 	if err != nil {
 		return Status{}, err

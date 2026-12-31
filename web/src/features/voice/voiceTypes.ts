@@ -35,6 +35,7 @@ export type VoiceResult = {
 export type VoiceSnapshot = {
   phase: VoicePhase;
   startedAt: number;
+  maxMs: number;
   message: string;
   notice: string;
   results: readonly VoiceResult[];
@@ -43,15 +44,17 @@ export type VoiceSnapshot = {
 };
 
 export type VoiceDependencies = {
+  owner: string;
   getUserMedia: (constraints: MediaStreamConstraints) => Promise<MediaStream>;
   createRecorder: (stream: MediaStream, mimeType: string) => MediaRecorder;
   openLevel?: () => VoiceLevel | undefined;
-  drafts?: Pick<typeof voiceDrafts, "first" | "save" | "remove">;
+  drafts?: Pick<typeof voiceDrafts, "first" | "save" | "remove"> & { generation?: () => number };
   transcribe: (
     audio: Blob,
     fileName: string,
     signal: AbortSignal,
+    recordingMs?: number,
   ) => Promise<{ text: string }>;
-  now?: () => number;
+  maxSeconds?: () => number | undefined;
   events?: Pick<Window, "addEventListener" | "removeEventListener">;
 };

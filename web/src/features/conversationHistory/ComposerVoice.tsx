@@ -5,7 +5,7 @@ import { Button } from "../../ui/Button";
 import { OptionsPopover } from "../../ui/OptionsPopover";
 import { Tooltip } from "../../ui/Tooltip";
 import { workspaceRoutePath } from "../../workspaceNavigation";
-import { useTransientFlag, useVoiceSnapshot } from "../voice/useVoice";
+import { RECORDING_WARNING_SECONDS, useRecordingTime, useTransientFlag, useVoiceSnapshot } from "../voice/useVoice";
 import { VoicePanel, VoiceRecoveryActions } from "../voice/VoicePanel";
 import { NOTICE_MS, type VoiceController } from "../voice/voiceController";
 import type { VoiceAvailability } from "../voice/voiceSupport";
@@ -40,7 +40,9 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
 
   const phase = snapshot?.phase;
   const active = phase === "permission" || phase === "recording" || phase === "transcribing";
-  const announcement = active ? phaseAnnouncements[phase] : "";
+  const time = useRecordingTime(snapshot);
+  const limitMessage = phase === "transcribing" ? snapshot?.message : "";
+  const announcement = time.ending ? `${RECORDING_WARNING_SECONDS} seconds left.` : limitMessage || (active ? phaseAnnouncements[phase] : "");
   const error = snapshot?.phase === "error" && controller ? <div className="composer-voice-error">
     <small role="alert">{snapshot.message}</small>
     {snapshot.hasDraft ? <VoiceRecoveryActions controller={controller} act={action => () => { action(); focusInput(); }} />
@@ -50,7 +52,7 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
   const needsSetup = availability?.enabled === false && availability.needsSetup;
   const openIntegrations = controls?.openIntegrations;
   const status = error || (notReady ? <small className="composer-voice-error" role="alert">This session is not ready for input.</small>
-    : snapshot?.notice ? <small role="status">{snapshot.notice}</small> : null);
+    : snapshot?.notice ? <small className="composer-voice-notice" role="status">{snapshot.notice}</small> : null);
 
   if (!controller || !controls || !snapshot || !availability) return { active, phase, announcement, cancelButton, status };
   const mic = <Button appearance="icon" touchTarget aria-label={availability.enabled ? "Click to record" : "Microphone"}
@@ -85,7 +87,7 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
   const target = controller.recordingTarget;
   // A composer mounted after a session switch has a different send callback.
   const field = active ? <RecordingField controller={controller} phase={phase}
-    cancelRef={cancelButton}
+    cancelRef={cancelButton} time={time} limitMessage={limitMessage}
     waveform={target?.conversation === true} canSend={controls.pinSend !== undefined && target?.pinSend === controls.pinSend} /> : null;
 
   const recovery = !active && snapshot.results.length > 0 ? <div className="voice-control"
@@ -104,7 +106,9 @@ export function useComposerVoice(controls: ComposerVoiceControls | undefined, fo
   return { active, phase, announcement, cancelButton, status, microphone, field, recovery };
 }
 
-function RecordingField({ controller, phase, cancelRef, waveform, canSend }: {
+function RecordingField({ controller, phase, cancelRef, waveform, canSend, time, limitMessage }: {
+  time: ReturnType<typeof useRecordingTime>;
+  limitMessage?: string;
   controller: VoiceController;
   phase: "permission" | "recording" | "transcribing";
   cancelRef: Ref<HTMLButtonElement>;
@@ -112,11 +116,18 @@ function RecordingField({ controller, phase, cancelRef, waveform, canSend }: {
   canSend: boolean;
 }) {
   const recording = phase === "recording";
-  return <div className="conversation-composer-row composer-voice-state" data-phase={phase}>
+  return <div className="conversation-composer-row composer-voice-state" data-phase={phase} data-ending={time.ending || undefined}>
     <Tooltip label="Cancel" variant="action">
       <Button className="composer-voice-cancel" appearance="icon" touchTarget ref={cancelRef} aria-label="Cancel"
         onClick={() => controller.cancel()}><CloseIcon /></Button>
     </Tooltip>
+    {recording && <>
+      <span className="composer-voice-clock" role="timer">
+        <i />{time.ending ? <b>{time.left} left</b> : <><b>{time.elapsed}</b><span> / {time.limit}</span></>}
+      </span>
+      <span className="composer-voice-progress" aria-hidden="true"><i style={{ width: `${time.fraction * 100}%` }} /></span>
+    </>}
+    {limitMessage && <span className="composer-voice-limit" aria-hidden="true">{limitMessage}</span>}
     {phase === "permission" ? <span aria-hidden="true">{phaseAnnouncements.permission}</span>
       : recording && !waveform ? <span className="composer-voice-wave" aria-hidden="true" />
       : <VoiceWaveform controller={recording ? controller : undefined} />}

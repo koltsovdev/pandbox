@@ -89,12 +89,13 @@ type LoginFlow struct {
 }
 
 type IntegrationStatus struct {
-	Login  *LoginFlow             `json:"login,omitempty"`
-	Claude ClaudeConnectionStatus `json:"claude_connection"`
-	GitLab bool                   `json:"gitlab"`
-	GitHub bool                   `json:"github"`
-	OpenAI bool                   `json:"openai"`
-	Codex  CodexConnectionStatus  `json:"codex_connection"`
+	Login           *LoginFlow             `json:"login,omitempty"`
+	Claude          ClaudeConnectionStatus `json:"claude_connection"`
+	GitLab          bool                   `json:"gitlab"`
+	GitHub          bool                   `json:"github"`
+	OpenAI          bool                   `json:"openai"`
+	VoiceMaxSeconds int                    `json:"voice_max_seconds"`
+	Codex           CodexConnectionStatus  `json:"codex_connection"`
 }
 
 type CodexConnectionStatus struct {

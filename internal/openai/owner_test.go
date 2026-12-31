@@ -50,8 +50,13 @@ func TestOwnerTranscriberReadsTheOwnersOpenAIConnection(t *testing.T) {
 func TestOwnerTranscriberSendsTheOwnersKeyUnderTheSharedSlot(t *testing.T) {
 	admission := NewAdmission(MaxConcurrentTranscriptions)
 	var auth string
+	start := time.Now()
 	client := &Client{baseURL: "https://openai.test", http: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 		auth = r.Header.Get("Authorization")
+		deadline, ok := r.Context().Deadline()
+		if !ok || deadline.Before(start.Add(180*time.Second)) || deadline.After(time.Now().Add(180*time.Second)) {
+			t.Errorf("unexpected OpenAI deadline: %v", deadline)
+		}
 		if admission.TryAcquire("owner") {
 			t.Error("the owner's slot was free during the call")
 		}

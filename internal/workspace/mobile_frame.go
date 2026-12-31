@@ -8,6 +8,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
+	"github.com/koltsovdev/pandbox/internal/openai"
 )
 
 // MobileSubprotocol is the workspace stream of a mobile device. Its frames
@@ -171,7 +172,7 @@ func limitsResource(status IntegrationStatus) mobileResource {
 }
 
 func voiceResource(available bool) mobileResource {
-	data := mobileVoiceData{mobileview.VoiceStatus{Available: available}}
+	data := mobileVoiceData{mobileview.VoiceStatus{Available: available, MaxSeconds: openai.MaxRecordingSeconds}}
 	payload, _ := json.Marshal(data)
 	return mobileResource{kind: mobileKindVoice, id: "owner", data: data, hash: sha256.Sum256(payload)}
 }

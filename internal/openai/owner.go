@@ -13,7 +13,9 @@ const (
 	CredentialKind = "openai"
 	CredentialName = "default"
 	// ResponseTimeout bounds one OpenAI transcription request.
-	ResponseTimeout = 60 * time.Second
+	ResponseTimeout = 180 * time.Second
+	// MaxRecordingSeconds is the recording limit clients enforce before upload.
+	MaxRecordingSeconds = 900
 	// AdmissionWait bounds how long a chat message waits for a slot.
 	AdmissionWait = 60 * time.Second
 )

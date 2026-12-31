@@ -4,7 +4,7 @@ import { NOTICE_MS, type VoiceController } from "./voiceController";
 import type { VoiceAvailability } from "./voiceSupport";
 import type { VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
 import { VoicePanel } from "./VoicePanel";
-import { useElapsed, useTransientFlag, useVoiceSnapshot } from "./useVoice";
+import { useRecordingTime, useTransientFlag, useVoiceSnapshot } from "./useVoice";
 
 type Props = {
   controller: VoiceController;
@@ -48,7 +48,7 @@ export function VoiceControl(props: Props) {
 }
 
 function PrimaryButton({ controller, availability, ready, snapshot, start, onControlAction }: Props & { snapshot: VoiceSnapshot; start: () => void }) {
-  const elapsed = useElapsed(snapshot.phase === "recording" ? snapshot.startedAt : 0);
+  const { elapsed } = useRecordingTime(snapshot);
   const primary = {
     recording: { label: `Stop ${elapsed}`, title: "Stop and transcribe", action: () => controller.stop(), disabled: false },
     permission: { label: "Cancel", title: "Cancel voice input", action: () => controller.cancel(), disabled: false },

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // failureFacts say what went wrong in a failed transcription, in the owner's
@@ -45,13 +46,14 @@ func HasSpeech(text string) bool {
 // Observation is the log record of one transcription: metadata only, never
 // the key, the audio or the text.
 type Observation struct {
-	bytes     int
-	audioType string
-	started   time.Time
-	duration  time.Duration
-	outcome   string
-	status    int
-	requestID string
+	bytes           int
+	transcriptChars int
+	audioType       string
+	started         time.Time
+	duration        time.Duration
+	outcome         string
+	status          int
+	requestID       string
 }
 
 func StartObservation(audio Audio) Observation {
@@ -60,6 +62,7 @@ func StartObservation(audio Audio) Observation {
 
 func (o Observation) Finish(transcript Transcript, err error) Observation {
 	o.duration = time.Since(o.started)
+	o.transcriptChars = utf8.RuneCountInString(transcript.Text)
 	o.outcome, o.status, o.requestID = "success", transcript.Status, transcript.RequestID
 	var failure *Error
 	switch {
@@ -85,9 +88,13 @@ func (o Observation) Level() slog.Level {
 }
 
 func (o Observation) Attrs() []slog.Attr {
-	return []slog.Attr{
+	attrs := []slog.Attr{
 		slog.Int("audio_bytes", o.bytes), slog.String("audio_type", o.audioType),
 		slog.Float64("duration_ms", float64(o.duration.Microseconds())/1000), slog.String("outcome", o.outcome),
 		slog.Int("upstream_status", o.status), slog.String("openai_request_id", o.requestID),
 	}
+	if o.outcome == "success" {
+		attrs = append(attrs, slog.Int("transcript_chars", o.transcriptChars))
+	}
+	return attrs
 }
