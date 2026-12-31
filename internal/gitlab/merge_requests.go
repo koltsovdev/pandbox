@@ -33,7 +33,7 @@ const (
 	pipelineFields = `id path status duration finishedAt stages { nodes { name status } }
     jobs(statuses: [FAILED], retried: false, first: 10) { nodes { name allowFailure } }`
 	mergeRequestFields = `state title webUrl draft detailedMergeStatus sourceBranch targetBranch diffHeadSha mergeCommitSha
-    userPermissions { canMerge } diffStatsSummary { fileCount additions deletions } headPipeline { ` + pipelineFields + ` }`
+    userPermissions { canMerge removeSourceBranch } diffStatsSummary { fileCount additions deletions } headPipeline { ` + pipelineFields + ` }`
 )
 
 const (
@@ -160,7 +160,8 @@ type projectNode struct {
 		DiffHeadSHA     string `json:"diffHeadSha"`
 		MergeCommitSHA  string `json:"mergeCommitSha"`
 		UserPermissions struct {
-			CanMerge bool `json:"canMerge"`
+			CanMerge           bool `json:"canMerge"`
+			RemoveSourceBranch bool `json:"removeSourceBranch"`
 		} `json:"userPermissions"`
 		DiffStats struct {
 			Files     int `json:"fileCount"`
@@ -201,8 +202,8 @@ func (c *Client) answer(project *projectNode) MergeRequestAnswer {
 		answer.MergeRequest = &MergeRequest{
 			Title: node.Title, URL: node.WebURL, SourceBranch: node.SourceBranch, TargetBranch: node.TargetBranch,
 			State: node.State, Draft: node.Draft, MergeStatus: strings.ToLower(node.MergeStatus), SHA: node.DiffHeadSHA, MergeSHA: node.MergeCommitSHA,
-			CanMerge: node.UserPermissions.CanMerge,
-			Files:    node.DiffStats.Files, Additions: node.DiffStats.Additions, Deletions: node.DiffStats.Deletions,
+			CanMerge: node.UserPermissions.CanMerge, CanDeleteBranch: node.UserPermissions.RemoveSourceBranch,
+			Files: node.DiffStats.Files, Additions: node.DiffStats.Additions, Deletions: node.DiffStats.Deletions,
 			Pipeline: c.pipeline(node.HeadPipeline),
 		}
 	}

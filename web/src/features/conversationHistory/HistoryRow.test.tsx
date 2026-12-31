@@ -276,7 +276,7 @@ it("says Uploading… only while a file uploads, and Not uploaded for a waiting 
 });
 
 const emptyQuestions: Questions = { available: true, failed: false, missed: [], waiting: [], dismiss: vi.fn(), reload: vi.fn(), answer: vi.fn(), undo: vi.fn(), show: vi.fn(),
-  away: new Set(), errors: new Map(), drafts: createDrafts() };
+  away: new Set(), errors: new Map(), drafts: createDrafts(), deletesBranch: () => false, turnBranch: vi.fn() };
 const room = { conversation_id: "pair", at: peer.at, role: "primary", agent: "claude" } as const;
 const asked: HistoryEvent = { ...room, seq: 1, type: "user.question", data: {
   question_id: 17, phase: "asked", question: "Which limit?", context: "None now.", problem: "Pick one.",

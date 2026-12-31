@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import type { MergeQuestion } from "../../api";
 import { Button } from "../../ui/Button";
 import { AnswerField } from "./AnswerField";
+import type { BranchBox } from "./branchBox";
 import { useCardWidth, useCut, wideWidth } from "./cardFit";
 import { CardFrame, isFront } from "./CardFrame";
 import { CardError, type DeckCardProps } from "./DeckCard";
@@ -19,7 +20,9 @@ type View = { pipeline: boolean; text: boolean; findings: OpenFindings };
 const folded: View = { pipeline: false, text: false, findings: {} };
 
 /** The card of a merge request: what it changes, its checks, and the decision. */
-export function MergeCard({ question, position, missed, pending, width, room, onWidth, body, onUnfold, disabled, error, voice, onChoose, onSend, onRetry }: DeckCardProps & { question: MergeQuestion }) {
+export function MergeCard({ question, position, missed, pending, width, room, onWidth, body, onUnfold, disabled, error, voice, onChoose, onSend, onRetry, box, onTurn }: DeckCardProps & {
+  question: MergeQuestion; box: BranchBox; onTurn: (on: boolean) => void;
+}) {
   const { merge } = question;
   const front = isFront(position);
   const card = useRef<HTMLElement>(null);
@@ -60,14 +63,15 @@ export function MergeCard({ question, position, missed, pending, width, room, on
       <h2 dir="auto">{question.question}</h2>
       {expired && <p className="question-note" role="status">{expired}</p>}
       {error && <CardError answered={onRetry ? answered : undefined} error={error} disabled={disabled} onRetry={onRetry} />}
-      <MergeFacts merge={merge} open={view.pipeline} onToggle={() => change({ pipeline: !view.pipeline })} />
+      <MergeFacts merge={merge} box={box} disabled={disabled} onTurn={onTurn}
+        open={view.pipeline} onToggle={() => change({ pipeline: !view.pipeline })} />
       <MergeReports labels={labels} pipeline={merge.pipeline} expanded={view.pipeline} read={read}
         findings={view.findings} onChange={findings => change({ findings })} onTarget={setWanted} />
       <MergeSummary merge={merge} />
       {!wide && (cut || view.text) && <Button variant="secondary" className="deck-unfold" aria-expanded={view.text}
         onClick={() => change({ text: !view.text })}>{view.text ? "Collapse" : "Expand"}</Button>}
     </div>
-    <MergeDecisions merge={merge} disabled={disabled} onChoose={onChoose} />
+    <MergeDecisions merge={merge} deletes={box.offered ? box.on : undefined} disabled={disabled} onChoose={onChoose} />
     <AnswerField question={question} label="Return to agent with a comment" placeholder="Return with a comment" active={front} pending={Boolean(pending)} voice={voice} onSend={onSend} />
   </CardFrame>;
 }

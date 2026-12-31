@@ -105,7 +105,11 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 	}
 	// Whoever reads the result, also after a restart, knows whose it is.
 	request.Action, request.UnseenFailure = nil, false
-	request.Choice = &decision.MergeChoice
+	choice := decision.MergeChoice
+	if request.CanDeleteBranch {
+		choice.BranchChosenAt = r.now()
+	}
+	request.Choice = &choice
 	r.replaceMergeRequest(*request)
 	return request, r.confirmMemory()
 }

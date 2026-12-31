@@ -45,6 +45,7 @@ func (c *Client) CanDecide(context.Context, string) (bool, error) { return true,
 type repository struct {
 	ID, ViewerPermission                                       string
 	MergeCommitAllowed, SquashMergeAllowed, RebaseMergeAllowed bool
+	DefaultBranchRef                                           *struct{ Name string }
 	PullRequest                                                *pullRequest
 	Object                                                     *commit
 }
@@ -59,6 +60,13 @@ func (r repository) method() string {
 		return "rebase"
 	}
 	return ""
+}
+
+// canDeleteBranch: GitHub has no permission to ask for. The branch of a fork
+// and the default branch stay, also while the default branch is unknown.
+func (r repository) canDeleteBranch() bool {
+	p, base := r.PullRequest, r.DefaultBranchRef
+	return !*p.IsCrossRepository && p.HeadRefName != "" && base != nil && base.Name != "" && p.HeadRefName != base.Name
 }
 
 type pullRequest struct {
@@ -77,7 +85,7 @@ func (r repository) request() (*mr.MergeRequest, error) {
 		return nil, errIncomplete
 	}
 	result := &mr.MergeRequest{
-		RepositoryID: r.ID, IsCrossRepository: *p.IsCrossRepository,
+		RepositoryID: r.ID, IsCrossRepository: *p.IsCrossRepository, CanDeleteBranch: r.canDeleteBranch(),
 		Title: p.Title, URL: p.URL, Draft: p.IsDraft, SourceBranch: p.HeadRefName, TargetBranch: p.BaseRefName,
 		SHA: p.HeadRefOID, MergeSHA: p.MergeCommit.OID, Files: p.ChangedFiles, Additions: p.Additions, Deletions: p.Deletions,
 		MergeMethod: r.method(), MergeStatus: strings.ToLower(p.MergeStateStatus),

@@ -48,6 +48,11 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   cards have `merge.host` set to `github`. GitLab cards omit it. GitHub uses a
   merge commit when allowed, then squash, then rebase in order of preference.
   The latter two appear in `merge.merge_method`.
+  `merge.can_delete_branch` tells whether a merge may delete the source branch,
+  and `merge.delete_branch` is the user's latest choice in the repository named
+  by `merge.host` and `merge.project`. A pending merge changes it on the other
+  cards at once. Undo or a refusal restores it, and a confirmed merge saves it.
+  Closing, returning, or merging on the site does not change it.
 - `POST /v1/conversations/{id}/merge-requests/{number}/decision` takes
   `action` (`merge`, `merge_delete_branch`, `close` or `return`), the displayed
   `sha` and an optional comment in `text` (required for a return). With

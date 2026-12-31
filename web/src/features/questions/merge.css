@@ -9,6 +9,14 @@
 
 .merge-facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .9rem; color: var(--color-secondary); font-size: .875rem; }
 .merge-branches { min-width: 0; color: var(--color-text); overflow-wrap: anywhere; }
+/* The box stands beside the branch it is about, and Merge says what it will do. */
+.merge-facts > label.form-checkbox { min-height: 1.5rem; margin-block: -.125rem; padding: 0; border: 0; border-radius: .4rem; gap: .5rem; font-size: inherit; line-height: 1.25rem; white-space: nowrap; }
+.merge-facts > label.form-checkbox:is(:hover, :has(input:checked)) { background: transparent; }
+.merge-facts > label.form-checkbox:not(:has(input:disabled)) { color: var(--color-secondary); }
+.merge-facts > label.form-checkbox:not(:has(input:disabled)):hover { color: var(--color-text); }
+.merge-facts > label.form-checkbox:hover > input:not(:checked, :disabled) { border-color: var(--color-accent); }
+.merge-facts > label.form-checkbox > input[type="checkbox"] { flex-basis: 1.0625rem; width: 1.0625rem; height: 1.0625rem; }
+.merge-facts > label.merge-branch-gone { visibility: hidden; }
 .merge-checks { display: inline-flex; align-items: center; gap: .45rem; padding: .2rem .75rem; border: 1px solid var(--deck-line); border-radius: 1rem; background: transparent; color: var(--merge-tone); font: inherit; cursor: pointer; }
 .merge-checks:hover { background: var(--color-hover); }
 :is(.merge-checks, .merge-finding)[aria-expanded="true"] > svg, .merge-stages > details[open] > summary > svg { transform: rotate(180deg); }
@@ -67,20 +75,18 @@
 .merge-decisions > :is(button:not(:disabled), a):active { transform: scale(.985); }
 .merge-decisions .deck-option-number { margin-inline-end: .4rem; background: color-mix(in srgb, currentColor 13%, transparent); }
 @media (hover: none), (max-width: 760px) { .merge-decisions .deck-option-number { display: none; } }
+.merge-words > small { display: none; }
 .merge-decisions > button:disabled { cursor: default; opacity: .6; }
 .merge-decisions > [data-choice="1"] { --merge-tone: var(--color-danger); margin-inline-end: auto; border-color: color-mix(in srgb, var(--merge-tone) 60%, var(--deck-card)); background: transparent; }
-.merge-decisions > [data-choice="3"], .merge-decisions > a { background: var(--merge-tone); color: var(--color-on-accent); }
-.merge-decisions > [data-choice="3"]:not(:disabled):hover, .merge-decisions > a:hover { background: color-mix(in srgb, var(--merge-tone) 88%, var(--color-text)); }
+.merge-decisions > [data-choice="2"], .merge-decisions > a { background: var(--merge-tone); color: var(--color-on-accent); }
+.merge-decisions > [data-choice="2"]:not(:disabled):hover, .merge-decisions > a:hover { background: color-mix(in srgb, var(--merge-tone) 88%, var(--color-text)); }
 .deck-card :is(.merge-checks, .merge-job, .merge-finding, .merge-findings-more, .merge-decisions > *, .merge-stages summary):focus-visible { outline: 3px solid var(--color-accent); outline-offset: -2px; }
 
 @media (max-width: 760px) {
   .merge-stages { gap: .4rem; }
   .merge-stages summary { padding-block: .5rem; pointer-events: auto; cursor: pointer; }
   .merge-stages summary > svg { display: block; color: var(--color-secondary); }
-  /* The usual decision has a line of its own. */
-  .merge-decisions { flex-wrap: wrap; }
-  .merge-decisions > [data-choice="3"], .merge-decisions > a { flex: 1 0 100%; order: -1; }
-  .merge-decisions > [data-choice="2"] { flex: 1; }
+  .merge-decisions > a { flex: 1 0 100%; }
 }
 @container deck-card (max-width: 760px) {
   .merge-decisions { gap: .5rem; padding: .5rem 1rem 0; }
@@ -92,4 +98,17 @@
   }
 }
 @container deck-card (min-width: 420px) and (max-width: 760px) { .merge-decisions { padding-inline: 1.25rem; } }
+@container deck-card (max-width: 35rem) {
+  .merge-decisions > [data-choice="2"] { flex: 1 0 auto; }
+  .merge-decisions > [data-choice="1"] { flex: 0 1 auto; margin-inline-end: 0; white-space: normal; line-height: 1.1rem; }
+  /* The box has a row of its own, but only the square and the words take a press: the words reach back over the square. */
+  .merge-facts > label.form-checkbox { flex: 1 0 100%; min-height: 2.75rem; gap: 0; pointer-events: none; }
+  .merge-facts > label.form-checkbox > span { display: flex; align-items: center; align-self: stretch; margin-inline-start: -1.375rem; padding-inline-start: 1.875rem; pointer-events: auto; }
+  .merge-facts > label.form-checkbox > input[type="checkbox"] { flex-basis: 1.375rem; width: 1.375rem; height: 1.375rem; }
+  .merge-facts > label.form-checkbox > input:checked::before { width: .6rem; height: .34rem; }
+  .merge-words > span { display: none; }
+  .merge-words > small { display: block; color: inherit; margin-top: -.05rem; font-size: .6875rem; line-height: .8rem; font-weight: 500; }
+  .merge-words[data-deletes="on"] { line-height: 1.1rem; }
+  .merge-words[data-deletes="off"] > small { height: 0; margin: 0; visibility: hidden; }
+}
 @media (prefers-reduced-motion: reduce) { .merge-decisions > :is(button, a) { transition: none; } }

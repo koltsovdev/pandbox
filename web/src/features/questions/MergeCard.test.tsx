@@ -94,10 +94,9 @@ it.each([
 });
 
 it.each([
-  ["Merge", 2, "Merging !12 and keeping the branch", "merge"],
-  ["Merge & delete branch", 3, "Merging !12 and deleting the branch", "merge_delete_branch"],
-  ["Close", 1, "Closing !12", "close"],
-])("%s can be undone, then goes with the comment", async (name, _, label, action) => {
+  ["Merge", "Merging !12 and keeping the branch", "merge"],
+  ["Close merge request", "Closing !12", "close"],
+])("%s can be undone, then goes with the comment", async (name, label, action) => {
   const { decide, undoMerge } = await open();
   fireEvent.change(field(), { target: { value: "Thanks" } });
   press(name);
@@ -122,13 +121,13 @@ it("returns the merge request with a comment", async () => {
 });
 
 it.each([
-  ["1", "Close", "close"], ["2", "Merge", "merge"], ["3", "Merge & delete branch", "merge_delete_branch"],
+  ["1", "Close merge request", "close"], ["2", "Merge", "merge"],
 ])("decides with %s and cancels with Escape", async (key, name, action) => {
   const { decide, undoMerge } = await open();
   const button = card().getByRole("button", { name });
   expect(button).toHaveAttribute("aria-keyshortcuts", key);
   expect(within(button).getByText(key)).toHaveAttribute("aria-hidden", "true");
-  expect(screen.getByText(/choose/, { selector: ".deck-keys" })).toHaveTextContent("1–3 choose");
+  expect(screen.getByText(/choose/, { selector: ".deck-keys" })).toHaveTextContent("1–2 choose3 delete branch");
   await wait(600);
   fireEvent.keyDown(window, { key });
   expect(decide).toHaveBeenCalledWith("c1", 20, { action, sha: "head", target_branch: "main", text: "" }, expect.any(String));
@@ -304,7 +303,7 @@ it.each([
   const { decide, ready, questions } = renderQuestions({ open: [merge, later] });
   decide.mockRejectedValue(reason);
   await ready();
-  press("Close");
+  press("Close merge request");
   expect(screen.getByRole("status")).toHaveTextContent("Decision taken.");
   await wait(5000);
   expect(questions.mock.calls.length).toBeGreaterThan(1);
@@ -746,7 +745,7 @@ it("shows the conflicting decision and cancels it by action ID, leaving the loca
     action: { ...action, state: "cancelled", can_undo: false }, server_time: serverTime,
   });
   fireEvent.change(field(), { target: { value: "My comment" } });
-  press("Close");
+  press("Close merge request");
   await wait(500);
   expect(screen.getByText(/On another device:/)).toHaveTextContent("Merging !12 and keeping the branch");
   expect(screen.queryByRole("alert")).toBeNull();
@@ -782,9 +781,10 @@ it.each(["pending", "executing", "checking"] as const)("allows inspection and ed
   await wait(600);
   fireEvent.pointerDown(front());
   expect(fireEvent.keyDown(window, { key: "2" })).toBe(true);
-  for (const name of ["Close", "Merge", "Merge & delete branch", "Send"]) {
+  for (const name of ["Close merge request", "Merge", "Send"]) {
     expect(card().getByRole("button", { name })).toBeDisabled();
   }
+  expect(card().getByRole("checkbox", { name: "Delete after merge" })).toBeDisabled();
   if (state !== "pending") expect(screen.queryByRole("button", { name: /^Undo/ })).toBeNull();
   expect(decide).not.toHaveBeenCalled();
 });

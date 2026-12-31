@@ -289,7 +289,7 @@ func (r *runner) dispatchDecision(m MergeRequest, seen *mergerequest.MergeReques
 	}
 	a.State, a.StartedAt = DecisionExecuting, now
 	m.Action = &a
-	m.Choice = &MergeChoice{Action: a.Decision, SHA: a.SHA, Text: a.Text}
+	m.Choice = &MergeChoice{Action: a.Decision, SHA: a.SHA, Text: a.Text, BranchChosenAt: a.branchChosenAt()}
 	r.replaceMergeRequest(m)
 	if err := r.save(); err != nil {
 		if !r.fenced {

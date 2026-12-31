@@ -32,6 +32,7 @@
       },
       "repository": "group/project",
       "merge": {
+        "project": "group/project",
         "iid": 14,
         "url": "https://gitlab.example/changes/14",
         "done": "Added CSV export.",
@@ -43,7 +44,9 @@
         "files": 2,
         "additions": 42,
         "deletions": 3,
-        "can_decide": true
+        "can_decide": true,
+        "can_delete_branch": true,
+        "delete_branch": true
       }
     },
     {
@@ -302,6 +305,7 @@
       },
       "repository": "group/project",
       "merge": {
+        "project": "group/project",
         "iid": 12,
         "url": "https://gitlab.example/changes/12",
         "done": "Added CSV export.",
@@ -314,6 +318,8 @@
         "additions": 42,
         "deletions": 3,
         "can_decide": true,
+        "can_delete_branch": true,
+        "delete_branch": true,
         "pipeline": {
           "id": 25,
           "url": "https://gitlab.example/group/project/-/pipelines/25",
@@ -341,6 +347,7 @@
       },
       "repository": "group/project",
       "merge": {
+        "project": "group/project",
         "iid": 13,
         "url": "https://gitlab.example/changes/13",
         "done": "Added a guide.",
@@ -352,7 +359,9 @@
         "files": 2,
         "additions": 42,
         "deletions": 3,
-        "can_decide": false
+        "can_decide": false,
+        "can_delete_branch": false,
+        "delete_branch": false
       }
     }
   ]

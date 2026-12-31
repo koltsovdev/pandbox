@@ -70,6 +70,8 @@ type MergeRequest struct {
 	// GitHub branch cleanup uses the same observation that approved the PUT.
 	RepositoryID      string
 	IsCrossRepository bool
+	// CanDeleteBranch: a merge may delete the source branch.
+	CanDeleteBranch bool
 	// SHA is the head of its changes, MergeSHA the merge commit: empty
 	// before the merge, and after one that made no commit.
 	SHA, MergeSHA               string

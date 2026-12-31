@@ -98,6 +98,9 @@ func (r *runner) observeWaiting(request MergeRequest, seen *mergerequest.MergeRe
 	request.SourceBranch, request.TargetBranch, request.SHA = seen.SourceBranch, seen.TargetBranch, seen.SHA
 	request.Files, request.Additions, request.Deletions = seen.Files, seen.Additions, seen.Deletions
 	request.CanDecide = allowed && seen.CanMerge
+	if seen.State != mergerequest.MergeRequestMerged && seen.State != mergerequest.MergeRequestClosed {
+		request.CanDeleteBranch = seen.CanDeleteBranch // the branch may be gone afterwards
+	}
 	request.MergeMethod = ""
 	if seen.MergeMethod == "squash" || seen.MergeMethod == "rebase" {
 		request.MergeMethod = seen.MergeMethod
@@ -182,6 +185,7 @@ func (r *runner) settleMerged(request MergeRequest, seen *mergerequest.MergeRequ
 		outcome: outcome,
 		settle: func() {
 			r.recordMergeRequest(Primary, request, MergeMerged, choice.data())
+			r.rememberBranchChoice(request, choice)
 			request.Action, request.UnseenFailure = nil, false
 			request.Stage, request.Since, request.Pipeline, request.Choice = MergeMerged, r.now(), nil, nil
 			request.MergeSHA = seen.MergeSHA
