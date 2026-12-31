@@ -11,6 +11,7 @@
   "runtime_reachable": false,
   "active_executions": 0,
   "current_deletion": {
+    "blocked": false,
     "operation_id": "op-cleanup",
     "phase": "delete_resources"
   }

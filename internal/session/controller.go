@@ -300,6 +300,10 @@ func (c *Controller) advance(id string) (failure error) {
 		}
 		return err
 	}
+	// Reopening may have committed even if its acknowledgement was lost.
+	if l := record.Lifecycle; l.Delete == nil && l.PendingDelete == nil && l.LastDeleteResult != nil && c.actions != nil && c.actions.deletionGuard != nil {
+		c.actions.deletionGuard.ResumeAfterDeletion(id, l.LastDeleteResult.OperationID)
+	}
 	if c.probeScope.orphaned(record) && !probeDeletionAccepted(record) {
 		step = "delete_accept"
 		ctx, cancel := context.WithTimeout(c.ctx, 5*time.Second)

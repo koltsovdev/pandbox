@@ -1727,6 +1727,15 @@ paths:
       security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { $ref: "#/components/parameters/ResourceID" }
+        - name: check_id
+          in: query
+          description: >-
+            With mobileBearer, use the opaque value from close-check. Put idle agents to sleep and
+            pause new messages (409 sandbox_closing) during inspection. A clean workspace can be
+            deleted. Unsaved work requires the same full report and no intervening agent turn,
+            command or terminal. Active terminals, executions and file writes always block this mode.
+            Cannot be combined with force or cancel_creation.
+          schema: { type: string, minLength: 1, maxLength: 128 }
         - name: cancel_creation
           in: query
           description: >-
@@ -1737,6 +1746,7 @@ paths:
         - { name: force, in: query, schema: { type: boolean, default: false } }
       responses:
         "204": { description: Sandbox and ephemeral workspace deleted. }
+        "400": { $ref: "#/components/responses/Error" }
         "202":
           description: Durable deletion intent accepted; poll Location until deletion completes or is rejected.
           headers:
@@ -1748,6 +1758,7 @@ paths:
         "409":
           description: >-
             unsaved_work carries the close report (MobileDeletionRefusal with mobileBearer).
+            agent_working and decision_pending refuse checked deletion before admission, without an operation id.
             explicit_force_required and session_busy are errors alone. sandbox_already_ready refuses
             cancel_creation when the sandbox has been ready for work or has no preparation record.
             No deletion is admitted or upgraded by that request.
@@ -1794,7 +1805,29 @@ paths:
       security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       responses:
-        "200": { description: Modified files and unpushed commit report. }
+        "200":
+          description: Modified files and unpushed commit report. Only mobileBearer receives the confirmation fields.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    required: [close_check]
+                    properties:
+                      close_check: { $ref: "#/components/schemas/CloseCheck" }
+                  - type: object
+                    required: [close_check, report_truncated]
+                    properties:
+                      report_truncated: { type: boolean }
+                      close_check:
+                        allOf:
+                          - { $ref: "#/components/schemas/MobileCloseCheck" }
+                          - type: object
+                            required: [check_id, agent_working, decision_pending]
+                            properties:
+                              check_id: { type: string, description: Opaque confirmation for checked deletion. }
+                              agent_working: { type: boolean, description: Includes a controlled result awaiting release. }
+                              decision_pending: { type: boolean, description: An answer or merge decision awaits execution. }
         "409": { $ref: "#/components/responses/Error" }
   /v1/sessions/{id}/services/{service_id}/retry:
     post:
@@ -4058,6 +4091,7 @@ paths:
       operationId: sendConversationMessage
       security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       description: >-
+        During checked deletion new messages are refused with 409 sandbox_closing.
         Stores a message to a participant before it answers; the process gets it later, one message at a
         time per participant. Requires sessions:write. Repeating the key
         returns the same message in its current state, also after the conversation ended; a 503
@@ -4496,6 +4530,7 @@ paths:
           description: >-
             decision_in_progress includes the other pending action at the top level alongside error and server_time.
             Other errors use the ordinary error envelope. question_closed means the question already ended.
+            sandbox_closing means checked deletion temporarily prevents new answers.
             idempotency_conflict means the key names different input, a different question or another command.
             conversation_not_active or conversation_stopped means the agent takes no messages now.
           content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
@@ -6758,7 +6793,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login, question_undo, merge_undo, sandbox_details]
+          required: [available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6778,6 +6813,7 @@ components:
                 Clients that update independently of the server use this flag to detect support for
                 deferred merge decisions. If absent or false, keep client-side Undo for decisions.
                 The web app shipped with the server does not read this flag.
+            checked_deletion: { type: boolean, description: Supports check_id on deletion. Older servers omit this flag. }
             sandbox_details:
               type: boolean
               description: >-
@@ -6925,8 +6961,9 @@ components:
     MobileDeletionRefusal:
       type: object
       additionalProperties: false
-      required: [error, close_check, report_truncated]
+      required: [error, close_check, report_truncated, reason_code]
       properties:
+        reason_code: { type: string, description: "Same reason as last_deletion_result, including workspace_not_clean, sandbox_busy or inspection_failed." }
         error: { $ref: "#/components/schemas/Error/properties/error" }
         close_check: { $ref: "#/components/schemas/MobileCloseCheck" }
         report_truncated: { type: boolean }
@@ -7029,8 +7066,9 @@ components:
         current_deletion:
           type: object
           description: The deletion in progress, while there is one.
-          required: [operation_id, phase]
+          required: [operation_id, phase, blocked]
           properties:
+            blocked: { type: boolean, description: The current deletion reports an error. }
             operation_id: { type: string }
             phase: { type: string, description: "pending, then the deletion step." }
             requested_at:

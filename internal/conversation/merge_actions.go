@@ -272,7 +272,7 @@ func (r *runner) returnDeferred(m MergeRequest, seen *mergerequest.MergeRequest)
 			r.dropMergeRequest(m.Number)
 		},
 	})
-	if err != nil && r.currentAction(a) && !errors.Is(err, ErrUnconfirmed) && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrBacklog) {
+	if err != nil && r.currentAction(a) && !errors.Is(err, ErrUnconfirmed) && !errors.Is(err, ErrConflict) && !errors.Is(err, ErrBacklog) && !errors.Is(err, ErrSandboxClosing) {
 		r.rejectDecision(&m, admissionFailure(err))
 	}
 	return err

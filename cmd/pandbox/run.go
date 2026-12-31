@@ -472,6 +472,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	}})
 	lifecycleController.SetObserver(audit)
 	if conversationService != nil {
+		sessionService.SetDeletionGuard(conversationService)
 		lifecycleController.SetDeletionPreparation(conversationService.PrepareSandboxDeletion)
 	}
 	lifecycleController.SetResourceRecovery(sessionResourceRecovery{terminal: terminalService, executions: executionService})
@@ -537,15 +538,16 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	executionReconcileCancel()
 	probeScope := session.EnvironmentProbeScope{InstallationID: manager.InstallationID(), Generation: int64(manager.Generation())}
 	lifecycleController.SetEnvironmentProbeScope(probeScope)
-	lifecycleController.Start()
 	integrationService.StartCoordinator()
-	defer lifecycleController.Close()
 	lifecycleReconcileCtx, lifecycleReconcileCancel := context.WithTimeout(mutationCtx, 30*time.Second)
 	reconcileErr := sessionService.Reconcile(lifecycleReconcileCtx)
 	lifecycleReconcileCancel()
 	if reconcileErr != nil {
 		return fmt.Errorf("wake session lifecycles: %w", reconcileErr)
 	}
+	// Restore input pauses before workers can finish a deletion and lift its pause.
+	lifecycleController.Start()
+	defer lifecycleController.Close()
 	if socket := getenv("PANDBOX_ENVIRONMENT_PROBE_SOCKET"); socket != "" {
 		closeProbe, err := environmentprobe.Listen(mutationCtx, socket, logger)
 		if err != nil {

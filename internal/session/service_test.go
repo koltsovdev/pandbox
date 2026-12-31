@@ -1166,7 +1166,7 @@ func (r *sessionRepo) RequestSessionDeletion(_ context.Context, id, operationID 
 	if record.Status != StateReady && record.Status != StateFailed && record.Status != StateProvisioning && record.Status != StateIncompatible {
 		return LifecycleConflict, nil
 	}
-	record.Lifecycle.PendingDelete = &DeleteIntent{OperationID: operationID, Force: force, RequestedAt: now}
+	record.Lifecycle.PendingDelete = &DeleteIntent{OperationID: operationID, Force: force, RequestedAt: now, CheckID: opts.CheckID}
 	record.Lifecycle.Revision++
 	record.Lifecycle.NextAttemptAt = &now
 	r.records[id] = record
@@ -1874,5 +1874,190 @@ func TestResolveCreationWinsBeforeStaleReleaseRefusal(t *testing.T) {
 		if r, e := service.Create(t.Context(), request); r.ID != "" || e == nil || errors.Is(e, ErrNotFound) || errors.Is(e, ErrCreationNotAdmitted) || errors.Is(e, environment.ErrReleaseConflict) {
 			t.Fatal("uncertain barrier allowed replay", r.ID, e)
 		}
+	}
+}
+
+type checkedDeleteStore struct {
+	*sessionRepo
+	activity    DeletionActivity
+	activityErr error
+	WorkspaceActivity
+	err             error
+	paused, resumed string
+}
+
+func (r *checkedDeleteStore) LatestWorkspaceActivity(context.Context, string, string) (WorkspaceActivity, error) {
+	return r.WorkspaceActivity, r.err
+}
+
+func (r *checkedDeleteStore) DeletionActivity(context.Context, string, string) (DeletionActivity, error) {
+	return r.activity, r.activityErr
+}
+
+func (r *checkedDeleteStore) PauseForDeletion(_ context.Context, _, _, op string) error {
+	r.paused = op
+	return nil
+}
+
+func (r *checkedDeleteStore) RestoreDeletion(_, op string)     { r.paused = op }
+func (r *checkedDeleteStore) ConfirmDeletion(_, op string)     { r.paused = op }
+func (r *checkedDeleteStore) ResumeAfterDeletion(_, op string) { r.resumed = op }
+
+func TestCheckedDeletionConfirmsTheFullReportAndActivity(t *testing.T) {
+	const notes = "/workspace/repo/notes/\x00"
+	for _, tc := range []struct {
+		name   string
+		open   WorkspaceActivity
+		change func(*checkedDeleteStore)
+		files  string
+		reason string
+	}{
+		{"same work", WorkspaceActivity{}, nil, notes, ""},
+		{"clean after activity", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.activity.MessageSeq++ }, "", ""},
+		{"new file", WorkspaceActivity{}, nil, notes + "/workspace/repo/added\x00", "workspace_not_clean"},
+		{"message", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.activity.MessageSeq++ }, notes, "workspace_not_clean"},
+		{"agent turn", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.activity.LastTurns[0] = "next" }, notes, "workspace_not_clean"},
+		{"peer turn", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.activity.LastTurns[1] = "next" }, notes, "workspace_not_clean"},
+		{"another conversation", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.activity.ConversationID = "another" }, notes, "workspace_not_clean"},
+		{"completed command", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.Execution = "new" }, notes, "workspace_not_clean"},
+		{"closed terminal", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.Terminal = "new" }, notes, "workspace_not_clean"},
+		{"command monitor behind", WorkspaceActivity{OpenExecutions: []string{"old"}}, nil, notes, "sandbox_busy"},
+		{"terminal monitor behind", WorkspaceActivity{OpenTerminals: []string{"old"}}, nil, notes, "sandbox_busy"},
+		{"existing command finished", WorkspaceActivity{OpenExecutions: []string{"old"}}, func(r *checkedDeleteStore) { r.OpenExecutions = nil }, notes, "workspace_not_clean"},
+		{"existing terminal ended", WorkspaceActivity{OpenTerminals: []string{"old"}}, func(r *checkedDeleteStore) { r.OpenTerminals = nil }, notes, "workspace_not_clean"},
+		{"activity unavailable", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.err = errors.New("store offline") }, notes, "inspection_failed"},
+		{"agent started", WorkspaceActivity{}, func(r *checkedDeleteStore) { r.activity.AgentWorking = true }, notes, "sandbox_busy"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			record := Record{ID: "s", OwnerID: "owner", ContainerID: "container", Status: StateReady, Lifecycle: completedTestLifecycle("s")}
+			repo := &checkedDeleteStore{
+				sessionRepo: &sessionRepo{records: map[string]Record{"s": record}},
+				activity:    DeletionActivity{ConversationID: "chat"}, WorkspaceActivity: tc.open,
+			}
+			repo.Execution, repo.Terminal = "old", "old"
+			rt := &fakeRuntime{runResults: []appRuntime.RunResult{{Stdout: []byte(notes)}, {Stdout: []byte(tc.files)}}}
+			service, err := NewService(repo, rt, passProvisioner{}, fixedImages("image"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.SetDeletionGuard(repo)
+			report, confirmation, err := service.CheckedCloseReport(t.Context(), "owner", "s")
+			if err != nil || report.Clean || confirmation.CheckID == "" {
+				t.Fatalf("check = %+v, %+v, %v", report, confirmation, err)
+			}
+			if tc.change != nil {
+				tc.change(repo)
+			}
+			report, op, err := service.DeleteOperation(t.Context(), "owner", "s", DeleteOptions{CheckID: confirmation.CheckID})
+			result := repo.records["s"].Lifecycle.LastDeleteResult
+			if op == "" || repo.paused != op || repo.resumed != op || result == nil || result.OperationID != op {
+				t.Fatalf("operation = %q, paused %q, resumed %q, result %+v, err %v", op, repo.paused, repo.resumed, result, err)
+			}
+			if tc.reason == "" {
+				if err != nil || rt.deletes != 1 || result.Outcome != "deleted" {
+					t.Fatalf("deletes = %d, result = %+v, err %v", rt.deletes, result, err)
+				}
+			} else if !errors.Is(err, ErrUnsafeClose) || rt.deletes != 0 || result.Reason != tc.reason || report.ReasonCode != tc.reason || repo.records["s"].Status != StateReady {
+				t.Fatalf("deletes = %d, result = %+v, report = %+v, err %v", rt.deletes, result, report, err)
+			}
+		})
+	}
+}
+
+func TestCheckedDeletionRetryOnlyJoinsExistingOperation(t *testing.T) {
+	// The controller has already finished reopening in the store, but the
+	// retry read its session just before that transition.
+	ready := Record{ID: "s", Status: StateReady, Lifecycle: completedTestLifecycle("s")}
+	ready.Lifecycle.LastDeleteResult = &DeleteResult{OperationID: "prior", Outcome: "rejected"}
+	repo := &sessionRepo{records: map[string]Record{"s": ready}}
+	service, err := NewService(repo, &fakeRuntime{}, passProvisioner{}, fixedImages("image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range []Lifecycle{
+		{Delete: &DeleteLifecycle{OperationID: "prior", CheckID: "check", Step: StepReopenAdmission}},
+		{PendingDelete: &DeleteIntent{OperationID: "prior", CheckID: "check"}},
+	} {
+		op, err := service.requestDeletion(t.Context(), Record{ID: "s", Lifecycle: l}, DeleteOptions{CheckID: "check"})
+		if err != nil || op != "prior" || repo.records["s"].Lifecycle.PendingDelete != nil {
+			t.Fatalf("retry = %q, %v, pending = %+v", op, err, repo.records["s"].Lifecycle.PendingDelete)
+		}
+	}
+}
+
+func TestCheckedDeletionStampUsesUntruncatedSortedLists(t *testing.T) {
+	stamp := deletionStamp{}
+	report := CloseReport{ModifiedFiles: []string{"b", "a"}, UntrackedFiles: []string{"notes/"}, IgnoredFiles: []string{strings.Repeat("x", closeReportLimit), "old"}, LocalCommits: []string{"commit"}, Stashes: []string{"stash"}}
+	id := stamp.checkID("s", report)
+	if report.ModifiedFiles[0] != "b" {
+		t.Fatal("hashing reordered the report")
+	}
+	report.ModifiedFiles = []string{"a", "b"}
+	if id != stamp.checkID("s", report) || id == stamp.checkID("other", report) {
+		t.Fatal("order or session binding")
+	}
+	for _, list := range [][]string{report.ModifiedFiles, report.UntrackedFiles, report.IgnoredFiles, report.LocalCommits, report.Stashes} {
+		list[len(list)-1] += "x"
+		if id == stamp.checkID("s", report) {
+			t.Fatal("confirmation ignored changed work")
+		}
+		list[len(list)-1] = strings.TrimSuffix(list[len(list)-1], "x")
+	}
+}
+
+func pendingDeletionInspection(t *testing.T) (*Controller, *checkedDeleteStore, *fakeRuntime) {
+	t.Helper()
+	record := Record{ID: "s", OwnerID: "owner", ContainerID: "container", Status: StateCheckingClose, Lifecycle: completedTestLifecycle("s")}
+	record.Lifecycle.Delete = &DeleteLifecycle{OperationID: "op", Step: StepInspectClose, CheckID: "check"}
+	// A previous step may already have exhausted this many retries.
+	record.Lifecycle.Retry = RetryState{Step: StepCloseAdmission, Attempts: maxDeletionActivityRetries}
+	repo := &checkedDeleteStore{
+		sessionRepo: &sessionRepo{records: map[string]Record{"s": record}},
+		activityErr: context.DeadlineExceeded,
+	}
+	rt := &fakeRuntime{}
+	service, err := NewService(repo, rt, passProvisioner{}, fixedImages("image"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service.SetDeletionGuard(repo)
+	c, err := service.lifecycleController()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, repo, rt
+}
+
+func TestCheckedDeletionRetriesInspectionUntilConversationRecovery(t *testing.T) {
+	c, repo, rt := pendingDeletionInspection(t)
+	first, err := c.DriveAccepted(t.Context(), "s")
+	l := first.Lifecycle
+	if err != nil || l.Delete == nil || l.Delete.Step != StepInspectClose || l.Retry.Attempts != 1 || l.NextAttemptAt == nil || l.LastDeleteResult != nil || repo.paused != "op" || repo.resumed != "" || rt.deletes != 0 {
+		t.Fatalf("first inspection = %+v, pause = %q, resume = %q, deletes = %d, err = %v", l, repo.paused, repo.resumed, rt.deletes, err)
+	}
+	repo.activityErr = nil
+	c.now = func() time.Time { return l.NextAttemptAt.Add(time.Second) }
+	last, err := c.DriveAccepted(t.Context(), "s")
+	if err != nil || last.Status != StateDeleted || repo.resumed != "op" || rt.deletes != 1 {
+		t.Fatalf("after recovery = %+v, resume = %q, deletes = %d, err = %v", last, repo.resumed, rt.deletes, err)
+	}
+}
+
+func TestCheckedDeletionReopensAfterConversationRecoveryTimeouts(t *testing.T) {
+	c, repo, rt := pendingDeletionInspection(t)
+	for attempt := 1; attempt <= maxDeletionActivityRetries; attempt++ {
+		record, err := c.DriveAccepted(t.Context(), "s")
+		l := record.Lifecycle
+		if err != nil || l.Delete == nil || l.Delete.Step != StepInspectClose || l.Retry.Step != StepInspectClose ||
+			l.Retry.Attempts != attempt || l.NextAttemptAt == nil || l.LastDeleteResult != nil || repo.resumed != "" {
+			t.Fatalf("retry %d = %+v, resume = %q, err = %v", attempt, l, repo.resumed, err)
+		}
+		c.now = func() time.Time { return l.NextAttemptAt.Add(time.Second) }
+	}
+	last, err := c.DriveAccepted(t.Context(), "s")
+	result := last.Lifecycle.LastDeleteResult
+	if err != nil || last.Status != StateReady || last.Lifecycle.Delete != nil || result == nil || result.Outcome != "rejected" ||
+		result.Reason != "inspection_failed" || repo.resumed != "op" || rt.deletes != 0 {
+		t.Fatalf("after retries = %+v, resume = %q, deletes = %d, err = %v", last, repo.resumed, rt.deletes, err)
 	}
 }

@@ -114,6 +114,7 @@ func (r CreateRequest) specs() []AgentSpec {
 }
 
 type Service struct {
+	deletionPauses sync.Map // session ID to deletion operation ID
 	repository     Repository
 	sandboxes      Sandboxes
 	executions     Executions

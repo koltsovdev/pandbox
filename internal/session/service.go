@@ -351,6 +351,7 @@ type Service struct {
 	now                  func() time.Time
 	logger               *slog.Logger
 	operationDiagnostics diagnostics.Window
+	deletionGuard        DeletionGuard
 	lifecycle            LifecycleRepository
 	activity             ActivityRepository
 	runtimeActivityRepo  RuntimeActivityRepository
@@ -839,7 +840,16 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return controller.reconcileStartup(ctx, records)
+	for _, record := range records {
+		s.restoreDeletion(record)
+	}
+	if err := controller.reconcileStartup(ctx, records); err != nil {
+		for _, record := range records {
+			s.resumeAfterDeletion(record)
+		}
+		return err
+	}
+	return nil
 }
 
 func requiresNestedSandbox(_ []string, tools []Tool) bool {
@@ -944,12 +954,7 @@ func publicRecord(record Record) Record {
 		if !record.Lifecycle.Delete.RequestedAt.IsZero() {
 			record.DeletionRequestedAt = &record.Lifecycle.Delete.RequestedAt
 		}
-		if record.Lifecycle.Retry.Step == record.Lifecycle.Delete.Step {
-			record.DeletionError = record.Lifecycle.Retry.Reason
-		}
-		if record.Lifecycle.LastDeleteResult != nil && record.Lifecycle.LastDeleteResult.Outcome == "failed" {
-			record.DeletionError = record.Lifecycle.LastDeleteResult.Reason
-		}
+		record.DeletionError = record.Lifecycle.DeletionError()
 		record.OperationID = record.Lifecycle.Delete.OperationID
 	}
 	if record.Lifecycle.LastDeleteResult != nil {

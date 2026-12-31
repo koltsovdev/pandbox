@@ -202,12 +202,14 @@ type ProvisioningNoDispatchProof struct {
 }
 
 type DeleteIntent struct {
+	CheckID     string    `bson:"check_id,omitempty" json:"-"`
 	OperationID string    `bson:"operation_id" json:"operation_id"`
 	Force       bool      `bson:"force" json:"force"`
 	RequestedAt time.Time `bson:"requested_at" json:"requested_at"`
 }
 
 type DeleteLifecycle struct {
+	CheckID             string        `bson:"check_id,omitempty" json:"-"`
 	RequestedAt         time.Time     `bson:"requested_at,omitempty" json:"-"`
 	OperationID         string        `bson:"operation_id" json:"operation_id"`
 	Force               bool          `bson:"force" json:"force"`
@@ -217,6 +219,18 @@ type DeleteLifecycle struct {
 	ReportTruncated     bool          `bson:"report_truncated,omitempty" json:"-"`
 	ServiceCleanupPhase string        `bson:"service_cleanup_phase,omitempty" json:"-"`
 	ServiceCleanupIndex int           `bson:"service_cleanup_index,omitempty" json:"-"`
+}
+
+func (l Lifecycle) DeletionError() string {
+	if l.Delete != nil {
+		if result := l.LastDeleteResult; result != nil && result.Outcome == "failed" {
+			return result.Reason
+		}
+		if l.Retry.Step == l.Delete.Step {
+			return l.Retry.Reason
+		}
+	}
+	return ""
 }
 
 type DeleteResult struct {

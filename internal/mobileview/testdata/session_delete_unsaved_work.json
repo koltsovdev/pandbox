@@ -22,6 +22,7 @@
       "code": "unsaved_work",
       "message": "Session contains work that may be lost"
     },
+    "reason_code": "workspace_not_clean",
     "report_truncated": false
   },
   "status": 409

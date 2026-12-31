@@ -41,6 +41,7 @@
       "state": "ready"
     },
     "current_deletion": {
+      "blocked": false,
       "operation_id": "op-b",
       "phase": "pending",
       "requested_at": "2026-12-02T12:12:00Z"

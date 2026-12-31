@@ -42,6 +42,9 @@ func (s *Service) SetSessionFence(fence SessionFence) { s.fence = fence }
 // ErrSandboxClosing while a close of it is under way, ErrSandboxCheck when
 // that could not be read.
 func (s *Service) holdSession(ctx context.Context, ownerID, sessionID string) (func(), error) {
+	if s.inputPaused(sessionID) {
+		return nil, ErrSandboxClosing
+	}
 	if s.fence == nil {
 		return func() {}, nil
 	}

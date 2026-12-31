@@ -13,7 +13,9 @@ import (
 	"go.mongodb.org/mongo-driver/v2/mongo/readpref"
 	"go.mongodb.org/mongo-driver/v2/mongo/writeconcern"
 
+	"github.com/koltsovdev/pandbox/internal/execution"
 	"github.com/koltsovdev/pandbox/internal/session"
+	"github.com/koltsovdev/pandbox/internal/terminal"
 )
 
 func (s *Store) lifecycleCollection() *mongo.Collection {
@@ -147,11 +149,9 @@ func (s *Store) RequestSessionDeletion(ctx context.Context, id, operationID stri
 	}}
 	update := bson.M{
 		"$set": bson.M{
-			"lifecycle.pending_delete.operation_id": operationID,
-			"lifecycle.pending_delete.requested_at": now,
-			"lifecycle.pending_delete.force":        force,
-			"lifecycle.next_attempt_at":             now,
-			"updated_at":                            now,
+			"lifecycle.pending_delete":  session.DeleteIntent{OperationID: operationID, RequestedAt: now, Force: force, CheckID: opts.CheckID},
+			"lifecycle.next_attempt_at": now,
+			"updated_at":                now,
 		},
 		"$inc": bson.M{"lifecycle.revision": 1, "view_revision": 1},
 	}
@@ -448,4 +448,39 @@ func samePersistedValue(actual, expected any) bool {
 	a, aErr := bson.Marshal(bson.M{"value": actual})
 	b, bErr := bson.Marshal(bson.M{"value": expected})
 	return aErr == nil && bErr == nil && string(a) == string(b)
+}
+
+// LatestWorkspaceActivity includes completed processes. Close inspection commands
+// run directly in the runtime and never create execution records.
+func (s *Store) LatestWorkspaceActivity(ctx context.Context, owner, id string) (activity session.WorkspaceActivity, err error) {
+	latest := func(collection string) (string, error) {
+		var row struct {
+			ID string `bson:"_id"`
+		}
+		err := s.database.Collection(collection).FindOne(ctx, bson.M{"session_id": id, "owner_id": owner},
+			options.FindOne().SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).SetProjection(bson.M{"_id": 1})).Decode(&row)
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return "", nil
+		}
+		return row.ID, err
+	}
+	if activity.Execution, err = latest(ExecutionsCollection); err != nil {
+		return
+	}
+	if activity.Terminal, err = latest(TerminalsCollection); err != nil {
+		return
+	}
+	// A command or terminal already open at the first check may finish
+	// without changing the newest ID. Sleeping participants are expected.
+	err = s.database.Collection(ExecutionsCollection).Distinct(ctx, "_id", bson.M{
+		"session_id": id, "owner_id": owner, "live_input": bson.M{"$ne": true},
+		"status": bson.M{"$in": bson.A{execution.StateQueued, execution.StateDispatching, execution.StateRunning, execution.StateRetryWaiting, execution.StateCanceling}},
+	}).Decode(&activity.OpenExecutions)
+	if err != nil {
+		return
+	}
+	err = s.database.Collection(TerminalsCollection).Distinct(ctx, "_id", bson.M{
+		"session_id": id, "owner_id": owner, "state": bson.M{"$in": bson.A{terminal.StateStarting, terminal.StateRunning, terminal.StateStopping}},
+	}).Decode(&activity.OpenTerminals)
+	return
 }
