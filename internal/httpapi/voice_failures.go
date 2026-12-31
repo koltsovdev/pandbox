@@ -21,7 +21,7 @@ var (
 	errInvalidOpenAIKey          = &apiFailure{http.StatusBadRequest, "invalid_openai_key", "Enter an OpenAI API key without spaces"}
 	errOpenAIKeyRejected         = &apiFailure{http.StatusBadRequest, "openai_key_rejected", "OpenAI rejected this API key"}
 	errOpenAICheckFailed         = &apiFailure{http.StatusServiceUnavailable, "openai_check_unavailable", "OpenAI could not check the key. The key was not saved; try again"}
-	errOpenAIKeyNotSaved         = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "The OpenAI key could not be saved; try again"}
+	errOpenAIKeyUnconfirmed      = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "Could not confirm that the OpenAI key was saved; read the connection again"}
 	errTranscriptionBusy         = &apiFailure{http.StatusTooManyRequests, "transcription_busy", "Another transcription is running; try again when it finishes"}
 	errOpenAINotConnected        = &apiFailure{http.StatusConflict, "openai_not_connected", "Connect OpenAI in Settings to use voice input"}
 	errVoiceUnavailable          = &apiFailure{http.StatusServiceUnavailable, "dependency_unavailable", "Voice input is temporarily unavailable"}

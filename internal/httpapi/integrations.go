@@ -125,6 +125,10 @@ func (api integrationAPI) connectGitLab(w http.ResponseWriter, r *http.Request, 
 	}
 	if err := api.service.ConnectGitLab(r.Context(), owner.ID, input.Token); err != nil {
 		logRequestError(r, "connect GitLab", err)
+		if !errors.Is(err, integrations.ErrTokenRefused) {
+			writeUnconfirmedIntegration(w, "Could not confirm that the GitLab token was saved; read the connection again")
+			return
+		}
 		writeAPIError(w, http.StatusBadRequest, "invalid_gitlab_token", "GitLab could not verify this token")
 		return
 	}
@@ -141,6 +145,10 @@ func (api integrationAPI) connectGitHub(w http.ResponseWriter, r *http.Request, 
 	kind, err := api.service.ConnectGitHub(r.Context(), owner.ID, input.Token)
 	if err != nil {
 		logRequestError(r, "connect GitHub", err)
+		if !errors.Is(err, integrations.ErrTokenRefused) {
+			writeUnconfirmedIntegration(w, "Could not confirm that the GitHub token was saved; read the connection again")
+			return
+		}
 		message := "GitHub could not verify this token"
 		switch {
 		case errors.Is(err, github.ErrTokenScope):
@@ -154,8 +162,19 @@ func (api integrationAPI) connectGitHub(w http.ResponseWriter, r *http.Request, 
 	writeJSON(w, http.StatusOK, map[string]any{"connected": true, "token_type": kind})
 }
 
+// writeUnconfirmedIntegration answers a failure of Pandbox itself. The store
+// may have taken the change and lost the answer.
+func writeUnconfirmedIntegration(w http.ResponseWriter, message string) {
+	writeAPIError(w, http.StatusServiceUnavailable, "dependency_unavailable", message)
+}
+
 func (api integrationAPI) disconnect(w http.ResponseWriter, r *http.Request, owner auth.Owner) {
 	if err := api.service.Disconnect(r.Context(), owner.ID, r.PathValue("kind")); err != nil {
+		if !errors.Is(err, integrations.ErrUnknownIntegration) {
+			logRequestError(r, "disconnect integration", err)
+			writeUnconfirmedIntegration(w, "Could not confirm the disconnect; read the connection again")
+			return
+		}
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Integration could not be disconnected")
 		return
 	}
@@ -204,7 +223,12 @@ func (api integrationAPI) connectClaude(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	if err := api.service.ConnectClaude(r.Context(), owner.ID, input.Token); err != nil {
-		writeAPIError(w, http.StatusBadRequest, "invalid_claude_token", "Claude token could not be saved")
+		if !errors.Is(err, integrations.ErrTokenRefused) {
+			logRequestError(r, "connect Claude", err)
+			writeUnconfirmedIntegration(w, "Could not confirm that the Claude token was saved; read the connection again")
+			return
+		}
+		writeAPIError(w, http.StatusBadRequest, "invalid_claude_token", fmt.Sprintf("Enter the subscription token as one line without spaces, up to %d characters", integrations.ClaudeTokenLimit))
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"saved": true})
@@ -244,5 +268,5 @@ func writeClaudeContextFailure(w http.ResponseWriter, err error) {
 		writeAPIError(w, http.StatusServiceUnavailable, "delivery_pending", "Claude context settings were saved; delivery retries automatically")
 		return
 	}
-	writeAPIError(w, http.StatusServiceUnavailable, "dependency_unavailable", "Could not save Claude context settings; retry the save")
+	writeUnconfirmedIntegration(w, "Could not confirm that the Claude context settings were saved; read them again")
 }
