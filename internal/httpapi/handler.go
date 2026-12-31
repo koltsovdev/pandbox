@@ -79,6 +79,7 @@ type HandlerConfig struct {
 	SandboxNames           SandboxNamesStore
 	ThemeSettings          ThemeSettingsStore
 	OwnerViewSettings      OwnerViewSettingsStore
+	SessionGroups          SessionGroupsStore
 	ReleaseUpdates         ReleaseUpdates
 	IntegrationIcons       *integrationicons.Library
 	Storage                StorageService
@@ -203,6 +204,9 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 		}
 		if cfg.OwnerViewSettings != nil {
 			registerOwnerView(mux, authEndpoints, cfg.OwnerViewSettings, cfg.Workspace)
+		}
+		if cfg.SessionGroups != nil {
+			registerSessionGroups(mux, authEndpoints, cfg.SessionGroups, cfg.Workspace)
 		}
 		if cfg.ThemeSettings != nil {
 			themeAPI{store: cfg.ThemeSettings, auth: authEndpoints}.register(mux)

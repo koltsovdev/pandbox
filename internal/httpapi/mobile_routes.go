@@ -68,6 +68,8 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 var mobileOpenRoutes = []string{
 	"GET /v1/settings/view",
 	"PUT /v1/settings/view",
+	"GET /v1/settings/session-groups",
+	"PUT /v1/settings/session-groups",
 	"GET /v1/questions",
 	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",

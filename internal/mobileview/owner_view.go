@@ -10,8 +10,12 @@ type OwnerViewSettings struct {
 type OwnerView struct {
 	HiddenFeedSources []string `json:"hidden_feed_sources"`
 	GroupByRepository bool     `json:"group_by_repository"`
-	SessionSort       string   `json:"session_sort,omitempty"`
+	SessionSort       string   `json:"session_sort"`
 	SessionShow       string   `json:"session_show"`
+	SessionGroup      string   `json:"session_group"`
+	SessionOrder      string   `json:"session_order"`
+	ShowAutomatic     bool     `json:"show_automatic"`
+	CollapsedSections []string `json:"collapsed_sections"`
 }
 
 func ProjectOwnerView(settings installation.OwnerViewSettings) OwnerViewSettings {
@@ -20,6 +24,8 @@ func ProjectOwnerView(settings installation.OwnerViewSettings) OwnerViewSettings
 		result.View = &OwnerView{
 			HiddenFeedSources: append([]string{}, v.HiddenFeedSources...),
 			GroupByRepository: v.GroupByRepository, SessionSort: v.SessionSort, SessionShow: v.SessionShow,
+			SessionGroup: v.SessionGroup, SessionOrder: v.SessionOrder, ShowAutomatic: v.ShowAutomatic,
+			CollapsedSections: append([]string{}, v.CollapsedSections...),
 		}
 	}
 	return result

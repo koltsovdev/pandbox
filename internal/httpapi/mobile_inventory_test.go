@@ -42,6 +42,7 @@ type (
 	stubRecap          struct{ RecapDefaultsStore }
 	stubTheme          struct{ ThemeSettingsStore }
 	stubOwnerView      struct{ OwnerViewSettingsStore }
+	stubSessionGroups  struct{ SessionGroupsStore }
 	stubReleaseUpdates struct{ ReleaseUpdates }
 	stubStorage        struct{ StorageService }
 	stubConversations  struct {
@@ -96,6 +97,7 @@ func fullHandlerConfig(t *testing.T, service *auth.Service) HandlerConfig {
 	cfg.RecapDefaults = stubRecap{}
 	cfg.ThemeSettings = stubTheme{}
 	cfg.OwnerViewSettings = stubOwnerView{}
+	cfg.SessionGroups = stubSessionGroups{}
 	cfg.ReleaseUpdates = stubReleaseUpdates{}
 	cfg.IntegrationIcons = integrationicons.New(stubIconStore{}, nil, auth.OwnerID)
 	cfg.Storage = stubStorage{}
@@ -184,6 +186,7 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	want := []string{"GET " + mobileConfigPath, "GET " + mobileSessionPath, "POST " + mobileLoginPath, "POST " + mobileLogoutPath,
 		"POST " + mobileLoginStartPath, "POST " + mobileLoginCompletePath,
 		"GET /v1/settings/view", "PUT /v1/settings/view",
+		"GET /v1/settings/session-groups", "PUT /v1/settings/session-groups",
 		"GET /v1/questions",
 		"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 		"POST /v1/conversations/{id}/questions/{number}/answer",
@@ -206,8 +209,8 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 	if got := sortedKeys(open); !slices.Equal(got, want) {
 		t.Fatalf("routes not closed to mobile credentials = %q, want %q", got, want)
 	}
-	if len(open) != 49 {
-		t.Fatalf("%d routes are open to mobile credentials, want 49", len(open))
+	if len(open) != 51 {
+		t.Fatalf("%d routes are open to mobile credentials, want 51", len(open))
 	}
 }
 
