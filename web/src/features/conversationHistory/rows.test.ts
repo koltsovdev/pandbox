@@ -29,3 +29,10 @@ it.each([
     expect(historySource({ conversation_id: "room", seq: 1, at: "2026-12-26T10:00:00Z", type, data })).toBe(source);
   }
 });
+
+it("counts a shared file as output of the agent that sent it", () => {
+  const file = { conversation_id: "room", seq: 1, at: "2026-12-26T10:00:00Z", type: "agent.file.export", data: { name: "report.pdf" } };
+  expect(historySource({ ...file, role: "primary" })).toBe("primary");
+  expect(historySource({ ...file, role: "peer" })).toBe("peer");
+  expect(historySource(file)).toBeUndefined();
+});

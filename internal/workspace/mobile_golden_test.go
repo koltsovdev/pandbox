@@ -84,12 +84,13 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 
 	working, since, activity := true, mobileExampleTime(9, 10), mobileExampleTime(9, 40)
 	record := mobileExampleRecord()
-	live := mobileview.SessionLive{Mode: SessionModePair, LastActivityAt: &activity, Working: &working,
+	live := mobileview.SessionLive{Mode: SessionModePair, Integration: "telegram", LastActivityAt: &activity, Working: &working,
 		Observation: &mobileview.Observation{State: "observed", PendingBoundary: "provider_tool_pending", PendingSince: &since}}
 	frame, err = encodeMobileChunk(snapshotID, mobileExampleCard(t, record, live))
 	mobileFrameGolden(t, "workspace_snapshot_chunk_session.json", frame, err)
 
 	withQuestions := live
+	withQuestions.Integration = ""
 	withQuestions.OpenQuestions = []int64{7, 8, 9, 10}
 	frame, err = encodeMobileChunk(snapshotID, mobileExampleCard(t, record, withQuestions))
 	mobileFrameGolden(t, "workspace_snapshot_chunk_session_questions.json", frame, err)

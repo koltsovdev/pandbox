@@ -284,7 +284,6 @@ func single(e Event) *v.FeedItem {
 			return nil
 		}
 		i.Kind, i.FallbackText = v.FeedFileExport, "Exported file"
-		i.Visibility = visibility(v.FeedShowSystem)
 		data := v.FeedFileExportData{Name: name, Size: *size}
 		if w, h := numberField(d, "width"), numberField(d, "height"); w > 0 && h > 0 {
 			data.Width, data.Height = w, h

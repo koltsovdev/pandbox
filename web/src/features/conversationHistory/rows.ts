@@ -68,7 +68,7 @@ export function historySource(event: HistoryEvent): HistorySource | undefined {
     if (from === "primary" || from === "peer") return from;
     return event.role;
   }
-  if (["agent.text", "agent.tool", "agent.turn", "agent.todo", "agent.reasoning", "agent.compact", "user.question"].includes(event.type)) return event.role;
+  if (["agent.text", "agent.tool", "agent.turn", "agent.todo", "agent.reasoning", "agent.compact", "agent.file.export", "user.question"].includes(event.type)) return event.role;
 }
 
 export function buildHistoryRows(events: HistoryEvent[]): HistoryRow[] {
