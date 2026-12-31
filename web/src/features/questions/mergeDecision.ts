@@ -35,6 +35,8 @@ const actions: readonly { action: MergeAction; name: string }[] = [
 export const closeChoice = 1;
 export const mergeChoice = 2;
 export const mergeAndDeleteChoice = 3;
+/** The key that turns the box for the branch. It sends nothing. */
+export const branchKey = 3;
 
 export const decisionName = (choice: number) => actions[choice]?.name;
 export const mergeAction = (choice: number) => actions[choice].action;

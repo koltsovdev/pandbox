@@ -329,3 +329,30 @@ func TestSuccessfulGraphQLWithNoRemainingRequests(t *testing.T) {
 		t.Fatalf("requests=%d", calls)
 	}
 }
+
+func TestWhichSourceBranchesCanBeDeleted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		base, cross string
+		want        bool
+	}{
+		"own branch":             {`{"name":"main"}`, "false", true},
+		"fork":                   {`{"name":"main"}`, "true", false},
+		"default branch":         {`{"name":"topic"}`, "false", false},
+		"unknown default branch": {`null`, "false", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := strings.Replace(pullRepo(rollup(run)), `"id":"R_api",`, `"id":"R_api","defaultBranchRef":`+tc.base+`,`, 1)
+			body = strings.Replace(body, `"isCrossRepository":false`, `"isCrossRepository":`+tc.cross, 1)
+			client := pullClient(t, func(w http.ResponseWriter, _ *http.Request, query string) {
+				if !strings.Contains(query, "defaultBranchRef { name }") {
+					t.Error("missing the default branch")
+				}
+				fmt.Fprintf(w, `{"data":{"q0":%s}}`, body)
+			})
+			a, err := client.ReadMergeRequests(t.Context(), "owner", []mr.MergeRequestQuery{{MergeRequestRef: pullRef}})
+			if err != nil || a[0].MergeRequest == nil || a[0].MergeRequest.CanDeleteBranch != tc.want {
+				t.Fatalf("%+v %v", a, err)
+			}
+		})
+	}
+}

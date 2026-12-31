@@ -23,7 +23,6 @@ func TestQuestionListContract(t *testing.T) {
 	list.Open[0].Images[0].SHA256 = "private-open-digest"
 	list.Closed[0].Images[0].SHA256 = "private-closed-digest"
 	list.Closed[0].MessageID = "private-message"
-	list.Merges[0].Merge.Project = "private-project"
 	list.Merges[0].Merge.Choice = &conversation.MergeChoice{Text: "private-decision"}
 	Golden(t, "testdata", "questions.json", FromQuestions(list))
 	empty, err := json.Marshal(FromQuestions(conversation.QuestionList{AnswerMaxChars: 20000}))
@@ -47,7 +46,7 @@ func TestPullRequestCardKeepsRequiredFields(t *testing.T) {
 		if fields["host"] != "github" || fields["merge_method"] != "rebase" {
 			t.Fatalf("missing PR metadata: %s", b)
 		}
-		for _, key := range []string{"iid", "url", "done", "checked", "attention", "source_branch", "target_branch", "sha", "files", "additions", "deletions", "can_decide"} {
+		for _, key := range []string{"iid", "url", "done", "checked", "attention", "source_branch", "target_branch", "sha", "files", "additions", "deletions", "can_decide", "project", "can_delete_branch", "delete_branch"} {
 			if fields[key] == nil {
 				t.Errorf("missing %s: %s", key, b)
 			}

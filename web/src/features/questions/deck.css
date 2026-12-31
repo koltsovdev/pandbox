@@ -50,7 +50,7 @@
 }
 .deck-card [data-text-cursor], .deck-card .question-unsent { cursor: text; }
 .deck-card a { -webkit-user-drag: none; }
-.deck-card button { user-select: none; -webkit-user-select: none; }
+.deck-card :is(button, label) { user-select: none; -webkit-user-select: none; }
 .deck-card::before { height: .5rem; flex: none; background: var(--deck-room, var(--color-control)); content: ""; }
 .deck-card:has(> .deck-body:focus-visible) { border-color: var(--color-accent); }
 .deck-card[data-place="-1"] { z-index: 3; transform: translateY(-115%) rotate(-4deg); visibility: hidden; transition: transform .42s ease-in, visibility 0s linear .42s; }

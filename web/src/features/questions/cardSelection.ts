@@ -6,7 +6,7 @@ export function cardSelection(card: Element | null) {
 
 // Check line boxes rather than the whole paragraph, including the small gap between lines.
 export function overText(target: Element, x: number, y: number) {
-  if (target.closest("button, [data-own-gestures]")) return false;
+  if (target.closest("button, label, [data-own-gestures]")) return false;
   if (target.closest("pre")) return true;
   const range = document.createRange();
   for (const node of target.childNodes) {

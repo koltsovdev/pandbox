@@ -79,12 +79,12 @@ func TestReadMergeRequestsAsksForAllAtOnce(t *testing.T) {
 			t.Errorf("request = %s %s %s", r.Method, r.URL.Path, body)
 		}
 		want := map[string]any{"q0path": "team/api", "q0iid": "12", "q1path": "team/web", "q1sha": "merge", "q1ref": "main", "q2path": "team/gone", "q2iid": "3"}
-		if !reflect.DeepEqual(query.Variables, want) || strings.Contains(query.Query, "team/") {
+		if !reflect.DeepEqual(query.Variables, want) || strings.Contains(query.Query, "team/") || !strings.Contains(query.Query, "removeSourceBranch") {
 			t.Errorf("variables = %v, query = %s", query.Variables, query.Query)
 		}
 		_, _ = io.WriteString(w, `{"data":{
 			"q0":{"mergeRequest":{"state":"opened","title":"Retry once","webUrl":"https://gitlab.example/team/api`+mergeRequestPage+`12","draft":true,"detailedMergeStatus":"DRAFT_STATUS",
-				"sourceBranch":"retry","targetBranch":"main","diffHeadSha":"head","mergeCommitSha":null,"userPermissions":{"canMerge":true},
+				"sourceBranch":"retry","targetBranch":"main","diffHeadSha":"head","mergeCommitSha":null,"userPermissions":{"canMerge":true,"removeSourceBranch":true},
 				"diffStatsSummary":{"fileCount":3,"additions":20,"deletions":4},
 				"headPipeline":{"id":"gid://gitlab/Ci::Pipeline/42","path":"/team/api/-/pipelines/42","status":"SUCCESS","duration":90,"finishedAt":"2026-12-26T10:00:00Z",
 					"stages":{"nodes":[{"name":"test","status":"success"}]},
@@ -103,7 +103,7 @@ func TestReadMergeRequestsAsksForAllAtOnce(t *testing.T) {
 	}
 	finished := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	if got, want := answers[0].MergeRequest, (&MergeRequest{Title: "Retry once", URL: "https://gitlab.example/team/api" + mergeRequestPage + "12", SourceBranch: "retry", TargetBranch: "main",
-		State: "opened", Draft: true, MergeStatus: "draft_status", SHA: "head", CanMerge: true, Files: 3, Additions: 20, Deletions: 4,
+		State: "opened", Draft: true, MergeStatus: "draft_status", SHA: "head", CanMerge: true, CanDeleteBranch: true, Files: 3, Additions: 20, Deletions: 4,
 		Pipeline: &Pipeline{ID: 42, URL: client.baseURL.String() + "/team/api/-/pipelines/42", Status: "success", Duration: 90 * time.Second, FinishedAt: &finished,
 			Stages: []PipelineStage{{Name: "test", Status: "success"}}, OptionalFailedJobs: []string{"lint"}}}); !reflect.DeepEqual(got, want) {
 		t.Errorf("merge request = %+v, pipeline %+v", got, got.Pipeline)

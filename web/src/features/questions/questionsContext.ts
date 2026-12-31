@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
-import type { ClosedQuestion, PendingQuestion } from "../../api";
+import type { ClosedQuestion, MergeQuestion, PendingQuestion } from "../../api";
 import type { OpenCard } from "./mergeDecision";
 
 export type QuestionRef = { conversation: string; number: number };
@@ -82,6 +82,9 @@ export type QuestionState = {
   /** What went wrong with the last answer to a question. */
   errors: ReadonlyMap<string, AnswerError>;
   drafts: ReturnType<typeof createDrafts>;
+  /** Whether the box of a merge request is on when its card opens. */
+  deletesBranch: (question: MergeQuestion) => boolean;
+  turnBranch: (question: MergeQuestion, on: boolean) => void;
 };
 export type Questions = QuestionState & {
   /** Opens the card of an open question on the Questions page. */
@@ -91,6 +94,7 @@ export type Questions = QuestionState & {
 export const QuestionsContext = createContext<Questions>({
   available: false, failed: false, missed: [], waiting: [], dismiss: () => {}, reload: () => {}, answer: () => {}, undo: () => undefined,
   away: new Set(), errors: new Map(), drafts: createDrafts(), show: () => {},
+  deletesBranch: () => false, turnBranch: () => {},
 });
 
 export function useQuestions() {

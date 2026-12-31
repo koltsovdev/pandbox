@@ -22,6 +22,9 @@ type questionBook struct {
 	mu   sync.Mutex
 	last map[string]int64
 	err  error
+	// branches are the remembered choices by repository.
+	branches  map[mergeRepository]BranchChoice
+	branchErr error
 }
 
 func (b *questionBook) NextQuestionNumber(_ context.Context, owner string) (int64, error) {
@@ -51,6 +54,34 @@ func (b *questionBook) QuestionRooms(_ context.Context, owner string) ([]Questio
 		rooms = append(rooms, room)
 	}
 	return rooms, nil
+}
+
+func (b *questionBook) RememberBranchChoice(_ context.Context, choice BranchChoice) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.branchErr != nil {
+		return b.branchErr
+	}
+	repository := mergeRepository{choice.Host, choice.Project}
+	if choice.DecidedAt.After(b.branches[repository].DecidedAt) {
+		if b.branches == nil {
+			b.branches = map[mergeRepository]BranchChoice{}
+		}
+		b.branches[repository] = choice
+	}
+	return nil
+}
+
+func (b *questionBook) BranchChoices(_ context.Context, owner string) ([]BranchChoice, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var choices []BranchChoice
+	for _, choice := range b.branches {
+		if choice.OwnerID == owner {
+			choices = append(choices, choice)
+		}
+	}
+	return choices, b.branchErr
 }
 
 func (b *questionBook) fail(err error) {

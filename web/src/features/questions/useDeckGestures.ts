@@ -238,7 +238,7 @@ export function useDeckGestures(stage: RefObject<HTMLElement | null>, deck: Deck
       window.addEventListener("mouseup", onMouseUp);
       if (onText) return;
       begin(target, event.clientX, event.clientY, event.timeStamp);
-      if (!target.closest("button, a, summary")) {
+      if (!target.closest("button, a, summary, label")) {
         // Do not let the native selection extend into text during a blank-space drag.
         event.preventDefault();
         const focus = target.closest<HTMLElement>("[tabindex]") ?? body;

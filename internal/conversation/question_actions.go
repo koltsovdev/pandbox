@@ -33,11 +33,13 @@ const (
 // QuestionAction is immutable. Deadline and Access are private, and the
 // access check is retained until a write can no longer return to pending.
 type QuestionAction struct {
-	ReadRetry      *mergeReadRetry     `bson:"read_retry,omitempty" json:"-"`
-	Decision       string              `bson:"decision,omitempty" json:"action,omitempty"`
-	SHA            string              `bson:"sha,omitempty" json:"sha,omitempty"`
-	TargetBranch   string              `bson:"target_branch,omitempty" json:"target_branch,omitempty"`
-	StartedAt      time.Time           `bson:"started_at,omitempty" json:"-"`
+	ReadRetry    *mergeReadRetry `bson:"read_retry,omitempty" json:"-"`
+	Decision     string          `bson:"decision,omitempty" json:"action,omitempty"`
+	SHA          string          `bson:"sha,omitempty" json:"sha,omitempty"`
+	TargetBranch string          `bson:"target_branch,omitempty" json:"target_branch,omitempty"`
+	StartedAt    time.Time       `bson:"started_at,omitempty" json:"-"`
+	// BranchOffered: the card let the user choose what happens to the branch.
+	BranchOffered  bool                `bson:"branch_offered,omitempty" json:"-"`
 	ID             string              `bson:"action_id,omitempty" json:"action_id,omitempty"`
 	Kind           string              `bson:"kind" json:"kind"`
 	ConversationID string              `bson:"conversation_id" json:"conversation_id"`
@@ -341,6 +343,7 @@ func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, 
 			State: AnswerPending, Choice: in.Choice, Text: in.Text, Deadline: r.now().Add(answerDelay), Access: in.Access}
 		if mr != nil {
 			action.Decision, action.SHA, action.TargetBranch = in.Merge.Action, in.Merge.SHA, cmp.Or(in.TargetBranch, mr.TargetBranch)
+			action.BranchOffered = mr.CanDeleteBranch
 			mr.Action, mr.UnseenFailure = &action, false
 			r.replaceMergeRequest(*mr)
 			return r.saveAction(action)

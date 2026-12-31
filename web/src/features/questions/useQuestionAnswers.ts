@@ -5,7 +5,8 @@ import { answerProblem, isUnconfirmed } from "./answers";
 import { actionAnswer, decisionFailure, decisionProblem, isMerge, isWaiting, mergeAction, waitingLabel, type OpenCard } from "./mergeDecision";
 import { keyOf, matchesAnswer, undoFailedMessage, type AnswerError, type CardList, type HeldAnswer, type PendingCard, type QuestionAnswer, type QuestionState } from "./questionsContext";
 
-type TrackedAnswer = HeldAnswer & { undoFailed?: boolean } & (
+// `listed`: the list already knows the decision, so what it says about other cards is newer.
+type TrackedAnswer = HeldAnswer & { undoFailed?: boolean; listed?: boolean } & (
   | { remote?: false; key: string; actionId?: string; retry?: boolean; fromList?: boolean }
   | { remote: true; actionId: string; key?: never; retry?: never }
 );
@@ -75,7 +76,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
     const answer = actionAnswer(action);
     if (attempt && sameAttempt(attempt, answer, isMerge(question) ? action : undefined)) {
       uncertain.current.delete(id);
-      change(id, { ...attempt, actionId: action.action_id, until, retry: false, fromList: true });
+      change(id, { ...attempt, actionId: action.action_id, until, retry: false, fromList: true, listed: true });
       setErrors(previous => {
         const next = new Map(previous);
         next.delete(id);
@@ -111,7 +112,7 @@ export function useQuestionAnswers(list: CardList | undefined, setList: Dispatch
         if (entry.undoing && entry.actionId === pending.action.action_id) setSentAction(pending.action);
         change(id);
       } else if (entry.actionId && pending?.action.action_id === entry.actionId) {
-        change(id, { ...entry, until: pending.until });
+        change(id, { ...entry, until: pending.until, listed: true });
       } else if (pending && (entry.actionId || (isWaiting(pending.action) && !entry.undoing))) {
         // A different action took over, or the list reached the waiting phase before the
         // original POST returned. Adopt the listed action by ID and ignore a late response.

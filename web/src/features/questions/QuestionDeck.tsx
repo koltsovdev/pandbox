@@ -6,13 +6,14 @@ import { Button } from "../../ui/Button";
 import { useVoiceSnapshot } from "../voice/useVoice";
 import { answerRoom, isYesNo } from "./answers";
 import type { AnswerVoice } from "./AnswerField";
+import { offersBranch, type BranchBox } from "./branchBox";
 import { isFront } from "./CardFrame";
 import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
 import { cardSelection } from "./cardSelection";
 import { DeckFooter } from "./DeckFooter";
 import { DeckNotice, type DeletionOutcome } from "./DeckNotice";
 import { MergeCard } from "./MergeCard";
-import { actionAnswer, isMerge, isWaiting, mergeAndDeleteChoice, mergeLabels, type OpenCard } from "./mergeDecision";
+import { actionAnswer, branchKey, decisionName, isMerge, isWaiting, mergeAndDeleteChoice, mergeChoice, mergeLabels, type OpenCard } from "./mergeDecision";
 import { isAnswer, keyOf, matchesAnswer, useQuestions } from "./questionsContext";
 import { useDeckGestures, type Direction } from "./useDeckGestures";
 import "./deck.css";
@@ -25,7 +26,8 @@ const shownBars = 12;
 const scrollStep = 90;
 
 const answerInput = ".deck-field textarea";
-const editable = "input, textarea, select, [contenteditable]";
+// The box of a merge request takes no text, so the keys of the deck keep working on it.
+const editable = "input:not([data-branch]), textarea, select, [contenteditable]";
 // These use the arrow keys themselves.
 const ownKeys = "[role=menu], [role=listbox], [role=dialog], [role=tablist], [role=radiogroup], [role=separator]";
 
@@ -48,7 +50,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
   sessions: readonly Session[]; wanted?: number; now: number; voice?: AnswerVoice; deletion?: DeletionOutcome;
   onOpen: (session: Session) => void; onAnswered: () => void;
 }) {
-  const { list, missed, away, held, waiting, errors, drafts, answer, undo } = useQuestions();
+  const { list, missed, away, held, waiting, errors, drafts, answer, undo, deletesBranch, turnBranch } = useQuestions();
   const reducedMotion = useReducedMotion();
   const root = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -124,12 +126,33 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
   const asked = open && !isMerge(open) ? open : undefined;
   const merge = open && isMerge(open) && open.merge.can_decide ? open.merge : undefined;
   const swipe = asked !== undefined && isYesNo(asked);
-  const choices = merge ? mergeAndDeleteChoice : !swipe && asked ? asked.options.length : 0;
+  // What the user sees is what happens: once its card is in front, the box
+  // moves only by hand, whatever another device or a new list says.
+  const [shownBox, setShownBox] = useState<BranchBox & { key: string }>();
+  const boxCard = current && !current.missed && isMerge(current.question) ? current.question : undefined;
+  if (shownBox?.key !== (boxCard && currentKey)) {
+    setShownBox(boxCard && currentKey ? { key: currentKey, offered: offersBranch(boxCard), on: deletesBranch(boxCard) } : undefined);
+  } else if (boxCard && shownBox?.offered && !shownBox.gone && !offersBranch(boxCard)) {
+    // The box does not come back to this card: only a person turns it on.
+    setShownBox({ ...shownBox, on: false, gone: true });
+  }
+  const box = merge && shownBox?.offered && !shownBox.gone ? shownBox : undefined;
+  const choices = merge ? mergeChoice : !swipe && asked ? asked.options.length : 0;
   // A run of numbered answers must not decide a newly exposed or revised merge request.
   const mergeKeysFrom = useRef(0);
   useLayoutEffect(() => {
     mergeKeysFrom.current = Date.now() + doubleClickMs;
   }, [currentKey, merge?.sha, merge?.target_branch]);
+  // Merge says whether the branch goes too, and new words have to stand for a
+  // moment first: 3 and 2 pressed at once must not delete a branch.
+  const deletes = Boolean(shownBox?.offered && shownBox.on);
+  const mergeFrom = useRef(0);
+  const words = useRef<{ key?: string; deletes: boolean }>(undefined);
+  useLayoutEffect(() => {
+    if (words.current?.key !== currentKey) mergeFrom.current = 0;
+    else if (words.current?.deletes !== deletes) mergeFrom.current = Date.now() + doubleClickMs;
+    words.current = { key: currentKey, deletes };
+  }, [currentKey, deletes]);
   const respond = (choice: number, text: string, retry?: () => void) => {
     const room = answerRoom(text, list?.answerMaxChars);
     if (!current || current.missed || current.pending || Date.now() < blockedUntil.current || dictating || !choice && !text.trim() || room !== undefined && room < 0) return false;
@@ -140,7 +163,18 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
     else answer(current.question, { choice, text });
     return true;
   };
-  const choose = (choice: number) => Boolean(current && respond(choice, drafts.get(current.key).text));
+  const choose = (choice: number) => Boolean(current && !(merge && choice === mergeChoice && Date.now() < mergeFrom.current) &&
+    respond(merge && choice === mergeChoice && box?.on ? mergeAndDeleteChoice : choice, drafts.get(current.key).text));
+  // The key leaves the focus where it was, so a screen reader hears the new words
+  // on Merge. A box turned by itself says its own state.
+  const [said, setSaid] = useState<{ key?: string; words?: string }>();
+  if (said && (!box || said.key !== currentKey)) setSaid(undefined);
+  const turn = (on: boolean, byKey = false) => {
+    if (!box || !open || !isMerge(open) || dictating || Date.now() < blockedUntil.current) return;
+    setShownBox({ ...box, on });
+    turnBranch(open, on);
+    setSaid(byKey ? { key: currentKey, words: decisionName(on ? mergeAndDeleteChoice : mergeChoice) } : undefined);
+  };
   // A double click must not also answer the card that moves into the same spot.
   const press = (decide: () => boolean) => {
     if (pointerClick.current && Date.now() - lastClick.current < doubleClickMs) return;
@@ -259,7 +293,10 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
       else page(direction);
     } else if (event.repeat || elsewhere || typing.current) return;
     else if (side && swipe) choose(swipedChoice(side));
-    else if (number && number <= choices && (!merge || !event.shiftKey && Date.now() >= mergeKeysFrom.current)) choose(number);
+    else if (number && (number <= choices || box && number === branchKey) && (!merge || !event.shiftKey && Date.now() >= mergeKeysFrom.current)) {
+      if (merge && number === branchKey) turn(!box?.on, true);
+      else choose(number);
+    }
     else return;
     event.preventDefault();
   };
@@ -291,6 +328,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
   const several = cards.length > 1;
   return <div className="deck" ref={root}>
     <VisuallyHidden><h1>Questions</h1></VisuallyHidden>
+    <VisuallyHidden data-merge-words aria-live="polite">{said?.words}</VisuallyHidden>
     <div className="deck-top">
       {several && <div className="deck-progress">
         {cards.length <= shownBars && <div className="deck-bars" aria-hidden="true">
@@ -335,6 +373,9 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
           onWidth={width => setWidths(previous => previous.get(item.key) === width ? previous : new Map(previous).set(item.key, width))}
           onUnfold={open => setUnfoldedKey(open ? item.key : undefined)} disabled={dictating || Boolean(item.pending)}
           error={changed ? `The ${mergeLabels(merge.host).request.toLowerCase()} changed. Review it and decide again.` : error?.message} voice={voice}
+          box={isMerge(item.question) ? !gone && position === 0 && shownBox?.key === item.key ? shownBox
+            : { offered: offersBranch(item.question), on: deletesBranch(item.question) } : undefined}
+          onTurn={on => press(() => { turn(on); return false; })}
           onChoose={choice => press(() => choose(choice))} onSend={text => press(() => respond(0, text))}
           onRetry={!merge || (check && !changed) ? () => press(retry) : undefined} />;
       })}
@@ -348,6 +389,7 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
         answered={current?.missed && list?.closed.some(item => keyOf(item) === keyOf(current.question) && item.state === "answered") ? currentKey : undefined}>
         {current && !current.missed && !current.pending && <p className="deck-keys" aria-hidden="true">
           {swipe ? <><kbd>←</kbd> No <kbd>→</kbd> Yes</> : choices > 0 && <><kbd>1</kbd>–<kbd>{choices}</kbd> choose</>}
+          {box && <span><kbd>{branchKey}</kbd> delete branch</span>}
           {several && <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>}
         </p>}
       </DeckNotice>
@@ -355,13 +397,15 @@ export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, o
   </div>;
 }
 
+const noBox: BranchBox = { offered: false, on: false };
+
 /** Gives the front card the deck's reference to its scrolling part. */
-function DeckSlot({ body, question, outcome, ...card }: Omit<DeckCardProps, "body"> & {
-  body: RefObject<HTMLDivElement | null>; question: OpenCard; outcome?: ClosedQuestion;
+function DeckSlot({ body, question, outcome, box = noBox, onTurn, ...card }: Omit<DeckCardProps, "body"> & {
+  body: RefObject<HTMLDivElement | null>; question: OpenCard; outcome?: ClosedQuestion; box?: BranchBox; onTurn: (on: boolean) => void;
 }) {
   const own = useRef<HTMLDivElement>(null);
   const front = isFront(card.position);
   useLayoutEffect(() => { if (front) body.current = own.current; }, [front, body]);
-  return isMerge(question) ? <MergeCard {...card} question={question} body={own} />
+  return isMerge(question) ? <MergeCard {...card} question={question} box={box} onTurn={onTurn} body={own} />
     : <DeckCard {...card} question={question} outcome={outcome} body={own} />;
 }

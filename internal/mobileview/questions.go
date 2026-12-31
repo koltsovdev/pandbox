@@ -97,21 +97,25 @@ type QuestionSandbox struct {
 }
 
 type MergeRequest struct {
-	Host         string         `json:"host,omitempty"`
-	MergeMethod  string         `json:"merge_method,omitempty"`
-	IID          int            `json:"iid"`
-	URL          string         `json:"url"`
-	Done         string         `json:"done"`
-	Checked      string         `json:"checked"`
-	Attention    string         `json:"attention"`
-	SourceBranch string         `json:"source_branch"`
-	TargetBranch string         `json:"target_branch"`
-	SHA          string         `json:"sha"`
-	Files        int            `json:"files"`
-	Additions    int            `json:"additions"`
-	Deletions    int            `json:"deletions"`
-	CanDecide    bool           `json:"can_decide"`
-	Pipeline     *MergePipeline `json:"pipeline,omitempty"`
+	Host         string `json:"host,omitempty"`
+	MergeMethod  string `json:"merge_method,omitempty"`
+	Project      string `json:"project"`
+	IID          int    `json:"iid"`
+	URL          string `json:"url"`
+	Done         string `json:"done"`
+	Checked      string `json:"checked"`
+	Attention    string `json:"attention"`
+	SourceBranch string `json:"source_branch"`
+	TargetBranch string `json:"target_branch"`
+	SHA          string `json:"sha"`
+	Files        int    `json:"files"`
+	Additions    int    `json:"additions"`
+	Deletions    int    `json:"deletions"`
+	CanDecide    bool   `json:"can_decide"`
+	// The checkbox of the card: whether it has one, and whether it is on.
+	CanDeleteBranch bool           `json:"can_delete_branch"`
+	DeleteBranch    bool           `json:"delete_branch"`
+	Pipeline        *MergePipeline `json:"pipeline,omitempty"`
 }
 
 type MergePipeline struct {
@@ -147,7 +151,8 @@ func questions(values []conversation.QuestionView) []Question {
 		}
 		if m := v.Merge; m != nil {
 			card.Merge = &MergeRequest{Host: m.Host, MergeMethod: m.MergeMethod, IID: m.IID, URL: m.URL, Done: m.Done, Checked: m.Checked, Attention: m.Attention,
-				SourceBranch: m.SourceBranch, TargetBranch: m.TargetBranch, SHA: m.SHA, Files: m.Files, Additions: m.Additions, Deletions: m.Deletions, CanDecide: m.CanDecide}
+				SourceBranch: m.SourceBranch, TargetBranch: m.TargetBranch, SHA: m.SHA, Files: m.Files, Additions: m.Additions, Deletions: m.Deletions, CanDecide: m.CanDecide,
+				Project: m.Project, CanDeleteBranch: m.CanDeleteBranch, DeleteBranch: m.DeleteBranch}
 			if p := m.Pipeline; p != nil {
 				card.Merge.Pipeline = &MergePipeline{ID: p.ID, URL: p.URL, Status: p.Status, Seconds: p.Seconds, FinishedAt: p.FinishedAt, OptionalFailed: p.OptionalFailed}
 			}

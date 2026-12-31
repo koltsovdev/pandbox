@@ -119,6 +119,7 @@ func (s *Service) Questions(ctx context.Context, ownerID string) (QuestionList, 
 	slices.SortFunc(list.Closed, func(a, b QuestionView) int {
 		return cmp.Or(b.ClosedAt.Compare(*a.ClosedAt), cmp.Compare(b.Number, a.Number))
 	})
+	s.showBranchChoices(ctx, ownerID, list.Pending, list.Merges)
 	list.Closed = list.Closed[:min(len(list.Closed), closedQuestionPage)]
 	return list, nil
 }
@@ -225,5 +226,5 @@ func sameMergeCard(a, b MergeRequest) bool {
 		a.Host == b.Host && a.MergeMethod == b.MergeMethod && a.MergeForm == b.MergeForm && a.IID == b.IID && a.SHA == b.SHA &&
 		a.SourceBranch == b.SourceBranch && a.TargetBranch == b.TargetBranch &&
 		a.Files == b.Files && a.Additions == b.Additions && a.Deletions == b.Deletions &&
-		a.CanDecide == b.CanDecide && reflect.DeepEqual(a.Pipeline, b.Pipeline)
+		a.CanDecide == b.CanDecide && a.CanDeleteBranch == b.CanDeleteBranch && a.Project == b.Project && reflect.DeepEqual(a.Pipeline, b.Pipeline)
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The decisions of the user.
@@ -117,6 +118,9 @@ type MergeChoice struct {
 	Action string `bson:"action"`
 	SHA    string `bson:"sha"`
 	Text   string `bson:"text,omitempty"`
+	// BranchChosenAt is when the user decided on a card that offered to
+	// delete the branch. Zero: there was no such choice to remember.
+	BranchChosenAt time.Time `bson:"branch_chosen_at,omitempty"`
 }
 
 type MergeDecision struct {

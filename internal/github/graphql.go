@@ -135,7 +135,7 @@ func (c *Client) read(ctx context.Context, ownerID string, queries []mr.MergeReq
 			oid := variable(key+"SHA", "GitObjectID", q.MergeSHA)
 			parts = append(parts, repo+" { object(oid:"+oid+") { ... on Commit { "+commit+" } } }")
 		} else {
-			parts = append(parts, repo+" { id viewerPermission "+mergeMethods+" pullRequest(number:"+number+`) {
+			parts = append(parts, repo+" { id viewerPermission defaultBranchRef { name } "+mergeMethods+" pullRequest(number:"+number+`) {
     state title url isDraft mergeStateStatus isCrossRepository headRefOid headRefName baseRefName
     changedFiles additions deletions mergeCommit { oid }
     commits(last:1) { nodes { commit { `+commit+` } } }

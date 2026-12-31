@@ -59,7 +59,7 @@ type MergeRequest struct {
 	Number        int64           `bson:"number" json:"-"` // from the numbers of the questions
 	Host          string          `bson:"host,omitempty" json:"host,omitempty"`
 	MergeMethod   string          `bson:"merge_method,omitempty" json:"merge_method,omitempty"`
-	Project       string          `bson:"project" json:"-"`
+	Project       string          `bson:"project" json:"project"`
 	IID           int             `bson:"iid" json:"iid"`
 	MergeForm     `bson:",inline"`
 	Stage         string `bson:"stage" json:"-"`
@@ -75,6 +75,11 @@ type MergeRequest struct {
 	Deletions    int    `bson:"deletions,omitempty" json:"deletions"`
 	// CanDecide: the connected token may merge and close it.
 	CanDecide bool `bson:"can_decide,omitempty" json:"can_decide"`
+	// CanDeleteBranch: the card offers to delete the source branch.
+	CanDeleteBranch bool `bson:"can_delete_branch,omitempty" json:"can_delete_branch"`
+	// DeleteBranch is the owner's latest choice in this repository. Only the
+	// list of cards knows it.
+	DeleteBranch bool `bson:"-" json:"delete_branch"`
 	// Choice is the user's decision about SHA while its result is not known.
 	Choice *MergeChoice `bson:"choice,omitempty" json:"-"`
 	// Pipeline is the finished one of SHA, nil when there is none.

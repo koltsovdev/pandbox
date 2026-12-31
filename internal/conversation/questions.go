@@ -79,6 +79,7 @@ type QuestionStore interface {
 	// QuestionRooms reads the owner's conversations that have questions or
 	// watched merge requests, with what a QuestionView shows of each.
 	QuestionRooms(ctx context.Context, ownerID string) ([]QuestionRoom, error)
+	BranchChoices
 }
 
 // SetQuestionStore enables questions; it is called before recovery.

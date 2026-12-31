@@ -5778,11 +5778,12 @@ components:
     MergeRequestCard:
       type: object
       additionalProperties: false
-      required: [iid, url, done, checked, attention, source_branch, target_branch, sha, files, additions, deletions, can_decide]
+      required: [project, iid, url, done, checked, attention, source_branch, target_branch, sha, files, additions, deletions, can_decide, can_delete_branch, delete_branch]
       description: The latest observation of a merge request or pull request and the agent’s description.
       properties:
         host: { type: string, enum: [github], description: Present for github.com pull requests. Absent for GitLab. }
         merge_method: { type: string, enum: [squash, rebase], description: GitHub merge method when the repository does not allow a merge commit. }
+        project: { type: string, description: "Full path of the project or repository. Together with host it tells which cards belong to the same repository." }
         iid: { type: integer, minimum: 1, description: The request number in the project or repository. }
         url: { type: string, format: uri }
         done: { type: string, description: What changes for the user. }
@@ -5795,6 +5796,8 @@ components:
         additions: { type: integer, minimum: 0 }
         deletions: { type: integer, minimum: 0 }
         can_decide: { type: boolean, description: The connected token may merge and close it. It can be returned to the agent in any case. }
+        can_delete_branch: { type: boolean, description: "Whether a merge may delete the source branch. False for a default or protected branch, a fork, or a token without that permission." }
+        delete_branch: { type: boolean, description: "The user's latest choice for a merge in this repository, including one that is still pending. False without a choice or when can_delete_branch is false." }
         pipeline:
           type: object
           additionalProperties: false

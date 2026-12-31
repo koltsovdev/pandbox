@@ -793,6 +793,11 @@ export interface MergeQuestion extends CardPlace {
     deletions: number;
     /** The connected token may merge and close it. */
     can_decide: boolean;
+    /** The full path. With `host` it names the repository. An older V1 sends none of these three. */
+    project?: string;
+    can_delete_branch?: boolean;
+    /** The user's latest choice in this repository. */
+    delete_branch?: boolean;
     /** Absent when the project has no pipeline for it. */
     pipeline?: { id: number; url: string; status: string; seconds: number; finished_at?: string; optional_failed?: number };
   };

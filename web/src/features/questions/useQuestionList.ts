@@ -1,8 +1,9 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { QuestionList, Session } from "../../api";
+import { offersBranch, useBranchBoxes } from "./branchBox";
 import { cardOrder, deadline, useQuestionAnswers } from "./useQuestionAnswers";
 import { useQuestionReads, type QuestionSignals } from "./useQuestionReads";
-import { actionAnswer, isMerge, type OpenCard } from "./mergeDecision";
+import { actionAnswer, isMerge, mergeAndDeleteChoice, mergeChoice, type OpenCard } from "./mergeDecision";
 import { createDrafts, isAnswer, keyOf, matchesAnswer, questionKey, type AnswerError, type CardList, type QuestionAnswer, type QuestionRef, type QuestionState } from "./questionsContext";
 
 function cardList({ open = [], merges = [], closed = [], pending = [], server_time, answer_max_chars }: QuestionList): CardList {
@@ -32,6 +33,13 @@ export function useQuestionList(sessions: readonly Session[], workspace?: Questi
   const watched = useRef(new Map<string, OpenCard>());
   const { reload, invalidate } = useQuestionReads(sessions, workspace, receive, () => setFailed(true));
   const answers = useQuestionAnswers(list, setList, drafts, setErrors, invalidate, reload);
+  // Only what the list does not know yet. A decision whose reply was lost may still be carried out.
+  const decisions = useMemo(() => [
+    ...(list?.open ?? []).flatMap(question => {
+      const answer = errors.get(keyOf(question))?.check?.answer;
+      return answer ? [{ question, answer }] : [];
+    }), ...answers.local.filter(entry => !entry.listed)], [list, errors, answers.local]);
+  const { deletesBranch, turnBranch, keepBoxes } = useBranchBoxes(decisions);
 
   function settle(next: CardList) {
     const open = new Map([...next.open, ...next.pending].map(question => [keyOf(question), question]));
@@ -71,6 +79,7 @@ export function useQuestionList(sessions: readonly Session[], workspace?: Questi
       else drafts.clear(key);
     }
     watched.current = open;
+    keepBoxes(open);
     setMissed(previous => {
       const still = previous.filter(question => !open.has(keyOf(question)));
       return lost.length || still.length !== previous.length ? [...still, ...lost] : previous;
@@ -88,9 +97,12 @@ export function useQuestionList(sessions: readonly Session[], workspace?: Questi
   const answer = useCallback((question: OpenCard, value: QuestionAnswer) => {
     const id = keyOf(question);
     drafts.set(id, value);
+    // Undo and a refusal bring the card back as it was sent.
+    if (isMerge(question) && offersBranch(question) && (value.choice === mergeChoice || value.choice === mergeAndDeleteChoice))
+      turnBranch(question, value.choice === mergeAndDeleteChoice);
     setErrors(previous => without(previous, id));
     void answers.send(question, { choice: value.choice, text: value.text.trim() });
-  }, [answers.send, drafts]);
+  }, [answers.send, drafts, turnBranch]);
 
   const undo = useCallback(() => answers.held && answers.undo(answers.held), [answers.held, answers.undo]);
 
@@ -114,6 +126,6 @@ export function useQuestionList(sessions: readonly Session[], workspace?: Questi
       ...item, local: answers.local.some(entry => keyOf(entry.question) === keyOf(item)),
     }));
     return { list: list && pending ? { ...list, pending } : list, available, failed, missed, dismiss,
-      reload, answer, waiting, held: held && { ...held, more }, undo, undoProblem, lateUndoKey, away, errors, drafts };
-  }, [list, answers.local, available, failed, missed, dismiss, reload, answer, waiting, held, more, undo, undoProblem, lateUndoKey, away, errors, drafts]);
+      reload, answer, waiting, held: held && { ...held, more }, undo, undoProblem, lateUndoKey, away, errors, drafts, deletesBranch, turnBranch };
+  }, [list, answers.local, available, failed, missed, dismiss, reload, answer, waiting, held, more, undo, undoProblem, lateUndoKey, away, errors, drafts, deletesBranch, turnBranch]);
 }
