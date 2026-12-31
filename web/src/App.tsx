@@ -10,11 +10,12 @@ import { DeleteSandboxButton, DeleteSandboxMenuItem } from "./DeleteSandboxButto
 import { aboutSandbox, AboutSandboxActions } from "./features/about-sandbox/AboutSandbox";
 import { useTabClose, useCloseQuestion } from "./useTabClose";
 import { TabCloseDialog } from "./TabCloseDialog";
-import { DeletionEntries } from "./features/sandbox/DeletionEntries";
-import { sandboxDeletionNotice } from "./features/sandbox/deletionNotice";
+import { DeletionEntries, DeletionRepository } from "./features/sandbox/DeletionEntries";
+import { deletionQuestion, sandboxDeletionNotice } from "./features/sandbox/deletionNotice";
 import { APIConnectionsPanel } from "./features/api-connections/APIConnectionsPanel";
 import { ProfilesPanel } from "./features/profiles/ProfilesPanel";
 import { useSandboxDeletion } from "./features/sandbox/useSandboxDeletion";
+import { isAutomaticCleanup, isDeleting, useDeletionOutcomes } from "./features/sandbox/useDeletionOutcomes";
 import type { SandboxDeleteResult } from "./features/sandbox/sandboxDeletion";
 import { IntegrationsPanel } from "./features/integrations/IntegrationsPanel";
 import { APIAccessPanel } from "./features/integrations/APIAccessPanel";
@@ -109,7 +110,7 @@ import { SessionTitleMenu } from "./ui/SessionTitleMenu";
 import { DateTime } from "./ui/DateTime";
 import { QuestionsPage } from "./features/questions/QuestionsPage";
 import { keyOf, QuestionsContext } from "./features/questions/questionsContext";
-import { useQuestionList } from "./features/questions/useQuestionList";
+import { questionsAvailable, useQuestionList } from "./features/questions/useQuestionList";
 import { IconAlertCircleFilled } from "@tabler/icons-react";
 import { automaticNetworkDelay, WorkspaceCoordinator, type WorkspaceConnectionState, type WorkspaceProjection } from "./workspaceStream";
 import {
@@ -497,9 +498,12 @@ function WorkspaceContent({
     unavailableRequest?: string;
   } | null>(null);
   const [error, setError] = useState("");
+  // Closing the last tab can delete its sandbox.
+  const tabDeletion = useRef<(id: string) => void>(() => {});
   const closeQuestion = useCloseQuestion(
     useCallback(() => setError("The sandbox changed. Check its status and use Delete sandbox if you still want to remove it."), []),
     useCallback((reason: unknown) => setError(resourceError(reason)), []),
+    useCallback((id: string) => tabDeletion.current(id), []),
   );
   const { question: tabCloseQuestion, showQuestion: setTabCloseQuestion } = closeQuestion;
   const [creation, setCreation] = useState<PendingCreation | null>(() =>
@@ -1667,8 +1671,9 @@ function WorkspaceContent({
     const timer = window.setInterval(() => setAgentNow(Date.now()), 1_000);
     return () => window.clearInterval(timer);
   }, [activeSandboxIDs]);
-  const [viewedHeadless, setViewedHeadless] = useState<Session | null>(null);
-  const [historySandboxID, setHistorySandboxID] = useState<string>();
+  const [viewedSandbox, setViewedSandbox] = useState<Session | null>(null);
+  const viewedHeadless = viewedSandbox?.launch_mode === "headless" ? viewedSandbox : null;
+  const cancelledCreations = useRef(new Set<string>());
   const archiveRoute = route.kind === "sandbox" && route.historyId !== undefined;
   const sandboxGone = Boolean(routedSandbox && sandboxTombstones.current.has(routedSandbox));
   const closedTab = Boolean(routedTab && terminalClosedIDs.current.has(routedTab));
@@ -1718,8 +1723,7 @@ function WorkspaceContent({
           if (session.id !== routedSandbox) throw new Error("Sandbox lookup returned another sandbox");
           if (session.status === "deleted") {
             if (archiveRoute && session.launch_mode === "headless") {
-              setViewedHeadless(session);
-              setHistorySandboxID(session.id);
+              setViewedSandbox(session);
             } else if (archiveRoute) {
               setRouteReadError({ revision: routeRevision, message: "This conversation is unavailable." });
             }
@@ -1774,23 +1778,35 @@ function WorkspaceContent({
     return () => controller.abort();
   }, [routeRevision, routedSandbox, tabToRead, routeAttempt, routeSnapshot, sandboxRemoval, tabRemoval, needsSandbox, needsTabRead, activeCreation, workspaceAuthoritative, archiveRoute]);
 
-  // Keep the selected saved history readable if the workspace removes its sandbox.
+  // Remember the open sandbox: what it was decides what to show once the workspace removes it.
   useEffect(() => {
-    setViewedHeadless(previous => {
-      if (sandbox?.launch_mode === "headless") return sandbox;
-      return !sandbox && previous?.id === selectedSandbox ? previous : null;
-    });
-    setHistorySandboxID(previous => previous === selectedSandbox ? previous : undefined);
+    setViewedSandbox(previous => sandbox ?? (previous?.id === selectedSandbox ? previous : null));
   }, [sandbox, selectedSandbox]);
-  const retainedHistory = sandboxGone && historySandboxID === selectedSandbox && viewedHeadless?.id === selectedSandbox
-    ? viewedHeadless : undefined;
-  const headless = sandbox?.launch_mode === "headless" ? sandbox : retainedHistory;
-  const retainedHeadless = Boolean(retainedHistory);
+  const archivedHeadless = useMemo(() => sandboxGone && archiveRoute && viewedHeadless?.id === selectedSandbox
+    ? { ...viewedHeadless, status: "deleted" } : undefined, [sandboxGone, archiveRoute, viewedHeadless, selectedSandbox]);
+  const headless = sandbox?.launch_mode === "headless" ? sandbox : archivedHeadless;
+  const deletions = useDeletionOutcomes(sandboxes, sandbox?.id);
+  const acceptDeletion = (id: string, operation?: string) => {
+    deletions.accept(id, operation);
+    // A new session or a sign-in already covers the page.
+    if (activeCreation || codexLoginOpen) return;
+    const shown = currentRoute.current.route;
+    const open = shown.kind === "terminal" || (shown.kind === "sandbox" && shown.historyId === undefined);
+    // Only Questions says how the deletion went. Without it the page of the sandbox stays and does.
+    if (open && shown.sandboxId === id && questionsAvailable(sandboxes, questions, id)) navigate({ kind: "questions" }, "replace");
+  };
+  tabDeletion.current = acceptDeletion;
 
   useEffect(() => {
     if (!workspaceAuthoritative || accessSuspended || !isCurrentRoute(routeRevision) || activeCreation || codexLoginOpen) return;
     const closed = terminalClosedIDs.current;
-    if (route.kind === "workspace" || (sandboxGone && !retainedHeadless && !archiveRoute)) {
+    const removed = sandboxGone && !archiveRoute;
+    const deletedHere = Boolean(routedSandbox && deletions.startedHere(routedSandbox));
+    if (removed && viewedSandbox?.id === routedSandbox && !cancelledCreations.current.has(viewedSandbox.id) &&
+      (deletedHere || !isAutomaticCleanup(viewedSandbox))) {
+      if (!deletedHere) deletions.announce(viewedSandbox);
+      navigate(questionsAvailable(sandboxes, questions, viewedSandbox.id) ? { kind: "questions" } : firstWorkspaceRoute(sandboxes, tabs, closed), "replace");
+    } else if (route.kind === "workspace" || removed) {
       const next = firstWorkspaceRoute(sandboxes, tabs, closed);
       if (navigate(next, "replace") && routeRevision === 0 && route.kind === "workspace" && next.kind === "sandbox") {
         const item = sandboxes.find(session => session.id === next.sandboxId);
@@ -1801,7 +1817,7 @@ function WorkspaceContent({
     } else if (closedTab && sandbox) {
       navigate(firstSandboxRoute(sandbox, tabs[sandbox.id] ?? [], closed), "replace");
     }
-  }, [route, routeRevision, isCurrentRoute, navigate, accessSuspended, sandboxGone, retainedHeadless, archiveRoute, closedTab, sandbox, sandboxes, tabs, activeCreation, codexLoginOpen, workspaceAuthoritative]);
+  }, [route, routeRevision, isCurrentRoute, navigate, accessSuspended, sandboxGone, viewedSandbox, archiveRoute, closedTab, sandbox, sandboxes, tabs, activeCreation, codexLoginOpen, workspaceAuthoritative]);
   const selectTab = (sessionID: string, terminalID: string) => {
     const target = sandboxes.find((item) => item.id === sessionID);
     const next: WorkspaceRoute = !target || !canViewWorkspaceTab(target) ||
@@ -1844,6 +1860,7 @@ function WorkspaceContent({
     useCallback((value: TerminalResource) => updateTab(value, "mutation"), [updateTab]),
     setTabCloseQuestion,
     useCallback(() => setError("Tab close is still pending. Check its status or retry Close tab."), []),
+    useCallback((id: string) => tabDeletion.current(id), []),
   );
   const rename = useTerminalRename(
     (value) => updateTab(value, "mutation"),
@@ -1864,6 +1881,7 @@ function WorkspaceContent({
     target: Session,
     result: SandboxDeleteResult,
   ) => {
+    acceptDeletion(target.id, result?.session?.operation_id);
     if (result?.session && result.session.status !== "deleted") {
       setSandboxes((current) =>
         current.map((item) =>
@@ -1880,6 +1898,7 @@ function WorkspaceContent({
     void refresh();
   };
   const observeSandboxDeletion = (id: string, session?: Session) => {
+    if (!session || session.status === "deleted" || isDeleting(session)) acceptDeletion(id, session?.operation_id);
     if (session && session.status !== "deleted") {
       setSandboxes((current) =>
         current.map((item) =>
@@ -1909,7 +1928,7 @@ function WorkspaceContent({
       setRetainedDelete(target);
       return;
     }
-    await removeSandbox(target, force);
+    await deletions.request(target.id, () => removeSandbox(target, force));
   };
   const canOpenTab = (item: Session) =>
     item.launch_mode !== "headless" &&
@@ -2219,6 +2238,7 @@ function WorkspaceContent({
     // Deleting is an accepted intent, not proof that cleanup has completed.
   }, [creation?.sessionId, creation?.state, sandboxes, retireCreation]);
   const cancelAcceptedCreation = async (id: string, stopped = () => false) => {
+    cancelledCreations.current.add(id);
     try {
       const deadline = new AbortController();
       const timeout = window.setTimeout(() => deadline.abort(), 8000);
@@ -2243,16 +2263,15 @@ function WorkspaceContent({
         );
       return false;
     } catch (reason) {
+      const gone = reason instanceof APIError && reason.status === 404 && reason.code === "not_found";
+      // The sandbox stays, so a later deletion is news again.
+      if (!gone) cancelledCreations.current.delete(id);
       if (stopped()) return false;
       if (reason instanceof APIError && reason.status === 409 && reason.code === "sandbox_already_ready") {
         setError("This sandbox is already ready. Delete it from the menu if you don’t need it.");
         return "ready" as const;
       }
-      if (
-        reason instanceof APIError &&
-        reason.status === 404 &&
-        reason.code === "not_found"
-      ) {
+      if (gone) {
         markSandboxDeleted(id);
         return true;
       }
@@ -2516,7 +2535,10 @@ function WorkspaceContent({
     leaveCodexLoginForNavigation();
     return true;
   };
-  const modalOpen = newSandbox || Boolean(openIn) || Boolean(closeReport) || Boolean(tabCloseQuestion);
+  // A question closes with its sandbox.
+  const closeTarget = closeReport && sandboxes.find((item) => item.id === closeReport.id);
+  const tabCloseTarget = tabCloseQuestion && sandboxes.find((item) => item.id === tabCloseQuestion.session_id);
+  const modalOpen = newSandbox || Boolean(openIn) || Boolean(closeTarget) || Boolean(tabCloseTarget);
   const openSandbox = (item: Session) => {
     if (!navigate({ kind: "sandbox", sandboxId: item.id })) return false;
     clearPendingCreationView();
@@ -2638,7 +2660,7 @@ function WorkspaceContent({
             }
           />
         ) : questionsSelected ? (
-          <QuestionsPage key={route.question ?? "all"} wanted={route.question} sessions={sandboxes} sessionsReady={workspaceAuthoritative}
+          <QuestionsPage key={route.question ?? "all"} wanted={route.question} sessions={sandboxes} sessionsReady={workspaceAuthoritative} deletion={deletions}
             voice={{ controller: voice, openai: Boolean(integrations.openai) }} onOpen={(item) => {
               const start = performance.now();
               if (openSandbox(item) && opensFeed(item, route)) startFeedOpen(item.id, start, "questions");
@@ -2656,13 +2678,10 @@ function WorkspaceContent({
             initial={routeRevision === 0 && route.kind === "sandbox"}
             sandbox={headless}
             workspace={workspaceCoordinator}
-            retained={retainedHeadless}
             historyId={route.kind === "sandbox" ? route.historyId : undefined}
             onReturnToConversation={() => navigate({ kind: "sandbox", sandboxId: headless.id })}
-            onDismiss={() => navigate(firstWorkspaceRoute(sandboxes, tabs, terminalClosedIDs.current), "replace")}
             onDelete={() => void deleteSandbox(headless)}
             onCancelCreation={() => cancelAcceptedCreation(headless.id)}
-            onHistoryAvailable={setHistorySandboxID}
             conversationListVersion={latestWorkspace.current?.conversationListVersions?.[headless.id]}
             workspaceGeneration={workspaceSnapshotGeneration.current}
             outboxes={conversationOutboxes.current}
@@ -2829,9 +2848,9 @@ function WorkspaceContent({
           }}
         />
       )}
-      {retainedDelete && (
+      {retainedDelete && sandboxes.some((item) => item.id === retainedDelete.id) && (
         <Dialog appearance="legacy" trapFocus={!accessSuspended}
-          title="Delete sandbox?"
+          title={deletionQuestion(retainedDelete)}
           onCancel={cancelRetainedDelete}
         >
           <p>
@@ -2842,6 +2861,7 @@ function WorkspaceContent({
               : "This sandbox is unavailable, so unsaved changes cannot be checked. Deleting it stops its work and services."}
           </p>
           <p>{sandboxDeletionNotice}</p>
+          <DeletionRepository path={retainedDelete.repository_path} />
           <div className="modal-actions">
             <button
               className="secondary"
@@ -2862,19 +2882,18 @@ function WorkspaceContent({
           </div>
         </Dialog>
       )}
-      {tabCloseQuestion && <TabCloseDialog key={tabCloseQuestion.operation_id} operation={tabCloseQuestion} onAnswer={closeQuestion.answer} onDismiss={closeQuestion.dismiss} />}
-      {closeReport && (
+      {tabCloseQuestion && tabCloseTarget && <TabCloseDialog key={tabCloseQuestion.operation_id} sandbox={tabCloseTarget} operation={tabCloseQuestion} onAnswer={closeQuestion.answer} onDismiss={closeQuestion.dismiss} />}
+      {closeReport && closeTarget && (
         <CloseDialog
+          sandbox={closeTarget}
           report={closeReport.report}
           unavailableRequest={closeReport.unavailableRequest}
           onCancel={() => {
             closeModalWithMobileFocus(() => setCloseReport(null));
           }}
           onDelete={async () => {
-            const id = closeReport.id;
             setCloseReport(null);
-            const target = sandboxes.find((value) => value.id === id);
-            if (target) await deleteSandbox(target, true);
+            await deleteSandbox(closeTarget, true);
           }}
         />
       )}
@@ -3937,11 +3956,13 @@ function AccountPanel({
   );
 }
 function CloseDialog({
+  sandbox,
   report,
   unavailableRequest,
   onCancel,
   onDelete,
 }: {
+  sandbox: Session;
   report?: CloseCheck;
   unavailableRequest?: string;
   onCancel: () => void;
@@ -3954,7 +3975,7 @@ function CloseDialog({
     ...(report?.ignored_files ?? []),
   ];
   return (
-    <Dialog appearance="legacy" className="deletion-dialog" size="48rem" trapFocus={accessReady} title="Delete sandbox?" onCancel={onCancel}>
+    <Dialog appearance="legacy" className="deletion-dialog" size="48rem" trapFocus={accessReady} title={deletionQuestion(sandbox)} onCancel={onCancel}>
       {!report && (
         <p>
           Unsaved work cannot be checked because the sandbox could not be
@@ -3965,7 +3986,7 @@ function CloseDialog({
         {sandboxDeletionNotice}
       </p>
       {unavailableRequest && <p>Diagnostic reference: {unavailableRequest}</p>}
-      <DeletionEntries count={`Files and folders: ${files.length}`}
+      <DeletionEntries repository={sandbox.repository_path} count={`Files and folders: ${files.length}`}
         entries={files.map((value, index) => ({ key: `file-${index}`, content: <code>{value}</code> }))} />
       <p>
         {report?.active_terminal ? "Open Tabs will stop. " : ""}

@@ -90,6 +90,18 @@ it('counts every unsaved entry and shows the first 10, commits and stashes first
  expect(screen.getByRole('button',{name:'Keep'})).toBeInTheDocument();
 });
 
+it('names the sandbox and its repository, and keeps the server question without a name',()=>{
+ const sandbox={id:'sandbox-1',display_title:'Work',status:'ready',capabilities:[],created_at:'2026-12-30T10:00:00Z',repository_path:'atlas/contacts',
+  display_identity:{name:'dubai',color_key:'g01',palette_version:1,background:'#d60000',foreground:'#fff'}};
+ const dialog=(named:boolean)=><MantineProvider><TabCloseDialog sandbox={named?sandbox:{...sandbox,display_identity:undefined}} operation={question} onAnswer={vi.fn()} onDismiss={vi.fn()}/></MantineProvider>;
+ const view=render(dialog(true));
+ expect(screen.getByRole('dialog',{name:'Delete sandbox dubai with its last tab?'})).toBeVisible();
+ expect(screen.getByText('atlas/contacts')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Keep'})).toBeVisible();
+ view.rerender(dialog(false));
+ expect(screen.getByRole('dialog',{name:question.question})).toBeVisible();
+});
+
 it('retries the same answer after a temporary error',async()=>{
  const onAnswer=vi.fn().mockRejectedValueOnce(new Error('Deletion unavailable')).mockResolvedValue(undefined);
  render(<MantineProvider><TabCloseDialog operation={question} onAnswer={onAnswer} onDismiss={vi.fn()}/></MantineProvider>);

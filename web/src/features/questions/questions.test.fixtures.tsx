@@ -5,6 +5,7 @@ import { vi } from "vitest";
 import { api, APIError, type ClosedQuestion, type MergeQuestion, type PendingQuestion, type PipelineJob, type Question, type QuestionList, type Session } from "../../api";
 import { isMerge, type OpenCard } from "./mergeDecision";
 import type { AnswerVoice } from "./AnswerField";
+import type { DeletionOutcome } from "./DeckNotice";
 import { QuestionsPage } from "./QuestionsPage";
 import { QuestionsContext, type QuestionState } from "./questionsContext";
 import type { QuestionSignals } from "./useQuestionReads";
@@ -89,16 +90,17 @@ export function renderQuestions({ open = [limit, drafts, later] as OpenCard[], c
   }));
   const pipeline = vi.spyOn(api, "mergeRequestPipeline").mockResolvedValue({ jobs: [], more: false });
   const onOpen = vi.fn();
-  const app = {} as { state: QuestionState; signal: (value: QuestionSignals) => void; showSessions: (sessions: Session[]) => void; showPage: (shown: boolean) => void };
+  const app = {} as { state: QuestionState; signal: (value: QuestionSignals) => void; showSessions: (sessions: Session[]) => void; showPage: (shown: boolean) => void; showDeletion: (deletion?: DeletionOutcome) => void };
   function App() {
     const [sessions, showSessions] = useState([session]);
     const [shown, showPage] = useState(true);
+    const [deletion, showDeletion] = useState<DeletionOutcome>();
     const [workspace, signal] = useState<QuestionSignals>();
     const state = useQuestionList(sessions, workspace);
-    Object.assign(app, { state, signal, showSessions, showPage });
+    Object.assign(app, { state, signal, showSessions, showPage, showDeletion });
     const value = useMemo(() => ({ ...state, show: () => {} }), [state]);
     return <QuestionsContext.Provider value={value}>
-      {shown ? <QuestionsPage sessions={sessions} wanted={wanted} voice={voice} onOpen={onOpen} /> : <p>Chat</p>}
+      {shown ? <QuestionsPage sessions={sessions} wanted={wanted} voice={voice} deletion={deletion} onOpen={onOpen} /> : <p>Chat</p>}
     </QuestionsContext.Provider>;
   }
   const view = render(<MantineProvider env="test"><App /></MantineProvider>);

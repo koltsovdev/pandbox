@@ -56,13 +56,12 @@ function IntegrationStatus({ provider, participants, catalog, recap, setting, ed
   </Popover>;
 }
 
-export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onCancelCreation, retained, historyId, onReturnToConversation, onDismiss, onRecapChanged, rename, onHistoryAvailable, conversationListVersion, workspaceGeneration, outboxes, voice }: {
-  sandbox: Session; initial?: boolean; workspace?: WorkspaceCoordinator; onDelete: () => void; retained?: boolean; onDismiss?: () => void;
+export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onCancelCreation, historyId, onReturnToConversation, onRecapChanged, rename, conversationListVersion, workspaceGeneration, outboxes, voice }: {
+  sandbox: Session; initial?: boolean; workspace?: WorkspaceCoordinator; onDelete: () => void;
   onCancelCreation?: () => Promise<boolean | "ready">;
   historyId?: string; onReturnToConversation?: () => void;
   onRecapChanged?: (value: Session) => void;
   rename?: RenameController;
-  onHistoryAvailable?: (sandbox: string) => void;
   conversationListVersion?: number;
   workspaceGeneration?: number;
   outboxes?: Map<string, ConversationOutbox>;
@@ -73,7 +72,8 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
   const task = sandbox.task_description?.trim();
   const customTitle = Boolean(sandbox.title?.trim());
   const archive = historyId !== undefined;
-  const readOnly = archive || retained;
+  const deleted = sandbox.status === "deleted";
+  const readOnly = archive || deleted;
   const renamer = !readOnly && canRenameAPISession(sandbox) ? rename : undefined;
   const [titleElement, setTitleElement] = useState<HTMLSpanElement | null>(null);
   const [titleClipped, setTitleClipped] = useState(false);
@@ -92,8 +92,8 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
       catch { setCancel("failed"); }
     }}>Cancel</Button>}
   </>;
-  const filesAvailable = !retained && availability.filesAvailable;
-  const view = useSessionConversation(sandbox.id, historyId, onHistoryAvailable, conversationListVersion, workspaceGeneration);
+  const { filesAvailable } = availability;
+  const view = useSessionConversation(sandbox.id, historyId, conversationListVersion, workspaceGeneration);
   const resolution = view?.resolution;
   const conversationID = archive ? (resolution?.archiveAvailable ? historyId : undefined) : resolution?.current?.id;
   useFeedOpenAttempt(sandbox.id, !readOnly, conversationID, Boolean(resolution) && !conversationID, initial);
@@ -219,15 +219,14 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
     <SessionHeader description={recap} repository={sandbox.repository_path || ''}
       headless={{ integration, progress, agents: archive ? undefined
         : <ConversationAgents participants={snapshot?.participants} selection={sandbox.agent_selection} catalog={catalog} />,
-        state: archive ? "Read-only history" : retained ? "Sandbox unavailable"
+        state: archive ? "Read-only history"
           : failed || snapshot?.status === "failed" ? "Failed" : snapshot?.status === "stopped" ? "Stopped" : undefined }}
       title={<SessionTitleMenu id={sandbox.id} title={title} titleRef={setTitleElement} rename={renamer}
         recap={editableRecap ? recapSetting : undefined} messenger={messenger} filters={filter} filtersActive={filter ? filters.hidden.size > 0 : undefined}
         about={aboutSandbox(sandbox, workspace, snapshot?.participants.map(participant => ({ role: participant.role, ...currentSelection(participant) })), snapshot)}
         deleteAction={readOnly ? undefined : close => <DeleteSandboxMenuItem sandbox={sandbox}
-          onDelete={() => { close(); onDelete(); }} />} />} metadata={<SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />} actions={retained
-      ? <Button appearance="compact" variant="secondary" onClick={onDismiss}>Dismiss history</Button>
-      : archive ? <Button appearance="compact" variant="secondary" onClick={onReturnToConversation}>Back to conversation</Button>
+          onDelete={() => { close(); onDelete(); }} />} />} metadata={<SandboxBadge sandbox={sandbox} className="header-sandbox-badge" />} actions={archive && !deleted
+      ? <Button appearance="compact" variant="secondary" onClick={onReturnToConversation}>Back to conversation</Button>
       : undefined} />
     {task && (customTitle || titleClipped) && <div className="overview-body headless-task-overflow" data-custom-title={customTitle || undefined}>
       <p className="session-recap" dir="auto" aria-hidden={customTitle ? undefined : true}>{task}</p>

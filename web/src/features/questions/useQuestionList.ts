@@ -17,6 +17,12 @@ function without<Value>(entries: ReadonlyMap<string, Value>, key: string) {
   return rest.delete(key) ? rest : entries;
 }
 
+/** An agent can ask, or something it asked still needs the user. `without`: a sandbox that is being deleted. */
+export function questionsAvailable(sessions: readonly Session[], { list, missed }: Pick<QuestionState, "list" | "missed">, without?: string) {
+  return sessions.some(session => session.id !== without && session.asks_questions && session.status !== "deleted")
+    || [...list?.open ?? [], ...list?.pending ?? [], ...missed].some(question => question.session_id !== without);
+}
+
 export function useQuestionList(sessions: readonly Session[], workspace?: QuestionSignals): QuestionState {
   const [list, setList] = useState<CardList>();
   const [failed, setFailed] = useState(false);
@@ -100,8 +106,7 @@ export function useQuestionList(sessions: readonly Session[], workspace?: Questi
     for (const item of list?.pending ?? []) keys.add(keyOf(item));
     return keys;
   }, [list, answers.local]);
-  const available = sessions.some(session => session.asks_questions && session.status !== "deleted")
-    || Boolean(list?.open.length || list?.pending.length) || missed.length > 0;
+  const available = questionsAvailable(sessions, { list, missed });
   const { held, waiting, undoProblem, lateUndoKey } = answers;
   const more = Math.max(0, answers.count - 1);
   return useMemo(() => {
