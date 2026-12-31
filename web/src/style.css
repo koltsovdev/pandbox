@@ -178,6 +178,7 @@ th { color: var(--color-muted); font-size: .72rem; text-transform: uppercase; }
 .deletion-entries { display: contents; }
 .deletion-entries-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .2rem .8rem; margin-bottom: .45rem; }
 .deletion-dialog .mantine-Modal-body .deletion-entries-head p { margin: 0; }
+.deletion-repository { color: var(--color-text); font-weight: 600; overflow-wrap: anywhere; }
 .deletion-entries-head .ui-button { padding-block: .3rem; }
 .deletion-dialog .mantine-Modal-body > .deletion-entries > .change-list { flex: 0 1 auto; min-height: 4.5rem; margin: 0 0 1rem; overflow: hidden auto; overscroll-behavior: contain; list-style: none; }
 .deletion-entries .change-list li { min-width: 0; overflow-wrap: anywhere; }

@@ -113,14 +113,14 @@ describe('launch conversation history', () => {
     expect(stream).not.toHaveBeenCalled();
   });
 
-  it.each(['service-controlled', 'retained', 'archive', 'stopped'] as const)('keeps %s conversations read-only', async kind => {
+  it.each(['service-controlled', 'archive', 'stopped'] as const)('keeps %s conversations read-only', async kind => {
     const { snapshot } = mockHistory(current);
     snapshot.mockResolvedValue({ conversation: {
       id: kind === 'archive' ? older.id : current.id, session_id: sandbox.id, state_seq: 0,
       status: kind === 'stopped' ? 'stopped' : 'active', service_controlled: kind === 'service-controlled',
       participants: [{ role: 'primary', generation: 1, agent: { kind: 'codex', model: 'fixture' } }],
     } });
-    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} retained={kind === 'retained'}
+    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()}
       historyId={kind === 'archive' ? older.id : undefined} />);
     await screen.findByRole('region', { name: 'Conversation events' });
     await waitFor(() => expect(snapshot).toHaveBeenCalled());
@@ -128,23 +128,26 @@ describe('launch conversation history', () => {
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   });
 
-  it.each([['stopped', 'Stopped'], ['failed', 'Failed'], ['retained', 'Sandbox unavailable']] as const)('shows the agents of a %s conversation beside its state', async (kind, state) => {
+  it.each([['stopped', 'Stopped'], ['failed', 'Failed']] as const)('shows the agents of a %s conversation beside its state', async (kind, state) => {
     const { snapshot } = mockHistory(current);
     snapshot.mockResolvedValue({ conversation: {
-      id: current.id, session_id: sandbox.id, state_seq: 0, status: kind === 'retained' ? 'active' : kind,
+      id: current.id, session_id: sandbox.id, state_seq: 0, status: kind,
       participants: [
         { role: 'primary', generation: 1, agent: { kind: 'codex', model: 'GPT-6.2 Sol', effort: 'High' }, context: { used: 65_600, window: 200_000 } },
         { role: 'peer', generation: 1, agent: { kind: 'claude', model: 'Opus 5.6', effort: 'High' } },
       ],
     } });
-    const dismiss = vi.fn();
-    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} retained={kind === 'retained'} onDismiss={dismiss} />);
+    render(<HeadlessSandboxView sandbox={sandbox} onDelete={vi.fn()} />);
     expect(await screen.findByText('Peer')).toBeVisible();
     expect(screen.getByLabelText('Agents')).toHaveTextContent('PrimaryGPT-6.2 Sol· High66k / 200kPeerOpus 5.6· High');
     expect(screen.getByText(state, { exact: true })).toBeVisible();
-    if (kind === 'retained') fireEvent.click(screen.getByText('Dismiss history'));
-    else expect(screen.queryByText('Dismiss history')).not.toBeInTheDocument();
-    expect(dismiss).toHaveBeenCalledTimes(kind === 'retained' ? 1 : 0);
+  });
+
+  it.each([['ready', 1], ['deleted', 0]] as const)('leads from an archive back to the conversation of a %s sandbox', async (status, buttons) => {
+    mockHistory(current);
+    render(<HeadlessSandboxView sandbox={{ ...sandbox, status }} onDelete={vi.fn()} historyId={older.id} />);
+    expect(await screen.findByText('Read-only history')).toBeVisible();
+    expect(screen.queryAllByRole('button', { name: 'Back to conversation' })).toHaveLength(buttons);
   });
 
   it('inserts a multiline transcript as editable text and waits for Send', async () => {

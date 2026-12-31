@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ClosedQuestion as Closed, Session } from "../../api";
 import { Button } from "../../ui/Button";
 import type { AnswerVoice } from "./AnswerField";
+import type { DeletionOutcome } from "./DeckNotice";
 import { QuestionDeck } from "./QuestionDeck";
 import { QuestionGallery } from "./QuestionGallery";
 import { QuestionOutcome } from "./QuestionOutcome";
@@ -43,12 +44,13 @@ function ClosedQuestion({ question, now, session, sessionsReady, onOpen }: {
   </article>;
 }
 
-export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, onOpen }: {
+export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, deletion, onOpen }: {
   sessions: readonly Session[]; onOpen: (session: Session) => void; voice?: AnswerVoice;
   /** False until all sandboxes are known. */
   sessionsReady?: boolean;
   /** The number of the question to open the deck at. */
   wanted?: number;
+  deletion?: DeletionOutcome;
 }) {
   const { list, available, failed, reload } = useQuestions();
   const [view, setView] = useState<"open" | "answered">("open");
@@ -70,7 +72,7 @@ export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, o
   </p>;
   if (list && available && view === "open") return <div className="questions-page" data-deck>
     {failure}
-    <QuestionDeck sessions={sessions} wanted={wanted} now={now} voice={voice} onOpen={onOpen} onAnswered={() => setView("answered")} />
+    <QuestionDeck sessions={sessions} wanted={wanted} now={now} voice={voice} deletion={deletion} onOpen={onOpen} onAnswered={() => setView("answered")} />
   </div>;
   return <div className="questions-page">
     <header className="questions-header">

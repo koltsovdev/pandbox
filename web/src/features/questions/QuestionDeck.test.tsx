@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { api } from "../../api";
 import { harness } from "../voice/voice.test.fixtures";
 import { selectThumbnailAction, thumbnailActionProperty } from "./QuestionGallery";
-import { card, closedOf, drafts, front, later, limit, listOf, pendingOf, refusal, renderQuestions, wait } from "./questions.test.fixtures";
+import { card, closedOf, drafts, front, later, limit, listOf, pendingOf, refusal, renderQuestions, session, wait } from "./questions.test.fixtures";
 
 const field = () => card().getByLabelText("Your own answer");
 const key = (key: string, target: Element | Window = window) => fireEvent.keyDown(target, { key });
@@ -800,6 +800,28 @@ it("shows the draft as missed only when the remote answer executes", async () =>
   expect(screen.getByText("Answered on another device")).toBeVisible();
   expect(card().getByText("Local")).toBeVisible();
   expect(card().getByText("Your answer was not sent:")).toBeVisible();
+});
+
+it("shows the latest notice for three seconds before a deletion that failed", async () => {
+  const { ready, serve, app, onOpen } = renderQuestions();
+  await ready();
+  const undeleted = { ...session, id: "s2", display_identity: { name: "dubai" } } as typeof session;
+  act(() => app.showDeletion({ undeleted }));
+  expect(screen.getByRole("alert")).toHaveTextContent("Sandbox dubai wasn’t deleted");
+  fireEvent.change(field(), { target: { value: "Local" } });
+  await serve(listOf([drafts], [closedOf(limit, { state: "answered", choice: 1, choice_label: "Refuse at once" })]));
+  expect(screen.getByText("Answered on another device")).toBeVisible();
+  expect(screen.queryByText(/wasn’t deleted/)).toBeNull();
+  await wait(3000);
+  expect(screen.queryByText("Answered on another device")).toBeNull();
+  act(() => app.showDeletion({ undeleted, deleted: {} }));
+  expect(screen.getByText("Sandbox was deleted")).toBeVisible();
+  act(() => app.showDeletion({ undeleted }));
+  await wait(3000);
+  fireEvent.click(screen.getByRole("button", { name: "Show" }));
+  expect(onOpen).toHaveBeenCalledWith(undeleted);
+  act(() => app.showDeletion(undefined));
+  expect(screen.getByText("Answered on another device")).toBeVisible();
 });
 
 it.each(["key", "swipe", "click"])("guards a remote card change against an accidental %s without blocking navigation", async input => {

@@ -10,6 +10,7 @@ import { isFront } from "./CardFrame";
 import { DeckCard, swipedChoice, type DeckCardProps } from "./DeckCard";
 import { cardSelection } from "./cardSelection";
 import { DeckFooter } from "./DeckFooter";
+import { DeckNotice, type DeletionOutcome } from "./DeckNotice";
 import { MergeCard } from "./MergeCard";
 import { actionAnswer, isMerge, isWaiting, mergeAndDeleteChoice, mergeLabels, type OpenCard } from "./mergeDecision";
 import { isAnswer, keyOf, matchesAnswer, useQuestions } from "./questionsContext";
@@ -43,8 +44,8 @@ export type DeckItem = { key: string; question: OpenCard; missed?: boolean; pend
 type Leaving = { key: string; to: "left" | "right" | "up"; unfolded: boolean };
 
 /** The open questions as a deck: one card at a time, answered or passed. */
-export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered }: {
-  sessions: readonly Session[]; wanted?: number; now: number; voice?: AnswerVoice;
+export function QuestionDeck({ sessions, wanted, now, voice, deletion, onOpen, onAnswered }: {
+  sessions: readonly Session[]; wanted?: number; now: number; voice?: AnswerVoice; deletion?: DeletionOutcome;
   onOpen: (session: Session) => void; onAnswered: () => void;
 }) {
   const { list, missed, away, held, waiting, errors, drafts, answer, undo } = useQuestions();
@@ -343,13 +344,13 @@ export function QuestionDeck({ sessions, wanted, now, voice, onOpen, onAnswered 
       </div>}
     </div>
     <DeckFooter cards={cards} currentKey={currentKey} dictating={dictating} onUndo={takeBack} onShow={select}>
-      {current?.pending?.kind === "answer" && <p role="status">Answer pending on another device</p>}
-      {current?.missed && list?.closed.some(item => keyOf(item) === keyOf(current.question) && item.state === "answered") &&
-        <p role="status">Answered on another device</p>}
-      {current && !current.missed && !current.pending && <p className="deck-keys" aria-hidden="true">
-        {swipe ? <><kbd>←</kbd> No <kbd>→</kbd> Yes</> : choices > 0 && <><kbd>1</kbd>–<kbd>{choices}</kbd> choose</>}
-        {several && <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>}
-      </p>}
+      <DeckNotice pending={current?.pending?.kind === "answer"} deletion={deletion} dictating={dictating} onOpen={onOpen}
+        answered={current?.missed && list?.closed.some(item => keyOf(item) === keyOf(current.question) && item.state === "answered") ? currentKey : undefined}>
+        {current && !current.missed && !current.pending && <p className="deck-keys" aria-hidden="true">
+          {swipe ? <><kbd>←</kbd> No <kbd>→</kbd> Yes</> : choices > 0 && <><kbd>1</kbd>–<kbd>{choices}</kbd> choose</>}
+          {several && <span><kbd>↑</kbd><kbd>↓</kbd> browse</span>}
+        </p>}
+      </DeckNotice>
     </DeckFooter>
   </div>;
 }
