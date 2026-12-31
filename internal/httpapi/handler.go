@@ -410,8 +410,45 @@ func setGzipHeaders(h http.Header, size int) {
 
 var hashedAsset = regexp.MustCompile(`^assets/(.*/)?[^/]+-[a-zA-Z0-9_-]{8}\.[^/]+$`)
 
+// pageViewer is the frame in which the app shows an HTML file of an agent. That
+// page runs its scripts, so this file has a policy of its own. The policy is
+// written once, in the file, and the header repeats it.
+const pageViewer = "page-viewer.html"
+
+var pageViewerPolicy = regexp.MustCompile(`<meta http-equiv="Content-Security-Policy" content="([^"]+)">`)
+
+// pageViewerHandler answers 404 for a build without the file or without its
+// policy: index.html must never stand in for it.
+func pageViewerHandler(root fs.FS) http.Handler {
+	page, err := fs.ReadFile(root, pageViewer)
+	policy := pageViewerPolicy.FindSubmatch(page)
+	if err != nil || policy == nil {
+		return http.HandlerFunc(http.NotFound)
+	}
+	compressed := gzipBytes(page, gzip.NewWriter(io.Discard))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", string(policy[1])+"; frame-ancestors 'self'; sandbox allow-scripts")
+		h.Del("X-Frame-Options") // frame-ancestors admits the app
+		// A policy of content does not cover WebRTC; browsers that know this header do.
+		h.Set("Connection-Allowlist", "()")
+		h.Set("X-DNS-Prefetch-Control", "off")
+		h.Set("Cache-Control", "no-store")
+		// A part of the page is of no use, and it would refuse the compressed one.
+		r = r.Clone(r.Context())
+		r.Header.Del("Range")
+		data := page
+		if negotiateGzip(h, r) {
+			data = compressed
+			setGzipHeaders(h, len(data))
+		}
+		http.ServeContent(w, r, pageViewer, time.Time{}, bytes.NewReader(data))
+	})
+}
+
 func spaHandler(webDir string) http.Handler {
 	root := os.DirFS(webDir)
+	viewer := pageViewerHandler(root)
 	// Bound the cache by the built files, never by requested URLs. SPA routes
 	// share the same index, and concurrent first reads compress it only once.
 	compressed := make(map[string]func() ([]byte, error))
@@ -432,6 +469,10 @@ func spaHandler(webDir string) http.Handler {
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+		if name == pageViewer {
+			viewer.ServeHTTP(w, r)
+			return
+		}
 		info, err := fs.Stat(root, name)
 		if err != nil || !info.Mode().IsRegular() {
 			if name == "assets" || strings.HasPrefix(name, "assets/") {

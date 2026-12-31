@@ -1,10 +1,12 @@
 // The server sends every file as application/octet-stream, so the group comes
 // from the name and, for images, from the first bytes of the content.
-export type AttachmentKind = "image" | "text" | "file";
+export type AttachmentKind = "image" | "text" | "page" | "file";
 
 const imageExtensions = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
-// Text is shown as text in a <pre>, never as markup. SVG and HTML are not here:
-// they are downloaded only.
+// Pages run only inside the closed frame of AttachmentPage.
+const pageExtensions = new Set(["html", "htm"]);
+// Text is shown as text in a <pre>, never as markup. SVG is not here: it is
+// downloaded only.
 const textExtensions = new Set([
   "txt", "text", "log", "out", "err", "md", "markdown", "rst", "adoc",
   "json", "jsonl", "ndjson", "csv", "tsv", "yaml", "yml", "toml", "ini", "cfg", "conf", "properties", "env",
@@ -22,6 +24,7 @@ function extension(name: string) {
 export function attachmentKind(name: string): AttachmentKind {
   const type = extension(name);
   if (imageExtensions.has(type)) return "image";
+  if (pageExtensions.has(type)) return "page";
   return textExtensions.has(type) || (!type && textNames.has(name.toLowerCase())) ? "text" : "file";
 }
 
@@ -59,6 +62,8 @@ export type AttachmentFile = {
   name: string;
   size?: number;
   caption?: string;
+  // Sent by the owner, not by an agent.
+  own?: boolean;
   // Not uploaded yet from this browser: shown, not opened. "uploading" is in
   // progress; "waiting" and "failed" are not.
   upload?: UploadState;
@@ -71,6 +76,7 @@ export type Preview =
   | { state: "loading" }
   | { state: "image"; blob: Blob; url: string }
   | { state: "text"; blob: Blob; text: string; truncated: boolean }
+  | { state: "page"; blob: Blob; html: string }
   // Loaded, but its bytes are not a raster image or not text.
   | { state: "none"; blob: Blob }
   // Fetched for a thumbnail but too large to keep: only its size is kept, and

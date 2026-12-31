@@ -1,5 +1,6 @@
 import { IconChevronLeft, IconChevronRight, IconDownload, IconMinus, IconPlus, IconX, IconZoomReset } from "@tabler/icons-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AttachmentPage } from "./AttachmentPage";
 import { attachmentDescription, AttachmentThumbnail } from "./AttachmentThumbnail";
 import { attachmentKind, textPreviewBytes, type AttachmentFile, type Preview } from "./attachmentTypes";
 import { Button } from "./Button";
@@ -25,7 +26,9 @@ type ViewerProps = {
   onImageError: () => void;
 };
 
-function Stage({ file, preview, downloading, onRetry, onDownload }: Pick<ViewerProps, "preview" | "downloading" | "onRetry" | "onDownload"> & { file: AttachmentFile }) {
+function Stage({ file, preview, downloading, onRetry, onDownload, onClose }: Pick<ViewerProps, "preview" | "downloading" | "onRetry" | "onDownload" | "onClose"> & { file: AttachmentFile }) {
+  const [silentPage, setSilentPage] = useState<string>();
+  const silent = silentPage === file.key;
   const kind = attachmentKind(file.name);
   const missing = file.unavailable || preview?.state === "missing";
   if (kind !== "file" && !missing && !file.upload && (!preview || preview.state === "loading" || preview.state === "large")) {
@@ -39,20 +42,23 @@ function Stage({ file, preview, downloading, onRetry, onDownload }: Pick<ViewerP
       </p>}
     </div>;
   }
+  if (preview?.state === "page" && !silent) {
+    return <AttachmentPage key={file.key} name={file.name} html={preview.html} onClose={onClose} onSilent={() => setSilentPage(file.key)} />;
+  }
+  const failed = preview?.state === "failed" || silent;
   const message = missing ? file.caption ? "Image unavailable" : "File unavailable"
     : file.upload === "uploading" ? "This file is still uploading."
     : file.upload ? "Not uploaded"
-    : preview?.state === "failed" ? "Couldn’t load this file."
+    : failed ? "Couldn’t load this file."
     : kind === "image" ? "This file can’t be shown as an image."
     : kind === "text" ? "This file isn’t plain text."
     : "No preview for this file type.";
-  const failed = preview?.state === "failed";
   return <div className="ui-attachment-viewer-placeholder">
     <AttachmentThumbnail file={file} size="large" />
     <strong dir="auto">{file.caption || file.name}</strong>
     <span>{attachmentDescription(file, preview)}</span>
     <p role={failed || missing ? "alert" : undefined}>{message}</p>
-    {failed ? <Button onClick={onRetry}>Retry</Button>
+    {failed ? <Button onClick={silent ? () => setSilentPage(undefined) : onRetry}>Retry</Button>
       : !missing && !file.upload && <Button onClick={onDownload} disabled={downloading === "waiting"}>
         {downloading === "waiting" ? "Downloading…" : "Download"}
       </Button>}
@@ -94,7 +100,8 @@ export function AttachmentViewer(props: ViewerProps) {
     <header className="ui-attachment-viewer-header">
       <div className="ui-attachment-viewer-title">
         <strong dir="auto" title={title}>{title}</strong>
-        <span>{loadingImage && <span role="status">Loading… · </span>}{attachmentDescription(file, preview)}{zoom && ` · ${zoom.dimensions}`}{files.length > 1 && ` · ${index + 1} of ${files.length}`}</span>
+        <span>{loadingImage && <span role="status">Loading… · </span>}{attachmentKind(file.name) !== "page" ? attachmentDescription(file, preview)
+          : file.own ? "Page you sent" : "Page from the agent"}{zoom && ` · ${zoom.dimensions}`}{files.length > 1 && ` · ${index + 1} of ${files.length}`}</span>
       </div>
       {zoom && <div className="ui-image-zoom">
         <Button appearance="icon" variant="secondary" aria-label="Zoom out" disabled={!zoom.canShrink} onClick={() => zoom.change(zoomOutFactor)}>

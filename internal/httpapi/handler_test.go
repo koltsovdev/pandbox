@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -655,6 +656,88 @@ func TestSPARepresentations(t *testing.T) {
 	part := request("GET", "assets/audio.mp3", "gzip", "Range", "bytes=0-2")
 	if part.Code != http.StatusPartialContent || part.Body.String() != "xxx" || part.Header().Get("Content-Encoding") != "" {
 		t.Fatalf("audio range = %d %v", part.Code, part.Header())
+	}
+}
+
+// testdata/page-viewer-headers.json is what the browser tests serve the frame
+// with, so it must stay exactly what the server sends.
+func TestPageViewer(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/page-viewer-headers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want map[string]string
+	if err := json.Unmarshal(raw, &want); err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile("../../web/public/page-viewer.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	get := func(webDir, target, encoding string, headers ...string) *httptest.ResponseRecorder {
+		t.Helper()
+		handler, err := NewHandler(readyHandlerConfig(NewReadiness(), webDir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set("Accept-Encoding", encoding)
+		for i := 0; i < len(headers); i += 2 {
+			req.Header.Set(headers[i], headers[i+1])
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	future := time.Now().UTC().Add(24 * time.Hour).Format(http.TimeFormat)
+	for _, encoding := range []string{"", "gzip"} {
+		for _, headers := range [][]string{nil, {"Range", "bytes=0-9"}, {"If-Modified-Since", future}} {
+			rec := get("../../web/public", "/page-viewer.html", encoding, headers...)
+			body := rec.Body.String()
+			if encoding == "gzip" {
+				body = decodedGzip(t, rec)
+			}
+			if rec.Code != http.StatusOK || body != string(page) || rec.Header().Get("Content-Encoding") != encoding {
+				t.Fatalf("%q %v = %d %v", encoding, headers, rec.Code, rec.Header())
+			}
+			got := rec.Header().Clone()
+			for _, name := range []string{"Accept-Ranges", "Content-Encoding", "Content-Length", "Vary", "X-Request-ID"} {
+				got.Del(name)
+			}
+			for name, value := range want {
+				if values := got.Values(name); !slices.Equal(values, []string{value}) {
+					t.Errorf("%q %v: %s = %q, want %q", encoding, headers, name, values, value)
+				}
+				got.Del(name)
+			}
+			if len(got) != 0 {
+				t.Errorf("%q %v: other headers %v", encoding, headers, got)
+			}
+		}
+	}
+
+	// Nothing else may answer in its place, and no other path loses its policy.
+	dir := t.TempDir()
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("index.html", "<!doctype html><div>home</div>")
+	missing := get(dir, "/page-viewer.html", "gzip")
+	write("page-viewer.html", "<!doctype html><script></script>")
+	for name, rec := range map[string]*httptest.ResponseRecorder{"missing": missing, "without a policy": get(dir, "/page-viewer.html", "gzip")} {
+		if rec.Code != http.StatusNotFound || rec.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s = %d %v", name, rec.Code, rec.Header())
+		}
+	}
+	for _, target := range []string{"/", "/index.html", "/workspace/page-viewer.html"} {
+		rec := get(dir, target, "")
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "home") || rec.Header().Get("X-Frame-Options") != "DENY" ||
+			!strings.HasPrefix(rec.Header().Get("Content-Security-Policy"), "default-src 'self'") || rec.Header().Get("Connection-Allowlist") != "" {
+			t.Errorf("%s = %d %v", target, rec.Code, rec.Header())
+		}
 	}
 }
 

@@ -29,6 +29,25 @@ button.ui-attachment:hover { border-color: var(--color-control); background: var
 button.ui-attachment:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 button.ui-attachment[aria-busy="true"] { cursor: progress; }
 .ui-attachment[data-state] { color: var(--color-secondary); }
+/* One card, two buttons: the card opens the file, the round one saves it. */
+.ui-attachment-pair { position: relative; width: 15.5rem; max-width: 100%; }
+.ui-attachment-pair > .ui-attachment { width: 100%; padding-inline-end: 3.1rem; }
+.ui-attachment-pair .ui-attachment-meta b { color: var(--color-accent); font-weight: 600; }
+.ui-attachment-pair > .ui-button[data-appearance="icon"] {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: .55rem;
+  width: 2.1rem;
+  height: 2.1rem;
+  margin-block: auto;
+  border-radius: 50%;
+  background: var(--color-subtle);
+}
+.ui-attachment-pair > .ui-button[data-appearance="icon"]:hover { background: var(--color-hover); }
+.ui-attachment-pair > .ui-button[aria-disabled="true"] { cursor: progress; opacity: .5; }
+@media (hover: none) {
+  .ui-attachment-pair > .ui-button[data-appearance="icon"] { inset-inline-end: .35rem; width: 2.5rem; height: 2.5rem; }
+}
 .ui-attachment-thumbnail {
   display: grid;
   flex: 0 0 2.6rem;
@@ -119,6 +138,14 @@ button.ui-attachment[aria-busy="true"] { cursor: progress; }
   color: var(--color-secondary);
   font-size: .8rem;
 }
+/* A page fills the stage. Next to the arrows of a message with several files it keeps the side margins. */
+.ui-attachment-viewer-stage:has(> .ui-attachment-viewer-page) { padding-block: 0; }
+.ui-attachment-viewer-stage:has(> .ui-attachment-viewer-page):not(:has(> .ui-attachment-viewer-step)) { padding: 0; }
+.ui-attachment-viewer-page { display: flex; width: 100%; height: 100%; flex-direction: column; background: var(--color-raised); }
+/* White in both themes, like a page in a browser. */
+.ui-attachment-viewer-page > iframe { width: 100%; min-height: 0; flex: 1; border: 0; background: var(--neutral-paper); }
+.ui-attachment-viewer-page > iframe:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
+.ui-attachment-viewer-page > .ui-attachment-viewer-note { line-height: 1.35; text-align: center; }
 .ui-attachment-viewer-status { margin: 0; color: var(--neutral-paper); }
 .ui-attachment-viewer-placeholder {
   display: grid;
@@ -151,7 +178,7 @@ button.ui-attachment[aria-busy="true"] { cursor: progress; }
 .ui-attachment-viewer-step[data-direction="next"] { right: .6rem; }
 
 @media (max-width: 480px) {
-  .ui-attachment { width: 100%; }
+  .ui-attachment, .ui-attachment-pair { width: 100%; }
   .ui-attachments > li { flex: 1 1 100%; }
   .ui-attachment-viewer-header { padding-inline: .75rem .25rem; gap: .25rem; }
   .ui-attachment-viewer-download > span {
@@ -170,6 +197,8 @@ button.ui-attachment[aria-busy="true"] { cursor: progress; }
     background: transparent;
   }
   .ui-attachment-viewer-stage { padding: .75rem; }
+  /* The arrows are below the page here. */
+  .ui-attachment-viewer-stage:has(> .ui-attachment-viewer-page) { padding-inline: 0; }
   .ui-attachment-viewer-stage > .ui-attachment-viewer-step { top: auto; bottom: .75rem; transform: none; }
   .ui-attachment-viewer-step[data-direction="previous"] { left: calc(50% - 3.5rem); }
   .ui-attachment-viewer-step[data-direction="next"] { right: calc(50% - 3.5rem); }
@@ -229,6 +258,7 @@ button.ui-attachment[aria-busy="true"] { cursor: progress; }
 @media (max-width: 760px) {
   .ui-image-zoom, .ui-attachment-viewer-stage:has(+ .ui-image-strip) > .ui-attachment-viewer-step { display: none; }
   .ui-attachment-viewer-stage:has(+ .ui-image-strip), .ui-attachment-viewer-stage[data-kind="image"] { padding: .75rem; }
+  .ui-attachment-viewer-stage:has(+ .ui-image-strip):has(> .ui-attachment-viewer-page) { padding: 0; }
   .ui-image-strip { gap: .25rem; padding-inline: .5rem; }
   .ui-image-strip .ui-attachment-thumbnail { width: 3.25rem; height: 2.5rem; }
 }

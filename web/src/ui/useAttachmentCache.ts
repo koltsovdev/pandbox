@@ -73,6 +73,8 @@ async function readPreview(file: AttachmentFile, request: FileRequest): Promise<
     const type = rasterImageType(await bytes(blob, 16));
     return type ? { state: "image", blob, url: await dataURL(new Blob([blob], { type }), signal) } : { state: "none", blob };
   }
+  // Always UTF-8, whatever the page declares: srcdoc takes decoded text.
+  if (kind === "page") return { state: "page", blob, html: new TextDecoder().decode(await blob.arrayBuffer()) };
   if (kind === "text") {
     const head = await bytes(blob, textPreviewBytes);
     if (looksBinary(head)) return { state: "none", blob };

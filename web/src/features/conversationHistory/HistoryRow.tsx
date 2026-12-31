@@ -166,11 +166,11 @@ type FileLink = { name: string; storageName?: string; size?: number; seq?: numbe
 
 const missingFile = (error: unknown) => error instanceof APIError && (error.status === 404 || error.status === 400);
 
-function Files({ files, sandbox, conversation, active }: { files: readonly FileLink[]; sandbox: string; conversation: string; active: boolean }) {
+function Files({ files, sandbox, conversation, active, own }: { files: readonly FileLink[]; sandbox: string; conversation: string; active: boolean; own?: boolean }) {
   if (!files.length) return null;
   return <Attachments isMissing={missingFile} files={files.map((file, index): AttachmentFile => ({
     key: `${file.seq ?? file.storageName ?? file.name}:${index}`,
-    name: file.name, size: file.size, upload: file.upload, unavailable: !active,
+    name: file.name, size: file.size, upload: file.upload, unavailable: !active, own,
     fetch: signal => file.seq === undefined
       ? api.sessionFile(sandbox, file.storageName ?? file.name, signal)
       : api.conversationFile(conversation, file.seq, signal),
@@ -220,7 +220,7 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
     {from && to ? <div className="history-byline"><strong>{from} → {to}</strong></div>
       : showRecipient && to && <div className="history-muted">To {to}</div>}
     {body && <CardContent id={row.key} expansion={expansion}><Markdown text={body} /></CardContent>}
-    <Files files={files} sandbox={sandbox} conversation={event.conversation_id} active={active} />
+    <Files files={files} sandbox={sandbox} conversation={event.conversation_id} active={active} own={event.type === "user.input"} />
   </>;
 }
 
