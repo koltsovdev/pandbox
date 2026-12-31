@@ -45,23 +45,26 @@ type VoiceStatus struct {
 // workspace stream: the session list row. It is its own allowlist, smaller
 // than Session; the details are read with GET /v1/sessions/{id}.
 type SessionCard struct {
-	ID              string        `json:"id"`
-	Title           string        `json:"title,omitempty"`
-	DisplayTitle    string        `json:"display_title"`
-	CanRename       bool          `json:"can_rename,omitempty"`
-	TitleTruncated  bool          `json:"title_truncated,omitempty"`
-	Status          string        `json:"status"`
-	LaunchMode      string        `json:"launch_mode"`
-	SessionMode     string        `json:"session_mode,omitempty"`
-	ViewRevision    int64         `json:"view_revision"`
-	CreatedAt       time.Time     `json:"created_at"`
-	UpdatedAt       time.Time     `json:"updated_at"`
-	LastActivityAt  *time.Time    `json:"last_activity_at,omitempty"`
-	DisplayIdentity *CardIdentity `json:"display_identity,omitempty"`
-	RepositoryPath  string        `json:"repository_path,omitempty"`
-	ProfileID       string        `json:"profile_id,omitempty"`
-	AgentSelection  *CardAgent    `json:"agent_selection,omitempty"`
-	Recap           *CardRecap    `json:"recap,omitempty"`
+	ID             string `json:"id"`
+	Title          string `json:"title,omitempty"`
+	DisplayTitle   string `json:"display_title"`
+	CanRename      bool   `json:"can_rename,omitempty"`
+	TitleTruncated bool   `json:"title_truncated,omitempty"`
+	Status         string `json:"status"`
+	LaunchMode     string `json:"launch_mode"`
+	SessionMode    string `json:"session_mode,omitempty"`
+	// SessionIntegration says where the conversation is written from, for
+	// example telegram. A terminal session has none.
+	SessionIntegration string        `json:"session_integration,omitempty"`
+	ViewRevision       int64         `json:"view_revision"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UpdatedAt          time.Time     `json:"updated_at"`
+	LastActivityAt     *time.Time    `json:"last_activity_at,omitempty"`
+	DisplayIdentity    *CardIdentity `json:"display_identity,omitempty"`
+	RepositoryPath     string        `json:"repository_path,omitempty"`
+	ProfileID          string        `json:"profile_id,omitempty"`
+	AgentSelection     *CardAgent    `json:"agent_selection,omitempty"`
+	Recap              *CardRecap    `json:"recap,omitempty"`
 	// ChatAvailable says the session has a chat (it is headless); whether
 	// a message can be sent is the conversation's own answer.
 	ChatAvailable     bool          `json:"chat_available"`
@@ -165,6 +168,7 @@ type SessionLive struct {
 	ServiceControlled bool
 	OpenQuestions     []int64
 	Mode              string
+	Integration       string
 	LastActivityAt    *time.Time
 	// ActivityFailed: the conversation activity read failed.
 	ActivityFailed bool
@@ -277,6 +281,7 @@ func (b SessionBase) Card(live SessionLive) SessionCard {
 	card.ServiceControlled = live.ServiceControlled
 	card.OpenQuestions = append([]int64(nil), live.OpenQuestions[:min(len(live.OpenQuestions), CardOpenQuestions)]...)
 	card.SessionMode = Code(live.Mode)
+	card.SessionIntegration = Code(live.Integration)
 	card.LastActivityAt = live.LastActivityAt
 	card.Presentation = b.facts.presentation(live)
 	return card

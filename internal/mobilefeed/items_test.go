@@ -207,6 +207,18 @@ func TestFeedFileExportDimensions(t *testing.T) {
 	}
 }
 
+// A file is shown with the replies of the agent that sent it.
+func TestFeedFileExportVisibility(t *testing.T) {
+	for role, want := range map[c.Role]string{c.Primary: v.FeedShowPrimary, c.Peer: v.FeedShowPeer, "": v.FeedShowSystem} {
+		var j journal
+		j.add(c.EventAgentFileExport, map[string]any{"name": "report.pdf", "size": 123}).Role = role
+		items := j.answer(t, Query{}).(v.FeedPage).Items
+		if len(items) != 1 || !slices.Equal(items[0].Visibility.AllOf, []string{want}) || items[0].Role != string(role) {
+			t.Errorf("file of %q = %+v, want visibility %s", role, items, want)
+		}
+	}
+}
+
 func TestFeedQuestionURL(t *testing.T) {
 	const link = "https://example.invalid/team/project/pull/4"
 	for _, tc := range []struct{ phase, first, last, want string }{

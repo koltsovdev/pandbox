@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/chatintegrations"
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/observability"
@@ -177,6 +178,48 @@ func TestMobileAndWebChangesStayApart(t *testing.T) {
 			}
 			if frames := numbered(decodeMobile(t, available(t, device))); len(frames) != 0 {
 				t.Fatalf("web-only change %d reached the device: %+v", i, frames)
+			}
+		}
+	})
+}
+
+// A device learns where a conversation is written from when that changes. A
+// terminal session has no such field.
+func TestMessengerLinkReachesADevice(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := standWorkspace()
+		link := func(value chatintegrations.ConversationIntegration) func(*standSource) {
+			return func(source *standSource) {
+				v := source.conversations["headless"]
+				v.Integration = value
+				source.conversations["headless"] = v
+			}
+		}
+		source.change(link(chatintegrations.IntegrationNone))
+		s := newStand(t, source)
+		device := s.mustSubscribe("device")
+		snapshot := make(map[string]string)
+		for _, frame := range decodeMobile(t, available(t, device)) {
+			if frame.Kind == "session" {
+				snapshot[frame.ID] = string(frame.Data)
+			}
+		}
+		if !strings.Contains(snapshot["headless"], `"session_integration":"none"`) {
+			t.Fatalf("headless card: %s", snapshot["headless"])
+		}
+		if card := snapshot["interactive"]; card == "" || strings.Contains(card, "session_integration") {
+			t.Fatalf("terminal card: %q", card)
+		}
+		for _, value := range []chatintegrations.ConversationIntegration{
+			chatintegrations.IntegrationTelegram, chatintegrations.IntegrationMattermost, chatintegrations.IntegrationNone,
+		} {
+			source.change(link(value))
+			s.manager.Invalidate("owner")
+			s.flush()
+			frames := numbered(decodeMobile(t, available(t, device)))
+			if len(frames) != 1 || frames[0].Type != "resource.upsert" || frames[0].ID != "headless" ||
+				!strings.Contains(string(frames[0].Data), `"session_integration":"`+string(value)+`"`) {
+				t.Fatalf("%s: device frames = %+v", value, frames)
 			}
 		}
 	})

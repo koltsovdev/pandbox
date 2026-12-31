@@ -557,7 +557,8 @@ paths:
         when a session with open questions disappears. A
         session card is id, display_title (always present, as in MobileSession),
         title and title_truncated (512 bytes), can_rename (absent means false), status,
-        launch_mode, session_mode, view_revision, created_at, updated_at,
+        launch_mode, session_mode, session_integration (absent for a terminal
+        session), view_revision, created_at, updated_at,
         last_activity_at, display_identity, repository_path, profile_id,
         agent_selection, recap (summary of 2 KiB, truncated, updated_at),
         chat_available, presentation, provisioning, recovery, incompatibility,

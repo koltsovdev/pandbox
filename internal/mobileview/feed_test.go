@@ -256,7 +256,7 @@ func text(id string, seq uint64, when time.Time, kind, body string) FeedItem {
 
 func fileExport() FeedItem {
 	return primary(FeedItem{ID: "e:4280", OriginSeq: 4280, Rev: 4280, Kind: FeedFileExport, At: at(13, 30), UpdatedAt: at(13, 30),
-		Visibility: show(FeedShowSystem), Data: FeedFileExportData{Name: "race-report.png", Size: 18432, Width: 800, Height: 600}, FallbackText: "Exported file"}, "turn-17")
+		Visibility: show(FeedShowPrimary), Data: FeedFileExportData{Name: "race-report.png", Size: 18432, Width: 800, Height: 600}, FallbackText: "Exported file"}, "turn-17")
 }
 
 func peerTool() FeedItem {

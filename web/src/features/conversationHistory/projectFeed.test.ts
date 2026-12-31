@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { HistorySource } from "./messageFilterCategories";
 import { filterFeed, projectFeed } from "./projectFeed";
 import { applyAgentContext, contextMeasurement } from "./useConversationSnapshot";
 import { mergePage } from "./useConversationHistory";
@@ -203,6 +204,20 @@ describe("conversation feed anchors", () => {
     expect(visible).toHaveLength(1);
     expect(visible[0]).toMatchObject({ key: root.key, seq: 1, hideBody: true, replies: [{ event: peerReply }] });
     expect(visible[0].outcome).toBeUndefined();
+  });
+
+  it("shows and hides a shared file with the agent that sent it", () => {
+    const file = (seq: number, extra: Partial<HistoryEvent>) => event(seq, "agent.file.export", { name: "report.pdf", size: 12 }, extra);
+    const attached = file(2, place(1, "text", "text"));
+    const peerAttached = file(3, { role: "peer", ...place(1, "text", "text") });
+    const own = file(5, {});
+    const peerOwn = file(6, { role: "peer" });
+    const posts = projectFeed([anchor, attached, peerAttached, own, peerOwn]);
+    const shown = (...hidden: HistorySource[]) =>
+      filterFeed(posts, new Set(hidden)).map(post => [post.seq, Boolean(post.hideBody), post.replies.map(reply => reply.event.seq)]);
+    expect(shown("system")).toEqual([[1, false, [2, 3]], [5, false, []], [6, false, []]]);
+    expect(shown("system", "peer")).toEqual([[1, false, [2]], [5, false, []]]);
+    expect(shown("primary")).toEqual([[1, true, [3]], [6, false, []]]);
   });
 
   it("keeps delivery updates on the message and ignores updates without a loaded match", () => {
