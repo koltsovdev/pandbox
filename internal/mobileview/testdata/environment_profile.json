@@ -64,9 +64,14 @@
     "attempt": 1,
     "max_attempts": 3,
     "can_retry": false,
-    "percentage": 60
+    "percentage": 60,
+    "component": "MongoDB",
+    "selector_kind": "latest",
+    "target_build": "c81e60a7",
+    "rebuilding": false
   },
   "ready": {
+    "build": "5b0c97d2",
     "tools": [
       {
         "id": "go",
@@ -87,6 +92,7 @@
     "valid_until": "2026-12-02T12:30:00Z"
   },
   "desired": {
+    "build": "c81e60a7",
     "tools": [
       {
         "id": "go",

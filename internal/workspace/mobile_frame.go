@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/koltsovdev/pandbox/internal/agents"
 	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/openai"
@@ -30,6 +31,8 @@ const mobileFrameLimit = 64 << 10
 const (
 	mobileKindLimits           = "subscription_limits"
 	mobileKindVoice            = "voice"
+	mobileKindRepositories     = "repository_sources"
+	mobileKindAgent            = "agent_connection"
 	mobileSourceIntegrations   = "integrations"
 	mobileKindSession          = "session"
 	mobileKindProfile          = "environment_profile"
@@ -70,6 +73,8 @@ type mobileData interface{ mobileData() }
 
 type mobileLimitsData struct{ mobileview.SubscriptionLimits }
 type mobileVoiceData struct{ mobileview.VoiceStatus }
+type mobileRepositoriesData struct{ mobileview.RepositorySources }
+type mobileAgentData struct{ mobileview.AgentConnection }
 type mobileSessionData struct{ mobileview.SessionCard }
 type mobileProfileData struct{ mobileview.ProfileCard }
 type ownerSettingRevision struct {
@@ -95,14 +100,16 @@ type mobileSourceState struct {
 	Integrations string `json:"integrations"`
 }
 
-func (mobileLimitsData) mobileData()     {}
-func (mobileVoiceData) mobileData()      {}
-func (mobileSessionData) mobileData()    {}
-func (mobileProfileData) mobileData()    {}
-func (ownerSettingRevision) mobileData() {}
-func (mobileHealthData) mobileData()     {}
-func (mobileClockData) mobileData()      {}
-func (mobileBeginData) mobileData()      {}
+func (mobileLimitsData) mobileData()       {}
+func (mobileVoiceData) mobileData()        {}
+func (mobileRepositoriesData) mobileData() {}
+func (mobileAgentData) mobileData()        {}
+func (mobileSessionData) mobileData()      {}
+func (mobileProfileData) mobileData()      {}
+func (ownerSettingRevision) mobileData()   {}
+func (mobileHealthData) mobileData()       {}
+func (mobileClockData) mobileData()        {}
+func (mobileBeginData) mobileData()        {}
 
 // mobileEnvelope is the whole mobile frame. snapshot_boundary is a pointer
 // so that a boundary of 0 is still sent.
@@ -176,6 +183,34 @@ func voiceResource(available bool) mobileResource {
 	data := mobileVoiceData{mobileview.VoiceStatus{Available: available, MaxSeconds: openai.MaxRecordingSeconds}}
 	payload, _ := json.Marshal(data)
 	return mobileResource{kind: mobileKindVoice, id: "owner", data: data, hash: sha256.Sum256(payload)}
+}
+
+func repositoriesResource(status IntegrationStatus) mobileResource {
+	data := mobileRepositoriesData{mobileview.NewRepositorySources(status.GitLab, status.GitHub)}
+	payload, _ := json.Marshal(data)
+	return mobileResource{kind: mobileKindRepositories, id: "owner", data: data, hash: sha256.Sum256(payload)}
+}
+
+func agentResource(kind string, connection mobileview.AgentConnection) mobileResource {
+	data := mobileAgentData{connection}
+	payload, _ := json.Marshal(data)
+	return mobileResource{kind: mobileKindAgent, id: kind, data: data, hash: sha256.Sum256(payload)}
+}
+
+// codexResource is the Codex connection as it holds now. A device keeps no
+// deadline of its own, so the server takes the launch away: from a connection
+// past its deadline, and from a connected one whose state cannot be read.
+func codexResource(snapshot Snapshot, now time.Time) mobileResource {
+	status := codexConnectionAt(snapshot.Integrations.Codex, now)
+	if status.State == "connected" && snapshot.SourceHealth["integrations"] == mobileHealthDegraded {
+		status = staleCodexConnection(status)
+	}
+	launch := status.CanLaunch && status.State == "connected"
+	return agentResource(agents.Codex, mobileview.NewAgentConnection(status.State, status.Reason, launch, false))
+}
+
+func claudeResource(status ClaudeConnectionStatus) mobileResource {
+	return agentResource(agents.Claude, mobileview.NewAgentConnection(status.State, status.Reason, status.CanLaunch, status.CheckRunning))
 }
 
 func ownerViewSignal(revision int64) mobileResource {

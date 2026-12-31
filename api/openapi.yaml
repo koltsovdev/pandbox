@@ -503,7 +503,8 @@ paths:
         conversation is managed by a program, even after that conversation ends.
         Before the first conversation, it identifies a headless sandbox created through the API.
         Headless session resources may include session_integration (api,
-        mattermost, telegram, none, or unknown). API requires a recorded API
+        mattermost, telegram, none, or unknown). Until the server has read the link, the
+        field is absent: that is not known yet, not a missing link. API requires a recorded API
         creation origin. None means there is no verified messenger link and
         no recorded API origin. Unknown means the link could not be verified.
         Ephemeral heartbeats every five seconds carry per-source fresh_for_ms
@@ -542,13 +543,17 @@ paths:
         stream's own and counts from the snapshot boundary within one connection;
         there is no epoch. Kinds are session (a session card), environment_profile
         (a profile card), conversation_list (the session id, no data), owner_view,
-        session_groups, subscription_limits and voice. The last four use id owner and the
-        data shapes under x-pandbox-mobile-resources. The owner_view and session_groups
+        session_groups, subscription_limits, voice, repository_sources and agent_connection.
+        agent_connection uses id codex or claude, the other kinds from owner_view on use id owner; their
+        data shapes are under x-pandbox-mobile-resources. The owner_view and session_groups
         upserts signal saved revisions and never appear in snapshots. Reread GET /v1/settings/view
         or GET /v1/settings/session-groups on a newer revision of the corresponding setting.
-        Read both after every snapshot.end. Subscription limits and voice appear after the
-        first successful integrations read and retain their last values while
-        degraded. Each subscription_limits frame replaces both providers.
+        Read both after every snapshot.end. Subscription limits, voice, repository_sources and
+        agent_connection appear after the first successful integrations read and retain their
+        last values while degraded, except a connected Codex: it becomes unavailable with
+        verification_stale and can_launch false when integrations is degraded, and also when its
+        check or access expires, with no read in between. An older server sends neither
+        repository_sources nor agent_connection. Each subscription_limits frame replaces both providers.
         After the initial voice snapshot chunk or upsert, the server sends
         a voice upsert only when available or max_seconds changes. Absence means unknown.
         Each session card may carry open_questions (up to 16 int64 numbers of
@@ -557,12 +562,14 @@ paths:
         when a session with open questions disappears. A
         session card is id, display_title (always present, as in MobileSession),
         title and title_truncated (512 bytes), can_rename (absent means false), status,
-        launch_mode, session_mode, session_integration (absent for a terminal
-        session), view_revision, created_at, updated_at,
+        launch_mode, session_mode, session_integration (api, mattermost, telegram, none or
+        unknown; absent for a terminal session, and for a headless one until the server has
+        read the link, which means not known yet and not a missing link), view_revision, created_at, updated_at,
         last_activity_at, display_identity, repository_path, profile_id,
         agent_selection, recap (summary of 2 KiB, truncated, updated_at),
         chat_available, presentation, provisioning, recovery, incompatibility,
-        current_deletion and last_deletion_result; the details are read with
+        current_deletion and last_deletion_result; provisioning is a MobileProvisioning, and
+        each change of its stage is one upsert; the details are read with
         GET /v1/sessions/{id}. The optional service_controlled flag is present
         only when true, meaning a program manages the latest visible conversation,
         even after it ends. Before the first conversation, it is present for headless
@@ -576,8 +583,8 @@ paths:
         progress_unavailable, with since or last_progress_at). These sets only
         grow. A finished deletion is a removal, not a card. A profile card is id,
         name and name_truncated, revision, status, updated_at, admission,
-        preparation (identity, state, stage, percentage, reason_code, can_retry)
-        and candidate. A client treats 15 seconds without a frame as a dead
+        preparation (identity, state, stage, percentage, reason_code, can_retry,
+        failed_at, target_build) and candidate. A client treats 15 seconds without a frame as a dead
         stream. Close codes are best effort: 1008 access ended, 1013 try again
         later (overflow, capacity, an unavailable dependency or recheck), 4001
         replaced by a newer stream of the same device (one per device; do not
@@ -608,6 +615,41 @@ paths:
               minimum: 1
               example: 900
               description: Maximum length of one recording in seconds, enforced by the client.
+        repository_sources:
+          type: object
+          additionalProperties: false
+          required: [sources]
+          description: The repository hosts and whether the owner has connected each.
+          properties:
+            sources:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [kind, connected]
+                properties:
+                  kind: { type: string, description: "gitlab or github. The set may grow." }
+                  connected: { type: boolean }
+        agent_connection:
+          type: object
+          additionalProperties: false
+          required: [state, can_launch, check_running]
+          description: >-
+            An agent's connection. can_launch alone says whether a sandbox can be created with the agent, as in
+            GET /v1/agents; state and reason_code only choose the words when it is false. Claude may be
+            check_failed with can_launch true.
+          properties:
+            state:
+              type: string
+              description: >-
+                Codex: connected, not_connected, reconnect_required, checking, unavailable. Claude: not_connected,
+                saved, publishing, publication_failed, verified, check_failed, reconnect_required. The set may grow;
+                unknown is a state the server could not name.
+            reason_code:
+              type: string
+              description: "For example owner_recovering, verification_stale or migration_required. Absent without a reason."
+            can_launch: { type: boolean }
+            check_running: { type: boolean, description: A connection check of Claude is running. Always false for Codex. }
         subscription_limits:
           type: object
           additionalProperties: false
@@ -822,19 +864,25 @@ paths:
   /api/v1/integrations/codex/check:
     post:
       operationId: checkCodexConnection
-      security: [{ cookieAuth: [] }]
+      description: >-
+        Ask the coordinator to check the connection now. The outcome arrives through the workspace stream; a check that
+        changes nothing sends nothing. With mobileBearer, mobile_access.agent_connections says that the server has it.
+        A failed read of the connection is 503 dependency_unavailable.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
-        "202": { description: The existing coordinator operation was requested. }
+        "202": { description: The existing coordinator operation was requested. No body. }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /api/v1/integrations/claude/check:
     post:
       operationId: checkClaudeConnection
-      description: Start or join one revision-bound connection check. One real Sonnet request runs in a visible temporary Default sandbox; progress arrives through the Workspace stream. Token delivery is required. Provider rejection does not prevent a manual check.
-      security: [{ cookieAuth: [] }]
+      description: Start or join one revision-bound connection check. One real Sonnet request runs in a visible temporary Default sandbox; progress arrives through the Workspace stream. Token delivery is required. Provider rejection does not prevent a manual check. Without a saved and delivered token it is 409 claude_check_not_ready.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
-        "202": { description: Check accepted or joined. }
+        "202": { description: Check accepted or joined. With mobileBearer there is no body. }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
   /api/v1/integrations/claude:
     put:
@@ -3132,10 +3180,12 @@ paths:
   /v1/settings/sandbox-count:
     get:
       operationId: getSandboxCount
-      security: [{ cookieAuth: [] }]
-      description: How many sandboxes exist and the maximum. The maximum is initially 32 at revision 0.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        How many sandboxes exist and the maximum. The maximum is initially 32 at revision 0. With mobileBearer the
+        answer is a MobileSandboxCount; mobile_access.sandbox_count says that the server has it.
       responses:
-        "200": { description: Current setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCount" } } } }
+        "200": { description: Current setting., content: { application/json: { schema: { oneOf: [{ $ref: "#/components/schemas/SandboxCount" }, { $ref: "#/components/schemas/MobileSandboxCount" }] } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -3486,10 +3536,10 @@ paths:
         agent execution (or one left processes running); 503 sandbox_check_unavailable when that could not be read;
         404 when the owner has no such Sandbox. Requires sessions:write. Repeating the key returns the same
         conversation, also after it stopped. Browser cookie requests require the configured public Origin.
-        With mobileBearer this is how a device makes a Sandbox (POST /v1/sessions stays closed to it): a messenger or
-        messenger_scope field, whatever its value, is 403 mobile_option_forbidden before the rest of the form, which
-        is also why a recent configuration that chose the messenger has repeat.reason_code
-        messenger_option_forbidden. The conversation is a MobileConversation; a refusal is a MobileSessionCreateError.
+        With mobileBearer this is how a device makes a Sandbox (POST /v1/sessions stays closed to it), with the
+        same fields and the same refusals as the browser, messenger and messenger_scope included. An older server
+        answers those two fields 403 mobile_option_forbidden: send them only when mobile_access.messenger_options is
+        true. The conversation is a MobileConversation; a refusal is a MobileSessionCreateError.
       parameters:
         - name: Prefer
           in: header
@@ -6815,6 +6865,17 @@ components:
                 deferred merge decisions. If absent or false, keep client-side Undo for decisions.
                 The web app shipped with the server does not read this flag.
             checked_deletion: { type: boolean, description: Supports check_id on deletion. Older servers omit this flag. }
+            agent_connections:
+              type: boolean
+              description: >-
+                The workspace stream sends repository_sources and agent_connection, and checkCodexConnection and
+                checkClaudeConnection answer a device. Older servers omit this flag.
+            messenger_options:
+              type: boolean
+              description: >-
+                createConversation takes messenger and messenger_scope, and recent configurations carry them with
+                ask_questions. Older servers omit this flag.
+            sandbox_count: { type: boolean, description: getSandboxCount answers a device. Older servers omit this flag. }
             sandbox_details:
               type: boolean
               description: >-
@@ -7057,7 +7118,7 @@ components:
             updated_at: { type: string, format: date-time }
         runtime_reachable: { type: boolean }
         active_executions: { type: integer, minimum: 0 }
-        provisioning: { $ref: "#/components/schemas/MobileStateReason" }
+        provisioning: { $ref: "#/components/schemas/MobileProvisioning" }
         recovery: { $ref: "#/components/schemas/MobileStateReason" }
         incompatibility:
           type: object
@@ -7092,6 +7153,23 @@ components:
             completed_at: { type: string, format: date-time }
             report_truncated: { type: boolean }
             close_check: { $ref: "#/components/schemas/MobileCloseCheck" }
+    MobileProvisioning:
+      type: object
+      description: The creation of the sandbox, the same in a session card and in the full form.
+      required: [state]
+      properties:
+        state: { type: string }
+        reason_code: { type: string }
+        stage:
+          type: string
+          description: >-
+            Present only while state is running or retry_wait; an older server never sends it. submitting,
+            resolving_tools, preparing_services, creating_workspace, preparing_workspace, cloning_repository,
+            starting_initial_tab, preparing_project, project_preparation, finishing_setup, ready or canceling.
+            The set may grow; unknown is a stage the server could not name.
+        service_id:
+          type: string
+          description: "The service being started in preparing_services: mongo, postgres, redis or another one."
     MobileStateReason:
       type: object
       required: [state]
@@ -7632,21 +7710,31 @@ components:
               model: { type: string }
               effort: { type: string }
               succeeded_at: { type: string, format: date-time }
+    MobileSandboxCount:
+      type: object
+      additionalProperties: false
+      required: [used, maximum]
+      description: At used >= maximum a create is refused with 409 sandbox_limit_reached. The device cannot change the maximum.
+      properties:
+        used: { type: integer, minimum: 0 }
+        maximum: { type: integer, minimum: 1 }
     MobileRecentConfiguration:
       type: object
       description: >-
         A configuration in the shape of a mobile create, repeated on the profile's current state: a device pins no
         release, and the profile revision to send is repeat.profile_revision. repeat.allowed means the create form can
         be filled; the create still decides (a profile being prepared or edited again, a repository or agent that is
-        gone give a typed refusal). When it is false the fields a device could not send are left out and reason_code
-        says why: messenger_option_forbidden (the configuration chose the messenger, which a device cannot set) or
-        profile_unavailable (the profile is archived or gone). When both apply, messenger_option_forbidden is given.
-        The set of codes may grow.
+        gone give a typed refusal). When it is false reason_code says why: profile_unavailable (the profile is archived
+        or gone). The set of codes may grow. An older server also gives messenger_option_forbidden and leaves out
+        messenger, messenger_scope and ask_questions.
       required: [profile_id, agent_full_access, participants, succeeded_at, repeat]
       properties:
         profile_id: { type: string }
         agent_full_access: { type: boolean }
         repository_id: { type: string, description: Absent when the create asked for none. }
+        messenger: { type: boolean, description: The create asked for a messenger link. }
+        messenger_scope: { type: string, enum: [project], description: Present when the messenger position is project. }
+        ask_questions: { type: boolean, description: The agent may ask the user questions. Absent when false. }
         participants:
           type: array
           items:
@@ -7668,7 +7756,7 @@ components:
           required: [allowed]
           properties:
             allowed: { type: boolean }
-            reason_code: { type: string, description: "With allowed false: messenger_option_forbidden or profile_unavailable." }
+            reason_code: { type: string, description: "With allowed false: profile_unavailable." }
             profile_revision:
               type: integer
               format: int64
@@ -7725,7 +7813,7 @@ components:
         preparation:
           type: object
           description: identity is the expected_preparation of a retry.
-          required: [identity, profile_revision, state, stage, attempt, max_attempts, can_retry, percentage]
+          required: [identity, profile_revision, state, stage, attempt, max_attempts, can_retry, percentage, rebuilding]
           properties:
             identity: { type: string }
             profile_revision: { type: integer }
@@ -7740,6 +7828,18 @@ components:
             reason_code: { type: string }
             can_retry: { type: boolean }
             percentage: { type: [integer, "null"] }
+            component: { type: string, description: Product name of the component the state is about. }
+            selector_kind: { type: string, description: How the profile selects that component. Known values are latest and exact. }
+            source: { type: string, description: Product name of the source a retry_wait waits for. }
+            failed_at: { type: string, format: date-time, description: When the reported failure last happened. }
+            reason_group:
+              type: string
+              description: >-
+                What kind of failure reason_code is: version (pin a version when selector_kind is latest, choose another one
+                when it is exact), provider (the source refused or sent something unusable), check (it was installed and did
+                not pass its check) or server (Pandbox failed). Absent for other codes.
+            target_build: { type: string, description: The build being prepared. Absent when it is the ready build or not known yet. }
+            rebuilding: { type: boolean, description: "True only for a ready profile without a candidate whose known new build has the same component versions as the ready one; otherwise false." }
         ready: { $ref: "#/components/schemas/MobileResolvedEnvironment" }
         desired: { $ref: "#/components/schemas/MobileResolvedEnvironment" }
     MobileResolvedEnvironment:
@@ -7747,6 +7847,7 @@ components:
       description: What a release or the desired state actually chose, for example under Latest.
       required: [tools, services]
       properties:
+        build: { type: string, maxLength: 8, description: The first characters of the build number the browser shows. }
         tools:
           type: array
           items: { $ref: "#/components/schemas/MobileResolvedComponent" }

@@ -112,6 +112,41 @@ func TestProjectPreparationReasons(t *testing.T) {
 	}
 }
 
+// A device sees the stage of a creation that goes on, in the card and in the
+// full form alike.
+func TestProvisioningStage(t *testing.T) {
+	project := func(state, phase string) *projectsetup.Preparation {
+		return &projectsetup.Preparation{State: state, Phase: phase}
+	}
+	for name, test := range map[string]struct {
+		projection session.ProvisioningProjection
+		project    *projectsetup.Preparation
+		want       string
+	}{
+		"a service":              {session.ProvisioningProjection{State: "running", Stage: "preparing_services", ServiceID: "mongo", Substage: "secret", Message: "secret"}, nil, `{"state":"running","stage":"preparing_services","service_id":"mongo"}`},
+		"waiting for a retry":    {session.ProvisioningProjection{State: "retry_wait", Stage: "cloning_repository", ReasonCode: "gitlab_rate_limited"}, nil, `{"state":"retry_wait","reason_code":"gitlab_rate_limited","stage":"cloning_repository"}`},
+		"not codes":              {session.ProvisioningProjection{State: "running", Stage: "/srv/a"}, nil, `{"state":"running","stage":"unknown"}`},
+		"service not a code":     {session.ProvisioningProjection{State: "running", Stage: "preparing_services", ServiceID: "My DB"}, nil, `{"state":"running","stage":"preparing_services","service_id":"unknown"}`},
+		"canceling a service":    {session.ProvisioningProjection{State: "running", Stage: "canceling", ServiceID: "mongo"}, nil, `{"state":"running","stage":"canceling"}`},
+		"ready":                  {session.ProvisioningProjection{State: "ready", Stage: "ready", ServiceID: "mongo"}, nil, `{"state":"ready"}`},
+		"failed":                 {session.ProvisioningProjection{State: "failed", Stage: "failed"}, project("running", "accepted"), `{"state":"failed"}`},
+		"project accepted":       {session.ProvisioningProjection{State: "running", Stage: "creating_workspace"}, project("running", "accepted"), `{"state":"running","stage":"preparing_project"}`},
+		"project installing":     {session.ProvisioningProjection{State: "running", Stage: "project_preparation"}, project("running", "installing"), `{"state":"running","stage":"project_preparation"}`},
+		"project pending":        {session.ProvisioningProjection{State: "running", Stage: "project_preparation"}, project("pending", ""), `{"state":"running","stage":"preparing_project"}`},
+		"project pending, setup": {session.ProvisioningProjection{State: "running", Stage: "finishing_setup"}, project("pending", ""), `{"state":"running","stage":"preparing_project"}`},
+		"project not yet":        {session.ProvisioningProjection{State: "running", Stage: "creating_workspace"}, project("pending", ""), `{"state":"running","stage":"creating_workspace"}`},
+		"project done":           {session.ProvisioningProjection{State: "running", Stage: "finishing_setup"}, project("succeeded", ""), `{"state":"running","stage":"finishing_setup"}`},
+		"canceling":              {session.ProvisioningProjection{State: "running", Stage: "canceling"}, project("running", "accepted"), `{"state":"running","stage":"canceling"}`},
+	} {
+		record := readyHeadless()
+		record.Provisioning, record.Lifecycle.ProjectPreparation = &test.projection, test.project
+		card, full := NewSessionBase(record).Card(SessionLive{}), FromSession(record, true)
+		if got := encoded(t, card.Provisioning); got != test.want || encoded(t, full.Provisioning) != got {
+			t.Errorf("%s: card %s, session %s, want %s", name, got, encoded(t, full.Provisioning), test.want)
+		}
+	}
+}
+
 // Both deletions keep the current_deletion block; only the owner's makes
 // the session closing.
 func TestCardShowsAnAutomaticCleanupBesideTheFailure(t *testing.T) {

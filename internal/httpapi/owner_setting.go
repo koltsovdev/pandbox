@@ -16,11 +16,22 @@ type ownerSetting[T any] struct {
 	conflictMessage string
 	load            func(context.Context, string) (T, error)
 	describe        func(T) string
+	// device builds what a mobile device reads. Without it the setting is
+	// closed to devices; changing it always is.
+	device func(T) any
 }
 
 func (s ownerSetting[T]) register(mux routes, auth authAPI, update sessionHandler, respond func(http.ResponseWriter, *http.Request, T, error)) {
-	mux.HandleFunc("GET "+s.path, auth.authorizeOwnerBrowser(s.title, func(w http.ResponseWriter, r *http.Request, id string) {
+	authorize := auth.authorizeOwnerBrowser
+	if s.device != nil {
+		authorize = auth.authorizeOwnerBrowserOrMobile
+	}
+	mux.HandleFunc("GET "+s.path, authorize(s.title, func(w http.ResponseWriter, r *http.Request, id string) {
 		value, err := s.load(r.Context(), id)
+		if _, call := mobileCaller(r); call == mobileCallVerified && err == nil {
+			writeJSON(w, http.StatusOK, s.device(value))
+			return
+		}
 		respond(w, r, value, err)
 	}))
 	mux.HandleFunc("PUT "+s.path, auth.mutation(auth.authorizeOwnerBrowser(s.title, update)))

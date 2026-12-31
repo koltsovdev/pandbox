@@ -142,37 +142,60 @@ func TestMobileCreateAnswersTheMobileConversation(t *testing.T) {
 	}
 }
 
-// Linking a chat is not done from a device: any messenger field is 403
-// mobile_option_forbidden before the rest of the form, the key included,
-// and reaches no service. The browser keeps its answers.
-func TestMobileCreateRefusesTheMessengerOptions(t *testing.T) {
+// A device sets the options of a new sandbox as the browser does: the same
+// answer for the same form, and the same request to the service.
+func TestMobileCreateTakesTheMessengerOptions(t *testing.T) {
 	f := newMobileHTTPFixture(t, true, nil)
 	token := f.signIn()
 	service := newKeyedCreates()
 	handler, _ := commandsHandler(f, service)
-	for index, option := range []string{`"messenger":true`, `"messenger":false`, `"messenger":null`, `"messenger_scope":"project"`, `"messenger_scope":null`, `"messenger_scope":""`} {
-		body := strings.Replace(createBody, `"agent_full_access":true`, `"agent_full_access":true,`+option, 1)
-		result := serveWith(handler, withBearer(createRequest("", body), token))
-		wantEnvelope(t, result, http.StatusForbidden, "mobile_option_forbidden")
-		if index == 0 {
-			goldenMobileError(t, "error_mobile_option_forbidden.json", result)
+	// A project scope is for a repository with a number.
+	numbered := strings.Replace(createBody, `"gitlab:1234"`, `"1234"`, 1)
+	form := func(option string) string {
+		return strings.Replace(numbered, `"agent_full_access":true`, `"agent_full_access":true,`+option, 1)
+	}
+	both := func(body string) (device, browser *httptest.ResponseRecorder) {
+		return serveWith(handler, withBearer(createRequest("device", body), token)), serveWith(handler, withBrowser(createRequest("browser", body), f.browser, true))
+	}
+	for _, test := range []struct {
+		option       string
+		messenger    bool
+		scope        string
+		askQuestions bool
+	}{
+		{option: `"messenger":true`, messenger: true}, {option: `"messenger":false`}, {option: `"messenger":null`},
+		{option: `"messenger_scope":"project"`, scope: "project"},
+		{option: `"messenger":false,"messenger_scope":"project","ask_questions":true`, scope: "project", askQuestions: true},
+	} {
+		service.keys = map[string]conversation.CreateRequest{}
+		device, browser := both(form(test.option))
+		if device.Code != http.StatusAccepted || browser.Code != http.StatusAccepted {
+			t.Fatalf("%s: device %d %s, browser %d", test.option, device.Code, device.Body.String(), browser.Code)
 		}
-		adoption := strings.Replace(adoptBody, `"session_id"`, option+`,"session_id"`, 1)
-		wantEnvelope(t, serveWith(handler, withBearer(createRequest("k", adoption), token)), http.StatusForbidden, "mobile_option_forbidden")
+		requests, _ := service.seen()
+		sent, want := requests[len(requests)-2], requests[len(requests)-1]
+		if sent.Messenger != test.messenger || sent.MessengerScope != test.scope || sent.AskQuestions != test.askQuestions {
+			t.Fatalf("%s: request = %+v", test.option, sent)
+		}
+		sent.IdempotencyKey, want.IdempotencyKey = "", ""
+		if !reflect.DeepEqual(sent, want) {
+			t.Fatalf("%s: device request %+v differs from the browser's %+v", test.option, sent, want)
+		}
 	}
-	if requests, _ := service.seen(); len(requests) != 0 {
-		t.Fatalf("a messenger option reached the service: %+v", requests)
+	before, _ := service.seen()
+	for _, body := range []string{form(`"messenger":true,"messenger_scope":"project"`), form(`"messenger_scope":null`), form(`"messenger_scope":""`), form(`"messenger_scope":"all"`),
+		strings.Replace(form(`"messenger_scope":"project"`), `"repository_id":"1234",`, "", 1),
+		strings.Replace(adoptBody, `"session_id"`, `"messenger":false,"session_id"`, 1)} {
+		device, browser := both(body)
+		wantEnvelope(t, device, http.StatusBadRequest, "invalid_request")
+		wantError(t, browser, http.StatusBadRequest, "invalid_request")
 	}
-	browser := serveWith(handler, withBrowser(createRequest("k", strings.Replace(adoptBody, `"session_id"`, `"messenger":false,"session_id"`, 1)), f.browser, true))
-	wantError(t, browser, http.StatusBadRequest, "invalid_request")
-	web := strings.Replace(createBody, `"agent_full_access":true`, `"agent_full_access":true,"messenger":true`, 1)
-	if browser := serveWith(handler, withBrowser(createRequest("k-web", web), f.browser, true)); browser.Code != http.StatusAccepted {
-		t.Fatalf("browser messenger create = %d %s", browser.Code, browser.Body.String())
-	}
-	// The rest of a device's form is checked as for the browser.
 	wantEnvelope(t, serveWith(handler, withBearer(createRequest("", createBody), token)), http.StatusBadRequest, "idempotency_key_required")
 	wantEnvelope(t, serveWith(handler, withBearer(createRequest("k-p", `{"participants":[]}`), token)), http.StatusBadRequest, "invalid_request")
 	wantEnvelope(t, serveWith(handler, withBearer(createRequest("k-u", `{"path":"/etc"}`), token)), http.StatusBadRequest, "invalid_json")
+	if after, _ := service.seen(); len(after) != len(before) {
+		t.Fatalf("a refused form reached the service: %+v", after[len(before):])
+	}
 }
 
 // A device's key makes the conversation once: a repeat after a lost
@@ -234,7 +257,7 @@ func createProfile(status string) environment.Profile {
 	profile.Status, profile.Revision = status, 3
 	attempt := int64(2)
 	profile.Preparation = &environment.Preparation{Identity: "prep-7", ProfileRevision: 3, State: status, Stage: "tools", Attempt: attempt,
-		MaxAttempts: 3, ReasonCode: "tool_download_failed", Reason: mobileSecret, DesiredFingerprint: mobileSecret}
+		MaxAttempts: 3, ReasonCode: "tool_download_failed", Reason: mobileSecret, DesiredFingerprint: "9d41e07b" + mobileSecret}
 	return profile.PublicAt(commandsTime(0))
 }
 

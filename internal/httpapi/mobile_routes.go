@@ -61,15 +61,17 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // catalog; deleting a session and uploading its files; creating a
 // conversation (a new headless sandbox or the adoption of a free one),
 // sending a message, canceling a participant's turn and stopping a
-// conversation; sidebar settings; questions; dictation; and the workspace stream. What a device
-// receives is built by internal/mobileview; the workspace stream sends a
-// device only its own frames. Dictation answers a device as the browser:
-// its answer holds the text alone.
+// conversation; sidebar settings; the number of sandboxes and its maximum;
+// questions; dictation; checking an agent's connection; and the workspace
+// stream. What a device receives is built by internal/mobileview; the
+// workspace stream sends a device only its own frames. Dictation answers a
+// device as the browser: its answer holds the text alone.
 var mobileOpenRoutes = []string{
 	"GET /v1/settings/view",
 	"PUT /v1/settings/view",
 	"GET /v1/settings/session-groups",
 	"PUT /v1/settings/session-groups",
+	"GET /v1/settings/sandbox-count",
 	"GET /v1/questions",
 	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",
@@ -111,6 +113,8 @@ var mobileOpenRoutes = []string{
 	"GET /v1/tools/{name}/versions",
 	"GET /v1/workspace/stream",
 	"POST /api/v1/voice/transcriptions",
+	"POST /api/v1/integrations/codex/check",
+	"POST /api/v1/integrations/claude/check",
 }
 
 // mobileClosedRoutes lists every other registered route. Each is closed to
@@ -159,7 +163,6 @@ var mobileClosedRoutes = []string{
 	"PUT /v1/settings/git-identity",
 	"GET /v1/settings/sandbox-names",
 	"PUT /v1/settings/sandbox-names",
-	"GET /v1/settings/sandbox-count",
 	"PUT /v1/settings/sandbox-count",
 	"GET /v1/settings/time-zone",
 	"PUT /v1/settings/time-zone",
@@ -188,8 +191,6 @@ var mobileClosedRoutes = []string{
 	"DELETE /api/v1/api-connections/{id}",
 	"DELETE /api/v1/api-connections/{id}/token",
 	"GET /api/v1/integrations",
-	"POST /api/v1/integrations/codex/check",
-	"POST /api/v1/integrations/claude/check",
 	"PUT /api/v1/integrations/claude/context",
 	"PUT /api/v1/integrations/claude",
 	"PUT /api/v1/integrations/gitlab",

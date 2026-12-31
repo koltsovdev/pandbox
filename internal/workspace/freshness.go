@@ -82,6 +82,7 @@ func (m *Manager) freshnessRemaining(next *Snapshot, source string, observed tim
 }
 
 func (m *Manager) heartbeatLocked(owner *ownerProjection) {
+	m.refreshMobileCodexLocked(owner)
 	frame := encodeFrame(Message{Type: "heartbeat", FreshForMS: m.freshnessLocked(owner)})
 	// A mobile heartbeat is encoded when it leaves the queue.
 	mobileClock := Frame{Type: "heartbeat", audience: audienceMobile, mobileClock: true, trafficType: frameTrafficType("heartbeat")}

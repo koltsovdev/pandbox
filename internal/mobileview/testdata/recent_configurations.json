@@ -4,6 +4,9 @@
       "profile_id": "profile-1a2b",
       "agent_full_access": false,
       "repository_id": "gitlab:1234",
+      "messenger": false,
+      "messenger_scope": "project",
+      "ask_questions": true,
       "participants": [
         {
           "role": "primary",
@@ -25,13 +28,14 @@
       ],
       "succeeded_at": "2026-12-02T12:20:00Z",
       "repeat": {
-        "allowed": false,
-        "reason_code": "messenger_option_forbidden"
+        "allowed": true,
+        "profile_revision": 3
       }
     },
     {
       "profile_id": "profile-old",
       "agent_full_access": false,
+      "messenger": false,
       "participants": [
         {
           "role": "primary",
@@ -53,6 +57,7 @@
       "profile_id": "profile-1a2b",
       "agent_full_access": true,
       "repository_id": "gitlab:1234",
+      "messenger": false,
       "participants": [
         {
           "role": "primary",

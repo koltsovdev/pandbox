@@ -159,7 +159,7 @@ func TestMobileAndWebChangesStayApart(t *testing.T) {
 			func(source *standSource) {
 				source.pid["headless"] = observability.PIDSample{SandboxID: "headless", RuntimeIncarnation: "runtime", PIDsCurrent: 40}
 			},
-			func(source *standSource) { source.integration.GitHub = true },
+			func(source *standSource) { source.integration.VoiceMaxSeconds = 900 },
 			func(source *standSource) { source.preparation.QueuedCount = 2 },
 			func(source *standSource) {
 				// An execution observation the conversation does not bind.
@@ -210,16 +210,79 @@ func TestMessengerLinkReachesADevice(t *testing.T) {
 		if card := snapshot["interactive"]; card == "" || strings.Contains(card, "session_integration") {
 			t.Fatalf("terminal card: %q", card)
 		}
-		for _, value := range []chatintegrations.ConversationIntegration{
-			chatintegrations.IntegrationTelegram, chatintegrations.IntegrationMattermost, chatintegrations.IntegrationNone,
+		// A full refresh and the signal of one sandbox send the same card; the
+		// signal also names the sandbox whose conversations changed.
+		refresh := func() { s.manager.Invalidate("owner") }
+		signal := func() { s.manager.InvalidateConversations("owner", "headless") }
+		for _, change := range []struct {
+			value      chatintegrations.ConversationIntegration
+			invalidate func()
+			signaled   bool
+		}{
+			{chatintegrations.IntegrationTelegram, refresh, false}, {chatintegrations.IntegrationMattermost, refresh, false}, {chatintegrations.IntegrationNone, refresh, false},
+			{chatintegrations.IntegrationTelegram, signal, true}, {chatintegrations.IntegrationNone, signal, true},
 		} {
+			value, invalidate := change.value, change.invalidate
 			source.change(link(value))
-			s.manager.Invalidate("owner")
+			invalidate()
 			s.flush()
 			frames := numbered(decodeMobile(t, available(t, device)))
+			if change.signaled {
+				if len(frames) == 0 || frames[0].Kind != mobileKindConversationList || frames[0].ID != "headless" {
+					t.Fatalf("%s: no signal in %+v", value, frames)
+				}
+				frames = frames[1:]
+			}
 			if len(frames) != 1 || frames[0].Type != "resource.upsert" || frames[0].ID != "headless" ||
 				!strings.Contains(string(frames[0].Data), `"session_integration":"`+string(value)+`"`) {
 				t.Fatalf("%s: device frames = %+v", value, frames)
+			}
+		}
+	})
+}
+
+// Each change of a creation's stage is one event with the card; a stage read
+// again with a newer revision is none.
+func TestMobileCreationStages(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := standWorkspace()
+		source.sessions[0].Status, source.sessions[0].ActiveExecutions = session.StateProvisioning, 0
+		delete(source.conversations, "headless")
+		at := func(state, stage, service string) func(*standSource) {
+			return func(source *standSource) {
+				source.sessions[0].ViewRevision++
+				source.sessions[0].Provisioning = &session.ProvisioningProjection{State: state, Stage: stage, ServiceID: service,
+					Revision: source.sessions[0].ViewRevision, LastProgressAt: time.Now()}
+			}
+		}
+		source.change(at("running", "resolving_tools", ""))
+		s := newStand(t, source)
+		device := s.mustSubscribe("device")
+		available(t, device)
+		for _, step := range []struct{ state, stage, service, want string }{
+			{"running", "preparing_services", "mongo", `{"state":"running","stage":"preparing_services","service_id":"mongo"}`},
+			{"running", "preparing_services", "redis", `{"state":"running","stage":"preparing_services","service_id":"redis"}`},
+			{"retry_wait", "cloning_repository", "", `{"state":"retry_wait","stage":"cloning_repository"}`},
+			{"ready", "ready", "", `{"state":"ready"}`},
+		} {
+			for repeat := range 2 {
+				source.change(at(step.state, step.stage, step.service))
+				s.manager.Invalidate("owner")
+				s.flush()
+				frames := numbered(decodeMobile(t, available(t, device)))
+				if repeat == 1 {
+					if len(frames) != 0 {
+						t.Fatalf("%s read again: %+v", step.stage, frames)
+					}
+					continue
+				}
+				var card struct {
+					Provisioning json.RawMessage `json:"provisioning"`
+				}
+				if len(frames) != 1 || frames[0].Type != "resource.upsert" || frames[0].ID != "headless" ||
+					json.Unmarshal(frames[0].Data, &card) != nil || string(card.Provisioning) != step.want {
+					t.Fatalf("%s: %+v, want %s", step.stage, frames, step.want)
+				}
 			}
 		}
 	})
@@ -367,6 +430,37 @@ func TestMobileSourceHealth(t *testing.T) {
 		if got := health(); !slices.Equal(got, []string{`projection={"status":"healthy"}`, `profiles={"status":"healthy"}`}) &&
 			!slices.Equal(got, []string{`profiles={"status":"healthy"}`, `projection={"status":"healthy"}`}) {
 			t.Fatalf("after recovery: %v", got)
+		}
+	})
+}
+
+// A failure repeats with the same code and nothing else to tell it apart.
+func TestRepeatedPreparationFailureIsANewCard(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		source := standWorkspace()
+		fail := func(minute int) {
+			failedAt := mobileExampleTime(minute, 0)
+			source.change(func(source *standSource) {
+				source.profiles = []environment.Profile{{ID: "profile-a", Name: "Go", Revision: 3, Status: "failed", Failure: "never sent",
+					Preparation: &environment.Preparation{Identity: "prep", State: "failed", Stage: "verifying", ReasonCode: "unit_probe_failed", Reason: "never sent", FailedAt: &failedAt}}}
+			})
+		}
+		fail(1)
+		s := newStand(t, source)
+		device := s.mustSubscribe("device")
+		available(t, device)
+		again := func() []mobileFrame {
+			s.manager.Invalidate("owner")
+			s.flush()
+			return slices.DeleteFunc(decodeMobile(t, available(t, device)), func(frame mobileFrame) bool { return frame.Kind != "environment_profile" })
+		}
+		if frames := again(); len(frames) != 0 {
+			t.Fatalf("the same failure was sent again: %+v", frames)
+		}
+		fail(2)
+		frames := again()
+		if len(frames) != 1 || !strings.Contains(string(frames[0].Data), `"failed_at":"`+mobileExampleTime(2, 0).Format(time.RFC3339)+`"`) || strings.Contains(string(frames[0].Data), "never sent") {
+			t.Fatalf("after a repeated failure: %+v", frames)
 		}
 	})
 }

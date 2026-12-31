@@ -17,7 +17,7 @@ func secretProfile() environment.Profile {
 		Tools:    []environment.ToolChoice{{ID: "go", Selector: environment.Selector{Kind: environment.SelectLatest}}},
 		Services: []environment.ServiceChoice{{ID: "mongo", Selector: environment.Selector{Kind: environment.SelectLatest}}}}
 	resolution := &environment.Resolution{ResolvedAt: now, ValidUntil: until, BaseImage: secret, BuildContract: secret, InstallerIdentity: secret,
-		BuildInputDigest: secret, WorkspaceBuildKey: secret, WorkspaceImage: secret, CodexCapabilityEvidence: secret, EnvironmentFingerprint: secret,
+		BuildInputDigest: secret, WorkspaceBuildKey: secret, WorkspaceImage: secret, CodexCapabilityEvidence: secret, EnvironmentFingerprint: "1111aaaa" + secret,
 		Tools:    []environment.Tool{{ID: "go", Version: "1.26.1", Backend: secret, SourceIdentity: secret, SourceDigest: secret}},
 		Services: []environment.Service{{ID: "mongo", Version: "8.0.4", Image: secret, PlatformDigest: secret, MongoMode: "replica_set"}},
 		Browser:  &environment.BrowserChoice{ID: "chromium", Version: "140", Integrity: secret}}
@@ -25,8 +25,9 @@ func secretProfile() environment.Profile {
 		APIConnectionIDs: []string{secret}, APIConnectionsRevision: 9, Failure: "resolve go: " + secret,
 		Candidate: &environment.Candidate{Definition: definition, State: "failed", Reason: "text " + secret},
 		Admission: &environment.Admission{State: "rejected", ReasonCode: "environment_failed", ReleaseID: secret, PreparationID: secret},
-		Preparation: &environment.Preparation{Identity: "prep-1", ProfileRevision: 3, DesiredFingerprint: secret, State: "failed", Stage: "resolving_versions",
+		Preparation: &environment.Preparation{Identity: "prep-1", ProfileRevision: 3, DesiredFingerprint: "3333cccc" + secret, State: "failed", Stage: "resolving_versions",
 			Attempt: 2, MaxAttempts: 3, ReasonCode: "profile_preparation_failed", Reason: "exact version " + secret, CanRetry: true, Percentage: &percentage,
+			Component: "Go", SelectorKind: "latest", Source: "mise versions", FailedAt: &now, Solving: true, Lookup: true,
 			ArtifactGeneration: 5, ProgressRevision: 6, InfrastructureRetries: 1},
 		Ready: resolution, Desired: resolution}
 }
@@ -38,8 +39,8 @@ func TestProfileViewIsAnAllowlist(t *testing.T) {
 	if got, want := keys(t, view), []string{"admission", "candidate", "created_at", "definition", "desired", "id", "name", "preparation", "ready", "revision", "status", "updated_at"}; !slices.Equal(got, want) {
 		t.Fatalf("fields = %q, want %q", got, want)
 	}
-	if got, want := keys(t, view.Preparation), []string{"attempt", "can_retry", "identity", "max_attempts", "percentage",
-		"profile_revision", "reason_code", "stage", "state"}; !slices.Equal(got, want) {
+	if got, want := keys(t, view.Preparation), []string{"attempt", "can_retry", "component", "failed_at", "identity", "max_attempts", "percentage",
+		"profile_revision", "reason_code", "rebuilding", "selector_kind", "source", "stage", "state", "target_build"}; !slices.Equal(got, want) {
 		t.Fatalf("preparation fields = %q, want %q", got, want)
 	}
 	body := encoded(t, view)
@@ -51,6 +52,9 @@ func TestProfileViewIsAnAllowlist(t *testing.T) {
 	}
 	if view.Candidate.ReasonCode != "profile_preparation_failed" || view.Admission.ReasonCode != "environment_failed" || view.Preparation.Identity != "prep-1" {
 		t.Fatalf("view = %+v", view)
+	}
+	if p := view.Preparation; p.Component != "Go" || p.SelectorKind != "latest" || p.Source != "mise versions" || !p.FailedAt.Equal(profile.UpdatedAt) {
+		t.Fatalf("preparation = %+v", p)
 	}
 	ready := view.Ready
 	if len(ready.Tools) != 1 || ready.Tools[0] != (ProfileResolvedTool{ID: "go", Version: "1.26.1"}) ||

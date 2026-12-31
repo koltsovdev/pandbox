@@ -65,8 +65,8 @@ func TestMobileOpenRoutesAdmitOnlyAValidDevice(t *testing.T) {
 		}
 		wantMobile401(t, result, "revoked")
 	}
-	if open != 49 {
-		t.Fatalf("%d routes open to a device token, want 49", open)
+	if open != 52 {
+		t.Fatalf("%d routes open to a device token, want 52", open)
 	}
 }
 
@@ -318,9 +318,8 @@ func (failingProfiles) ListEnvironmentProfiles(context.Context, string) ([]envir
 
 // A device receives recent configurations in the shape of a mobile create,
 // repeated on the profile's current state: no release or stored revision;
-// a configuration with the messenger or with a profile that is archived or
-// gone is marked as not repeatable, the messenger first. A failed profile
-// read is 503, never a refusal. The browser's answer is unchanged.
+// a configuration with a profile that is archived or gone is marked as not
+// repeatable. A failed profile read is 503, never a refusal. The browser's answer is unchanged.
 func TestMobileRecentConfigurationsAreServedAsTheMobileView(t *testing.T) {
 	sessions, err := session.NewService(secretSessions{}, &unusedSandboxRuntime{}, unusedProvisioner{}, unavailableVersionResolver{})
 	if err != nil {
@@ -332,11 +331,11 @@ func TestMobileRecentConfigurationsAreServedAsTheMobileView(t *testing.T) {
 	configuration := func(profile string, messenger bool, scope string) conversation.RecentConfiguration {
 		return conversation.RecentConfiguration{OwnerID: auth.OwnerID, Key: mobileSecret, ConversationID: mobileSecret, SucceededAt: at,
 			Configuration: conversation.Configuration{ProfileID: profile, ProfileRevision: 7, ReleaseID: mobileSecret, AgentFullAccess: true,
-				RepositoryID: "42", Messenger: messenger, MessengerScope: scope, Participants: primary}}
+				RepositoryID: "42", Messenger: messenger, MessengerScope: scope, AskQuestions: scope != "", Participants: primary}}
 	}
 	fixture.recent = []conversation.RecentConfiguration{configuration("archived", true, ""), configuration("live", false, "project"),
 		configuration("archived", false, ""), configuration("missing", false, ""), configuration("live", false, "")}
-	want := []string{`{"allowed":false,"reason_code":"messenger_option_forbidden"}`, `{"allowed":false,"reason_code":"messenger_option_forbidden"}`,
+	want := []string{`{"allowed":false,"reason_code":"profile_unavailable"}`, `{"allowed":true,"profile_revision":1}`,
 		`{"allowed":false,"reason_code":"profile_unavailable"}`, `{"allowed":false,"reason_code":"profile_unavailable"}`, `{"allowed":true,"profile_revision":1}`}
 	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) {
 		cfg.Sessions, cfg.Conversations, cfg.Profiles = sessions, fixture, secretProfiles{}
@@ -349,7 +348,7 @@ func TestMobileRecentConfigurationsAreServedAsTheMobileView(t *testing.T) {
 	if err := json.Unmarshal(device.Body.Bytes(), &body); err != nil || device.Code != http.StatusOK || len(body.Configurations) != len(want) {
 		t.Fatalf("device = %d %s", device.Code, device.Body.String())
 	}
-	for _, marker := range []string{"messenger\"", "messenger_scope", mobileSecret, "release_id", "\"profile_revision\":7"} {
+	for _, marker := range []string{mobileSecret, "release_id", "\"profile_revision\":7"} {
 		if strings.Contains(device.Body.String(), marker) {
 			t.Fatalf("device answer carries %s: %s", marker, device.Body.String())
 		}
@@ -358,6 +357,10 @@ func TestMobileRecentConfigurationsAreServedAsTheMobileView(t *testing.T) {
 		if string(configuration["repeat"]) != want[index] {
 			t.Errorf("configuration %d repeat = %s, want %s", index, configuration["repeat"], want[index])
 		}
+	}
+	if first, second := body.Configurations[0], body.Configurations[1]; string(first["messenger"]) != "true" || first["messenger_scope"] != nil ||
+		string(second["messenger"]) != "false" || string(second["messenger_scope"]) != `"project"` || string(second["ask_questions"]) != "true" || first["ask_questions"] != nil {
+		t.Fatalf("options of the sandbox = %s", device.Body.String())
 	}
 	if !strings.Contains(device.Body.String(), `"service_tier":"fast"`) || !strings.Contains(device.Body.String(), `"agent_full_access":true`) {
 		t.Fatalf("a repeatable field is missing: %s", device.Body.String())
@@ -373,12 +376,9 @@ func TestMobileRecentConfigurationsAreServedAsTheMobileView(t *testing.T) {
 	unreadableToken := unreadable.signIn()
 	wantError(t, unreadable.serve(withBearer(httptest.NewRequest(http.MethodGet, "/v1/conversations/recent-configurations", nil), unreadableToken)),
 		http.StatusServiceUnavailable, "profiles_unavailable")
-	// With no configuration that needs them, the profiles are not read.
-	for _, recent := range [][]conversation.RecentConfiguration{nil, {configuration("live", true, ""), configuration("live", false, "project")}} {
-		fixture.recent = recent
-		result := unreadable.serve(withBearer(httptest.NewRequest(http.MethodGet, "/v1/conversations/recent-configurations", nil), unreadableToken))
-		if result.Code != http.StatusOK {
-			t.Fatalf("%d configurations without a profile read = %d %s", len(recent), result.Code, result.Body.String())
-		}
+	// Without configurations the profiles are not read.
+	fixture.recent = nil
+	if result := unreadable.serve(withBearer(httptest.NewRequest(http.MethodGet, "/v1/conversations/recent-configurations", nil), unreadableToken)); result.Code != http.StatusOK {
+		t.Fatalf("no configurations = %d %s", result.Code, result.Body.String())
 	}
 }

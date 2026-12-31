@@ -70,7 +70,7 @@ type SessionCard struct {
 	ChatAvailable     bool          `json:"chat_available"`
 	ServiceControlled bool          `json:"service_controlled,omitempty"`
 	Presentation      Presentation  `json:"presentation"`
-	Provisioning      *StateReason  `json:"provisioning,omitempty"`
+	Provisioning      *Provisioning `json:"provisioning,omitempty"`
 	Recovery          *StateReason  `json:"recovery,omitempty"`
 	Incompatibility   *Reason       `json:"incompatibility,omitempty"`
 	CurrentDeletion   *CardDeletion `json:"current_deletion,omitempty"`
@@ -207,9 +207,7 @@ func NewSessionBase(record session.Record) SessionBase {
 		card.Recap = &CardRecap{UpdatedAt: recap.UpdatedAt}
 		card.Recap.Summary, card.Recap.Truncated = cut(recap.Summary, CardRecapBytes)
 	}
-	if p := record.Provisioning; p != nil {
-		card.Provisioning = &StateReason{State: Code(p.State), ReasonCode: provisioningReason(p.ReasonCode)}
-	}
+	card.Provisioning = provisioning(record)
 	if p := record.Recovery; p != nil {
 		card.Recovery = &StateReason{State: Code(p.State), ReasonCode: Code(p.ReasonCode)}
 	}
@@ -397,6 +395,9 @@ type ProfileCardPreparation struct {
 	Percentage *int   `json:"percentage"`
 	ReasonCode string `json:"reason_code,omitempty"`
 	CanRetry   bool   `json:"can_retry"`
+	// FailedAt makes a repeated failure with the same code a new card.
+	FailedAt    *time.Time `json:"failed_at,omitempty"`
+	TargetBuild string     `json:"target_build,omitempty"`
 }
 
 // NewProfileCard builds the card from the device's full form, so codes and
@@ -410,7 +411,7 @@ func NewProfileCard(profile environment.Profile) ProfileCard {
 	}
 	if p := view.Preparation; p != nil {
 		card.Preparation = &ProfileCardPreparation{Identity: identifier(p.Identity), State: p.State, Stage: p.Stage,
-			Percentage: p.Percentage, ReasonCode: p.ReasonCode, CanRetry: p.CanRetry}
+			Percentage: p.Percentage, ReasonCode: p.ReasonCode, CanRetry: p.CanRetry, FailedAt: p.FailedAt, TargetBuild: p.TargetBuild}
 		// A retry names the preparation; without its identity there is none.
 		if card.Preparation.Identity == "" {
 			card.Preparation.CanRetry = false

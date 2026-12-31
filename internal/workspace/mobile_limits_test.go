@@ -86,11 +86,16 @@ func TestMobileLimitAndQuestionUpdates(t *testing.T) {
 			t.Fatal(payloads(initial))
 		}
 		for _, f := range initial {
-			if f.Kind == mobileKindLimits || f.Kind == mobileKindVoice {
+			if slices.Contains([]string{mobileKindLimits, mobileKindVoice, mobileKindRepositories, mobileKindAgent}, f.Kind) {
 				t.Fatalf("%s before the first read", f.Kind)
 			}
 		}
-		frames := func() []mobileFrame { return numbered(decodeMobile(t, available(t, phone))) }
+		// Connections have their own test.
+		frames := func() []mobileFrame {
+			return slices.DeleteFunc(numbered(decodeMobile(t, available(t, phone))), func(f mobileFrame) bool {
+				return f.Kind == mobileKindRepositories || f.Kind == mobileKindAgent
+			})
+		}
 		update := func(change func(*standSource)) []mobileFrame {
 			source.change(change)
 			s.manager.InvalidateIntegrations("owner")
@@ -154,7 +159,7 @@ func TestMobileVoiceUpdates(t *testing.T) {
 
 		// Even diagnostics containing a key or its masked form must stay private.
 		reader := &claudeStatusReader{status: integrations.Status{
-			OpenAI: true,
+			OpenAI: true, GitLab: true,
 			Claude: integrations.ClaudeConnectionStatus{State: "not_connected", Diagnostic: "sk-canary-8Jpr"},
 			Codex:  integrations.CodexConnectionStatus{State: "not_connected", Reason: "sk-...8Jpr"},
 		}}
@@ -178,7 +183,7 @@ func TestMobileVoiceUpdates(t *testing.T) {
 			source.change(func(src *standSource) { src.integration, src.integrationErr = status, err })
 			s.manager.InvalidateIntegrations("owner")
 			s.flush()
-			return numbered(read(phone))
+			return slices.DeleteFunc(numbered(read(phone)), func(f mobileFrame) bool { return f.Kind == mobileKindAgent })
 		}
 		checkVoice := func(frames []mobileFrame, data string) {
 			t.Helper()
@@ -188,7 +193,7 @@ func TestMobileVoiceUpdates(t *testing.T) {
 			}
 		}
 		checkVoice(update(connected, nil), `{"available":true,"max_seconds":900}`)
-		connected.GitHub = true
+		connected.VoiceMaxSeconds++
 		if frames := update(connected, nil); len(frames) != 0 {
 			t.Fatalf("unchanged availability: %+v", frames)
 		}
