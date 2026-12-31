@@ -63,11 +63,14 @@ func (api connectionCheckAPI) claude(w http.ResponseWriter, r *http.Request, own
 func (api integrationAPI) register(mux routes) {
 	mux.HandleFunc("GET /api/v1/integrations", principalOrMobile(api.auth.requireOwner(api.status), api.mobileStatus))
 	connectionCheckAPI{service: api.service, auth: api.auth}.register(mux)
-	mux.HandleFunc("PUT /api/v1/integrations/claude/context", api.auth.requireOwner(api.setClaudeContext))
-	mux.HandleFunc("PUT /api/v1/integrations/claude", api.auth.requireOwner(api.connectClaude))
-	mux.HandleFunc("PUT /api/v1/integrations/gitlab", api.auth.requireOwner(api.connectGitLab))
-	mux.HandleFunc("PUT /api/v1/integrations/github", api.auth.requireOwner(api.connectGitHub))
-	mux.HandleFunc("DELETE /api/v1/integrations/{kind}", api.auth.requireOwner(api.disconnect))
+	edit := func(next ownerHandler) http.HandlerFunc {
+		return api.auth.ownerOrDevice(api.auth.requireOwner(next), next)
+	}
+	mux.HandleFunc("PUT /api/v1/integrations/claude/context", edit(api.setClaudeContext))
+	mux.HandleFunc("PUT /api/v1/integrations/claude", edit(api.connectClaude))
+	mux.HandleFunc("PUT /api/v1/integrations/gitlab", edit(api.connectGitLab))
+	mux.HandleFunc("PUT /api/v1/integrations/github", edit(api.connectGitHub))
+	mux.HandleFunc("DELETE /api/v1/integrations/{kind}", edit(api.disconnect))
 	mux.HandleFunc("POST /api/v1/integrations/codex/login", api.auth.requireOwner(api.startCodexLogin))
 	mux.HandleFunc("GET /api/v1/integrations/codex/login/current", api.auth.requireOwner(api.currentCodexLogin))
 	mux.HandleFunc("GET /api/v1/integrations/codex/login/{id}", api.auth.requireOwner(api.codexLogin))
@@ -120,10 +123,13 @@ func (api integrationAPI) connectGitLab(w http.ResponseWriter, r *http.Request, 
 	var input struct {
 		Token string `json:"token"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.auth.decodeChange(w, r, &input) {
 		return
 	}
-	if err := api.service.ConnectGitLab(r.Context(), owner.ID, input.Token); err != nil {
+	if err := api.service.ConnectGitLab(r.Context(), owner.ID, input.Token, api.auth.deviceMayWrite(r)); err != nil {
+		if writeDeviceRefusal(w, err) {
+			return
+		}
 		logRequestError(r, "connect GitLab", err)
 		if !errors.Is(err, integrations.ErrTokenRefused) {
 			writeUnconfirmedIntegration(w, "Could not confirm that the GitLab token was saved; read the connection again")
@@ -139,11 +145,14 @@ func (api integrationAPI) connectGitHub(w http.ResponseWriter, r *http.Request, 
 	var input struct {
 		Token string `json:"token"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.auth.decodeChange(w, r, &input) {
 		return
 	}
-	kind, err := api.service.ConnectGitHub(r.Context(), owner.ID, input.Token)
+	kind, err := api.service.ConnectGitHub(r.Context(), owner.ID, input.Token, api.auth.deviceMayWrite(r))
 	if err != nil {
+		if writeDeviceRefusal(w, err) {
+			return
+		}
 		logRequestError(r, "connect GitHub", err)
 		if !errors.Is(err, integrations.ErrTokenRefused) {
 			writeUnconfirmedIntegration(w, "Could not confirm that the GitHub token was saved; read the connection again")
@@ -169,7 +178,10 @@ func writeUnconfirmedIntegration(w http.ResponseWriter, message string) {
 }
 
 func (api integrationAPI) disconnect(w http.ResponseWriter, r *http.Request, owner auth.Owner) {
-	if err := api.service.Disconnect(r.Context(), owner.ID, r.PathValue("kind")); err != nil {
+	if err := api.service.Disconnect(r.Context(), owner.ID, r.PathValue("kind"), api.auth.deviceMayWrite(r)); err != nil {
+		if writeDeviceRefusal(w, err) {
+			return
+		}
 		if !errors.Is(err, integrations.ErrUnknownIntegration) {
 			logRequestError(r, "disconnect integration", err)
 			writeUnconfirmedIntegration(w, "Could not confirm the disconnect; read the connection again")
@@ -219,10 +231,13 @@ func (api integrationAPI) connectClaude(w http.ResponseWriter, r *http.Request, 
 	var input struct {
 		Token string `json:"token"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.auth.decodeChange(w, r, &input) {
 		return
 	}
-	if err := api.service.ConnectClaude(r.Context(), owner.ID, input.Token); err != nil {
+	if err := api.service.ConnectClaude(r.Context(), owner.ID, input.Token, api.auth.deviceMayWrite(r)); err != nil {
+		if writeDeviceRefusal(w, err) {
+			return
+		}
 		if !errors.Is(err, integrations.ErrTokenRefused) {
 			logRequestError(r, "connect Claude", err)
 			writeUnconfirmedIntegration(w, "Could not confirm that the Claude token was saved; read the connection again")
@@ -240,7 +255,7 @@ func (api integrationAPI) setClaudeContext(w http.ResponseWriter, r *http.Reques
 		Threshold      int    `json:"threshold"`
 		PercentageBase string `json:"percentage_base"`
 	}
-	if !decodeJSON(w, r, &body) {
+	if !api.auth.decodeChange(w, r, &body) {
 		return
 	}
 	input := appRuntime.ClaudeContextSettings{Threshold: body.Threshold, PercentageBase: body.PercentageBase}
@@ -251,7 +266,10 @@ func (api integrationAPI) setClaudeContext(w http.ResponseWriter, r *http.Reques
 		writeAPIError(w, http.StatusBadRequest, "invalid_claude_context", invalidClaudeContextMessage)
 		return
 	}
-	if err := api.service.SetClaudeContextSettings(r.Context(), owner.ID, input); err != nil {
+	if err := api.service.SetClaudeContextSettings(r.Context(), owner.ID, input, api.auth.deviceMayWrite(r)); err != nil {
+		if writeDeviceRefusal(w, err) {
+			return
+		}
 		logRequestError(r, "save Claude context settings", err)
 		writeClaudeContextFailure(w, err)
 		return

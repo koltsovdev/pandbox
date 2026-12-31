@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/session"
 )
 
@@ -75,11 +77,42 @@ func TestMobileChangesAreJournaled(t *testing.T) {
 	}
 }
 
+// A failure of Pandbox may hide a saved change, so it leaves a line that says
+// so. A saved change has no outcome, a refusal no line.
+func TestMobileJournalTellsAnUnconfirmedChange(t *testing.T) {
+	const pattern = "PUT /v1/environment-profiles/{id}"
+	for status, want := range map[int]string{
+		0: "saved", 200: "saved", 202: "saved", 204: "saved",
+		304: "", 400: "", 401: "", 403: "", 404: "", 409: "", 429: "",
+		500: "unconfirmed", 502: "unconfirmed", 503: "unconfirmed", 504: "unconfirmed",
+	} {
+		var logs bytes.Buffer
+		r := httptest.NewRequest(http.MethodPut, "/v1/environment-profiles/live", nil)
+		r = r.WithContext(context.WithValue(r.Context(), loggerContextKey{}, slog.New(slog.NewJSONHandler(&logs, nil))))
+		journal := &mobileJournal{ResponseWriter: httptest.NewRecorder()}
+		if status != 0 {
+			journal.WriteHeader(status)
+		}
+		journal.record(r, pattern, &auth.MobileDevice{ID: "phone"})
+		got := ""
+		if lines := changes(t, &logs); len(lines) == 1 && lines[0]["device_id"] == "phone" && lines[0]["resource_id"] == "live" {
+			if got = "saved"; lines[0]["outcome"] != nil {
+				got = lines[0]["outcome"].(string)
+			}
+		}
+		if got != want {
+			t.Errorf("%d left %q, want %q", status, got, want)
+		}
+	}
+}
+
 func TestMobileJournalNamesTheObject(t *testing.T) {
 	for _, tc := range []struct{ pattern, path, kind, id string }{
 		{"PUT /v1/sessions/{id}/files/{name}", "/v1/sessions/s1/files/private.txt", "sessions", "s1"},
 		{"POST /v1/conversations/{id}/questions/{number}/answer", "/v1/conversations/c1/questions/4/answer", "conversations", "c1"},
 		{"POST /v1/components/{kind}/{id}/versions/refresh", "/v1/components/tools/go/versions/refresh", "components", "tools/go"},
+		{"DELETE /api/v1/integrations/{kind}", "/api/v1/integrations/codex", "integrations", "codex"},
+		{"PUT /v1/settings/integration-icons/{service}", "/v1/settings/integration-icons/owner", "settings", "owner"},
 		{"PUT /v1/settings/view", "/v1/settings/view", "settings", ""},
 		{"PUT /v1/settings/updates", "/v1/settings/updates", "settings", ""},
 		{"PUT /api/v1/auth/close-preferences", "/api/v1/auth/close-preferences", "auth", ""},

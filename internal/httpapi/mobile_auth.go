@@ -54,6 +54,7 @@ type mobileAccessState struct {
 	EnvironmentCreate      bool   `json:"environment_create"`
 	EnvironmentDelete      bool   `json:"environment_delete"`
 	EnvironmentEdit        bool   `json:"environment_edit"`
+	IntegrationEdit        bool   `json:"integration_edit"`
 	IntegrationIcons       bool   `json:"integration_icons"`
 	IntegrationStatus      bool   `json:"integration_status"`
 	MergeUndo              bool   `json:"merge_undo"`
@@ -73,7 +74,7 @@ type mobileAccessState struct {
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	state := mobileAccessState{AccountSettings: true, AgentConnections: true, CheckedDeletion: true, Available: api.available,
 		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
-		IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true,
+		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true,
 		SandboxDetails: true, TwoFactorStatus: true, TwoStepLogin: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason

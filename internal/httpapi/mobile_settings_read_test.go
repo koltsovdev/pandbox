@@ -33,17 +33,55 @@ type credentialRecords struct {
 	mu      sync.Mutex
 	records map[string]credentials.Record
 	readErr error
+	onRead  func() // runs once, outside the lock, before a read
+	writes  int
+}
+
+func (r *credentialRecords) write(change func() bool) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writes++
+	return change(), nil
 }
 
 func (r *credentialRecords) UpsertCredential(_ context.Context, record credentials.Record) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.records[record.ID] = record
-	return nil
+	_, err := r.write(func() bool { r.records[record.ID] = record; return true })
+	return err
+}
+
+func (r *credentialRecords) InsertCredential(_ context.Context, record credentials.Record) (bool, error) {
+	return r.write(func() bool {
+		_, exists := r.records[record.ID]
+		if !exists {
+			r.records[record.ID] = record
+		}
+		return !exists
+	})
+}
+
+func (r *credentialRecords) ReplaceCredentialVersion(_ context.Context, record credentials.Record, previous []byte) (bool, error) {
+	return r.write(func() bool {
+		current := bytes.Equal(r.records[record.ID].Ciphertext, previous)
+		if current {
+			r.records[record.ID] = record
+		}
+		return current
+	})
+}
+
+func (r *credentialRecords) DeleteCredential(_ context.Context, _, id string) error {
+	_, err := r.write(func() bool { delete(r.records, id); return true })
+	return err
 }
 
 func (r *credentialRecords) CredentialByID(_ context.Context, id string) (credentials.Record, error) {
 	r.mu.Lock()
+	if hook := r.onRead; hook != nil {
+		r.onRead = nil
+		r.mu.Unlock()
+		hook()
+		r.mu.Lock()
+	}
 	defer r.mu.Unlock()
 	record, ok := r.records[id]
 	switch {
@@ -168,13 +206,6 @@ func TestMobileIntegrations(t *testing.T) {
 	store.readErr = errors.New("dial " + mobileSecret)
 	store.mu.Unlock()
 	wantError(t, device(), http.StatusServiceUnavailable, "dependency_unavailable")
-
-	// Nothing here is written from a device.
-	for _, target := range []string{"PUT " + path + "/gitlab", "PUT " + path + "/github", "PUT " + path + "/claude", "PUT " + path + "/openai",
-		"PUT " + path + "/claude/context", "DELETE " + path + "/gitlab", "POST " + path + "/codex/login", "GET " + path + "/codex/login/current"} {
-		method, address, _ := strings.Cut(target, " ")
-		wantError(t, f.serve(withBearer(jsonRequest(method, address, map[string]string{"token": "x"}), token)), http.StatusForbidden, "mobile_route_forbidden")
-	}
 }
 
 func TestMobileSessionTwoFactor(t *testing.T) {
@@ -205,7 +236,7 @@ func TestMobileSessionTwoFactor(t *testing.T) {
 	}
 }
 
-// A device reads the icons and hears of a saved one; it saves none itself.
+// A device reads the icons and hears of one saved in the browser.
 // A recovery code used in the browser or on another device reaches it too.
 func TestMobileIconsAndSettingsEvents(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -266,10 +297,8 @@ func TestMobileIconsAndSettingsEvents(t *testing.T) {
 		upload := func(raw []byte) *http.Request {
 			return httptest.NewRequest(http.MethodPut, integrationIconsPath+"/github", bytes.NewReader(raw))
 		}
-		wantError(t, f.serve(withBearer(upload(syntheticIcon(t, 3)), token)), http.StatusForbidden, "mobile_route_forbidden")
-		wantError(t, f.serve(withBearer(httptest.NewRequest(http.MethodDelete, integrationIconsPath+"/gitlab", nil), token)), http.StatusForbidden, "mobile_route_forbidden")
 		if got := heard(); len(got) != 0 {
-			t.Fatalf("reads and refusals sent %q", got)
+			t.Fatalf("reads sent %q", got)
 		}
 
 		wantError(t, f.serve(withBrowser(upload([]byte("not an image")), f.browser, true)), http.StatusUnsupportedMediaType, "icon_format")

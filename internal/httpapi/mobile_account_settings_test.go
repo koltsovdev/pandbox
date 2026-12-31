@@ -245,6 +245,9 @@ func TestMobileAccountSettings(t *testing.T) {
 			if got := strings.Count(logs.String(), `"event":"api_operation_failed"`); got != 1 {
 				t.Fatalf("%s: %d traces of the failure: %s", row.path, got, &logs)
 			}
+			if lines := changes(t, &logs); len(lines) != 1 || lines[0]["action"] != "PUT "+row.path || lines[0]["device_id"] != deviceID(token) || lines[0]["outcome"] != "unconfirmed" {
+				t.Fatalf("%s: an unconfirmed write left %v", row.path, lines)
+			}
 			wantError(t, browser(accountPut(row.path, row.change, "2")), http.StatusServiceUnavailable, row.unavailable)
 			wantHeard("an unconfirmed write from the browser", 1)
 			setWriteError(nil)

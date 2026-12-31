@@ -718,11 +718,29 @@ var ErrTokenRefused = errors.New("the token was not verified")
 // ErrUnknownIntegration names no integration that can be disconnected.
 var ErrUnknownIntegration = errors.New("unknown integration")
 
-func (s *Service) ConnectGitLab(ctx context.Context, ownerID, token string) error {
+// WriteCheck says whether the caller may still make its change. It runs right
+// before every write, also a repeated one: the check of a token and the wait
+// for a lock take time, and a device can be revoked meanwhile. Its error is
+// returned as it is and nothing is written after it.
+type WriteCheck func(context.Context) error
+
+func mayWrite(ctx context.Context, checks []WriteCheck) error {
+	for _, check := range checks {
+		if err := check(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) ConnectGitLab(ctx context.Context, ownerID, token string, checks ...WriteCheck) error {
 	ctx, releaseGuard := s.guardMutation(ctx)
 	defer releaseGuard()
 	if err := s.gitlab.ValidateToken(ctx, token); err != nil {
 		return fmt.Errorf("%w: GitLab: %w", ErrTokenRefused, err)
+	}
+	if err := mayWrite(ctx, checks); err != nil {
+		return err
 	}
 	_, err := s.credentials.Put(ctx, ownerID, "gitlab", "default", []byte(strings.TrimSpace(token)))
 	return err
@@ -733,7 +751,7 @@ func (s *Service) SetGitHub(validator GitHubValidator) { s.github = validator }
 
 // ConnectGitHub validates a github.com personal access token and stores it as
 // github:default. It returns the accepted token type.
-func (s *Service) ConnectGitHub(ctx context.Context, ownerID, token string) (github.TokenKind, error) {
+func (s *Service) ConnectGitHub(ctx context.Context, ownerID, token string, checks ...WriteCheck) (github.TokenKind, error) {
 	ctx, releaseGuard := s.guardMutation(ctx)
 	defer releaseGuard()
 	if s.github == nil {
@@ -743,20 +761,27 @@ func (s *Service) ConnectGitHub(ctx context.Context, ownerID, token string) (git
 	if err != nil {
 		return "", fmt.Errorf("%w: GitHub: %w", ErrTokenRefused, err)
 	}
+	if err := mayWrite(ctx, checks); err != nil {
+		return "", err
+	}
 	if _, err := s.credentials.Put(ctx, ownerID, "github", "default", []byte(strings.TrimSpace(token))); err != nil {
 		return "", err
 	}
 	return kind, nil
 }
 
-func (s *Service) Disconnect(ctx context.Context, ownerID, kind string) error {
+func (s *Service) Disconnect(ctx context.Context, ownerID, kind string, checks ...WriteCheck) error {
 	ctx, releaseGuard := s.guardMutation(ctx)
 	defer releaseGuard()
 	if kind == agents.Claude {
-		return s.replaceClaude(ctx, ownerID, "")
+		return s.replaceClaude(ctx, ownerID, "", checks)
 	}
 	if kind != "gitlab" && kind != "github" && kind != "openai" && !agents.IsAgent(kind) {
 		return ErrUnknownIntegration
+	}
+	// For Codex this comes before the sign-in is canceled, which no write undoes.
+	if err := mayWrite(ctx, checks); err != nil {
+		return err
 	}
 	if kind != agents.Codex {
 		return s.credentials.Delete(ctx, ownerID, kind+":default")
@@ -798,6 +823,10 @@ func (s *Service) Disconnect(ctx context.Context, ownerID, kind string) error {
 			if metadata.CloseOperationID == "" {
 				metadata.CloseOperationID = appRuntime.NewRequestID("codex-disconnect")
 			}
+			if err := mayWrite(ctx, checks); err != nil {
+				commitMu.Unlock()
+				return err
+			}
 			_, outcome, replaceErr := s.replaceCodexConnection(ctx, ownerID, stored, metadata)
 			if replaceErr != nil {
 				commitMu.Unlock()
@@ -830,6 +859,10 @@ func (s *Service) Disconnect(ctx context.Context, ownerID, kind string) error {
 		return legacyErr
 	}
 	if legacyErr == nil {
+		if err := mayWrite(ctx, checks); err != nil {
+			commitMu.Unlock()
+			return err
+		}
 		if _, err := s.credentials.DeleteIfCurrent(ctx, ownerID, legacy); err != nil {
 			commitMu.Unlock()
 			return err
