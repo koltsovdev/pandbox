@@ -385,12 +385,12 @@ function WorkspaceContent({
     codex_connection: { state: "not_connected", can_launch: false },
   });
   // Voice state is shared by the workspace views.
+  const voiceLimit = useRef(integrations.voice_max_seconds);
+  voiceLimit.current = integrations.voice_max_seconds;
   const [voice] = useState(
     () =>
       new VoiceController(
-        browserVoiceDependencies((audio, fileName, signal) =>
-          api.transcribe(audio, fileName, signal),
-        ),
+        browserVoiceDependencies(owner.id, api.transcribe, () => voiceLimit.current),
       ),
   );
   const conversationOutboxes = useRef(new Map<string, ConversationOutbox>());

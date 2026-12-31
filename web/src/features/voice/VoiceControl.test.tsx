@@ -38,7 +38,7 @@ describe("Voice control", () => {
     h.grant();
     await h.flush();
     expect(screen.getByRole("button", { name: "Stop and transcribe" }).textContent).toMatch(/Stop \d+:\d\d/);
-    expect(screen.getByText(/Press Esc to cancel/)).toBeTruthy();
+    expect(screen.getByText(/Press Esc to cancel/)).toHaveTextContent(/Recording \d+:\d\d \/ 5:00/);
   });
 
   it("offers Insert only in the original terminal; the dock offers Copy", async () => {

@@ -128,7 +128,7 @@ func TestCredentialMutationsReachLiveWorkspaceWithoutCodexOrRefresh(t *testing.T
 	if _, err := credentialService.Put(t.Context(), "owner", "openai", "default", []byte("sk-openai-key")); err != nil {
 		t.Fatal(err)
 	}
-	awaitPublishedIntegration(t, sub, func(s IntegrationStatus) bool { return s.OpenAI })
+	awaitPublishedIntegration(t, sub, func(s IntegrationStatus) bool { return s.OpenAI && s.VoiceMaxSeconds == 900 })
 	if err := service.Disconnect(t.Context(), "owner", "openai"); err != nil {
 		t.Fatal(err)
 	}

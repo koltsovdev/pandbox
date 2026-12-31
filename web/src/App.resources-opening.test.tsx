@@ -117,7 +117,7 @@ it("protects a rename started while the terminal is loading", async () => {
 function sectionFixture() {
   const outbox = new ConversationOutbox("other-chat", "sandbox");
   const drafts = createDrafts();
-  const snapshot: VoiceSnapshot = { phase: "idle", startedAt: 0, message: "", notice: "", results: [], controls: 0, hasDraft: false };
+  const snapshot: VoiceSnapshot = { phase: "idle", startedAt: 0, maxMs: 300_000, message: "", notice: "", results: [], controls: 0, hasDraft: false };
   const listeners = new Set<() => void>();
   const workspace = {
     voice: {

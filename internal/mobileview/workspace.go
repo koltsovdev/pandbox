@@ -35,9 +35,10 @@ const (
 	_                 uint = CardOpenQuestions - conversation.MaxOpenCards
 )
 
-// VoiceStatus reports whether the owner has saved an OpenAI key.
+// VoiceStatus reports the recording limit even when no OpenAI key is saved.
 type VoiceStatus struct {
-	Available bool `json:"available"`
+	Available  bool `json:"available"`
+	MaxSeconds int  `json:"max_seconds"`
 }
 
 // SessionCard is the form in which a session reaches a device in the

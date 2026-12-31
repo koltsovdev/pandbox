@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { APIError } from "../../httpError";
 import { MAX_RECORDING_BYTES, MAX_RECORDING_MS } from "./voiceController";
+import { voiceDrafts, type VoiceDraft } from "./voiceDrafts";
 import { harness } from "./voice.test.fixtures";
 
 afterEach(() => vi.useRealTimers());
@@ -30,6 +31,8 @@ describe("voice controller", () => {
     expect(h.pasted).toEqual(["hello world"]);
     expect(h.controller.getSnapshot()).toMatchObject({ phase: "idle", results: [] });
     expect(h.controller.getSnapshot().notice).toMatch(/Inserted/);
+    vi.advanceTimersByTime(4000);
+    expect(h.controller.getSnapshot().notice).toBe("");
   });
 
   it("keeps the original text for Insert and Copy when the target changed", async () => {
@@ -225,7 +228,12 @@ describe("voice controller", () => {
     h.grant();
     await h.flush();
     h.recorders[1].emit(MAX_RECORDING_BYTES);
-    expect(h.controller.getSnapshot().phase).toBe("transcribing");
+    expect(h.controller.getSnapshot()).toMatchObject({ phase: "transcribing", message: "Recording limit reached. Transcribing…" });
+    await h.flush();
+    vi.advanceTimersByTime(14_999);
+    expect(h.controller.getSnapshot().notice).toBe("Recording limit reached. Text added. Record again to continue.");
+    vi.advanceTimersByTime(1);
+    expect(h.controller.getSnapshot().notice).toBe("");
   });
 
   it("keeps audio in memory and retries it when browser storage fails", async () => {
@@ -271,5 +279,184 @@ describe("voice controller", () => {
     h.controller.start(h.target, "audio/mp4");
     expect(h.controller.getSnapshot().phase).toBe("permission");
     expect(h.getUserMedia).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("recording recovery", () => {
+  beforeEach(() => vi.useFakeTimers());
+
+  function storage() {
+    return { first: vi.fn(), save: vi.fn().mockResolvedValue("ok"), remove: vi.fn().mockResolvedValue(undefined),
+      generation: vi.fn().mockReturnValue(0) };
+  }
+
+  it("keeps a single id, saves the complete prefix every ten seconds and retries with the capture duration", async () => {
+    const drafts = storage();
+    const h = harness({ drafts, transcribe: vi.fn().mockRejectedValueOnce(new TypeError()).mockResolvedValue({ text: "ok" }) });
+    h.controller.start(h.target, "audio/webm");
+    vi.advanceTimersByTime(3000);
+    h.grant();
+    await h.flush();
+    const recorder = h.recorders[0];
+    vi.advanceTimersByTime(9900);
+    recorder.emit(1);
+    expect(drafts.save).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(100);
+    recorder.emit(2);
+    await h.flush();
+    vi.advanceTimersByTime(10_000);
+    recorder.emit(3);
+    await h.flush();
+    expect(h.transcribe).not.toHaveBeenCalled();
+    h.controller.stop();
+    vi.advanceTimersByTime(500);
+    await h.flush();
+    const id = drafts.save.mock.calls[0][0].id;
+    expect(drafts.save.mock.calls.map(([draft]) => draft.owner)).toEqual(["test-owner", "test-owner", "test-owner"]);
+    expect(drafts.save.mock.calls.map(([d]) => [d.id, d.audio.size, d.recordingMs])).toEqual([
+      [id, 3, undefined], [id, 6, undefined], [id, 10, 20_000],
+    ]);
+    expect(drafts.remove).not.toHaveBeenCalled();
+    h.controller.retry();
+    await h.flush();
+    expect(h.transcribe.mock.calls.map(call => call[3])).toEqual([20_000, 20_000]);
+    expect(drafts.remove).toHaveBeenCalledWith(id);
+  });
+
+  it("recovers a partial recording as unsent without guessing a duration or pasting automatically", async () => {
+    const drafts = storage();
+    drafts.first.mockResolvedValue({ id: "old", audio: new Blob(["audio"]) });
+    const h = harness({ drafts });
+    await h.controller.restore();
+    expect(h.controller.getSnapshot()).toMatchObject({ message: "Unsent recording", hasDraft: true });
+    h.controller.retry();
+    await h.flush();
+    expect(h.transcribe.mock.calls[0][3]).toBeUndefined();
+    expect(h.controller.getSnapshot().results).toHaveLength(1);
+    expect(h.pasted).toEqual([]);
+    expect(drafts.remove).not.toHaveBeenCalled();
+  });
+
+  it.each(["cancel", "suspend", "logout"] as const)("handles a late checkpoint on %s", async exit => {
+    const drafts = storage();
+    let finish!: () => void;
+    drafts.save.mockReturnValueOnce(new Promise<void>(resolve => { finish = resolve; }));
+    const h = harness({ drafts });
+    h.controller.start(h.target, "audio/webm");
+    h.grant();
+    await h.flush();
+    vi.advanceTimersByTime(10_000);
+    h.recorders[0].emit(3);
+    if (exit === "logout") {
+      h.controller.stop();
+      h.controller.suspend();
+      drafts.generation.mockReturnValue(1);
+    } else h.controller[exit]();
+    expect(drafts.remove).not.toHaveBeenCalled();
+    finish();
+    await h.flush();
+    expect(drafts.save).toHaveBeenCalledOnce();
+    expect(h.transcribe).not.toHaveBeenCalled();
+    if (exit === "cancel") expect(drafts.remove).toHaveBeenCalledWith(drafts.save.mock.calls[0][0].id);
+    else expect(drafts.remove).not.toHaveBeenCalled();
+  });
+
+  it("releases a stale restore before a repeated restore tries to claim the same draft", async () => {
+    const drafts = storage();
+    const h = harness({ drafts });
+    const unlock = vi.fn();
+    const draft = { id: "old", audio: new Blob(["audio"]), unlock };
+    let finish!: () => void;
+    drafts.first.mockReturnValueOnce(new Promise(resolve => { finish = () => resolve(draft); }))
+      .mockImplementation(() => unlock.mock.calls.length ? draft : undefined);
+    const first = h.controller.restore();
+    await h.flush();
+    h.controller.suspend();
+    const second = h.controller.restore();
+    finish();
+    await Promise.all([first, second]);
+    expect(unlock).toHaveBeenCalledOnce();
+    expect(h.controller.getSnapshot().message).toBe("Unsent recording");
+    await h.controller.deleteRecording();
+    expect(unlock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not recreate a recording after another tab signs out between saves", async () => {
+    const drafts = storage();
+    drafts.generation.mockImplementation(voiceDrafts.generation);
+    const recordings = new Map<string, Blob>();
+    drafts.save.mockImplementation(async ({ id, audio }: VoiceDraft) => recordings.set(id, audio));
+    const h = harness({ drafts });
+    h.controller.start(h.target, "audio/webm");
+    h.grant();
+    await h.flush();
+    vi.advanceTimersByTime(10_000);
+    h.recorders[0].emit(12);
+    await h.flush();
+    expect(recordings.size).toBe(1);
+
+    // The other tab clears the shared database and changes only shared storage here.
+    recordings.clear();
+    localStorage.setItem("pandbox.voice.generation", String(voiceDrafts.generation() + 1));
+    try {
+      vi.advanceTimersByTime(10_000);
+      h.recorders[0].emit(8);
+      await h.flush();
+      h.controller.stop();
+      await h.flush();
+      expect(recordings.size).toBe(0);
+      expect(drafts.save).toHaveBeenCalledOnce();
+    } finally {
+      localStorage.removeItem("pandbox.voice.generation");
+    }
+  });
+
+  it("saves available audio when suspended before the first checkpoint", async () => {
+    const drafts = storage();
+    const h = harness({ drafts });
+    h.controller.start(h.target, "audio/webm");
+    h.grant();
+    await h.flush();
+    h.recorders[0].emit(12);
+    h.controller.suspend();
+    await h.flush();
+    expect(drafts.save.mock.calls[0][0].audio.size).toBe(12);
+    expect(h.transcribe).not.toHaveBeenCalled();
+  });
+
+  it("continues on storage errors and removes an earlier checkpoint if the final save failed", async () => {
+    const drafts = storage();
+    drafts.save.mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce("ok").mockRejectedValueOnce(new Error("full"));
+    const h = harness({ drafts });
+    h.controller.start(h.target, "audio/webm");
+    h.grant();
+    await h.flush();
+    for (let i = 0; i < 2; i++) {
+      vi.advanceTimersByTime(10_000);
+      h.recorders[0].emit(3);
+      await h.flush();
+      expect(h.controller.getSnapshot().phase).toBe("recording");
+    }
+    h.controller.stop();
+    await h.flush();
+    expect(h.transcribe.mock.calls[0][0].size).toBe(10);
+    expect(drafts.remove).toHaveBeenCalledWith(drafts.save.mock.calls[1][0].id);
+  });
+
+  it("keeps the limit from the start and offers Voice results without claiming insertion after a switch", async () => {
+    const maxSeconds = vi.fn().mockReturnValue(900);
+    const h = harness({ maxSeconds });
+    h.controller.start(h.target, "audio/mp4");
+    h.grant();
+    await h.flush();
+    h.blockPaste();
+    maxSeconds.mockReturnValue(300);
+    vi.advanceTimersByTime(899_999);
+    expect(h.controller.getSnapshot().phase).toBe("recording");
+    vi.advanceTimersByTime(1);
+    await h.flush();
+    expect(h.transcribe.mock.calls[0][3]).toBe(900_000);
+    expect(h.controller.getSnapshot().results).toHaveLength(1);
+    expect(h.controller.getSnapshot().notice).toBe("");
   });
 });

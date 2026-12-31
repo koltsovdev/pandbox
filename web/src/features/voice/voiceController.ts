@@ -1,7 +1,6 @@
 import { APIError } from "../../httpError";
-import { newIdentity } from "../../identity";
 import { openVoiceLevel } from "./voiceLevel";
-import { stopTracks, VoiceRecording } from "./voiceRecording";
+import { MAX_RECORDING_MS, stopTracks, VoiceRecording } from "./voiceRecording";
 import { SnapshotStore } from "../../snapshotStore";
 import { voiceDrafts, type VoiceDraft } from "./voiceDrafts";
 import { recordingFileName } from "./voiceSupport";
@@ -12,13 +11,22 @@ export { MAX_RECORDING_BYTES, MAX_RECORDING_MS } from "./voiceRecording";
 export type { VoiceResult, VoiceSnapshot, VoiceTarget } from "./voiceTypes";
 
 export const NOTICE_MS = 4000;
+const LIMIT_NOTICE_MS = 15_000;
 const INSERTED = "Inserted. Review it, then press Enter to send.";
 const INSERTED_IN_DRAFT = "Inserted into the draft. Review it before sending.";
+const LIMIT_TRANSCRIBING = "Recording limit reached. Transcribing…";
+const LIMIT_INSERTED = "Recording limit reached. Text added. Record again to continue.";
 const UNSENT = "Unsent recording";
 const MEMORY_ONLY = "The browser could not save the recording. Download it before closing this tab.";
 const SUSPENDED = "Voice input stopped because Pandbox asked you to verify your identity. Try again.";
 
-type PendingRecording = VoiceDraft & { saved: Promise<boolean>; target?: VoiceTarget };
+type PendingRecording = VoiceDraft & {
+  saved: Promise<boolean>;
+  checkpoint?: Promise<boolean>;
+  unlock?: () => void;
+  target?: VoiceTarget;
+  limitReached?: boolean;
+};
 
 /** Voice state shared by the workspace's terminal and conversation views. */
 export class VoiceController extends SnapshotStore<VoiceSnapshot> {
@@ -26,12 +34,13 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
   private draft?: PendingRecording;
   private upload?: AbortController;
   private restoreVersion = 0;
+  private restoring = Promise.resolve();
   private stopMessage = "";
   private escapeListening = false;
   private noticeTimer = 0;
 
   constructor(private readonly dependencies: VoiceDependencies) {
-    super({ phase: "idle", startedAt: 0, message: "", notice: "", results: [], controls: 0, hasDraft: false });
+    super({ phase: "idle", startedAt: 0, maxMs: MAX_RECORDING_MS, message: "", notice: "", results: [], controls: 0, hasDraft: false });
   }
 
   /** Each mounted Voice control counts; with none, the app shows a dock. */
@@ -48,8 +57,9 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
   start(target: VoiceTarget, mimeType: string) {
     if (this.recording || this.draft) return;
     this.stopMessage = "";
+    window.clearTimeout(this.noticeTimer);
     const level = this.dependencies.openLevel?.();
-    const recording = new VoiceRecording(target, mimeType, level);
+    const recording = new VoiceRecording(target, mimeType, this.dependencies, level);
     this.recording = recording;
     this.listenForEscape(true);
     this.update({ phase: "permission", startedAt: 0, message: "", notice: "" });
@@ -89,7 +99,11 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
     }
     this.upload?.abort();
     this.upload = undefined;
-    if (this.recording) this.finish(this.recording);
+    if (this.recording) {
+      if (message) this.recording.saveProgress();
+      else this.recording.discard();
+      this.finish(this.recording);
+    }
     this.update({ phase: this.draft || message ? "error" : "idle",
       message: this.draft ? message || "Transcription canceled." : message, startedAt: 0 });
   }
@@ -103,16 +117,22 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
   }
 
   async restore() {
-    if (this.draft || this.recording || !this.dependencies.drafts) return;
+    const store = this.dependencies.drafts;
+    if (this.draft || this.recording || !store) return;
     const version = ++this.restoreVersion;
-    try {
-      const draft = await this.dependencies.drafts.first();
-      if (!draft || version !== this.restoreVersion || this.draft || this.recording) return;
+    const current = () => version === this.restoreVersion && !this.draft && !this.recording;
+    // A repeated effect must not compete with this tab's previous lock request.
+    this.restoring = this.restoring.then(async () => {
+      if (!current()) return;
+      const draft = await store.first(this.dependencies.owner);
+      if (!draft) return;
+      if (!current()) return draft.unlock?.();
       this.draft = { ...draft, saved: Promise.resolve(true) };
       this.update({ phase: "error", message: UNSENT, hasDraft: true });
-    } catch {
+    }).catch(() => {
       // The microphone remains usable when browser storage is unavailable.
-    }
+    });
+    return this.restoring;
   }
 
   retry() {
@@ -134,12 +154,13 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
     const draft = this.draft;
     if (!draft) return;
     try {
-      if (await draft.saved) await this.dependencies.drafts?.remove(draft.id);
+      if (await draft.saved || await draft.checkpoint) await this.dependencies.drafts?.remove(draft.id);
     } catch {
       if (this.draft === draft) this.update({ phase: "error", message: "The browser could not delete the recording. Try again." });
       return;
     }
     if (this.draft !== draft) return;
+    draft.unlock?.();
     this.draft = undefined;
     this.update({ phase: "idle", message: "", hasDraft: false,
       results: this.getSnapshot().results.filter(result => result.id !== draft.id) });
@@ -167,6 +188,7 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
 
   dispose() {
     this.restoreVersion++;
+    if (this.draft?.unlock) void this.draft.saved.then(this.draft.unlock);
     this.draft = undefined;
     if (this.recording) this.finish(this.recording);
     this.cancel();
@@ -187,14 +209,18 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
     // A prompt answered after Cancel: close the stream at once.
     if (recording !== this.recording) return stopTracks(stream);
     try {
-      recording.begin(stream, this.dependencies.createRecorder, {
-        onLimit: () => this.recording === recording && this.stop(),
+      recording.begin(stream, {
+        onLimit: () => {
+          if (this.recording !== recording || this.getSnapshot().phase !== "recording") return;
+          recording.limitReached = true;
+          this.stop();
+        },
         onStopped: () => void this.transcribe(recording),
       });
     } catch {
       return this.fail(recording, "This browser could not start recording. Try again.");
     }
-    this.update({ phase: "recording", startedAt: (this.dependencies.now ?? Date.now)() });
+    this.update({ phase: "recording", startedAt: Date.now(), maxMs: recording.maxMs });
   }
 
   private permissionFailed(recording: VoiceRecording, reason: unknown) {
@@ -205,18 +231,15 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
   private beginTranscribing(recording: VoiceRecording) {
     recording.stopCapture();
     this.listenForEscape(false);
-    if (this.getSnapshot().phase !== "transcribing") this.update({ phase: "transcribing" });
+    if (this.getSnapshot().phase !== "transcribing") this.update({ phase: "transcribing", message: recording.limitReached ? LIMIT_TRANSCRIBING : "" });
   }
 
   // Runs after the recorder's final dataavailable and its stop event.
   private async transcribe(recording: VoiceRecording) {
     if (recording !== this.recording) return;
-    const audio = recording.takeAudio();
-    if (!audio.size) return this.fail(recording, "Nothing was recorded. Check the microphone and try again.");
-    const voiceDraft = { id: newIdentity(), audio, conversation: recording.target.conversation };
-    const save = this.dependencies.drafts?.save(voiceDraft);
-    const saved = save ? save.then(() => true, () => false) : Promise.resolve(false);
-    const draft = { ...voiceDraft, saved, target: this.stopMessage ? undefined : recording.target };
+    const completed = recording.complete();
+    if (!completed) return this.fail(recording, "Nothing was recorded. Check the microphone and try again.");
+    const draft = { ...completed, target: this.stopMessage ? undefined : recording.target };
     this.draft = draft;
     this.finish(recording);
     this.update({ hasDraft: true, startedAt: 0 });
@@ -226,13 +249,13 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
 
   private async transcribeDraft(draft: PendingRecording, send?: VoiceRecording["sendTranscript"]) {
     const upload = this.upload = new AbortController();
-    this.update({ phase: "transcribing", message: "", startedAt: 0 });
+    this.update({ phase: "transcribing", message: draft.limitReached ? LIMIT_TRANSCRIBING : "", startedAt: 0 });
     const current = () => this.upload === upload && this.draft === draft;
     try {
       if (this.dependencies.drafts) await draft.saved;
       if (!current()) return;
       const { audio } = draft;
-      const { text } = await this.dependencies.transcribe(audio, recordingFileName(audio.type), upload.signal);
+      const { text } = await this.dependencies.transcribe(audio, recordingFileName(audio.type), upload.signal, draft.recordingMs);
       if (!current()) return;
       const input = draft.conversation ? text ?? "" : terminalSafeTranscript(text ?? "");
       if (!input.trim()) return await this.recordingError(draft, "No speech was recognized.");
@@ -245,7 +268,7 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
       }
       if (target?.paste(input)) {
         await this.deleteRecording();
-        this.showNotice(draft.conversation ? INSERTED_IN_DRAFT : INSERTED);
+        this.showNotice(draft.limitReached ? LIMIT_INSERTED : draft.conversation ? INSERTED_IN_DRAFT : INSERTED);
         return;
       }
       const result: VoiceResult = { id: draft.id, terminalId: target?.terminalId ?? "", resource: target?.resource,
@@ -277,7 +300,8 @@ export class VoiceController extends SnapshotStore<VoiceSnapshot> {
   private showNotice(notice: string) {
     window.clearTimeout(this.noticeTimer);
     this.update({ notice });
-    this.noticeTimer = window.setTimeout(() => this.update({ notice: "" }), NOTICE_MS);
+    const duration = notice === LIMIT_INSERTED ? LIMIT_NOTICE_MS : NOTICE_MS;
+    this.noticeTimer = window.setTimeout(() => this.update({ notice: "" }), duration);
   }
 
   // Escape cancels before xterm sees the key, so it never reaches the agent.
@@ -312,10 +336,16 @@ function transcriptionMessage(reason: unknown) {
   return "Transcription failed. Try again.";
 }
 
-export function browserVoiceDependencies(transcribe: VoiceDependencies["transcribe"]): VoiceDependencies {
+export function browserVoiceDependencies(
+  owner: string,
+  transcribe: VoiceDependencies["transcribe"],
+  maxSeconds: VoiceDependencies["maxSeconds"],
+): VoiceDependencies {
   return {
+    owner,
     getUserMedia: (constraints) => navigator.mediaDevices.getUserMedia(constraints),
-    createRecorder: (stream, mimeType) => new MediaRecorder(stream, { mimeType }),
+    maxSeconds,
+    createRecorder: (stream, mimeType) => new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32_000 }),
     openLevel: openVoiceLevel,
     drafts: voiceDrafts,
     transcribe,

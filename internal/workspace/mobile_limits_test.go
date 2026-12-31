@@ -104,7 +104,7 @@ func TestMobileLimitAndQuestionUpdates(t *testing.T) {
 		}
 		first := update(func(src *standSource) { src.integrationErr = nil })
 		if len(first) != 3 || first[0].Kind != mobileKindLimits ||
-			first[1].Kind != mobileKindVoice || string(first[1].Data) != `{"available":false}` ||
+			first[1].Kind != mobileKindVoice || string(first[1].Data) != `{"available":false,"max_seconds":900}` ||
 			first[2].Kind != "integrations" || string(first[2].Data) != `{"status":"healthy"}` {
 			t.Fatalf("initial integrations: %+v", first)
 		}
@@ -187,7 +187,7 @@ func TestMobileVoiceUpdates(t *testing.T) {
 				t.Fatalf("want one voice update %s, got %+v", data, frames)
 			}
 		}
-		checkVoice(update(connected, nil), `{"available":true}`)
+		checkVoice(update(connected, nil), `{"available":true,"max_seconds":900}`)
 		connected.GitHub = true
 		if frames := update(connected, nil); len(frames) != 0 {
 			t.Fatalf("unchanged availability: %+v", frames)
@@ -198,7 +198,7 @@ func TestMobileVoiceUpdates(t *testing.T) {
 		}
 		joined := read(s.mustSubscribe("another"))
 		if !slices.ContainsFunc(joined, func(f mobileFrame) bool {
-			return f.Type == "snapshot.chunk" && f.Kind == "voice" && f.ID == "owner" && string(f.Data) == `{"available":true}`
+			return f.Type == "snapshot.chunk" && f.Kind == "voice" && f.ID == "owner" && string(f.Data) == `{"available":true,"max_seconds":900}`
 		}) {
 			t.Fatal("degraded snapshot lost last known availability")
 		}
@@ -207,6 +207,6 @@ func TestMobileVoiceUpdates(t *testing.T) {
 			t.Fatalf("on recovery: %+v", recovered)
 		}
 		connected.OpenAI = false
-		checkVoice(update(connected, nil), `{"available":false}`)
+		checkVoice(update(connected, nil), `{"available":false,"max_seconds":900}`)
 	})
 }
