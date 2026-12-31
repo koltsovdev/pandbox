@@ -65,8 +65,9 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // choosing its API connections by name; refreshing a component's versions;
 // sidebar settings; the settings of the Account page; the number of
 // sandboxes and its maximum; questions; dictation; the state of the
-// integrations, their icons and checking an agent's connection; and the
-// workspace stream. What a device receives is built by internal/mobileview;
+// integrations, their icons and checking an agent's connection; saving the
+// tokens of GitHub, GitLab and Claude Code, disconnecting an integration and
+// changing an icon; and the workspace stream. What a device receives is built by internal/mobileview;
 // the workspace stream sends a device only its own frames. Dictation answers a device as the
 // browser: its answer holds the text alone.
 var mobileOpenRoutes = []string{
@@ -92,6 +93,8 @@ var mobileOpenRoutes = []string{
 	"GET /v1/settings/integration-icons",
 	"GET /v1/settings/integration-icons/{service}/image",
 	"GET /v1/settings/owner-avatar",
+	"PUT /v1/settings/integration-icons/{service}",
+	"DELETE /v1/settings/integration-icons/{service}",
 	"GET /v1/questions",
 	"GET /v1/conversations/{id}/questions/{number}/images/{index}",
 	"POST /v1/conversations/{id}/questions/{number}/answer",
@@ -144,6 +147,11 @@ var mobileOpenRoutes = []string{
 	"GET /api/v1/integrations",
 	"POST /api/v1/integrations/codex/check",
 	"POST /api/v1/integrations/claude/check",
+	"PUT /api/v1/integrations/claude/context",
+	"PUT /api/v1/integrations/claude",
+	"PUT /api/v1/integrations/gitlab",
+	"PUT /api/v1/integrations/github",
+	"DELETE /api/v1/integrations/{kind}",
 }
 
 // mobileClosedRoutes lists every other registered route. Each is closed to
@@ -190,8 +198,6 @@ var mobileClosedRoutes = []string{
 	"GET /v1/settings/sandbox-limits",
 	"PUT /v1/settings/sandbox-limits",
 	"POST /v1/settings/sandbox-limits/reapply",
-	"PUT /v1/settings/integration-icons/{service}",
-	"DELETE /v1/settings/integration-icons/{service}",
 	"GET /v1/settings/storage",
 	"PUT /v1/settings/storage",
 	"POST /v1/settings/storage/refresh",
@@ -201,16 +207,11 @@ var mobileClosedRoutes = []string{
 	"PUT /api/v1/api-connections/{id}",
 	"DELETE /api/v1/api-connections/{id}",
 	"DELETE /api/v1/api-connections/{id}/token",
-	"PUT /api/v1/integrations/claude/context",
-	"PUT /api/v1/integrations/claude",
-	"PUT /api/v1/integrations/gitlab",
-	"PUT /api/v1/integrations/github",
-	"DELETE /api/v1/integrations/{kind}",
 	"POST /api/v1/integrations/codex/login",
 	"GET /api/v1/integrations/codex/login/current",
 	"GET /api/v1/integrations/codex/login/{id}",
 	"DELETE /api/v1/integrations/codex/login/{id}",
-	// The OpenAI key is connected only from the browser.
+	// The OpenAI key and the Codex sign-in are connected only from the browser.
 	"PUT /api/v1/integrations/openai",
 	"GET /v1/resources/current",
 	"GET /v1/resources/history",

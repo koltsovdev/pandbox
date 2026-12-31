@@ -553,7 +553,8 @@ paths:
         changed: reread its page if it is open. integrations is GET /api/v1/integrations; its events come from
         comparing the server's own reads, so changes close together are one event, times alone are none, and a read
         that fails sends nothing. icons is GET /v1/settings/integration-icons and /v1/settings/owner-avatar, after an
-        icon was saved or reset. account is two_factor of GET /api/v1/mobile/auth/session, after a recovery
+        icon was saved or reset, also when the server does not know the result (503). Replacing a valid token of GitHub
+        or GitLab by another changes nothing in integrations, so it sends no event. account is two_factor of GET /api/v1/mobile/auth/session, after a recovery
         code was used or the codes were replaced (last_used_at alone is no event), and the settings that account_settings
         opens: one event for every save, from a browser or a device, also of an equal value, and for a
         close-preferences choice remembered while closing a last tab. A save whose result the server does not know
@@ -932,8 +933,8 @@ paths:
   /api/v1/integrations/claude:
     put:
       operationId: connectClaude
-      description: Save an encrypted subscription setup-token. Publication and observation of actual provider rejections run asynchronously; inference checks require an explicit check request; credentials are never returned.
-      security: [{ cookieAuth: [] }]
+      description: Save an encrypted subscription setup-token. Publication and observation of actual provider rejections run asynchronously; inference checks require an explicit check request; credentials are never returned. A device is checked again before every write.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -945,16 +946,25 @@ paths:
               properties:
                 token: { type: string, minLength: 1, maxLength: 16384, writeOnly: true }
       responses:
-        "202": { description: Saved for asynchronous publication. }
+        "202":
+          description: Saved for asynchronous publication. No check starts by itself.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [saved]
+                properties: { saved: { type: boolean, const: true } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503":
           description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
   /api/v1/integrations/claude/context:
     put:
       operationId: setClaudeContextSettings
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Applies to the next Claude launch or headless turn. Delivery retries after a publication failure. A settings-only save keeps the token identity, so the current token check and provider rejection evidence remain valid; a check whose request was interrupted by the save reports reason settings_changed.
       requestBody:
         required: true
@@ -965,6 +975,7 @@ paths:
         "204": { description: Settings saved and delivered. }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503":
           description: Error code delivery_pending means the settings were saved and delivery retries automatically; dependency_unavailable means Pandbox could not confirm that they were saved, so read them again.
           content:
@@ -973,7 +984,10 @@ paths:
   /api/v1/integrations/gitlab:
     put:
       operationId: connectGitLab
-      security: [{ cookieAuth: [] }]
+      description: >-
+        Connects GitLab with a personal access token. 400 invalid_gitlab_token means that the token was not verified:
+        GitLab could also have been unavailable. A device is checked again after GitLab answered, before the write.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -985,9 +999,18 @@ paths:
               properties:
                 token: { type: string, minLength: 1, writeOnly: true }
       responses:
-        "200": { description: Token validated and encrypted. }
+        "200":
+          description: Token validated and encrypted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [connected]
+                properties: { connected: { type: boolean, const: true } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503":
           description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1000,7 +1023,9 @@ paths:
         scope; a fine-grained token (github_pat_) is accepted, and its repository
         permissions (Contents, Pull requests and Issues read and write, Metadata
         read) cannot be verified here. Other token types are refused.
-      security: [{ cookieAuth: [] }]
+        400 invalid_github_token says why in its message; GitHub could also have been unavailable. A device is
+        checked again after GitHub answered, before the write.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -1025,6 +1050,7 @@ paths:
                   token_type: { type: string, enum: [classic, fine_grained] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503":
           description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -1125,13 +1151,18 @@ paths:
   /api/v1/integrations/{kind}:
     delete:
       operationId: disconnectIntegration
-      security: [{ cookieAuth: [] }]
+      description: >-
+        Disconnects one integration for every sandbox and client; repeating it is safe. For Codex it also cancels a
+        running sign-in. OpenAI and Codex are connected again only in the browser. An unknown kind is 400
+        invalid_request. A device is checked again before the write.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: kind, in: path, required: true, schema: { oneOf: [{ $ref: '#/components/schemas/AgentKind' }, { type: string, enum: [gitlab, github, openai] }] } }
       responses:
         "204": { description: "The disconnect is accepted, also when nothing was connected. Its cleanup may still be running: Codex is not disconnected until its state says so, and a sandbox can keep using a token it already has." }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "503":
           description: Error code dependency_unavailable means Pandbox could not confirm the change. It may have been saved, so read the integrations again.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
@@ -2845,12 +2876,15 @@ paths:
       - { name: service, in: path, required: true, schema: { $ref: "#/components/schemas/IntegrationIconSlot" } }
     put:
       operationId: uploadIntegrationIcon
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: |
         Replaces one icon from a raw PNG, WebP or JPEG body. The decoded content
         determines the format. The input limit is 1 MiB and 1024 pixels per side.
         The output is one static PNG with a longest side of at most 256 pixels and
-        a size of at most 320 KiB. A trusted origin is required.
+        a size of at most 320 KiB. A browser also needs a trusted origin. The slot
+        owner is the owner's avatar. After a 503 the icon may have been saved: read
+        the icons again. A device, for which mobile_access.integration_edit says
+        that the server has it, is checked again before the write.
       requestBody:
         required: true
         content:
@@ -2874,8 +2908,8 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     delete:
       operationId: resetIntegrationIcon
-      security: [{ cookieAuth: [] }]
-      description: Restores the bundled icon or the owner's initial. A trusted origin is required. Repeating the reset is safe.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Restores the bundled icon or the owner's initial. A browser also needs a trusted origin. Repeating the reset is safe, also after a 503, which leaves the result unknown.
       responses:
         "200": { $ref: "#/components/responses/IntegrationIcon" }
         "400": { $ref: "#/components/responses/Error" }
@@ -6916,7 +6950,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [account_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_icons, integration_status, two_factor_status]
+          required: [account_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6948,6 +6982,12 @@ components:
             environment_create: { type: boolean, description: createEnvironmentProfile and retryEnvironmentProfile accept a device. Older servers omit this flag. }
             environment_edit: { type: boolean, description: updateEnvironmentProfile and discardEnvironmentProfileCandidate accept a device. Older servers omit this flag. }
             environment_delete: { type: boolean, description: archiveEnvironmentProfile accepts a device. Older servers omit this flag. }
+            integration_edit:
+              type: boolean
+              description: >-
+                connectGitHub, connectGitLab, connectClaude, setClaudeContextSettings, disconnectIntegration,
+                uploadIntegrationIcon and resetIntegrationIcon accept a device. connectOpenAI and the Codex sign-in stay
+                in the browser. Older servers omit this flag.
             integration_icons: { type: boolean, description: "listIntegrationIcons, getOwnerAvatar and getPrivateIntegrationIcon answer a device, and the workspace stream carries settings with id icons. Older servers omit this flag." }
             integration_status: { type: boolean, description: "getIntegrationStatus answers a device, and the workspace stream carries settings with id integrations. Older servers omit this flag." }
             two_factor_status: { type: boolean, description: "getMobileSession carries two_factor, and the workspace stream carries settings with id account. Older servers omit this flag." }

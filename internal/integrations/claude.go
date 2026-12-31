@@ -107,15 +107,15 @@ func (s *Service) claudeStatus(ctx context.Context, owner string) (ClaudeConnect
 // ClaudeTokenLimit is the longest subscription token, in characters.
 const ClaudeTokenLimit = 16384
 
-func (s *Service) ConnectClaude(ctx context.Context, owner, token string) error {
+func (s *Service) ConnectClaude(ctx context.Context, owner, token string, checks ...WriteCheck) error {
 	token = strings.TrimSpace(token)
 	if len(token) == 0 || len(token) > ClaudeTokenLimit || strings.ContainsAny(token, "\r\n\t ") {
 		return fmt.Errorf("%w: %w", ErrTokenRefused, credentials.ErrInvalidInput)
 	}
-	return s.replaceClaude(ctx, owner, token)
+	return s.replaceClaude(ctx, owner, token, checks)
 }
-func (s *Service) replaceClaude(ctx context.Context, owner, token string) error {
-	if err := s.saveClaudeToken(ctx, owner, token); err != nil {
+func (s *Service) replaceClaude(ctx context.Context, owner, token string, checks []WriteCheck) error {
+	if err := s.saveClaudeToken(ctx, owner, token, checks); err != nil {
 		return err
 	}
 	// Saving is durable even when delivery fails; expose publication_failed and
@@ -127,7 +127,7 @@ func (s *Service) replaceClaude(ctx context.Context, owner, token string) error 
 	return nil
 }
 
-func (s *Service) saveClaudeToken(ctx context.Context, owner, token string) error {
+func (s *Service) saveClaudeToken(ctx context.Context, owner, token string, checks []WriteCheck) error {
 	ctx, release := s.guardMutation(ctx)
 	defer release()
 	lock := s.ownerCommitLock(owner)
@@ -141,6 +141,9 @@ func (s *Service) saveClaudeToken(ctx context.Context, owner, token string) erro
 		settings := old.contextSettings()
 		next := claudeConnection{Revision: old.Revision + 1, TokenRevision: old.Revision + 1, Token: token, Health: ClaudeConnectionStatus{State: "saved"}, Check: old.Check, ContextSettings: &settings}
 		value, _ := json.Marshal(next)
+		if err := mayWrite(ctx, checks); err != nil {
+			return err
+		}
 		var outcome credentials.WriteOutcome
 		if errors.Is(err, credentials.ErrNotFound) {
 			_, outcome, err = s.credentials.Create(ctx, owner, "claude", "default", value)

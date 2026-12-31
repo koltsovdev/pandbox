@@ -17,6 +17,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/credentials"
 	"github.com/koltsovdev/pandbox/internal/cryptoutil"
 	"github.com/koltsovdev/pandbox/internal/installation"
+	"github.com/koltsovdev/pandbox/internal/integrationicons"
 	"github.com/koltsovdev/pandbox/internal/integrations"
 	"github.com/koltsovdev/pandbox/internal/recap"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
@@ -25,7 +26,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/event"
 )
 
-// The writers of the Account page tell a write whose answer never came from a
+// The writers of the Account page and of the icons tell a write whose answer never came from a
 // refusal: only the first may have been saved.
 func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 	store, _ := providerMongoStore(t)
@@ -99,6 +100,28 @@ func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 	cancel()
 	if _, err := store.SaveTheme(ended, auth.OwnerID, 1, installation.DarkTheme, ""); err == nil || writeoutcome.MayHaveSaved(err) {
 		t.Fatalf("failed read = %v", err)
+	}
+
+	// An icon has no revision, so only an unconfirmed write is told apart.
+	for name, save := range map[string]func(*Store, context.Context) error{
+		"icon": func(s *Store, ctx context.Context) error {
+			return s.SaveIntegrationIcon(ctx, auth.OwnerID, "github", integrationicons.Image{PNG: []byte("png"), Version: "version"})
+		},
+		"icon reset": func(s *Store, ctx context.Context) error {
+			return s.ResetIntegrationIcon(ctx, auth.OwnerID, "github")
+		},
+	} {
+		if err := save(store, t.Context()); err != nil {
+			t.Fatalf("%s = %v", name, err)
+		}
+		if err := save(fenced, t.Context()); err == nil || writeoutcome.MayHaveSaved(err) {
+			t.Fatalf("%s in a fenced store = %v", name, err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		end = cancel
+		if err := save(interrupted, ctx); err == nil || !writeoutcome.MayHaveSaved(err) || !errors.Is(err, context.Canceled) {
+			t.Fatalf("interrupted %s = %v", name, err)
+		}
 	}
 
 	// The last-tab choice through the service that tells the devices.

@@ -11,8 +11,11 @@ import (
 )
 
 // mobileJournal watches the answer to a device's request and writes one log
-// line when the request changed something: which device, which route and which
-// object. Names, texts and values are never in it.
+// line when the request changed something or may have: which device, which
+// route and which object. Names, texts and values are never in it. A 5xx says
+// that Pandbox failed, not that nothing was saved, so its line has the outcome
+// unconfirmed, also when the failure came before the write. A refusal, 4xx,
+// leaves no line.
 type mobileJournal struct {
 	http.ResponseWriter
 	status  int
@@ -74,21 +77,27 @@ func (w *mobileJournal) record(r *http.Request, pattern string, device *auth.Mob
 		status = http.StatusOK
 	}
 	logger, ok := r.Context().Value(loggerContextKey{}).(*slog.Logger)
-	if !ok || status < 200 || status > 299 {
+	unconfirmed := status >= http.StatusInternalServerError
+	if !ok || status > 299 && !unconfirmed {
 		return
 	}
 	kind, id := journaledObject(pattern, r.URL.Path)
 	if id == "" {
 		id = w.created
 	}
-	logger.LogAttrs(r.Context(), slog.LevelInfo, "Change from a mobile device", slog.String("event", "mobile_change"),
+	attrs := []slog.Attr{slog.String("event", "mobile_change"),
 		slog.String("device_id", device.ID), slog.String("action", pattern),
-		slog.String("resource_type", kind), slog.String("resource_id", diagnostics.ID(id)))
+		slog.String("resource_type", kind), slog.String("resource_id", diagnostics.ID(id))}
+	if unconfirmed {
+		attrs = append(attrs, slog.String("outcome", "unconfirmed"))
+	}
+	logger.LogAttrs(r.Context(), slog.LevelInfo, "Change from a mobile device", attrs...)
 }
 
 // journaledObject names the object of a route: the collection after the
 // version, and the path values up to {id}. Later values, such as a file
-// name, are not the object's identity.
+// name, are not the object's identity. An integration and its icon have no
+// id: a last {kind} or {service} names them, from a fixed list.
 func journaledObject(pattern, path string) (kind, id string) {
 	_, route, _ := strings.Cut(pattern, " ")
 	names := strings.Split(strings.TrimPrefix(route, "/api"), "/")
@@ -101,7 +110,7 @@ func journaledObject(pattern, path string) (kind, id string) {
 		if strings.HasPrefix(name, "{") {
 			found = append(found, values[i])
 		}
-		if name == "{id}" {
+		if name == "{id}" || i == len(names)-1 && (name == "{kind}" || name == "{service}") {
 			return names[2], strings.Join(found, "/")
 		}
 	}

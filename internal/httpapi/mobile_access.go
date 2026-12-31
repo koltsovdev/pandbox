@@ -111,15 +111,34 @@ func (reason deviceSignedOut) write(w http.ResponseWriter) {
 // decodeChange reads the body of a change. The owner may have revoked the
 // device meanwhile, so it is checked again before anything is written.
 func (a authAPI) decodeChange(w http.ResponseWriter, r *http.Request, input any) bool {
-	if !decodeJSON(w, r, input) {
+	return decodeJSON(w, r, input) && !writeDeviceRefusal(w, a.deviceMayWrite(r)(r.Context()))
+}
+
+// deviceRefusal is the answer to a device that may no longer write.
+type deviceRefusal struct{ requestFailure }
+
+func (deviceRefusal) Error() string { return "the device may no longer write" }
+
+// deviceMayWrite checks the device again when it is called, for a service that
+// writes some time after the request came in. A browser always passes.
+func (a authAPI) deviceMayWrite(r *http.Request) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if principal, call := mobileCaller(r); call == mobileCallVerified {
+			if refusal := a.recheckDevice(r.WithContext(ctx), principal); refusal != nil {
+				return deviceRefusal{refusal}
+			}
+		}
+		return nil
+	}
+}
+
+// writeDeviceRefusal answers err when it is a deviceRefusal.
+func writeDeviceRefusal(w http.ResponseWriter, err error) bool {
+	var refusal deviceRefusal
+	if !errors.As(err, &refusal) {
 		return false
 	}
-	if principal, call := mobileCaller(r); call == mobileCallVerified {
-		if refusal := a.recheckDevice(r, principal); refusal != nil {
-			refusal.write(w)
-			return false
-		}
-	}
+	refusal.write(w)
 	return true
 }
 
