@@ -50,7 +50,7 @@ class FakeSocket {
 }
 
 const session = {
-  id: "sandbox",
+  id: "sandbox", display_title: "Sandbox sandbox",
   capabilities: [],
   status: "ready",
   created_at: "2026-09-14T00:00:00Z",

@@ -1,7 +1,6 @@
 import { useMemo, useRef, useState, type CSSProperties, type Ref } from "react";
 import type { Session, TerminalResource } from "../../api";
 import { SandboxBadge } from "../../WorkspaceChrome";
-import { apiSessionTitle } from "../../sessionTitle";
 import { Button } from "../../ui/Button";
 import { DateTime } from "../../ui/DateTime";
 import { formatCount } from "../../ui/formatNumber";
@@ -24,7 +23,7 @@ export function identifySandboxReadings(readings: SandboxReading[], sessions: Se
 }
 
 function sandboxTitle(session: Session, terminals: TerminalResource[]) {
-  if (session.launch_mode === "headless") return apiSessionTitle(session);
+  if (session.launch_mode === "headless") return session.display_title;
   const first = terminals.find(terminal => terminal.operation_id === session.initial_terminal?.operation_id) ?? terminals[0];
   return first?.title || session.repository_path?.split("/").at(-1) || "Sandbox";
 }

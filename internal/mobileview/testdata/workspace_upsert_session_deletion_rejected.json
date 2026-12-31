@@ -6,6 +6,7 @@
   "data": {
     "id": "session-7f3c",
     "title": "Fix the build",
+    "display_title": "Fix the build",
     "status": "ready",
     "launch_mode": "headless",
     "session_mode": "pair",

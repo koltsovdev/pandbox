@@ -10,7 +10,7 @@ import { filesFromTransfer, guardFileNavigation, isFileTransfer } from "./attach
 import { SandboxBadge, SessionHeader } from './WorkspaceChrome';
 import { PaperclipIcon } from "./WorkspaceIcons";
 import { integrationUnverified } from './headlessPresentation';
-import { apiSessionTitle, canRenameAPISession } from './sessionTitle';
+import { canRenameAPISession } from './sessionTitle';
 import { useRecapSetting } from "./features/recap/useRecapSetting";
 import { Button } from "./ui/Button";
 import { DropOverlay } from "./ui/DropOverlay";
@@ -69,7 +69,7 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
   voice?: TerminalVoice & { openIntegrations?: () => void };
 }) {
   const localOutboxes = useRef(new Map<string, ConversationOutbox>());
-  const title = apiSessionTitle(sandbox);
+  const title = sandbox.display_title;
   const task = sandbox.task_description?.trim();
   const customTitle = Boolean(sandbox.title?.trim());
   const archive = historyId !== undefined;

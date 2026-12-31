@@ -130,6 +130,7 @@ type Session struct {
 	RecapEnabled           *bool                              `json:"recap_enabled,omitempty"`
 	RecapSettingRevision   int64                              `json:"recap_setting_revision,omitempty"`
 	Title                  string                             `json:"title,omitempty"`
+	DisplayTitle           string                             `json:"display_title"`
 	TaskDescription        string                             `json:"task_description,omitempty"`
 	ReadyForWork           bool                               `json:"ready_for_work"`
 	ProjectPreparation     *projectsetup.Preparation          `json:"project_preparation,omitempty"`

@@ -6,6 +6,7 @@
   "data": {
     "id": "session-2b91",
     "title": "Shell",
+    "display_title": "Sandbox session-",
     "status": "ready",
     "launch_mode": "interactive",
     "session_mode": "solo",

@@ -33,7 +33,7 @@ import {
 } from "./connectionDiagnostics";
 import { ExecutionOutputStorage } from "./ExecutionOutputStorage";
 import { ConversationHistoryStorage } from "./ConversationHistoryStorage";
-import { apiSessionTitle, canRenameAPISession, initialTabTitle } from "./sessionTitle";
+import { canRenameAPISession, initialTabTitle } from "./sessionTitle";
 import { HeadlessSandboxView } from "./HeadlessSandboxView";
 import type { RuntimeSource } from "./headlessPresentation";
 import { isUnfinishedCreation, mergeSessionProjection, mergeSessionMetadata } from "./sessionProjection";
@@ -2642,7 +2642,6 @@ function WorkspaceContent({
             sandbox={sandbox}
             workspace={workspaceCoordinator}
             rename={sessionRename}
-            repositories={knownRepositories}
             onDelete={() => void deleteSandbox(sandbox)}
           />
         ) : headless && !(showingCreation && creation?.cancelRequested) ? (
@@ -2741,7 +2740,6 @@ function WorkspaceContent({
             latestPIDSample={pidSamples[sandbox.id]}
             metricsFreshUntil={metricsFreshUntil}
             historyRevision={pidHistoryRevision}
-            repositories={knownRepositories}
             onOpen={() => setOpenIn(sandbox)}
             onDelete={() => void deleteSandbox(sandbox)}
             onSelect={(id) => selectTab(sandbox.id, id)}
@@ -2888,20 +2886,18 @@ function WorkspaceContent({
 function RetainedSandboxView({
   sandbox,
   workspace,
-  repositories,
   rename,
   onDelete,
 }: {
   sandbox: Session;
   workspace?: WorkspaceCoordinator;
-  repositories: Repository[];
   rename: RenameController;
   onDelete: () => void;
 }) {
   const retained = sandbox.incompatibility!;
   const deleting =
     sandbox.status === "deleting" || Boolean(sandbox.deletion_phase);
-  const title = sandboxName(sandbox, repositories);
+  const title = sandbox.display_title;
   const renamer = canRenameAPISession(sandbox) ? rename : undefined;
   return (
     <div className="sandbox-overview">
@@ -3051,7 +3047,6 @@ export function SandboxView({
   latestPIDSample,
   metricsFreshUntil,
   historyRevision = 0,
-  repositories,
   onOpen,
   onDelete,
   onSelect,
@@ -3062,7 +3057,6 @@ export function SandboxView({
   latestPIDSample?: PIDSample;
   metricsFreshUntil?: number;
   historyRevision?: number;
-  repositories: Repository[];
   onOpen: () => void;
   onDelete: () => void;
   onSelect: (id: string) => void;
@@ -3162,7 +3156,7 @@ export function SandboxView({
       <header className="topbar">
         <div>
           <p className="eyebrow">Sandbox</p>
-          <h1>{sandboxName(sandbox, repositories)}</h1>
+          <h1>{sandbox.display_title}</h1>
         </div>
         <div className="top-actions">
           <span className={`pill ${sandbox.status}`}>{sandbox.status}</span>
@@ -3991,14 +3985,6 @@ function SecurityWarningIcon({ label }: { label: string }) {
       role="img"
       aria-label={label}
     />
-  );
-}
-function sandboxName(session: Session, repositories: Repository[]) {
-  if (session.launch_mode === "headless") return apiSessionTitle(session);
-  return (
-    session.display_identity?.name ??
-    (sandboxRepository(session, repositories) ||
-      `Sandbox ${session.id.slice(0, 8)}`)
   );
 }
 function sandboxRepository(session: Session, repositories: Repository[]) {
