@@ -29,7 +29,8 @@
         "text": "Run the tests and fix what fails",
         "attachments": [
           {
-            "file": "failing.log"
+            "file": "failing.log",
+            "name": "failing.log"
           }
         ],
         "accepted_at": "2026-12-02T12:10:00Z",
@@ -258,8 +259,10 @@
         ]
       },
       "data": {
-        "name": "race-report.txt",
-        "size": 18432
+        "name": "race-report.png",
+        "size": 18432,
+        "width": 800,
+        "height": 600
       },
       "fallback_text": "Exported file"
     },

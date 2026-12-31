@@ -27,6 +27,7 @@
       "data": {
         "number": 7,
         "card_kind": "merge_request",
+        "url": "https://example.invalid/4",
         "text": "!4 Add the export button"
       },
       "fallback_text": "Merge request #7 merged"

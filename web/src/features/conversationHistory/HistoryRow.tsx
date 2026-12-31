@@ -9,7 +9,7 @@ import { DateTime } from "../../ui/DateTime";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
-import { attachmentDisplayName, attachmentMessageBody } from "./attachmentNames";
+import { attachmentMessageBody } from "./attachmentNames";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
 import { feedAgentLabel, humanize, isPandboxInput, isRestart, numberField, objectField, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
@@ -180,14 +180,15 @@ function Files({ files, sandbox, conversation, active }: { files: readonly FileL
 const uploadState = (state: string | undefined): UploadState | undefined =>
   state === undefined || state === "uploaded" ? undefined : state === "uploading" || state === "failed" ? state : "waiting";
 
-function filesFrom(data: HistoryEvent["data"], ref?: string) {
+function filesFrom(data: HistoryEvent["data"]) {
   if (!Array.isArray(data?.attachments)) return [];
   return data.attachments.flatMap(file => {
     if (!file || typeof file !== "object") return [];
     const storageName = textField(file, "file");
     if (!storageName) return [];
+    const name = textField(file, "name") ?? storageName;
     const state = textField(file, "state");
-    return [{ name: attachmentDisplayName(storageName, ref), storageName, size: numberField(file, "size"),
+    return [{ name, storageName, size: numberField(file, "size"),
       upload: uploadState(state) }];
   });
 }
@@ -202,7 +203,7 @@ function MessageCard({ row, sandbox, active, expansion, agents, pair }: Pick<Pos
   const edit = updates.filter(update => update.type === "message.edited").at(-1);
   const data = edit?.data ?? event.data;
   const text = textField(data, "text");
-  const files = filesFrom(data, textField(event.data, "client_ref"));
+  const files = filesFrom(data);
   const body = event.type === "user.input" && !row.local && Array.isArray(data?.attachments) &&
     files.length === data.attachments.length
     ? attachmentMessageBody(text, files.map(file => file.storageName))

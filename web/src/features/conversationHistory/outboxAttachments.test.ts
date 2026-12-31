@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { api } from "../../api";
 import { MAX_UPLOAD_BYTES } from "../../attachmentFiles";
 import { APIError } from "../../httpError";
-import { attachmentDisplayName, attachmentName, maxMessageAttachments, uploadName } from "./attachmentNames";
+import { attachmentName, maxMessageAttachments, uploadName } from "./attachmentNames";
 import { ConversationOutbox } from "./outbox";
 
 afterEach(() => vi.restoreAllMocks());
@@ -68,8 +68,6 @@ it("normalizes filenames and truncates the UTF-8 name to the upload limit", () =
   const stored = uploadName(ref, maxMessageAttachments - 1, name);
   expect(name).toBe("a" + "界".repeat(70));
   expect(new TextEncoder().encode(stored)).toHaveLength(255);
-  expect(attachmentDisplayName(stored, ref)).toBe(name);
+  expect(stored).toBe(`web-${ref}-10-${name}`);
   expect(attachmentName("界".repeat(100))).toBe("界".repeat(70));
-  const outsideRange = uploadName(ref, maxMessageAttachments, name);
-  expect(attachmentDisplayName(outsideRange, ref)).toBe(outsideRange);
 });

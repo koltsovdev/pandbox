@@ -186,7 +186,9 @@ func historyAttachments(value any) []map[string]any {
 		file, _ := object["file"].(string)
 		name, valid := session.AttachmentName(file)
 		if valid && name == file {
-			attachments = append(attachments, historyFields(object, "file size"))
+			attachment := historyFields(object, "file size")
+			attachment["name"] = session.AttachmentDisplayName(file)
+			attachments = append(attachments, attachment)
 		}
 	}
 	switch files := value.(type) {

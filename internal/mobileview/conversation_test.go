@@ -118,8 +118,9 @@ const outsideLabel = "Message from Codex in sandbox neighbor:"
 // the label of another sandbox, a text that itself starts with the label
 // keeping it; a text without exactly those is sent whole as incomplete.
 func TestMessageTextIsTheUsers(t *testing.T) {
-	files := []conversation.FileAttachment{{File: "a.png", Path: "/workspace/attachments/a.png"}}
-	block := "\n\n[Attached files — read them to see the content]\n- /workspace/attachments/a.png\n"
+	const file = "1234567812344abc8def123456789abc-a.png"
+	files := []conversation.FileAttachment{{File: file, Path: "/workspace/attachments/" + file}}
+	block := "\n\n[Attached files — read them to see the content]\n- /workspace/attachments/" + file + "\n"
 	cases := []struct {
 		name       string
 		message    conversation.Message
@@ -138,6 +139,9 @@ func TestMessageTextIsTheUsers(t *testing.T) {
 	}
 	for _, tc := range cases {
 		view := FromMessage(tc.message)
+		if len(tc.message.Attachments) != 0 && (len(view.Attachments) != 1 || view.Attachments[0] != (Attachment{File: file, Name: "a.png"})) {
+			t.Errorf("%s: attachments = %+v", tc.name, view.Attachments)
+		}
 		if view.Text != tc.text || (view.Incomplete != nil) != tc.incomplete {
 			t.Errorf("%s: text %q incomplete %+v; want %q %v", tc.name, view.Text, view.Incomplete, tc.text, tc.incomplete)
 		}

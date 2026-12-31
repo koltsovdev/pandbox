@@ -58,6 +58,8 @@ type chatFileAdmission struct {
 	ref      *FileExportRef
 	name     string
 	size     int
+	width    int
+	height   int
 }
 
 func decodeChatFileRequest(data []byte) *chatFileAdmission {
@@ -148,6 +150,9 @@ func (s *Service) readChatFileAdmission(parent context.Context, ownerID, roomID,
 		return
 	}
 	admission.ref, admission.name, admission.size = &ref, file.name, len(file.data)
+	if cfg, _, refusal := chatImageConfig(file.data); refusal == "" {
+		admission.width, admission.height = cfg.Width, cfg.Height
+	}
 }
 
 // orWebOnly resolves the destination. A room without a usable chat has none,
@@ -206,7 +211,11 @@ func (r *runner) admitChatFile(role Role, generation int, sequence uint64, a *Pa
 		return
 	case admission.ref != nil:
 		exportID := peerMessageID(r.conv.ID, id, strconv.Itoa(generation)+"/"+request.PeerRequestID)
-		r.record(EventAgentFileExport, role, map[string]any{"export_id": exportID, "name": admission.name, "size": admission.size})
+		data := map[string]any{"export_id": exportID, "name": admission.name, "size": admission.size}
+		if admission.width > 0 && admission.height > 0 {
+			data["width"], data["height"] = admission.width, admission.height
+		}
+		r.record(EventAgentFileExport, role, data)
 		event := &r.unsent[len(r.unsent)-1]
 		before := eventSize(*event)
 		event.FileExport = admission.ref

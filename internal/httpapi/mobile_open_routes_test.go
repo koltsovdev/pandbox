@@ -158,7 +158,7 @@ func TestMobileConversationsAreServedAsTheMobileView(t *testing.T) {
 		Attachments: []conversation.FileAttachment{{File: "a.png", Path: "/workspace/attachments/a.png"}}}
 	for _, tc := range []struct{ target, want string }{
 		{"/v1/conversations/p1", `"actions":{"can_send":true,"can_stop":true}`},
-		{"/v1/conversations/p1/messages/m1", `"text":"hello","attachments":[{"file":"a.png"}]`},
+		{"/v1/conversations/p1/messages/m1", `"text":"hello","attachments":[{"file":"a.png","name":"a.png"}]`},
 		{"/v1/sessions/s1/conversations", `"current":{"id":"p1","status":"active"`},
 	} {
 		device := f.serve(withBearer(httptest.NewRequest(http.MethodGet, tc.target, nil), token))

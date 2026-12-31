@@ -411,6 +411,7 @@ const (
 type FeedQuestionData struct {
 	Number      int64  `json:"number"`
 	CardKind    string `json:"card_kind"`
+	URL         string `json:"url,omitempty"`
 	Text        string `json:"text"`
 	Truncated   bool   `json:"truncated,omitempty"`
 	Choice      int    `json:"choice,omitempty"`
@@ -533,8 +534,10 @@ type FeedTurnOutcomeData struct {
 // FeedFileExportData: a file the agent exported; it is downloaded from
 // GET /v1/conversations/{id}/history/{origin_seq}/file.
 type FeedFileExportData struct {
-	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Name   string `json:"name"`
+	Size   int64  `json:"size"`
+	Width  int64  `json:"width,omitempty"`
+	Height int64  `json:"height,omitempty"`
 }
 
 // FeedSandboxMessageData: a message between this sandbox and another. A

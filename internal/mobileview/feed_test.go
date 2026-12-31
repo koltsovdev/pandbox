@@ -61,7 +61,7 @@ func TestFeedQuestionExamples(t *testing.T) {
 	open := peer(FeedItem{
 		ID: "q:7", OriginSeq: 4510, Rev: 4515, At: at(20, 10), UpdatedAt: at(20, 15),
 		Kind: FeedQuestion, State: "open", Visibility: show(FeedShowPeer),
-		Data:         FeedQuestionData{Number: 7, CardKind: FeedCardMergeRequest, Text: merge},
+		Data:         FeedQuestionData{Number: 7, CardKind: FeedCardMergeRequest, Text: merge, URL: "https://example.invalid/4"},
 		FallbackText: "Merge request #7 open for review",
 	}, "turn-6")
 	tail := FeedPage{Schema: FeedSchema, Floor: 4500, Through: 4515, Range: FeedRange{FromSeq: 4501, ThroughSeq: 4515},
@@ -186,7 +186,7 @@ func peer(item FeedItem, turn string) FeedItem {
 // the turn; a message sent again is accepted with neither.
 func userMessage(state, reason string, rev uint64, updated time.Time) FeedItem {
 	message := FeedMessageData{ID: "msg-4201", To: "primary", State: state, StateReason: reason, Delivery: "steer", Revision: 1,
-		Text: "Run the tests and fix what fails", Attachments: []Attachment{{File: "failing.log"}}, AcceptedAt: at(10, 0)}
+		Text: "Run the tests and fix what fails", Attachments: []Attachment{FromAttachment("failing.log")}, AcceptedAt: at(10, 0)}
 	switch state {
 	case "sending", "unknown":
 		message.SentAt = atRef(10, 1)
@@ -256,7 +256,7 @@ func text(id string, seq uint64, when time.Time, kind, body string) FeedItem {
 
 func fileExport() FeedItem {
 	return primary(FeedItem{ID: "e:4280", OriginSeq: 4280, Rev: 4280, Kind: FeedFileExport, At: at(13, 30), UpdatedAt: at(13, 30),
-		Visibility: show(FeedShowSystem), Data: FeedFileExportData{Name: "race-report.txt", Size: 18432}, FallbackText: "Exported file"}, "turn-17")
+		Visibility: show(FeedShowSystem), Data: FeedFileExportData{Name: "race-report.png", Size: 18432, Width: 800, Height: 600}, FallbackText: "Exported file"}, "turn-17")
 }
 
 func peerTool() FeedItem {

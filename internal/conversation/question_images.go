@@ -129,6 +129,17 @@ func (s *Service) questionImageFailure(roomID string, number int, reason string,
 	return decision
 }
 
+func chatImageConfig(data []byte) (config image.Config, format, refusal string) {
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
+	if !imageHasEnd(data, format) {
+		return image.Config{}, "", "The image file is incomplete."
+	}
+	if err != nil || cfg.Width < 1 || cfg.Height < 1 || (format != "png" && format != "jpeg" && format != "gif" && format != "webp") {
+		return image.Config{}, "", "Use a PNG, JPEG, GIF or WebP image."
+	}
+	return cfg, format, ""
+}
+
 func (s *Service) copyQuestionImage(ctx context.Context, source chatFileSource, remaining int64) (QuestionImage, string, error) {
 	oversized := fmt.Sprintf("The limit is %d MiB per image and %d MiB per question.", session.MaxUploadBytes>>20, questionImagesBytes>>20)
 	if remaining <= 0 {
@@ -143,12 +154,9 @@ func (s *Service) copyQuestionImage(ctx context.Context, source chatFileSource, 
 	case err != nil:
 		return QuestionImage{}, "The workspace file could not be read.", err
 	}
-	cfg, format, err := image.DecodeConfig(bytes.NewReader(file.data))
-	if !imageHasEnd(file.data, format) {
-		return QuestionImage{}, "The image file is incomplete.", nil
-	}
-	if err != nil || cfg.Width < 1 || cfg.Height < 1 || (format != "png" && format != "jpeg" && format != "gif" && format != "webp") {
-		return QuestionImage{}, "Use a PNG, JPEG, GIF or WebP image.", nil
+	cfg, format, refusal := chatImageConfig(file.data)
+	if refusal != "" {
+		return QuestionImage{}, refusal, nil
 	}
 	files, _ := s.chatFileDependencies()
 	ref := FileExportRef{SessionID: source.sessionID, SHA256: file.sha256}

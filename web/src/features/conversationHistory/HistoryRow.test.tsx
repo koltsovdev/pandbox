@@ -8,7 +8,7 @@ import { api, APIError } from "../../api";
 import type { Expansion } from "./HistoryCard";
 import { HistoryRowContent } from "./HistoryRow";
 import { createDrafts, QuestionsContext, type Questions } from "../questions/questionsContext";
-import { filterFeed, projectFeed, type FeedPost } from "./projectFeed";
+import { filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
 import type { HistoryEvent } from "./types";
 
 afterEach(() => {
@@ -113,6 +113,31 @@ function serveFiles(fail: (name: string) => unknown = () => undefined) {
   return { requests, saved };
 }
 
+it("keeps the display name when history replaces a pending file and downloads by its stored name", async () => {
+  const { requests, saved } = serveFiles();
+  const ref = "12345678-1234-4abc-bdef-123456789abc";
+  const name = "report.pdf";
+  const file = `web-${ref}-1-${name}`;
+  const pending = {
+    sends: [{ ref, localKey: "pending", key: "send", at: peer.at, text: "", phase: "admitted" as const, messageID: "stored",
+      attachments: [{ id: "file", name, file, size: 10, image: false, state: "uploaded" as const }] }],
+    aliases: new Map(), retry: vi.fn(), restore: vi.fn(),
+  };
+  const [local] = withPendingRows([], [], "pair", pending, true);
+  const rerender = renderRow(local);
+  const button = () => screen.getByRole("button", { name: "Download report.pdf" });
+  expect(button()).toBeVisible();
+  const event: HistoryEvent = { conversation_id: "pair", seq: 1, at: peer.at, type: "user.input",
+    data: { message_id: "stored", to: "primary", text: "", attachments: [{ file, name }] } };
+  const [stored] = withPendingRows(projectFeed([event]), [event], "pair", pending, true);
+  expect(stored.key).toBe(local.key);
+  expect(stored.local).toBeUndefined();
+  rerender(stored);
+  fireEvent.click(button());
+  await waitFor(() => expect(saved).toEqual([name]));
+  expect(requests).toEqual([file]);
+});
+
 const viewer = () => within(screen.getByRole("dialog"));
 
 it("shows a card per file type and steps through images, text and other files in the viewer", async () => {
@@ -213,7 +238,7 @@ it("shows the files of the latest edit", () => {
   const [row] = projectFeed([
     { ...message, seq: 1, type: "user.input", data: { ...message.data, text: "First", attachments: [{ file: "build.log" }] } },
     { ...message, seq: 2, type: "message.edited", data: { ...message.data, revision: 2, text: "Edited",
-      attachments: [{ file: "screen-1.png" }, { file: "report.pdf" }] } },
+      attachments: [{ file: "screen-1.png" }, { file: "1234567812344abc8def123456789abc-report.pdf", name: "report.pdf" }] } },
   ]);
   renderRow(row);
   const files = within(screen.getByRole("list", { name: "Files" }));

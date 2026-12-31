@@ -247,6 +247,11 @@ const IncompleteTextComposed = "text_composed"
 
 type Attachment struct {
 	File string `json:"file"`
+	Name string `json:"name"`
+}
+
+func FromAttachment(file string) Attachment {
+	return Attachment{File: file, Name: session.AttachmentDisplayName(file)}
 }
 
 // Outside is the source of a message from another sandbox.
@@ -268,7 +273,7 @@ func FromMessage(m conversation.Message) Message {
 		view.TurnID = *m.TurnID
 	}
 	for _, file := range m.Attachments {
-		view.Attachments = append(view.Attachments, Attachment{File: file.File})
+		view.Attachments = append(view.Attachments, FromAttachment(file.File))
 	}
 	text, exact := m.Text, true
 	if m.Outside != nil {
