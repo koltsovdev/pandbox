@@ -46,6 +46,7 @@ type VoiceStatus struct {
 type SessionCard struct {
 	ID              string        `json:"id"`
 	Title           string        `json:"title,omitempty"`
+	DisplayTitle    string        `json:"display_title"`
 	TitleTruncated  bool          `json:"title_truncated,omitempty"`
 	Status          string        `json:"status"`
 	LaunchMode      string        `json:"launch_mode"`
@@ -185,6 +186,7 @@ func NewSessionBase(record session.Record) SessionBase {
 		ViewRevision: record.ViewRevision, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
 		RepositoryPath: session.SafeRepositoryPath(record.RepositoryPath), ProfileID: identifier(record.ProfileID),
 		ChatAvailable: record.IsHeadless()}
+	card.DisplayTitle = session.DisplayTitle(record)
 	card.Title, card.TitleTruncated = cut(record.Title, CardTitleBytes)
 	if identity := record.DisplayIdentity; identity != nil {
 		name, _ := cut(identity.Name, CardNameBytes)

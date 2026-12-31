@@ -21,6 +21,7 @@ import (
 type Session struct {
 	ID               string           `json:"id"`
 	Title            string           `json:"title,omitempty"`
+	DisplayTitle     string           `json:"display_title"`
 	TaskDescription  string           `json:"task_description,omitempty"`
 	Status           string           `json:"status"`
 	ReadyForWork     bool             `json:"ready_for_work"`
@@ -152,7 +153,7 @@ func allowedCode(value string, allowed map[string]bool) string {
 // the close report of the last deletion (one session, not the list).
 func FromSession(record session.Record, withReport bool) Session {
 	view := Session{
-		ID: record.ID, Title: record.Title, TaskDescription: record.TaskDescription, Status: Code(string(record.Status)),
+		ID: record.ID, Title: record.Title, DisplayTitle: session.DisplayTitle(record), TaskDescription: record.TaskDescription, Status: Code(string(record.Status)),
 		ReadyForWork: record.ReadyForWork, LaunchMode: Code(record.LaunchMode), ViewRevision: record.ViewRevision,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, FirstWorkReadyAt: record.FirstWorkReadyAt,
 		RepositoryID: record.RepositoryID, RepositoryPath: session.SafeRepositoryPath(record.RepositoryPath), ProfileID: record.ProfileID,

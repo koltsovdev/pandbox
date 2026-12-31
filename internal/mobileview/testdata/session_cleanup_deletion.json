@@ -1,5 +1,6 @@
 {
   "id": "session-2",
+  "display_title": "Sandbox",
   "status": "failed",
   "ready_for_work": false,
   "launch_mode": "headless",

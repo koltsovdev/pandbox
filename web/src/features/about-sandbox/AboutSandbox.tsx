@@ -196,7 +196,7 @@ export function AboutSandbox({ onClose, sandbox, workspace, agents, messenger }:
     : <Muted>{preparing ? "Not cloned yet" : status.tone === "danger" ? "Not cloned" : "Not recorded"}</Muted>;
 
   return <Dialog onCancel={onClose} cancelOnEscape centered size="44rem" closeButtonProps={{ "aria-label": "Close" }}
-    title={<>{sandbox.title || "Sandbox"} <SandboxBadge sandbox={sandbox} /></>}
+    title={<>{sandbox.display_title} {sandbox.display_title !== sandbox.display_identity?.name && <SandboxBadge sandbox={sandbox} />}</>}
     classNames={{ content: "about-sandbox", inner: "about-sandbox-frame" }}>
     <div className="about-sandbox-summary">
       <p className="about-sandbox-status" data-tone={status.tone}>

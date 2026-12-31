@@ -116,12 +116,22 @@ func TestCardShowsAnAutomaticCleanupBesideTheFailure(t *testing.T) {
 func TestSessionCardLeavesOutDetails(t *testing.T) {
 	record := exampleSession()
 	record.TaskDescription = "secret task"
-	raw := encoded(t, NewSessionBase(record).Card(SessionLive{}))
+	card := NewSessionBase(record).Card(SessionLive{})
+	if card.DisplayTitle != record.Title {
+		t.Fatalf("display title = %q, want %q", card.DisplayTitle, record.Title)
+	}
+	raw := encoded(t, card)
 	for _, field := range []string{"task_description", "tools", "first_work_ready_at", "runtime_reachable", "active_executions",
 		"ready_for_work", "close_check", "repository_id", "modified_files", "secret task", "palette_version"} {
 		if strings.Contains(raw, field) {
 			t.Fatalf("card carries %q: %s", field, raw)
 		}
+	}
+	record.Title = ""
+	card = NewSessionBase(record).Card(SessionLive{})
+	raw = encoded(t, card)
+	if card.DisplayTitle != record.TaskDescription || strings.Contains(raw, "task_description") || strings.Count(raw, "secret task") != 1 {
+		t.Fatalf("task should appear only as the display title: %s", raw)
 	}
 }
 

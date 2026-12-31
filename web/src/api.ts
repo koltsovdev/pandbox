@@ -628,6 +628,7 @@ export interface SessionService {
 }
 
 export interface Session {
+  display_title: string;
   title?: string;
   session_mode?: "pair" | "solo";
   session_integration?: "api" | "mattermost" | "telegram" | "none" | "unknown";

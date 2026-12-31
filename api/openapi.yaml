@@ -546,7 +546,8 @@ paths:
         open questions and merge requests, absent when empty). Read GET
         /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
         when a session with open questions disappears. A
-        session card is id, title and title_truncated (512 bytes), status,
+        session card is id, display_title (always present, as in MobileSession),
+        title and title_truncated (512 bytes), status,
         launch_mode, session_mode, view_revision, created_at, updated_at,
         last_activity_at, display_identity, repository_path, profile_id,
         agent_selection, recap (summary of 2 KiB, truncated, updated_at),
@@ -6701,9 +6702,18 @@ components:
         close_check: { $ref: "#/components/schemas/MobileCloseCheck" }
         report_truncated: { type: boolean }
         deletion_operation_id: { type: string, description: The deletion this request was admitted into and that refused it. }
+    SessionDisplayTitle:
+      type: string
+      minLength: 1
+      maxLength: 512
+      description: >-
+        Server-selected session name, at most 512 UTF-8 bytes including a trailing ellipsis when shortened.
+        For headless sessions the owner title takes precedence over the task description, then the agent
+        and repository label, then API session or Sandbox according to creation origin.
+        Interactive sessions use their display name when available. Rename the session using title.
     MobileSession:
       type: object
-      required: [id, status, ready_for_work, launch_mode, view_revision, created_at, updated_at, tools, runtime_reachable, active_executions]
+      required: [id, display_title, status, ready_for_work, launch_mode, view_revision, created_at, updated_at, tools, runtime_reachable, active_executions]
       description: >-
         A session as a mobile device receives it: an allowlist. No initial terminal, runtime profile, service
         connections, failure text or other diagnostics. Fields may be added and code sets may grow, never repurposed;
@@ -6711,6 +6721,7 @@ components:
         form is sent as unknown. A record with a lower view_revision never replaces one with a higher.
       properties:
         id: { type: string }
+        display_title: { $ref: "#/components/schemas/SessionDisplayTitle" }
         title: { type: string }
         task_description: { type: string }
         status: { type: string }
@@ -7679,11 +7690,12 @@ components:
     Session:
       type: object
       additionalProperties: false
-      required: [id, capabilities, status, runtime_reachable, active_executions, created_at, updated_at]
+      required: [id, display_title, capabilities, status, runtime_reachable, active_executions, created_at, updated_at]
       properties:
         recap: { $ref: "#/components/schemas/Recap" }
         recap_enabled: { type: boolean, description: Generation preference of a headless session. Omission on an existing record means enabled. }
         recap_setting_revision: { type: integer, format: int64, minimum: 0, description: CAS revision of the summary preference. Omission means zero. }
+        display_title: { $ref: "#/components/schemas/SessionDisplayTitle" }
         title: { type: string, minLength: 1, maxLength: 80, description: Optional owner-chosen title of a headless session. }
         task_description: { type: string, maxLength: 200, description: "Immutable client-supplied task label; displayed instead of generated recap." }
         id: { type: string }

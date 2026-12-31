@@ -34,7 +34,7 @@ vi.mock("./HeadlessSandboxView", () => ({
 }));
 
 const room = {
-  id: "sandbox-1", status: "ready", launch_mode: "headless", session_integration: "api", title: "Release check",
+  id: "sandbox-1", status: "ready", launch_mode: "headless", session_integration: "api", title: "Release check", display_title: "Release check",
   ready_for_work: true, runtime_reachable: true, capabilities: [], tools: [], created_at: "2026-12-18T09:00:00Z",
   display_identity: { name: "Atlas", color_key: "g04", palette_version: 1, background: "#05acc6", foreground: "#111" },
 };

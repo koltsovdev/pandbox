@@ -80,6 +80,7 @@ type Record struct {
 	RecapEnabled             *bool                            `bson:"recap_enabled,omitempty" json:"recap_enabled,omitempty"`
 	RecapSettingRevision     int64                            `bson:"recap_setting_revision,omitempty" json:"recap_setting_revision,omitempty"`
 	Title                    string                           `bson:"title,omitempty" json:"title,omitempty"`
+	DisplayTitle             string                           `bson:"-" json:"display_title"`
 	TaskDescription          string                           `bson:"task_description,omitempty" json:"task_description,omitempty"`
 	ReadyForWork             bool                             `bson:"-" json:"ready_for_work"`
 	ProjectPreparation       *projectsetup.Preparation        `bson:"-" json:"project_preparation,omitempty"`
@@ -907,6 +908,7 @@ func publicRecord(record Record) Record {
 	if record.LaunchMode == "" {
 		record.LaunchMode = LaunchInteractive
 	}
+	record.DisplayTitle = DisplayTitle(record)
 	record.Recap = record.VisibleRecap()
 	record.AgentSelection = cloneAgentSelection(record.AgentSelection)
 	record.RepositoryPath = SafeRepositoryPath(record.RepositoryPath)

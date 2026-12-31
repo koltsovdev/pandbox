@@ -6,7 +6,7 @@ import { TerminalHeader, WorkspaceSidebar, useTerminalRename } from "./Workspace
 import type { Session, TerminalResource } from "./api";
 
 const sandbox = {
-  id: "sandbox-1",
+  id: "sandbox-1", display_title: "io",
   repository_id: "7",
   status: "ready",
   capabilities: [],
@@ -117,7 +117,7 @@ it("dims the last known status in a disconnected tab header", () => {
 });
 
 it('keeps one headless row in either grouping without Terminal controls',()=>{
- const headless:Session={...sandbox,launch_mode:'headless',session_integration:'api',repository_path:'group/private',ready_for_work:true,runtime_reachable:true,active_executions:1,agent_selection:{kind:'codex',model:'gpt-6-sol',effort:'high'}};
+ const headless:Session={...sandbox,launch_mode:'headless',display_title:'Codex @ private',session_integration:'api',repository_path:'group/private',ready_for_work:true,runtime_reachable:true,active_executions:1,agent_selection:{kind:'codex',model:'gpt-6-sol',effort:'high'}};
  const now=Date.now();
  const props={owner:{id:'owner',username:'owner',setup_state:'active' as const},sandboxes:[headless],tabs:{[headless.id]:[tab]},repositories:[],selectedSandbox:null,selectedTab:null,settingsSelected:false,creation:null,inventoryReady:true,now,cursors:{},pageLoads:{},pageErrors:{},width:288,mobileOpen:false,blocked:false,onWidth:vi.fn(),onGrouped:vi.fn(),onNew:vi.fn(),onSettings:vi.fn(),onSelectCreation:vi.fn(),onSelectSandbox:vi.fn(),onSelectTab:vi.fn(),onOpenTab:vi.fn(),onLoadMore:vi.fn(),onLoadMoreSessions:vi.fn(),canOpenTab:()=>false,onHideMobile:vi.fn(),onNavigate:vi.fn(),runtimeSource:{connected:true,health:'healthy',observedAt:new Date(now).toISOString()}};
  const {rerender}=render(<WorkspaceSidebar {...props} grouped={false}/>);

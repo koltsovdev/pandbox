@@ -1,6 +1,7 @@
 {
   "id": "session-7f3c",
   "title": "Fix the build",
+  "display_title": "Fix the build",
   "status": "ready",
   "ready_for_work": true,
   "launch_mode": "headless",

@@ -33,7 +33,7 @@ const sample = (seconds: number, current: number) => ({
 });
 const props = {
   sandbox: {
-    id: "sandbox",
+    id: "sandbox", display_title: "Sandbox sandbox",
     status: "ready",
     capabilities: [],
     tools: [],
@@ -41,7 +41,6 @@ const props = {
   },
   tabs: [],
   terminalLimit: 8,
-  repositories: [],
   onOpen: () => undefined,
   onDelete: () => undefined,
   onSelect: () => undefined,

@@ -69,7 +69,7 @@ func TestHeadlessWorkspaceProjectsMetadataWithoutTerminalInventory(t *testing.T)
 		t.Fatalf("inventory=%+v err=%v", snapshot, err)
 	}
 	for _, r := range snapshot.Sessions {
-		if r.ID == "headless" && (r.LaunchMode != session.LaunchHeadless || r.Title != "Release checks" || r.RepositoryPath != "group/project" || r.AgentSelectionRevision != 3 || r.ViewRevision != 9 || *r.AgentSelection != selection) {
+		if r.ID == "headless" && (r.LaunchMode != session.LaunchHeadless || r.Title != "Release checks" || r.DisplayTitle != "Release checks" || r.RepositoryPath != "group/project" || r.AgentSelectionRevision != 3 || r.ViewRevision != 9 || *r.AgentSelection != selection) {
 			t.Fatalf("headless projection=%+v", r)
 		}
 		if r.ID == "interactive" && r.LaunchMode != session.LaunchInteractive {

@@ -8,7 +8,7 @@ import { APIError } from "../../httpError";
 import { HeadlessSandboxView } from "../../HeadlessSandboxView";
 import type { HistoryEvent } from "./types";
 
-const sandbox: Session = { id: "api", status: "ready", launch_mode: "headless", ready_for_work: true, runtime_reachable: true, active_executions: 1,
+const sandbox: Session = { id: "api", display_title: "Codex @ task-tracker", status: "ready", launch_mode: "headless", ready_for_work: true, runtime_reachable: true, active_executions: 1,
   capabilities: [], created_at: "2026-10-08", repository_path: "group/task-tracker", agent_selection: { kind: "codex", model: "gpt-6-sol", effort: "high" },
   display_identity: { name: "Titan", background: "#ca0", foreground: "#111", color_key: "amber", palette_version: 1 } };
 const conversation = { id: "c1", status: "active", created_at: "2026-10-08" };

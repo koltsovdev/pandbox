@@ -250,7 +250,7 @@ export function authenticatedFetch(
   initialTabs: any[] = [],
 ) {
   const sandbox = {
-    id: "sandbox-1",
+    id: "sandbox-1", display_title: "Sandbox sandbox-",
     status: "ready",
     capabilities: [],
     tools: [],

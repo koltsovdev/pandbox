@@ -17,7 +17,7 @@ const environment = {
   services: [{ id: "mongo", version: "8.0.4", image: "mongo", mongo_mode: "replica_set" }],
 };
 const solo = {
-  id: "sandbox-solo", launch_mode: "headless", title: "Release verification", status: "ready", ready_for_work: true, runtime_reachable: true, capabilities: [],
+  id: "sandbox-solo", launch_mode: "headless", title: "Release verification", display_title: "Release verification", status: "ready", ready_for_work: true, runtime_reachable: true, capabilities: [],
   display_identity: { name: "Atlas", color_key: "g04", palette_version: 1, background: "#05acc6", foreground: "#111" },
   created_at: "2026-12-08T21:40:00Z", profile_id: "orbit", profile_revision: 3, environment,
   services: [{ id: "mongo", version: "8.0.4", image: "mongo", connection: "mongodb://mongo", state: "ready" }],
@@ -26,7 +26,7 @@ const solo = {
   checkout_branch: "main", checkout_commit: "3f9c2a1d0b8e7f6a5c4b3a291807f6e5d4c3b2a1",
   session_mode: "solo", session_integration: "telegram", agent_selection: { kind: "codex", model: "gpt-6.1-sol", effort: "high" },
 } as Session;
-const pair = { ...solo, id: "sandbox-pair", title: "Search index review", session_mode: "pair", session_integration: "api",
+const pair = { ...solo, id: "sandbox-pair", title: "Search index review", display_title: "Search index review", session_mode: "pair", session_integration: "api",
   tools: [{ name: "codex", version: "0.160.0", full_access: true }, { name: "claude", version: "2.1.300", full_access: false }] } as Session;
 const pairAgents: SandboxAgent[] = [
   { role: "primary", kind: "codex", model: "gpt-6.1-sol", effort: "high" },

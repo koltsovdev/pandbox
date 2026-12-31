@@ -1,6 +1,5 @@
 import { isAgentTab } from "./agents";
 import { WorkspaceConnectionBadge, type ConnectionBadgeState } from "./WorkspaceConnectionBadge";
-import { apiSessionTitle } from "./sessionTitle";
 import { isUnfinishedCreation } from "./sessionProjection";
 import {apiSessionActivity, integrationUnverified, type RuntimeSource} from "./headlessPresentation";
 import { Button } from "./ui/Button";
@@ -84,13 +83,9 @@ function sessionActivity(sandbox: Session) {
   return Date.parse(sandbox.last_activity_at ?? sandbox.created_at) || 0;
 }
 
-function sidebarSessionName(sandbox: Session) {
-  return sandbox.launch_mode === "headless" ? apiSessionTitle(sandbox) : sandbox.display_identity?.name ?? "Sandbox";
-}
-
 function orderSidebarSessions(sessions: Session[], sort: NonNullable<OwnerView["session_sort"]>) {
   if (sort === "name") return [...sessions].sort((a, b) => projectOrder.compare(
-    sidebarSessionName(a), sidebarSessionName(b),
+    a.display_title, b.display_title,
   ));
   // Keep API rows ahead of terminal rows when their timestamps tie.
   return [...sessions].sort((a, b) => sessionActivity(b) - sessionActivity(a) ||
@@ -113,7 +108,7 @@ function HeadlessRow({ sandbox, source, now, selected, onSelect }: {
 }) {
   const { timeZone } = useDateTime();
   const view = apiSessionActivity(sandbox, source, now, timeZone);
-  const title = apiSessionTitle(sandbox);
+  const title = sandbox.display_title;
   const name = sandbox.display_identity?.name;
   const integration = sandbox.session_integration;
   const messenger = integration === "mattermost" ? "Mattermost" : integration === "telegram" ? "Telegram" : undefined;
@@ -260,7 +255,7 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
 
     const selected = selectedSandbox === sandbox.id && (!grouped || !selectedTab || unavailable);
     const openAllowed = sandbox.status === "ready" && canOpenTab(sandbox);
-    const name = sandbox.display_identity?.name ?? "Sandbox";
+    const name = sandbox.display_title;
     const link = <Button variant="secondary" className={`session-link sandbox-link${selected ? " active" : ""}`}
       aria-current={selected ? "page" : undefined} onClick={() => navigate(() => onSelectSandbox(sandbox))} data-full-label={name}>
       <span><SandboxBadge sandbox={sandbox} className="sandbox-title-badge" />

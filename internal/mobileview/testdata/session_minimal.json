@@ -1,5 +1,6 @@
 {
   "id": "session-1",
+  "display_title": "Sandbox session-",
   "status": "provisioning",
   "ready_for_work": false,
   "launch_mode": "interactive",

@@ -5,6 +5,7 @@
   "id": "session-2",
   "data": {
     "id": "session-2",
+    "display_title": "Sandbox",
     "status": "failed",
     "launch_mode": "headless",
     "view_revision": 0,

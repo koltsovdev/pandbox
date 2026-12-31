@@ -68,7 +68,7 @@ func secretRecord() session.Record {
 // value outside them is sent.
 func TestSessionViewIsAnAllowlist(t *testing.T) {
 	record := secretRecord()
-	want := []string{"active_executions", "agent_selection", "created_at", "id", "launch_mode", "profile_id", "provisioning",
+	want := []string{"active_executions", "agent_selection", "created_at", "display_title", "id", "launch_mode", "profile_id", "provisioning",
 		"ready_for_work", "recap", "recovery", "repository_id", "runtime_reachable", "status", "title", "tools", "updated_at", "view_revision"}
 	record.AgentSelection = &session.AgentSelection{Kind: "claude", Model: "m", Effort: "high"}
 	view := FromSession(record, true)

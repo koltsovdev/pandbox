@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
 import { HeadlessSandboxView } from './HeadlessSandboxView';
 import type { ConversationSummary } from './features/conversationHistory/types';
-import { apiSessionTitle, initialTabTitle } from './sessionTitle';
+import { initialTabTitle } from './sessionTitle';
 import type { Session } from './api';
 import { harness as voiceHarness } from './features/voice/voice.test.fixtures';
 
@@ -26,12 +26,12 @@ afterEach(() => {
 });
 
 const now = Date.parse('2026-10-08T12:00:00Z');
-const sandbox: Session = { id: 'api', status: 'ready', launch_mode: 'headless', session_integration: 'api', ready_for_work: true, runtime_reachable: true, active_executions: 1, capabilities: [], created_at: '2026-10-08', repository_path: 'group/task-tracker', agent_selection: { kind: 'codex', model: 'gpt-6-sol', effort: 'high' }, display_identity: { name: 'Titan', background: '#ca0', foreground: '#111', color_key: 'amber', palette_version: 1 } };
+const sandbox: Session = { id: 'api', display_title: 'Codex @ task-tracker', status: 'ready', launch_mode: 'headless', session_integration: 'api', ready_for_work: true, runtime_reachable: true, active_executions: 1, capabilities: [], created_at: '2026-10-08', repository_path: 'group/task-tracker', agent_selection: { kind: 'codex', model: 'gpt-6-sol', effort: 'high' }, display_identity: { name: 'Titan', background: '#ca0', foreground: '#111', color_key: 'amber', palette_version: 1 } };
 
 it('keeps a web headless sandbox neutral without a messenger', async () => {
   await import('./features/conversationHistory/ConversationFeed');
   vi.mocked(api.sessionConversations).mockResolvedValue({ current: null, conversations: [] });
-  render(<HeadlessSandboxView sandbox={{ ...sandbox, session_integration: 'none', agent_selection: undefined }} onDelete={vi.fn()} />);
+  render(<HeadlessSandboxView sandbox={{ ...sandbox, display_title: 'Sandbox', session_integration: 'none', agent_selection: undefined }} onDelete={vi.fn()} />);
   expect(await screen.findByText('This sandbox has no saved conversations.')).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Sandbox' })).toBeVisible();
   expect(screen.queryByText('API', { exact: true })).not.toBeInTheDocument();
@@ -218,9 +218,7 @@ it('names the selection with V1 catalog labels and keeps values V1 no longer lis
 });
 
 it('has a neutral missing-data fallback without original bot metadata', () => {
-  expect(apiSessionTitle({ ...sandbox, agent_selection: undefined, tools: undefined })).toBe('API session');
-  expect(apiSessionTitle({ ...sandbox, repository_path: undefined })).toBe('API session');
-  render(<HeadlessSandboxView sandbox={{ ...sandbox, repository_path: undefined, agent_selection: undefined }} onDelete={vi.fn()} />);
+  render(<HeadlessSandboxView sandbox={{ ...sandbox, display_title: 'API session', repository_path: undefined, agent_selection: undefined }} onDelete={vi.fn()} />);
   expect(screen.getByRole('heading', { name: 'API session' })).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Agents' })).toHaveTextContent(/^Model unavailable$/);
 });
@@ -229,7 +227,7 @@ it('renders the recap under the header and keeps an explicit task as the heading
   const { rerender } = render(<HeadlessSandboxView sandbox={{ ...sandbox, recap: { summary: 'Fixing login.', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
   expect(screen.getByText('Fixing login.').closest('header')).toBeInTheDocument();
   const task = 'Update the sign-in flow · example/chat · milestone 123';
-  rerender(<HeadlessSandboxView sandbox={{ ...sandbox, task_description: task, recap: { summary: 'Old recap', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
+  rerender(<HeadlessSandboxView sandbox={{ ...sandbox, task_description: task, display_title: task, recap: { summary: 'Old recap', updated_at: new Date(now).toISOString() } }} onDelete={vi.fn()} />);
   const heading = screen.getByRole('heading', { name: task });
   expect(heading.closest('header')).toBeInTheDocument();
   expect(screen.getAllByText(task)).toHaveLength(1);
@@ -256,13 +254,13 @@ it('uses the headless recap action with the existing compare-and-swap', async ()
   expect(screen.getByText(recap.summary)).toBeVisible();
   rerender(view({ ...initial, recap }));
   expect(screen.queryByText(recap.summary)).not.toBeInTheDocument();
-  rerender(view({ ...initial, task_description: 'Update the sign-in flow' }));
+  rerender(view({ ...initial, task_description: 'Update the sign-in flow', display_title: 'Update the sign-in flow' }));
   expect(screen.queryByRole('menuitemcheckbox', { name: 'Recap' })).not.toBeInTheDocument();
 });
 
 it("uses the custom name and keeps the original task available with recap disabled for the task", () => {
   const task = "Check the result against the original task.";
-  render(<HeadlessSandboxView sandbox={{ ...sandbox, title: "Release checks", task_description: task }}
+  render(<HeadlessSandboxView sandbox={{ ...sandbox, title: "Release checks", display_title: "Release checks", task_description: task }}
     onDelete={vi.fn()} onRecapChanged={vi.fn()} />);
   expect(screen.getByRole("heading", { name: "Release checks" })).toBeVisible();
   expect(screen.getByText(task)).toBeVisible();
