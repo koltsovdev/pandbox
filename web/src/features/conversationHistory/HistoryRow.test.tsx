@@ -90,7 +90,7 @@ it.each(["", "Please verify the archives."])("shows each attachment once and onl
   expect(row.queryByText(/\/workspace\/attachments\//)).toBeNull();
   expect(row.getByRole("button", { name: "Open verification.txt" })).toBeVisible();
   expect(row.getByRole("button", { name: "Open preview.png" })).toBeVisible();
-  expect(within(row.getByRole("list", { name: "Files" })).getAllByRole("button")).toHaveLength(2);
+  expect(within(row.getByRole("list", { name: "Files" })).getAllByRole("listitem")).toHaveLength(2);
 });
 
 it.each([
@@ -161,7 +161,10 @@ it("shows a card per file type and steps through images, text and other files in
   expect(files.getAllByRole("listitem")).toHaveLength(5);
   const card = (name: string) => files.getByRole("button", { name });
   expect(card("Open screen-1.png")).toHaveTextContent("screen-1.pngPNG · 1,000 B");
-  expect(card("Open build.log")).toHaveTextContent("build.logLOG · 116.2 KiB");
+  expect(card("Open build.log")).toHaveTextContent("build.logOpen · 116.2 KiB");
+  // Only what opens and does not show itself has a second button.
+  expect(files.getAllByRole("button").map(button => button.getAttribute("aria-label"))).toEqual(["Open screen-1.png",
+    "Open screen-2.png", "Open build.log", "Download build.log", "Download report.pdf", "Download diagram.svg"]);
   expect(card("Download report.pdf")).toHaveTextContent("report.pdfPDF · 173.8 KiB");
   expect(card("Download diagram.svg")).toHaveTextContent("diagram.svgSVG · 231.4 KiB");
   // Without IntersectionObserver every image card is in view at once.
@@ -232,7 +235,7 @@ it("says when a long text file is cut to its first 1 MiB and sizes files from th
   serveFiles();
   renderRow(inputRow("", [{ file: "screen-1.png" }, { file: "huge.log" }, { file: "build.log" }]));
   const files = within(screen.getByRole("list", { name: "Files" }));
-  expect(files.getByRole("button", { name: "Open huge.log" })).toHaveTextContent(/^huge\.logLOG$/);
+  expect(files.getByRole("button", { name: "Open huge.log" })).toHaveTextContent(/^huge\.logOpen$/);
   await waitFor(() => expect(files.getByRole("button", { name: "Open screen-1.png" })).toHaveTextContent("PNG · 16 B"));
 
   fireEvent.click(files.getByRole("button", { name: "Open huge.log" }));

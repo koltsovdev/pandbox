@@ -49,7 +49,8 @@ export const SANDBOX_TOOL = Object.freeze({
 export const CHAT_FILE_TOOL = Object.freeze({
   name: 'send_file_to_chat',
   description: 'Give the user a workspace file. It appears in the web conversation and is queued as an attachment for the connected chat, if there is one. ' +
-    'Use this when the user asks you to send or show a file. An accepted request does not confirm delivery to the chat.',
+    'Use this when the user asks you to send or show a file. Send an HTML page as one file with its styles, scripts, images, fonts and data inside, loading nothing from the internet. ' +
+    'An accepted request does not confirm delivery to the chat.',
   inputSchema: {
     type: 'object',
     properties: { path: { type: 'string', description: 'A file path relative to /workspace, for example repo/report.pdf.' } },

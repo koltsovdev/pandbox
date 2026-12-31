@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { MantineProvider } from "@mantine/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Attachments } from "./Attachments";
 import type { AttachmentFile } from "./attachmentTypes";
 
@@ -226,6 +226,116 @@ it("downloads a file once when its card is clicked again during the download", a
   await settle("report.pdf");
   await waitFor(() => expect(saved).toEqual(["report.pdf"]));
   expect(fetched).toEqual(["report.pdf"]);
+});
+
+it.each(["report.html", "Report.HTM", "plan.md", "main.go", "build.log"])("opens %s from the card and saves it with the button beside it", async name => {
+  const { files, fetched, settle } = heldFiles([name], { [name]: 2048 }, { [name]: ["<p>Hi"] });
+  const saved: string[] = [];
+  vi.stubGlobal("URL", Object.assign(Object.create(URL), { createObjectURL: () => "blob:saved", revokeObjectURL: vi.fn() }));
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved.push(this.download); });
+  show(files);
+  const open = card(name);
+  const download = screen.getByRole("button", { name: `Download ${name}` });
+  expect(open).toHaveTextContent("Open · 2 KiB");
+  expect(open).toHaveAccessibleDescription("2 KiB");
+  // Two buttons side by side, in the order of Tab.
+  expect(open.contains(download)).toBe(false);
+  expect(within(screen.getByRole("list", { name: "Files" })).getAllByRole("button")).toEqual([open, download]);
+
+  fireEvent.click(download);
+  fireEvent.click(download);
+  expect(open).toHaveTextContent("Downloading… · 2 KiB");
+  expect(download).toHaveAttribute("aria-disabled", "true");
+  expect(open).toBeEnabled();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await settle(name);
+  await waitFor(() => expect(saved).toEqual([name]));
+  expect(fetched).toEqual([name]);
+  expect(download).not.toHaveAttribute("aria-disabled");
+});
+
+describe("a page", () => {
+  const inDialog = () => within(screen.getByRole("dialog"));
+  const frame = () => screen.getByRole("dialog").querySelector("iframe")!;
+
+  /** Loads the frame as page-viewer.html does and returns what it was given. */
+  async function start() {
+    const post = vi.spyOn(frame().contentWindow!, "postMessage").mockImplementation(() => {});
+    fireEvent.load(frame());
+    const [message, target, ports] = post.mock.calls[0] as unknown as [{ html: string; title: string }, string, MessagePort[]];
+    // A second load of the frame gets nothing.
+    fireEvent.load(frame());
+    expect(post).toHaveBeenCalledOnce();
+    const say = async (word: unknown) => {
+      ports[0].postMessage(word);
+      await wait(20);
+    };
+    return { message, target, say };
+  }
+
+  it("says when a download failed and offers no button for a file that is gone", async () => {
+    let gone = false;
+    const file: AttachmentFile = { key: "report", name: "report.html", size: 10, fetch: async () => { throw new Error(gone ? "gone" : "offline"); } };
+    render(<MantineProvider env="test"><Attachments files={[file]} isMissing={error => (error as Error).message === "gone"} /></MantineProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Download report.html" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Download failed. Try again.");
+    expect(card("report.html")).toHaveTextContent("Open · 10 B");
+    gone = true;
+    fireEvent.click(screen.getByRole("button", { name: "Download report.html" }));
+    expect(await screen.findByText(/File unavailable/)).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives the text to a closed frame once and hears only its three words", async () => {
+    const listen = vi.spyOn(window, "addEventListener");
+    // A byte order mark goes, a broken byte is replaced.
+    const { files, settle } = heldFiles(["report.html"], {}, { "report.html": [Uint8Array.from([0xef, 0xbb, 0xbf, 0xc3, 0xa9, 0xff])] });
+    show(files);
+    fireEvent.click(card("report.html"));
+    expect(inDialog().getByRole("status")).toHaveTextContent("Loading report.html…");
+    expect(inDialog().getByText("Page from the agent")).toBeInTheDocument();
+    await settle("report.html");
+    await waitFor(() => expect(frame()).not.toBeNull());
+    expect(frame()).toHaveAttribute("src", "/page-viewer.html");
+    expect(frame()).toHaveAttribute("sandbox", "allow-scripts");
+    expect(frame()).toHaveAttribute("title", "report.html");
+    const { message, target, say } = await start();
+    expect(message).toEqual({ html: "\u00e9\ufffd", title: "report.html" });
+    expect(target).toBe("*");
+    expect(listen.mock.calls.filter(([type]) => type === "message")).toEqual([]);
+
+    const note = "Internet is off for this page, so parts of it may be missing. Download has the full file.";
+    await say("ready");
+    await say({ word: "blocked" });
+    await say("<b>other</b>");
+    expect(screen.queryByText(note)).toBeNull();
+    await say("blocked");
+    await say("blocked");
+    expect(inDialog().getAllByText(note)).toHaveLength(1);
+    await say("escape");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers Retry when the page does not start in ten seconds", async () => {
+    show([{ key: "report", name: "report.html", own: true, fetch: async () => new Blob(["<p>Hi"]) }]);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    fireEvent.click(card("report.html"));
+    await waitFor(() => expect(frame()).not.toBeNull());
+    expect(inDialog().getByText("Page you sent")).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(9_000); });
+    expect(frame()).not.toBeNull();
+    act(() => { vi.advanceTimersByTime(1_100); });
+    expect(frame()).toBeNull();
+    expect(inDialog().getByRole("alert")).toHaveTextContent("Couldn’t load this file.");
+
+    fireEvent.click(inDialog().getByRole("button", { name: "Retry" }));
+    const { say } = await start();
+    await say("ready");
+    act(() => { vi.advanceTimersByTime(20_000); });
+    expect(frame()).not.toBeNull();
+    expect(inDialog().queryByRole("alert")).toBeNull();
+  });
 });
 
 // Supply the dimensions and pointer capture that a browser gives the stage.

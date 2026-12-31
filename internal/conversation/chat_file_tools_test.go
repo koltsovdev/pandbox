@@ -133,6 +133,37 @@ func TestSoloChatFileToolsFreezeStartAndReplay(t *testing.T) {
 	}
 }
 
+// Both providers are told to send a page as one file, only with the file
+// tool, and the longest instructions still fit in an argument of a process.
+func TestChatFileInstructionsAskForOneFilePages(t *testing.T) {
+	const rule = "Send an HTML page as one file: keep its styles, scripts, images, fonts and data inside it, and load nothing from the internet.\n"
+	all := processTools{Messenger: true, ChatFiles: true, Questions: true, Merges: true}
+	without := all
+	without.ChatFiles = false
+	for _, kind := range []string{agents.Codex, agents.Claude} {
+		self := &Participant{Role: Primary, Spec: AgentSpec{Kind: kind}}
+		told := func(tools processTools) string {
+			if kind == agents.Claude {
+				return argValue(claudeArgv(self, nil, "key", false, tools), "--append-system-prompt")
+			}
+			text, _ := codexThreadParams(self, nil, "key", tools)["developerInstructions"].(string)
+			return text
+		}
+		if !strings.Contains(told(processTools{ChatFiles: true}), rule) || !strings.Contains(told(all), rule) {
+			t.Fatalf("%s is not told how to send a page", kind)
+		}
+		if strings.Contains(told(without), "HTML") {
+			t.Fatalf("%s without the file tool is told about pages", kind)
+		}
+		partner := &Participant{Role: Peer, Spec: AgentSpec{Kind: agents.Codex}}
+		if size := len(startInstructions(self, partner, all)); size > 16<<10 {
+			t.Fatalf("%s instructions take %d bytes", kind, size)
+		} else {
+			t.Logf("%s instructions take %d bytes", kind, size)
+		}
+	}
+}
+
 func TestTransientRuntimeFailureKeepsTheChatFileTool(t *testing.T) {
 	executions := newFakeExecutions()
 	s := NewService(nil, nil, executions, nil)

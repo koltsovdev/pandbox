@@ -1,4 +1,4 @@
-import { useEffectEvent, useLayoutEffect, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 type Point = { clientX: number; clientY: number };
 const distance = (a: Point, b: Point) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
@@ -55,27 +55,35 @@ export function useImageView(onStep: (direction: -1 | 1) => void, onClose: () =>
   const [zoom, setZoom] = useState<Zoom>();
   const step = useEffectEvent(onStep);
   const close = useEffectEvent(onClose);
+  const loadingSize = useEffectEvent(() => loading);
+  const refit = useRef<() => void>(undefined);
   const { width, height } = loading ?? {};
 
+  // The original can replace its smaller copy in the middle of a touch, so the
+  // gestures stay with the pane and only the size is taken again.
   useLayoutEffect(() => {
     const image = element?.querySelector("img");
     if (!element || !image) return;
-    const dispose = watchImage(element, image, setZoom, step, close, width, height);
+    const watched = watchImage(element, image, setZoom, step, close, loadingSize);
+    refit.current = watched.refit;
     return () => {
-      dispose();
+      refit.current = undefined;
+      watched.dispose();
       setZoom(undefined);
     };
-  }, [element, width, height]);
+  }, [element]);
+  useLayoutEffect(() => refit.current?.(), [element, width, height]);
   return { pane: setPane, zoom };
 }
 
 function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom: Zoom) => void, step: (direction: -1 | 1) => void,
-  close: () => void, loadingWidth?: number, loadingHeight?: number) {
+  close: () => void, loadingSize: () => { width: number; height: number } | undefined) {
   const view = { scale: 0, fit: 0, zoomTo, reset, step, close };
   const resize = () => {
     // A smaller copy occupies the original's fitted rectangle without enabling zoom.
-    if (loadingWidth && loadingHeight) {
-      image.style.width = `${loadingWidth * fitScale(loadingWidth, loadingHeight, pane.clientWidth, pane.clientHeight)}px`;
+    const loading = loadingSize();
+    if (loading) {
+      image.style.width = `${loading.width * fitScale(loading.width, loading.height, pane.clientWidth, pane.clientHeight)}px`;
       return;
     }
     const { naturalWidth: width, naturalHeight: height } = image;
@@ -117,7 +125,6 @@ function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(resize);
   observer?.observe(pane);
   image.addEventListener("load", resize);
-  if (image.complete || loadingWidth) resize();
   const events = new AbortController();
   const { signal } = events;
   pane.addEventListener("wheel", wheel, { signal, passive: false });
@@ -129,10 +136,13 @@ function watchImage(pane: HTMLDivElement, image: HTMLImageElement, update: (zoom
   pane.addEventListener("touchmove", touchMove, { signal, passive: false });
   pane.addEventListener("touchend", touchEnd, { signal });
   pane.addEventListener("touchcancel", touchEnd, { signal });
-  return () => {
-    observer?.disconnect();
-    image.removeEventListener("load", resize);
-    events.abort();
+  return {
+    refit() { if (image.complete || loadingSize()) resize(); },
+    dispose() {
+      observer?.disconnect();
+      image.removeEventListener("load", resize);
+      events.abort();
+    },
   };
 }
 

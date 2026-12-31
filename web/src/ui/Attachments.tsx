@@ -1,16 +1,18 @@
+import { IconDownload } from "@tabler/icons-react";
 import { useId, useState } from "react";
 import { AttachmentViewer } from "./AttachmentViewer";
 import { attachmentSize, AttachmentThumbnail } from "./AttachmentThumbnail";
 import { attachmentKind, attachmentTypeLabel, type AttachmentFile, type Preview } from "./attachmentTypes";
+import { Button } from "./Button";
 import { binarySize } from "./formatNumber";
 import { isTallImage } from "./useImageView";
 import { useAttachmentCache } from "./useAttachmentCache";
 import { useThumbnail, ViewerThumbnail } from "./ViewerThumbnail";
 import "./Attachments.css";
 
-function AttachmentCard({ file, preview, download, onVisible, onOpen, onImageError }: {
+function AttachmentCard({ file, preview, download, onVisible, onOpen, onDownload, onImageError }: {
   file: AttachmentFile; preview?: Preview; download?: "waiting" | "failed";
-  onVisible?: () => void; onOpen: () => void; onImageError: () => void;
+  onVisible?: () => void; onOpen: () => void; onDownload: () => void; onImageError: () => void;
 }) {
   const card = useThumbnail(onVisible);
   const description = useId();
@@ -20,19 +22,33 @@ function AttachmentCard({ file, preview, download, onVisible, onOpen, onImageErr
   const size = attachmentSize(file, preview);
   const status = file.upload === "uploading" ? "Uploading…" : file.upload ? "Not uploaded" : unavailable ? "File unavailable"
     : download === "waiting" ? "Downloading…" : undefined;
+  const downloading = download === "waiting";
+  // An image shows itself; what else opens says so and has a button to save it.
+  const opens = interactive && (kind === "page" || kind === "text");
   const content = <>
     <AttachmentThumbnail file={file} preview={preview} onImageError={onImageError} />
     <span className="ui-attachment-text">
       <span className="ui-attachment-name" dir="auto" title={file.name}>{file.name}</span>
       <span className="ui-attachment-meta" id={description}>
-        {status ?? attachmentTypeLabel(file.name)}{size !== undefined && <> · <span>{binarySize(size)}</span></>}
+        {/* The button's name already says Open. */}
+        {!status && opens ? <span aria-hidden="true"><b>Open</b>{size !== undefined && " · "}</span>
+          : <>{status ?? attachmentTypeLabel(file.name)}{size !== undefined && " · "}</>}
+        {size !== undefined && <span>{binarySize(size)}</span>}
       </span>
     </span>
   </>;
   if (!interactive) return <div className="ui-attachment" data-state={file.upload ?? "unavailable"}>{content}</div>;
+  const main = <button ref={card} type="button" className="ui-attachment" onClick={onOpen} aria-busy={downloading && !opens || undefined}
+    aria-label={`${kind === "file" ? "Download" : "Open"} ${file.name}`} aria-describedby={description}>{content}</button>;
   return <>
-    <button ref={card} type="button" className="ui-attachment" onClick={onOpen} aria-busy={download === "waiting" || undefined}
-      aria-label={`${kind === "file" ? "Download" : "Open"} ${file.name}`} aria-describedby={description}>{content}</button>
+    {opens ? <div className="ui-attachment-pair">
+      {main}
+      {/* Not disabled while it saves, so it keeps the focus. A second press does nothing. */}
+      <Button appearance="icon" variant="secondary" aria-label={`Download ${file.name}`} title="Download"
+        aria-disabled={downloading || undefined} onClick={onDownload}>
+        <IconDownload aria-hidden="true" size={18} stroke={1.8} />
+      </Button>
+    </div> : main}
     {download === "failed" && <span className="ui-attachment-alert" role="alert">Download failed. Try again.</span>}
   </>;
 }
@@ -106,14 +122,14 @@ export function useAttachmentViewer(files: readonly AttachmentFile[], isMissing:
   function card(index: number) {
     const { file, preview, downloading, onVisible, onDownload, onImageError } = items[index].original;
     return <AttachmentCard file={file} preview={preview} download={downloading} onVisible={onVisible}
-      onOpen={attachmentKind(file.name) === "file" ? onDownload : () => show(index)} onImageError={onImageError} />;
+      onOpen={attachmentKind(file.name) === "file" ? onDownload : () => show(index)} onDownload={onDownload} onImageError={onImageError} />;
   }
 
   return { viewer, image, card };
 }
 
 // Files under one message: a card per file and a viewer over the page for
-// images and text. Every other type downloads on click.
+// images, text and pages. Every other type downloads on click.
 export function Attachments({ files, isMissing }: { files: readonly AttachmentFile[]; isMissing: (error: unknown) => boolean }) {
   const { viewer, card } = useAttachmentViewer(files, isMissing);
   return <>

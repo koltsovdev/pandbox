@@ -378,6 +378,7 @@ test('the independent chat_files MCP group sends only a path through the authent
   });
   const tools = toolsOf({ PANDBOX_PEER_TOOLS: 'chat_files' });
   assert.deepEqual(tools, [CHAT_FILE_TOOL]);
+  assert.match(CHAT_FILE_TOOL.description, /HTML page as one file .* nothing from the internet\./);
   assert.deepEqual(CHAT_FILE_TOOL.inputSchema.required, ['path']);
   assert.equal(CHAT_FILE_TOOL.inputSchema.additionalProperties, false);
   const replies = [];
