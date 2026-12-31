@@ -18,6 +18,7 @@ import (
 
 // deleteCall is what a fake deletion saw and answers.
 type deleteCall struct {
+	checkID        string
 	ctxErr         error
 	deadline       time.Time
 	hasDeadline    bool
@@ -40,9 +41,13 @@ func mobileSessionHandlerOver(t *testing.T, f *mobileHTTPFixture, repository ses
 	if err != nil {
 		t.Fatal(err)
 	}
+	if guard, ok := repository.(session.DeletionGuard); ok {
+		sessions.SetDeletionGuard(guard)
+	}
 	mux := http.NewServeMux()
 	sessionAPI{service: sessions, auth: f.authAPI(), mobileUploads: uploads,
 		deleteOperation: func(ctx context.Context, _, _ string, opts session.DeleteOptions) (session.CloseReport, string, error) {
+			call.checkID = opts.CheckID
 			call.ctxErr, call.force, call.cancelCreation = ctx.Err(), opts.Force, opts.CancelCreation
 			call.deadline, call.hasDeadline = ctx.Deadline()
 			return call.report, call.operationID, call.err
@@ -62,6 +67,33 @@ func (r deletingSessions) SessionByID(ctx context.Context, id string) (session.R
 
 // acceptingFiles is a runtime that only takes uploaded files.
 type acceptingFiles struct{ unusedSandboxRuntime }
+
+func (*acceptingFiles) Run(context.Context, appRuntime.RunRequest) (appRuntime.RunResult, error) {
+	return appRuntime.RunResult{}, nil
+}
+
+type checkedSessions struct{ secretSessions }
+
+func (checkedSessions) LatestWorkspaceActivity(context.Context, string, string) (session.WorkspaceActivity, error) {
+	return session.WorkspaceActivity{}, nil
+}
+
+func TestCheckedDeletionMobileCloseReport(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, nil)
+	handler := mobileSessionHandlerOver(t, f, checkedSessions{}, &deleteCall{}, newDeviceSlots(mobileUploadsPerDevice))
+	const path = "/v1/sessions/s1/close-check"
+	w := serveWith(handler, withBearer(httptest.NewRequest(http.MethodGet, path, nil), f.signIn()))
+	var body struct {
+		Report map[string]json.RawMessage `json:"close_check"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != 200 || len(body.Report["check_id"]) <= 2 || string(body.Report["agent_working"]) != "false" || string(body.Report["decision_pending"]) != "false" {
+		t.Fatalf("device = %d %s", w.Code, w.Body.String())
+	}
+	browser := serveWith(handler, withBrowser(httptest.NewRequest(http.MethodGet, path, nil), f.browser, false))
+	if browser.Code != 200 || strings.Contains(browser.Body.String(), "check_id") {
+		t.Fatalf("browser = %d %s", browser.Code, browser.Body.String())
+	}
+}
 
 func (*acceptingFiles) PutFile(context.Context, appRuntime.Sandbox, string, []byte, int64) error {
 	return nil
@@ -179,7 +211,7 @@ func TestMobileDeleteRefusalCarriesTheBoundedReport(t *testing.T) {
 	for index := range names {
 		names[index] = "untracked/file-" + strings.Repeat("x", 8)
 	}
-	call := &deleteCall{report: session.CloseReport{UntrackedFiles: names, AheadBy: 2}, operationID: "delete-op-2", err: session.ErrUnsafeClose}
+	call := &deleteCall{report: session.CloseReport{UntrackedFiles: names, AheadBy: 2, ReasonCode: "workspace_not_clean"}, operationID: "delete-op-2", err: session.ErrUnsafeClose}
 	handler := mobileSessionHandler(t, f, call, newDeviceSlots(mobileUploadsPerDevice))
 	device := serveWith(handler, withBearer(httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1", nil), token))
 	var body struct {
@@ -189,11 +221,16 @@ func TestMobileDeleteRefusalCarriesTheBoundedReport(t *testing.T) {
 		DeletionOperationID string                     `json:"deletion_operation_id"`
 	}
 	if err := json.Unmarshal(device.Body.Bytes(), &body); err != nil || device.Code != http.StatusConflict || body.Error.Code != "unsaved_work" ||
-		!body.ReportTruncated || body.DeletionOperationID != "delete-op-2" || string(body.CloseCheck["ahead_by"]) != "2" || string(body.CloseCheck["clean"]) != "false" {
+		!strings.Contains(device.Body.String(), `"reason_code":"workspace_not_clean"`) || !body.ReportTruncated || body.DeletionOperationID != "delete-op-2" || string(body.CloseCheck["ahead_by"]) != "2" || string(body.CloseCheck["clean"]) != "false" {
 		t.Fatalf("device = %d %.300s", device.Code, device.Body.String())
 	}
 	if len(device.Body.Bytes()) > 70<<10 {
 		t.Fatalf("the device's report is %d bytes", len(device.Body.Bytes()))
+	}
+	call.report.ReasonCode = mobileSecret
+	refused := serveWith(handler, withBearer(httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1", nil), token))
+	if refused.Code != http.StatusConflict || strings.Contains(refused.Body.String(), mobileSecret) || !strings.Contains(refused.Body.String(), `"reason_code":"unknown"`) {
+		t.Fatal("unexpected deletion reason was not redacted")
 	}
 	browser := serveWith(handler, withBrowser(httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1", nil), f.browser, false))
 	if browser.Code != http.StatusConflict || strings.Contains(browser.Body.String(), "report_truncated") || len(browser.Body.Bytes()) < 200<<10 {
@@ -257,7 +294,7 @@ func TestMobileSessionMutationExamplesMatchTheContract(t *testing.T) {
 	for name, call := range map[string]*deleteCall{
 		"session_delete_accepted.json": {operationID: "delete-op-1", err: session.ErrOperationPending},
 		"session_delete_unsaved_work.json": {operationID: "delete-op-2", err: session.ErrUnsafeClose,
-			report: session.CloseReport{UntrackedFiles: []string{"notes.md"}, ModifiedFiles: []string{"main.go"}, AheadBy: 1}},
+			report: session.CloseReport{UntrackedFiles: []string{"notes.md"}, ModifiedFiles: []string{"main.go"}, AheadBy: 1, ReasonCode: "workspace_not_clean"}},
 	} {
 		handler := mobileSessionHandlerOver(t, f, deletingSessions{}, call, full)
 		goldenMobileError(t, name, serveWith(handler, withBearer(httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1", nil), token)))
@@ -304,5 +341,48 @@ func TestCancelCreationRefusesAReadySandbox(t *testing.T) {
 	response := serveWith(handler, withBrowser(req, f.browser, false))
 	if !call.cancelCreation || call.force || response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "sandbox_already_ready") {
 		t.Fatalf("cancel = %+v, %d %s", call, response.Code, response.Body.String())
+	}
+}
+
+func TestCheckedDeletionBeforeAdmission(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, nil)
+	token := f.signIn()
+	for _, tc := range []struct {
+		query  string
+		err    error
+		status int
+		code   string
+	}{
+		{"check_id=", nil, 400, "invalid_request"},
+		{"check_id=token&force=true", nil, 400, "invalid_request"},
+		{"check_id=token&cancel_creation=true", nil, 400, "invalid_request"},
+		{"check_id=token", session.ErrAgentWorking, 409, "agent_working"},
+		{"check_id=token", session.ErrDecisionPending, 409, "decision_pending"},
+		{"check_id=token", context.DeadlineExceeded, 503, "deletion_unavailable"},
+	} {
+		call := &deleteCall{err: tc.err}
+		handler := mobileSessionHandler(t, f, call, newDeviceSlots(mobileUploadsPerDevice))
+		w := serveWith(handler, withBearer(httptest.NewRequest(http.MethodDelete, "/v1/sessions/s1?"+tc.query, nil), token))
+		if w.Code != tc.status || !strings.Contains(w.Body.String(), `"code":"`+tc.code+`"`) || strings.Contains(w.Body.String(), "deletion_operation_id") || (tc.status != 400 && call.checkID != "token") || (tc.status == 400 && call.hasDeadline) {
+			t.Fatalf("%s: %d %s, check %q", tc.query, w.Code, w.Body.String(), call.checkID)
+		}
+	}
+}
+
+type recoveringSessions struct {
+	checkedSessions
+	session.DeletionGuard
+}
+
+func (recoveringSessions) DeletionActivity(context.Context, string, string) (session.DeletionActivity, error) {
+	return session.DeletionActivity{}, context.DeadlineExceeded
+}
+
+func TestMobileCloseCheckDuringConversationRecovery(t *testing.T) {
+	f := newMobileHTTPFixture(t, true, nil)
+	handler := mobileSessionHandlerOver(t, f, recoveringSessions{}, &deleteCall{}, newDeviceSlots(mobileUploadsPerDevice))
+	w := serveWith(handler, withBearer(httptest.NewRequest(http.MethodGet, "/v1/sessions/s1/close-check", nil), f.signIn()))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") != "5" || !strings.Contains(w.Body.String(), "close_check_unavailable") {
+		t.Fatalf("response = %d %v %s", w.Code, w.Header(), w.Body.String())
 	}
 }

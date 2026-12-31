@@ -11,9 +11,16 @@ import (
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 )
 
-const deletionPreparationTimeout = 3 * time.Second
+const (
+	deletionPreparationTimeout = 3 * time.Second
+	maxDeletionActivityRetries = 5
+)
 
 func (c *Controller) advanceDelete(record Record) error {
+	if c.actions == nil {
+		return errors.New("lifecycle delete actions are unavailable")
+	}
+	c.actions.restoreDeletion(record)
 	force := record.Lifecycle.Delete != nil && record.Lifecycle.Delete.Force || record.Lifecycle.PendingDelete != nil && record.Lifecycle.PendingDelete.Force
 	if p := record.Lifecycle.ProjectPreparation; !force && p != nil && p.ExecutionID != "" && (p.State == "running" || p.State == "canceling") {
 		if agent, ok := c.sandbox.(appRuntime.AgentRuntime); ok {
@@ -35,9 +42,6 @@ func (c *Controller) advanceDelete(record Record) error {
 			}
 		}
 	}
-	if c.actions == nil {
-		return errors.New("lifecycle delete actions are unavailable")
-	}
 	lifecycle := record.Lifecycle.Clone()
 	if lifecycle.Delete == nil {
 		intent := lifecycle.PendingDelete
@@ -49,10 +53,13 @@ func (c *Controller) advanceDelete(record Record) error {
 			lifecycle.PendingDelete = nil
 			lifecycle.LastDeleteResult = &DeleteResult{OperationID: intent.OperationID, Outcome: "rejected", Reason: "explicit_force_required", CompletedAt: now}
 			lifecycle.NextAttemptAt = nil
-			_, _, err := c.commit(record, intent.OperationID, LifecyclePatch{Lifecycle: lifecycle})
+			_, applied, err := c.commit(record, intent.OperationID, LifecyclePatch{Lifecycle: lifecycle})
+			if err == nil && applied {
+				c.actions.resumeAfterDeletion(record)
+			}
 			return err
 		}
-		lifecycle.Delete = &DeleteLifecycle{RequestedAt: intent.RequestedAt, OperationID: intent.OperationID, Force: intent.Force, Step: StepCloseAdmission, AdmissionRevision: lifecycle.Revision + 1}
+		lifecycle.Delete = &DeleteLifecycle{CheckID: intent.CheckID, RequestedAt: intent.RequestedAt, OperationID: intent.OperationID, Force: intent.Force, Step: StepCloseAdmission, AdmissionRevision: lifecycle.Revision + 1}
 		lifecycle.PendingDelete = nil
 		status := StateCheckingClose
 		if record.Status == StateIncompatible || record.Status == StateFailed || record.Status == StateProvisioning || record.Status == StateDeleting {
@@ -105,6 +112,7 @@ func (c *Controller) closeAdmission(record Record) error {
 func (c *Controller) inspectBeforeDelete(record Record) error {
 	d := record.Lifecycle.Delete
 	report := cleanCloseReport()
+	var stamp deletionStamp
 	if !d.Force {
 		ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
 		if record.RuntimeProtocol == appRuntime.AgentProtocolV1 {
@@ -125,7 +133,22 @@ func (c *Controller) inspectBeforeDelete(record Record) error {
 			}
 		}
 		var err error
-		report, err = c.actions.inspectCloseReport(ctx, record)
+		if d.CheckID != "" {
+			stamp, err = c.actions.deletionStamp(ctx, record)
+			retry := record.Lifecycle.Retry
+			if errors.Is(err, ErrDeletionActivityPending) && (retry.Step != StepInspectClose || retry.Attempts < maxDeletionActivityRetries) {
+				cancel()
+				return c.retry(record, d.OperationID, StepInspectClose, err)
+			}
+			if err == nil && (stamp.AgentWorking || stamp.DecisionPending) {
+				cancel()
+				report.Clean = false
+				return c.rejectDelete(record, report, "sandbox_busy")
+			}
+		}
+		if err == nil {
+			report, err = c.actions.inspectCloseReport(ctx, record)
+		}
 		cancel()
 		if err != nil {
 			report.Clean = false
@@ -133,11 +156,24 @@ func (c *Controller) inspectBeforeDelete(record Record) error {
 			return c.rejectDelete(record, report, "inspection_failed")
 		}
 	}
+	if !d.Force && d.CheckID != "" {
+		if report.ActiveTerminal || report.ActiveExecutions > 0 || report.ActiveFileWrites > 0 {
+			return c.rejectDelete(record, report, "sandbox_busy")
+		}
+		// A terminal or command can finish before its monitor catches up.
+		// An unchanged open ID cannot confirm that the same work remains.
+		if !report.Clean && (len(stamp.OpenTerminals) != 0 || len(stamp.OpenExecutions) != 0) {
+			return c.rejectDelete(record, report, "sandbox_busy")
+		}
+		if !report.Clean && stamp.checkID(record.ID, report) != d.CheckID {
+			return c.rejectDelete(record, report, "workspace_not_clean")
+		}
+	}
 	lifecycle := record.Lifecycle.Clone()
 	report, truncated := boundedCloseReport(report, closeReportLimit)
 	lifecycle.Delete.Report = report
 	lifecycle.Delete.ReportTruncated = truncated
-	if !report.Clean && !d.Force {
+	if !report.Clean && !d.Force && d.CheckID == "" {
 		return c.rejectDelete(record, report, "workspace_not_clean")
 	}
 	lifecycle.Delete.Step = StepDeleteResources
@@ -175,7 +211,10 @@ func (c *Controller) reopenAfterRejection(record Record) error {
 	next := c.now().UTC().Add(10 * time.Second)
 	lifecycle.NextAttemptAt = &next
 	status := StateReady
-	_, _, err := c.commit(record, d.OperationID, LifecyclePatch{Status: &status, Lifecycle: lifecycle})
+	_, applied, err := c.commit(record, d.OperationID, LifecyclePatch{Status: &status, Lifecycle: lifecycle})
+	if err == nil && applied {
+		c.actions.resumeAfterDeletion(record)
+	}
 	return err
 }
 
@@ -281,6 +320,7 @@ func (c *Controller) failDelete(record Record, reason string, cause error) error
 		return errors.Join(cause, err)
 	}
 	if applied {
+		c.actions.resumeAfterDeletion(record)
 		(sandboxDiagnostics{logger: c.logger, window: &c.operationDiagnostics}).record(c.ctx, updated, sandboxOperation{ID: op, Step: string(StepDeleteResources), Started: time.Now(), Err: cause, Retry: true})
 	}
 	return err
@@ -345,6 +385,7 @@ func (c *Controller) confirmDeleted(record Record) error {
 	// recognize a late create result without ever adopting another resource.
 	_, applied, err := c.commit(record, d.OperationID, LifecyclePatch{Status: &status, Failure: &empty, CleanupPending: &cleanup, RuntimeReachable: &reachable, ReleaseNamespace: true, Lifecycle: lifecycle})
 	if err == nil && applied {
+		c.actions.resumeAfterDeletion(record)
 		(sandboxDiagnostics{logger: c.logger, window: &c.operationDiagnostics}).record(c.ctx, record, sandboxOperation{ID: d.OperationID, Step: string(StepConfirmDeleted), Started: time.Now(), Err: nil, Retry: false})
 		c.audit(LifecycleObservation{Action: "delete_completed", SessionID: record.ID, OperationID: d.OperationID, Outcome: "deleted"})
 	}

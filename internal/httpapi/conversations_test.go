@@ -402,6 +402,7 @@ func TestConversationMessagesHTTPContract(t *testing.T) {
 		{conversation.ErrMessageNotPending, 409, "message_not_pending", true},
 		{conversation.ErrRevisionConflict, 409, "revision_conflict", true},
 		{conversation.ErrIdempotencyConflict, 409, "idempotency_conflict", false},
+		{conversation.ErrSandboxClosing, 409, "sandbox_closing", false},
 		{conversation.ErrStopped, 409, "conversation_stopped", false},
 		{conversation.ErrUnavailable, 409, "conversation_not_active", false},
 		{conversation.ErrMessageTooLarge, 413, "message_too_large", false},

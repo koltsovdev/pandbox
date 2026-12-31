@@ -652,6 +652,10 @@ func (r *runner) takeOutside(ownerID string, send OutsideSend, answer func(outsi
 		answer(outsideOutcome{admitted: err == nil})
 		return
 	}
+	if r.service.inputPaused(r.conv.SessionID) {
+		answer(outsideRefused("sandbox_closing", "The sandbox is closing. Try again if it stays open."))
+		return
+	}
 	if !send.DeadlineAt.After(r.service.now()) {
 		answer(outsideRefused("expired", "The request's deadline passed before the message was admitted; nothing was sent."))
 		return

@@ -267,3 +267,28 @@ func TestCardFingerprintIgnoresObservationRevisions(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckedDeletionBlockedChangesCardFingerprint(t *testing.T) {
+	record := exampleSession()
+	record.Lifecycle.PendingDelete = nil
+	record.Lifecycle.Delete = &session.DeleteLifecycle{OperationID: "op", Step: session.StepDeleteResources}
+	base := NewSessionBase(record)
+	card := base.Card(SessionLive{})
+	if card.CurrentDeletion == nil || card.CurrentDeletion.Blocked {
+		t.Fatalf("initial deletion = %+v", card.CurrentDeletion)
+	}
+	record.Lifecycle.Retry = session.RetryState{Step: session.StepDeleteResources, Reason: "unavailable"}
+	changed := NewSessionBase(record)
+	next := changed.Card(SessionLive{})
+	if !next.CurrentDeletion.Blocked || !FromSession(record, true).CurrentDeletion.Blocked || base.Fingerprint(card) == changed.Fingerprint(next) {
+		t.Fatal("blocked must change both projections and the fingerprint")
+	}
+	record.Lifecycle.Retry.Step = session.StepInspectClose
+	if FromSession(record, true).CurrentDeletion.Blocked {
+		t.Fatal("retry belongs to a different step")
+	}
+	record.Lifecycle.LastDeleteResult = &session.DeleteResult{Outcome: "failed", Reason: "failed"}
+	if !FromSession(record, true).CurrentDeletion.Blocked {
+		t.Fatal("failed deletion is not blocked")
+	}
+}

@@ -47,6 +47,7 @@
     "reason_code": "runtime_restarted"
   },
   "current_deletion": {
+    "blocked": false,
     "operation_id": "op-b",
     "phase": "pending",
     "requested_at": "2026-12-02T12:06:00Z"

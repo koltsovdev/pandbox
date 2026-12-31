@@ -108,6 +108,8 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 	if fixture.request.Access.Version != 1 || fixture.request.Access.Generation != 1 || fixture.request.Access.DeviceID != "" {
 		t.Fatal(fixture.request)
 	}
+	fixture.err = conversation.ErrSandboxClosing
+	want(call("POST", answer, `{"undo":true,"choice":1}`, nil), http.StatusConflict, "sandbox_closing")
 	fixture.err = conversation.ErrBacklog
 	backlog := call("POST", answer, `{"undo":true,"choice":1}`, nil)
 	want(backlog, http.StatusServiceUnavailable, "conversation_backlog")
@@ -158,6 +160,7 @@ func TestQuestionsAreForTheOwnersBrowser(t *testing.T) {
 		status int
 		code   string
 	}{
+		{conversation.ErrSandboxClosing, http.StatusConflict, "sandbox_closing"},
 		{conversation.ErrQuestionClosed, http.StatusConflict, "question_closed"},
 		{conversation.ErrQuestionNotFound, http.StatusNotFound, "not_found"},
 		{conversation.ErrAnswerTooLong, http.StatusRequestEntityTooLarge, "answer_too_long"},

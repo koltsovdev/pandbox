@@ -18,6 +18,7 @@
       "live": false
     },
     "current_deletion": {
+      "blocked": false,
       "operation_id": "op-cleanup",
       "phase": "delete_resources"
     }

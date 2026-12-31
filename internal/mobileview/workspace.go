@@ -91,6 +91,7 @@ type CardAgent struct {
 }
 
 type CardDeletion struct {
+	Blocked     bool       `json:"blocked"`
 	OperationID string     `json:"operation_id,omitempty"`
 	Phase       string     `json:"phase"`
 	RequestedAt *time.Time `json:"requested_at,omitempty"`
@@ -213,7 +214,7 @@ func NewSessionBase(record session.Record) SessionBase {
 	}
 	current, last := deletions(record.Lifecycle, false)
 	if current != nil {
-		card.CurrentDeletion = &CardDeletion{OperationID: identifier(current.OperationID), Phase: current.Phase, RequestedAt: current.RequestedAt}
+		card.CurrentDeletion = &CardDeletion{Blocked: current.Blocked, OperationID: identifier(current.OperationID), Phase: current.Phase, RequestedAt: current.RequestedAt}
 	}
 	if last != nil {
 		card.LastDeletion = &CardResult{OperationID: identifier(last.OperationID), Outcome: last.Outcome, ReasonCode: last.ReasonCode, CompletedAt: last.CompletedAt}

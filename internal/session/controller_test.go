@@ -911,16 +911,33 @@ func TestAcceptedForceDeleteSkipsFailedAdmissionReopen(t *testing.T) {
 }
 
 func TestSafeDeleteReopensAdmissionBeforeCapacityDependentInspection(t *testing.T) {
+	testBusyDeletion(t, "", "executions", []map[string]any{{"status": "running"}})
+}
+
+func TestCheckedDeletionNeverOverridesActiveWork(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		value any
+	}{
+		{"executions", []map[string]any{{"status": "running"}}},
+		{"terminals", []map[string]any{{"status": "running"}}},
+		{"active_file_writes", 1},
+	} {
+		t.Run(tc.field, func(t *testing.T) { testBusyDeletion(t, "checked", tc.field, tc.value) })
+	}
+}
+
+func testBusyDeletion(t *testing.T, check, field string, value any) {
 	now := time.Now().UTC()
 	repository := &sessionRepo{records: map[string]Record{}, byKey: map[string]string{}}
 	lifecycle := NewLifecycle("busy-close", now)
 	lifecycle.Provision.Step = StepComplete
-	lifecycle.PendingDelete = &DeleteIntent{OperationID: "delete-busy-close", RequestedAt: now}
+	lifecycle.PendingDelete = &DeleteIntent{OperationID: "delete-busy-close", RequestedAt: now, CheckID: check}
 	repository.records["busy-close"] = Record{ID: "busy-close", OwnerID: "owner", Status: StateReady, ContainerID: "workspace", RuntimeProtocol: appRuntime.AgentProtocolV1, RuntimeIncarnation: "incarnation", RuntimeReachable: true, Lifecycle: lifecycle}
 	runtime := &admissionTestRuntime{}
 	gateOpen := true
-	runtime.onSend = func(value any) {
-		encoded, _ := json.Marshal(value)
+	runtime.onSend = func(request any) {
+		encoded, _ := json.Marshal(request)
 		var message map[string]any
 		_ = json.Unmarshal(encoded, &message)
 		requestID := message["request_id"]
@@ -929,7 +946,7 @@ func TestSafeDeleteReopensAdmissionBeforeCapacityDependentInspection(t *testing.
 			gateOpen = false
 			runtime.reply = map[string]any{"type": "runtime.close_admission.result", "request_id": requestID, "admission_open": false, "admission_revision": message["admission_revision"], "operation_id": message["operation_id"]}
 		case "runtime.inspect":
-			runtime.reply = map[string]any{"type": "runtime.inspect.result", "request_id": requestID, "executions": []map[string]any{{"status": "running"}}}
+			runtime.reply = map[string]any{"type": "runtime.inspect.result", "request_id": requestID, field: value}
 		case "runtime.open_admission":
 			gateOpen = true
 			runtime.reply = map[string]any{"type": "runtime.open_admission.result", "request_id": requestID, "admission_open": true, "admission_revision": message["admission_revision"], "operation_id": message["operation_id"]}

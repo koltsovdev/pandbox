@@ -101,6 +101,7 @@ type Reason struct {
 // RequestedAt is absent for a cleanup the server started itself (a
 // session whose creation failed), without a command of the owner.
 type CurrentDeletion struct {
+	Blocked     bool       `json:"blocked"`
 	OperationID string     `json:"operation_id"`
 	Phase       string     `json:"phase"`
 	RequestedAt *time.Time `json:"requested_at,omitempty"`
@@ -166,6 +167,9 @@ var deletionReasons = map[string]bool{
 	"explicit_force_required": true, "sandbox_busy": true, "inspection_failed": true, "workspace_not_clean": true,
 }
 
+// DeletionReason uses the same allowlist for a refusal and its stored result.
+func DeletionReason(reason string) string { return allowedCode(reason, deletionReasons) }
+
 var deletionOutcomes = map[string]bool{"rejected": true, "failed": true, "deleted": true}
 
 func allowedCode(value string, allowed map[string]bool) string {
@@ -224,7 +228,7 @@ func deletions(lifecycle session.Lifecycle, withReport bool) (*CurrentDeletion, 
 	force := false
 	switch {
 	case lifecycle.Delete != nil:
-		current = &CurrentDeletion{OperationID: lifecycle.Delete.OperationID, Phase: Code(string(lifecycle.Delete.Step)), RequestedAt: requested(lifecycle.Delete.RequestedAt)}
+		current = &CurrentDeletion{Blocked: lifecycle.DeletionError() != "", OperationID: lifecycle.Delete.OperationID, Phase: Code(string(lifecycle.Delete.Step)), RequestedAt: requested(lifecycle.Delete.RequestedAt)}
 		force = lifecycle.Delete.Force
 	case lifecycle.PendingDelete != nil:
 		current = &CurrentDeletion{OperationID: lifecycle.PendingDelete.OperationID, Phase: "pending", RequestedAt: requested(lifecycle.PendingDelete.RequestedAt)}
@@ -235,7 +239,7 @@ func deletions(lifecycle session.Lifecycle, withReport bool) (*CurrentDeletion, 
 		return current, nil
 	}
 	last := &DeletionResult{OperationID: result.OperationID, Outcome: allowedCode(result.Outcome, deletionOutcomes),
-		ReasonCode: allowedCode(result.Reason, deletionReasons), CompletedAt: result.CompletedAt}
+		ReasonCode: DeletionReason(result.Reason), CompletedAt: result.CompletedAt}
 	if withReport && result.Report != nil {
 		last.CloseCheck, last.ReportTruncated = FromCloseReport(*result.Report)
 		last.ReportTruncated = last.ReportTruncated || result.ReportTruncated

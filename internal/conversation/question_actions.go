@@ -278,6 +278,9 @@ func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, 
 			r.finishAnswer(q, AnswerCancelled, "")
 			return r.saveAction(*q.Action)
 		}
+		if !in.Cancel && r.service.inputPaused(r.conv.SessionID) {
+			return QuestionAction{}, ErrSandboxClosing
+		}
 		kind, commandKind, undoKind := in.commandKinds()
 		if id != "" && in.Cancel {
 			if r.finishedCount() >= finishedAdmission || r.backlogged.Load() {
@@ -570,7 +573,7 @@ func (r *runner) executeAnswer(a QuestionAction) {
 		in := AnswerRequest{OwnerID: r.conv.OwnerID, ConversationID: r.conv.ID, Number: a.Number, Choice: a.Choice, Text: a.Text, IdempotencyKey: key}
 		_, err = r.admitQuestionAnswer(in, q, true)
 		switch {
-		case err == nil, errors.Is(err, ErrUnconfirmed), errors.Is(err, ErrConflict), errors.Is(err, ErrBacklog):
+		case err == nil, errors.Is(err, ErrUnconfirmed), errors.Is(err, ErrConflict), errors.Is(err, ErrBacklog), errors.Is(err, ErrSandboxClosing):
 			return
 		default:
 			reason = admissionFailure(err)

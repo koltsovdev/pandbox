@@ -140,7 +140,15 @@ func (api sessionAPI) uploadFile(w http.ResponseWriter, r *http.Request, ownerID
 }
 
 func (api sessionAPI) closeCheck(w http.ResponseWriter, r *http.Request, ownerID string) {
-	report, err := api.service.CloseCheck(r.Context(), ownerID, r.PathValue("id"))
+	_, call := mobileCaller(r)
+	var report session.CloseReport
+	var confirmation session.CloseConfirmation
+	var err error
+	if call == mobileCallVerified {
+		report, confirmation, err = api.service.CheckedCloseReport(r.Context(), ownerID, r.PathValue("id"))
+	} else {
+		report, err = api.service.CloseCheck(r.Context(), ownerID, r.PathValue("id"))
+	}
 	if errors.Is(err, session.ErrNotFound) {
 		writeAPIError(w, http.StatusNotFound, "not_found", "Session not found")
 		return
@@ -150,12 +158,19 @@ func (api sessionAPI) closeCheck(w http.ResponseWriter, r *http.Request, ownerID
 		return
 	}
 	if err != nil {
+		if call == mobileCallVerified && errors.Is(err, session.ErrDeletionActivityPending) {
+			w.Header().Set("Retry-After", "5")
+		}
 		writeAPIError(w, http.StatusServiceUnavailable, "close_check_unavailable", "Session could not be inspected")
 		return
 	}
-	if _, call := mobileCaller(r); call == mobileCallVerified {
+	if call == mobileCallVerified {
 		view, truncated := mobileview.FromCloseReport(report)
-		writeJSON(w, http.StatusOK, map[string]any{"close_check": view, "report_truncated": truncated})
+		checked := struct {
+			*mobileview.CloseCheck
+			session.CloseConfirmation
+		}{view, confirmation}
+		writeJSON(w, http.StatusOK, map[string]any{"close_check": checked, "report_truncated": truncated})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"close_check": report})
@@ -165,6 +180,13 @@ func (api sessionAPI) delete(w http.ResponseWriter, r *http.Request, ownerID str
 	opts := session.DeleteOptions{Force: r.URL.Query().Get("force") == "true", CancelCreation: r.URL.Query().Get("cancel_creation") == "true"}
 	_, call := mobileCaller(r)
 	mobile := call == mobileCallVerified
+	if query := r.URL.Query(); mobile && query.Has("check_id") {
+		opts.CheckID = query.Get("check_id")
+		if opts.CheckID == "" || len(opts.CheckID) > 128 || len(query["check_id"]) != 1 || opts.Forced() {
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "Expected one check_id without force or cancel_creation")
+			return
+		}
+	}
 	deleteOperation := api.deleteOperation
 	if deleteOperation == nil {
 		deleteOperation = api.service.DeleteOperation
@@ -176,6 +198,14 @@ func (api sessionAPI) delete(w http.ResponseWriter, r *http.Request, ownerID str
 	if api.workspace != nil {
 		api.workspace.Invalidate(ownerID)
 	}
+	if errors.Is(err, session.ErrAgentWorking) {
+		writeAPIError(w, http.StatusConflict, "agent_working", "The agent is still working")
+		return
+	}
+	if errors.Is(err, session.ErrDecisionPending) {
+		writeAPIError(w, http.StatusConflict, "decision_pending", "A decision is still pending")
+		return
+	}
 	if errors.Is(err, session.ErrCreationAlreadyReady) {
 		writeAPIError(w, http.StatusConflict, "sandbox_already_ready", "Sandbox creation can no longer be canceled")
 		return
@@ -184,7 +214,7 @@ func (api sessionAPI) delete(w http.ResponseWriter, r *http.Request, ownerID str
 		if mobile {
 			view, truncated := mobileview.FromCloseReport(report)
 			answer := map[string]any{"error": map[string]string{"code": "unsaved_work", "message": "Session contains work that may be lost"},
-				"close_check": view, "report_truncated": truncated}
+				"close_check": view, "report_truncated": truncated, "reason_code": mobileview.DeletionReason(report.ReasonCode)}
 			if operationID != "" {
 				answer["deletion_operation_id"] = operationID
 			}

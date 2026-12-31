@@ -534,6 +534,8 @@ func writeConversationError(w http.ResponseWriter, r *http.Request, operation st
 		writeAPIError(w, http.StatusNotFound, "not_found", "Conversation not found")
 	case errors.Is(err, conversation.ErrInvalidInput):
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "Conversation request is invalid")
+	case errors.Is(err, conversation.ErrSandboxClosing):
+		writeAPIError(w, http.StatusConflict, "sandbox_closing", "The sandbox is closing. Try again if it stays open.")
 	case errors.Is(err, conversation.ErrStopped):
 		writeAPIError(w, http.StatusConflict, "conversation_stopped", "Conversation is stopped")
 	case errors.Is(err, conversation.ErrRecovering):

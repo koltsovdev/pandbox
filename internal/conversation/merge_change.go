@@ -84,6 +84,9 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 		}
 		return nil, err
 	}
+	if r.service.inputPaused(r.conv.SessionID) {
+		return nil, ErrSandboxClosing
+	}
 	if decision.Action == MergeReturn {
 		return nil, r.admitMergeMessage(*request, key, fingerprint, mergeMessage{
 			choice:  &decision.MergeChoice,

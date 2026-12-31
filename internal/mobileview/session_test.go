@@ -201,7 +201,7 @@ func TestCurrentDeletionRequestedAtOnlyForARequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"operation_id":"op","phase":"delete_resources"}`; string(encoded) != want {
+	if want := `{"blocked":false,"operation_id":"op","phase":"delete_resources"}`; string(encoded) != want {
 		t.Fatalf("cleanup = %s, want %s", encoded, want)
 	}
 }

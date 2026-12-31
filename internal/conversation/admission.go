@@ -149,6 +149,8 @@ const payloadRefBytes = 8
 func (r *runner) admissible(to Role, size int) error {
 	a := r.conv.Participant(to)
 	switch {
+	case r.service.inputPaused(r.conv.SessionID):
+		return ErrSandboxClosing
 	case a == nil:
 		return ErrInvalidInput // no such participant (a peer of a one-participant conversation)
 	case r.closing() || a.State == AgentStopped:
