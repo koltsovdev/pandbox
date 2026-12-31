@@ -22,6 +22,8 @@
     },
     "candidate": {
       "state": "verifying"
-    }
+    },
+    "service_images_revision": "4004fe1c1536e408",
+    "api_connections_revision": 2
   }
 }

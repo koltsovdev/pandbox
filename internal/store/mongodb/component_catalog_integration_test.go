@@ -307,3 +307,22 @@ func TestComponentCatalogResolutionFreshnessAndIdentity(t *testing.T) {
 	}
 	t.Log("component-catalog-freshness: PASS; ordinary ensure retained the observation; startup requeued it once while keeping it available")
 }
+
+func TestComponentCatalogStatesReadTheStoredPhase(t *testing.T) {
+	s, ctx, _ := catalogIntegrationStore(t)
+	key := tools.ComponentCatalogKey{Kind: "tools", ID: "go", Source: "mise-v1", Platform: "linux/amd64"}
+	missing := key
+	missing.ID = "never-requested"
+	now := time.Now()
+	stored := requestCatalog(t, s, ctx, key, tools.CatalogRequest{Action: "ensure"}, now)
+	check := func(phase string, attempts int64) {
+		t.Helper()
+		states, err := s.ComponentCatalogStates(ctx, []tools.ComponentCatalogKey{key, missing})
+		if err != nil || len(states) != 1 || states[key] != (tools.ComponentCatalogState{Revision: stored.Revision, Phase: phase, Attempts: attempts}) {
+			t.Fatalf("states = %+v, %v", states, err)
+		}
+	}
+	check(tools.CatalogQueued, 0)
+	claimCatalog(t, s, ctx, key, "worker", now)
+	check(tools.CatalogRunning, 1)
+}

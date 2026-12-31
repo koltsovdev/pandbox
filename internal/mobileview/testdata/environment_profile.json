@@ -111,5 +111,25 @@
       "version": "140.0.7339.80"
     },
     "valid_until": "2026-12-02T12:30:00Z"
-  }
+  },
+  "api_connection_ids": [
+    "api-0f3a5c7e9b1d2f4a6c8e0b2d4f6a8c0e"
+  ],
+  "api_connections_revision": 2,
+  "service_images": [
+    {
+      "id": "mongo",
+      "version": "8.0.4",
+      "state": "waiting",
+      "reason_code": "service_registry_unavailable",
+      "next_attempt_at": "2026-12-02T12:09:00Z",
+      "last_start": {
+        "outcome": "failed",
+        "stage": "exited",
+        "reason_code": "service_exited",
+        "exit_code": 1,
+        "at": "2026-12-02T12:07:00Z"
+      }
+    }
+  ]
 }

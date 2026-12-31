@@ -23,6 +23,12 @@ type Profile struct {
 	Preparation *ProfilePreparation    `json:"preparation,omitempty"`
 	Ready       *ProfileResolved       `json:"ready,omitempty"`
 	Desired     *ProfileResolved       `json:"desired,omitempty"`
+	// APIConnectionIDs may name a deleted connection until the next assignment.
+	// The revision is the assignment's own, apart from Revision.
+	APIConnectionIDs       []string `json:"api_connection_ids"`
+	APIConnectionsRevision int64    `json:"api_connections_revision"`
+	// ServiceImages is display only: it never decides whether a sandbox can start.
+	ServiceImages []ProfileServiceImage `json:"service_images,omitempty"`
 }
 
 type ProfileCandidate struct {
@@ -93,7 +99,8 @@ type ProfileResolvedService struct {
 func FromProfile(profile environment.Profile) Profile {
 	view := Profile{ID: profile.ID, Name: profile.Name, Revision: profile.Revision, Status: Code(profile.Status),
 		CreatedAt: profile.CreatedAt, UpdatedAt: profile.UpdatedAt, Definition: profile.Definition,
-		Ready: resolved(profile.Ready), Desired: resolved(profile.Desired)}
+		Ready: resolved(profile.Ready), Desired: resolved(profile.Desired), ServiceImages: serviceImages(profile.ServiceImages),
+		APIConnectionIDs: append([]string{}, profile.APIConnectionIDs...), APIConnectionsRevision: profile.APIConnectionsRevision}
 	if c := profile.Candidate; c != nil {
 		view.Candidate = &ProfileCandidate{Definition: c.Definition, State: Code(c.State)}
 		// The candidate's own reason is text; its code is the failed

@@ -209,6 +209,7 @@
   "_dependency": "string",
   "_deployment_id": "string",
   "_desired_fingerprint": "string",
+  "_device_id": "string",
   "_diagnostic_bytes": "number",
   "_diagnostic_events_over_5m": "number",
   "_diagnostic_id": "string",

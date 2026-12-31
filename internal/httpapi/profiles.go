@@ -39,12 +39,27 @@ func (api profileAPI) register(mux routes) {
 	mux.HandleFunc("DELETE /v1/environment-profiles/{id}/candidate", api.sessions.authorize("sessions:write", api.discardCandidate))
 }
 
+// decodeChange reads the body of a change. The owner may have revoked the
+// device meanwhile, so it is checked again before anything is written.
+func (api profileAPI) decodeChange(w http.ResponseWriter, r *http.Request, input any) bool {
+	if !decodeJSON(w, r, input) {
+		return false
+	}
+	if principal, call := mobileCaller(r); call == mobileCallVerified {
+		if refusal := api.sessions.auth.recheckDevice(r, principal); refusal != nil {
+			refusal.write(w)
+			return false
+		}
+	}
+	return true
+}
+
 func (api profileAPI) retry(w http.ResponseWriter, r *http.Request, ownerID string) {
 	var input struct {
 		ExpectedRevision    int64  `json:"expected_revision"`
 		ExpectedPreparation string `json:"expected_preparation"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.decodeChange(w, r, &input) {
 		return
 	}
 	profile, err := api.store.RequestEnvironmentRetryCAS(r.Context(), ownerID, r.PathValue("id"), input.ExpectedRevision, input.ExpectedPreparation, api.catalogConfig, time.Now().UTC())
@@ -91,7 +106,7 @@ func (api profileAPI) create(w http.ResponseWriter, r *http.Request, ownerID str
 		Name       string                   `json:"name"`
 		Definition profileDefinitionRequest `json:"definition"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.decodeChange(w, r, &input) {
 		return
 	}
 	name, err := environment.NormalizeName(input.Name)
@@ -120,7 +135,7 @@ func (api profileAPI) update(w http.ResponseWriter, r *http.Request, ownerID str
 		Name             string                   `json:"name"`
 		Definition       profileDefinitionRequest `json:"definition"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.decodeChange(w, r, &input) {
 		return
 	}
 	if _, err := environment.NormalizeName(input.Name); err != nil {
@@ -141,7 +156,7 @@ func (api profileAPI) discardCandidate(w http.ResponseWriter, r *http.Request, o
 	var input struct {
 		ExpectedRevision int64 `json:"expected_revision"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.decodeChange(w, r, &input) {
 		return
 	}
 	profile, err := api.store.DiscardEnvironmentCandidateCAS(r.Context(), ownerID, r.PathValue("id"), input.ExpectedRevision, time.Now().UTC())
@@ -152,7 +167,7 @@ func (api profileAPI) archive(w http.ResponseWriter, r *http.Request, ownerID st
 	var input struct {
 		ExpectedRevision int64 `json:"expected_revision"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.decodeChange(w, r, &input) {
 		return
 	}
 	err := api.store.ArchiveEnvironmentProfileCAS(r.Context(), ownerID, r.PathValue("id"), input.ExpectedRevision, time.Now().UTC())

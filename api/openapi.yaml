@@ -546,9 +546,14 @@ paths:
         stream's own and counts from the snapshot boundary within one connection;
         there is no epoch. Kinds are session (a session card), environment_profile
         (a profile card), conversation_list (the session id, no data), owner_view,
-        session_groups, subscription_limits, voice, repository_sources and agent_connection.
-        agent_connection uses id codex or claude, the other kinds from owner_view on use id owner; their
-        data shapes are under x-pandbox-mobile-resources. The owner_view and session_groups
+        session_groups, subscription_limits, voice, repository_sources, agent_connection and
+        component_catalog. agent_connection uses id codex or claude, component_catalog the
+        component's kind and id as in tools:go, the other kinds from owner_view on use id owner; their
+        data shapes are under x-pandbox-mobile-resources. A component_catalog upsert says that a
+        requested refresh of a component's versions moved on: reread
+        GET /v1/components/{kind}/{id}/versions. It never appears in snapshots, so reread the versions
+        on screen after every snapshot.end; work the server started by itself is not announced. The
+        owner_view and session_groups
         upserts signal saved revisions and never appear in snapshots. Reread GET /v1/settings/view
         or GET /v1/settings/session-groups on a newer revision of the corresponding setting.
         Read both after every snapshot.end. Subscription limits, voice, repository_sources and
@@ -588,12 +593,23 @@ paths:
         grow. A finished deletion is a removal, not a card. A profile card is id,
         name and name_truncated, revision, status, updated_at, admission,
         preparation (identity, state, stage, percentage, reason_code, can_retry,
-        failed_at, target_build) and candidate. A client treats 15 seconds without a frame as a dead
+        failed_at, target_build), candidate, api_connections_revision and service_images_revision (an opaque string that
+        changes with any field of the profile's service_images, absent without them: read the
+        profile again when it differs). A client treats 15 seconds without a frame as a dead
         stream. Close codes are best effort: 1008 access ended, 1013 try again
         later (overflow, capacity, an unavailable dependency or recheck), 4001
         replaced by a newer stream of the same device (one per device; do not
         reconnect), 1002 protocol violation, 1011 server failure.
       x-pandbox-mobile-resources:
+        component_catalog:
+          type: object
+          additionalProperties: false
+          required: [kind, id, revision, phase]
+          properties:
+            kind: { type: string, description: The component's kind as in the refresh request. }
+            id: { type: string, description: The component's id as in the refresh request. }
+            revision: { type: integer, format: int64, minimum: 0 }
+            phase: { type: string, description: "Known values are queued, running, retry_wait, idle and failed. After idle or failed there is no further upsert." }
         session_groups:
           type: object
           additionalProperties: false
@@ -716,8 +732,8 @@ paths:
   /api/v1/api-connections:
     get:
       operationId: listAPIConnections
-      security: [{ cookieAuth: [] }]
-      description: Saved owner API connections with connection state. A connected state shows a saved token; recent relay failures may be reported for the current revision. Tokens and ciphertext are never returned.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: With mobileBearer every connection is a MobileAPIConnection, its id and name alone. Saved owner API connections with connection state. A connected state shows a saved token; recent relay failures may be reported for the current revision. Tokens and ciphertext are never returned.
       responses:
         "200":
           description: Saved API connections.
@@ -727,7 +743,7 @@ paths:
                 type: object
                 required: [api_connections]
                 properties:
-                  api_connections: { type: array, items: { $ref: "#/components/schemas/APIConnection" } }
+                  api_connections: { type: array, items: { anyOf: [{ $ref: "#/components/schemas/APIConnection" }, { $ref: "#/components/schemas/MobileAPIConnection" }] } }
         "401": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
     post:
@@ -823,8 +839,8 @@ paths:
       - { in: path, name: id, required: true, schema: { type: string } }
     put:
       operationId: assignProfileAPIConnections
-      security: [{ cookieAuth: [] }]
-      description: Requires a trusted origin and owner browser session; non-browser Authorization credentials receive 403 owner_required. No recent password/factor authentication. Updates only API assignment metadata with its own CAS, including Default. Does not change Definition, environment revision, image identity or Ready. Existing Sandboxes retain their creation snapshot. Deleted IDs confer no access and are pruned before checking the eight-live-connection limit.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: With mobileBearer the answer is a MobileEnvironmentProfile and Default is 403 default_profile_read_only. Otherwise requires a trusted origin and owner browser session; non-browser Authorization credentials receive 403 owner_required. No recent password/factor authentication. Updates only API assignment metadata with its own CAS, including Default. Does not change Definition, environment revision, image identity or Ready. Existing Sandboxes retain their creation snapshot. Deleted IDs confer no access and are pruned before checking the eight-live-connection limit.
       requestBody:
         required: true
         content:
@@ -1250,8 +1266,10 @@ paths:
   /v1/components/{kind}/{id}/versions/refresh:
     post:
       operationId: requestComponentVersions
-      description: Ensures or retries one durable operation. Duplicate commands join current work and never reset its budget.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: >-
+        Ensures or retries one durable operation. Duplicate commands join current work and never reset its budget.
+        Devices of the owner hear about the accepted work through component_catalog in the workspace stream.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: kind, in: path, required: true, schema: { type: string, enum: [tools, services, browser] } }
         - { name: id, in: path, required: true, schema: { type: string } }
@@ -1384,12 +1402,14 @@ paths:
               schema:
                 type: object
                 additionalProperties: false
-                required: [profiles]
+                required: [profiles, server_time]
                 properties:
                   profiles: { type: array, items: { anyOf: [{ $ref: "#/components/schemas/EnvironmentProfile" }, { $ref: "#/components/schemas/MobileEnvironmentProfile" }] } }
+                  server_time: { type: string, format: date-time }
     post:
       operationId: createEnvironmentProfile
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: With mobileBearer the answer is a MobileEnvironmentProfile here, after an edit, a retry and a discarded candidate.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -1419,7 +1439,7 @@ paths:
     put:
       operationId: updateEnvironmentProfile
       description: "Renames or edits a profile. Changed components become the pending candidate while a verified release serves the live definition; components equal to the candidate replace only its presentation. Components equal to the live definition rename or reorder the live definition and keep the candidate. A rename or a component order change never restarts preparation. Discard a candidate with DELETE /v1/environment-profiles/{id}/candidate."
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -1440,7 +1460,7 @@ paths:
         "409": { $ref: "#/components/responses/Error" }
     delete:
       operationId: archiveEnvironmentProfile
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -1457,7 +1477,7 @@ paths:
   /v1/environment-profiles/{id}/retry:
     post:
       operationId: retryEnvironmentProfile
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -1482,7 +1502,7 @@ paths:
     delete:
       operationId: discardEnvironmentProfileCandidate
       description: Discards the pending definition edit and its preparation. The live definition and its verified release keep serving; the revision advances. Default's system-owned candidate cannot be discarded.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -6851,7 +6871,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion]
+          required: [available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6872,6 +6892,11 @@ components:
                 deferred merge decisions. If absent or false, keep client-side Undo for decisions.
                 The web app shipped with the server does not read this flag.
             checked_deletion: { type: boolean, description: Supports check_id on deletion. Older servers omit this flag. }
+            component_refresh: { type: boolean, description: requestComponentVersions accepts a device and the workspace stream carries component_catalog. Older servers omit this flag. }
+            environment_connections: { type: boolean, description: listAPIConnections and assignProfileAPIConnections accept a device. Older servers omit this flag. }
+            environment_create: { type: boolean, description: createEnvironmentProfile and retryEnvironmentProfile accept a device. Older servers omit this flag. }
+            environment_edit: { type: boolean, description: updateEnvironmentProfile and discardEnvironmentProfileCandidate accept a device. Older servers omit this flag. }
+            environment_delete: { type: boolean, description: archiveEnvironmentProfile accepts a device. Older servers omit this flag. }
             agent_connections:
               type: boolean
               description: >-
@@ -7786,11 +7811,19 @@ components:
         active_terminal: { type: boolean }
         active_executions: { type: integer }
         active_file_writes: { type: integer }
+    MobileAPIConnection:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      description: A saved API connection as a mobile device chooses it. Its address, documentation and token state are never sent.
+      properties:
+        id: { type: string }
+        name: { type: string }
     MobileEnvironmentProfile:
       type: object
-      required: [id, name, revision, status, created_at, updated_at, definition]
+      required: [id, name, revision, status, created_at, updated_at, definition, api_connection_ids, api_connections_revision]
       description: >-
-        An environment profile as a mobile device receives it: an allowlist. No API connections, failure text, images,
+        An environment profile as a mobile device receives it: an allowlist. No failure text, images,
         digests or build keys; archived profiles are never sent. definition is returned whole, as the body of an update.
         Fields may be added, never repurposed; a client ignores fields and values it does not know; reasons are codes.
         GET /v1/components/{kind}/{id}/versions does not start discovery and answers an empty catalog on a fresh host: the
@@ -7849,6 +7882,34 @@ components:
             rebuilding: { type: boolean, description: "True only for a ready profile without a candidate whose known new build has the same component versions as the ready one; otherwise false." }
         ready: { $ref: "#/components/schemas/MobileResolvedEnvironment" }
         desired: { $ref: "#/components/schemas/MobileResolvedEnvironment" }
+        api_connection_ids:
+          type: array
+          items: { type: string }
+          description: May name a deleted connection until the next assignment; show only those listAPIConnections returns.
+        api_connections_revision: { type: integer, format: int64, minimum: 0, description: The expected_revision of assignProfileAPIConnections; apart from revision. }
+        service_images:
+          type: array
+          description: >-
+            Display only: the environment stays ready whatever an image's state is. Absent without services.
+            States, outcomes and stages are those of ServiceImageStatus.
+          items:
+            type: object
+            required: [id, version, state]
+            properties:
+              id: { type: string }
+              version: { type: string }
+              state: { type: string }
+              reason_code: { type: string }
+              next_attempt_at: { type: string, format: date-time }
+              last_start:
+                type: object
+                required: [outcome]
+                properties:
+                  outcome: { type: string }
+                  stage: { type: string }
+                  reason_code: { type: string }
+                  exit_code: { type: integer }
+                  at: { type: string, format: date-time }
     MobileResolvedEnvironment:
       type: object
       description: What a release or the desired state actually chose, for example under Latest.
@@ -8765,9 +8826,11 @@ components:
     EnvironmentProfileResponse:
       type: object
       additionalProperties: false
-      required: [profile]
+      required: [profile, server_time]
+      description: With mobileBearer the profile is a MobileEnvironmentProfile.
       properties:
-        profile: { $ref: "#/components/schemas/EnvironmentProfile" }
+        profile: { anyOf: [{ $ref: "#/components/schemas/EnvironmentProfile" }, { $ref: "#/components/schemas/MobileEnvironmentProfile" }] }
+        server_time: { type: string, format: date-time }
     ToolCatalog:
       type: object
       additionalProperties: false

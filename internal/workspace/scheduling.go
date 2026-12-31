@@ -186,6 +186,7 @@ func (m *Manager) refreshActivity() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.readActivityMarksLocked(marks)
+	m.startCatalogsLocked()
 	for id, owner := range m.owners {
 		if len(owner.clients) == 0 {
 			continue

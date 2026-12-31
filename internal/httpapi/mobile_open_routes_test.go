@@ -65,8 +65,8 @@ func TestMobileOpenRoutesAdmitOnlyAValidDevice(t *testing.T) {
 		}
 		wantMobile401(t, result, "revoked")
 	}
-	if open != 52 {
-		t.Fatalf("%d routes open to a device token, want 52", open)
+	if open != 60 {
+		t.Fatalf("%d routes open to a device token, want 60", open)
 	}
 }
 
@@ -263,7 +263,7 @@ type secretProfiles struct{ ProfileRepository }
 func secretProfile(id string, archived bool) environment.Profile {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	profile := environment.Profile{ID: id, OwnerID: auth.OwnerID, Active: true, Name: id, Revision: 1, Status: "failed", Failure: mobileSecret,
-		APIConnectionIDs: []string{mobileSecret}, Definition: environment.DefaultDefinition(), CreatedAt: now, UpdatedAt: now,
+		APIConnectionIDs: []string{"api-1"}, Definition: environment.DefaultDefinition(), CreatedAt: now, UpdatedAt: now,
 		Ready: &environment.Resolution{BaseImage: mobileSecret, Tools: []environment.Tool{{ID: "go", Version: "1.26", SourceIdentity: mobileSecret}}}}
 	if archived {
 		profile.ArchivedAt = &now
@@ -295,7 +295,7 @@ func TestMobileProfilesAreServedAsTheMobileView(t *testing.T) {
 		t.Fatalf("list = %d %s", list.Code, list.Body.String())
 	}
 	if len(body.Profiles) != 1 || string(body.Profiles[0]["id"]) != `"live"` || strings.Contains(list.Body.String(), mobileSecret) ||
-		strings.Contains(list.Body.String(), "api_connection") || strings.Contains(list.Body.String(), `"failure"`) {
+		!strings.Contains(list.Body.String(), `"api_connection_ids":["api-1"]`) || strings.Contains(list.Body.String(), `"failure"`) {
 		t.Fatalf("device list = %s", list.Body.String())
 	}
 	one := f.serve(withBearer(httptest.NewRequest(http.MethodGet, "/v1/environment-profiles/live", nil), token))

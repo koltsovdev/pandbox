@@ -128,6 +128,31 @@ func (s ServiceSource) PreparationStatus(ctx context.Context) (tools.Preparation
 	return tools.ReadPreparationStatus(ctx, s.Preparation, s.ProfileCatalog)
 }
 
+// ComponentCatalogStates reads the catalogs under the keys the HTTP API uses.
+func (s ServiceSource) ComponentCatalogStates(ctx context.Context, names []CatalogName) (map[CatalogName]tools.ComponentCatalogState, error) {
+	reader, ok := s.Profiles.(interface {
+		ComponentCatalogStates(context.Context, []tools.ComponentCatalogKey) (map[tools.ComponentCatalogKey]tools.ComponentCatalogState, error)
+	})
+	if !ok {
+		return nil, errSourceDisabled
+	}
+	keys := make([]tools.ComponentCatalogKey, 0, len(names))
+	for _, name := range names {
+		keys = append(keys, s.ProfileCatalog.ComponentKey(name.Kind, name.ID))
+	}
+	stored, err := reader.ComponentCatalogStates(ctx, keys)
+	if err != nil {
+		return nil, err
+	}
+	states := make(map[CatalogName]tools.ComponentCatalogState, len(names))
+	for i, name := range names {
+		if state, found := stored[keys[i]]; found {
+			states[name] = state
+		}
+	}
+	return states, nil
+}
+
 func (s ServiceSource) loginFlow(ownerID string) *LoginFlow {
 	reader, ok := s.Integrations.(interface {
 		WorkspaceLoginFlow(string) (integrations.LoginFlow, error)

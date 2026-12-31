@@ -71,7 +71,8 @@ func (a authAPI) questionMutation(next principalHandler) http.HandlerFunc {
 	return principalOrMobile(a.mutation(a.authorizeOwnerPrincipal("Questions", next)), next)
 }
 
-// ownerBrowserMutationOrMobile is the dictation wrapper. A verified mobile request
+// ownerBrowserMutationOrMobile is for browser mutations a device may also
+// make: dictation and the choice of API connections. A verified mobile request
 // passes with its principal: the gate checked the device, which has no
 // cookie or Origin to check. Every other request is decided by
 // ownerBrowserMutation exactly as before.
@@ -103,7 +104,7 @@ func (reason deviceSignedOut) write(w http.ResponseWriter) {
 }
 
 // recheckDevice checks again after receiving the body and before spending
-// the owner's OpenAI key or committing a decision about a merge request.
+// the owner's OpenAI key or committing the device's change.
 func (a authAPI) recheckDevice(r *http.Request, principal auth.Principal) requestFailure {
 	if a.service.MobileDeviceExpired(principal) {
 		return deviceSignedOut(auth.MobileExpired)

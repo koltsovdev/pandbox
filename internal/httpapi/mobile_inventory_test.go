@@ -15,6 +15,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/mattermost"
 	"github.com/koltsovdev/pandbox/internal/chatintegrations/telegram"
 	"github.com/koltsovdev/pandbox/internal/credentials"
+	"github.com/koltsovdev/pandbox/internal/environment"
 	"github.com/koltsovdev/pandbox/internal/execution"
 	"github.com/koltsovdev/pandbox/internal/integrationicons"
 	"github.com/koltsovdev/pandbox/internal/integrations"
@@ -49,10 +50,14 @@ type (
 		ConversationService
 		QuestionService
 	}
-	stubIconStore struct{ integrationicons.Store }
-	stubProfiles  struct {
+	stubIconStore   struct{ integrationicons.Store }
+	stubAssignments interface {
+		UpdateProfileAPIConnectionsCAS(context.Context, string, string, int64, []string) (environment.Profile, error)
+	}
+	stubProfiles struct {
 		ProfileRepository
 		tools.PreparationStatusReader
+		stubAssignments
 	}
 	stubToolCatalog interface {
 		Catalog(context.Context, string) ([]tools.PublicTool, error)
@@ -202,17 +207,20 @@ func TestMobileRoutePolicyCoversEveryRegisteredRoute(t *testing.T) {
 		"GET /v1/conversations/{id}/messages/{message_id}", "POST /v1/conversations/{id}/messages",
 		"POST /v1/conversations/{id}/participants/{role}/cancel", "POST /v1/conversations/{id}/stop",
 		"GET /v1/conversations/{id}/history/{seq}/file", "GET /v1/conversations/recent-configurations",
-		"GET /v1/environment-profiles", "GET /v1/environment-profiles/{id}", "GET /v1/agents", "GET /v1/repositories",
+		"GET /v1/environment-profiles", "GET /v1/environment-profiles/{id}",
+		"POST /v1/environment-profiles", "PUT /v1/environment-profiles/{id}", "DELETE /v1/environment-profiles/{id}",
+		"POST /v1/environment-profiles/{id}/retry", "DELETE /v1/environment-profiles/{id}/candidate",
+		"GET /api/v1/api-connections", "PUT /api/v1/environment-profiles/{id}/api-connections", "GET /v1/agents", "GET /v1/repositories",
 		"GET /v1/repositories/recent", "GET /v1/repositories/{id}", "GET /v1/components/search",
-		"GET /v1/components/{kind}/{id}/versions", "GET /v1/tools", "GET /v1/tools/search", "GET /v1/tools/{name}/versions",
+		"GET /v1/components/{kind}/{id}/versions", "POST /v1/components/{kind}/{id}/versions/refresh", "GET /v1/tools", "GET /v1/tools/search", "GET /v1/tools/{name}/versions",
 		"GET /v1/workspace/stream", "POST /api/v1/voice/transcriptions",
 		"POST /api/v1/integrations/codex/check", "POST /api/v1/integrations/claude/check"}
 	sort.Strings(want)
 	if got := sortedKeys(open); !slices.Equal(got, want) {
 		t.Fatalf("routes not closed to mobile credentials = %q, want %q", got, want)
 	}
-	if len(open) != 56 {
-		t.Fatalf("%d routes are open to mobile credentials, want 56", len(open))
+	if len(open) != 64 {
+		t.Fatalf("%d routes are open to mobile credentials, want 64", len(open))
 	}
 }
 
