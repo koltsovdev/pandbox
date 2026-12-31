@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/auth"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/observability/feedopen"
 )
 
@@ -37,8 +38,8 @@ func (a authAPI) register(mux routes) {
 	mux.HandleFunc("POST /api/v1/auth/fresh", a.mutation(a.fresh))
 	mux.HandleFunc("POST /api/v1/auth/logout", a.mutation(a.logout))
 	mux.HandleFunc("GET /api/v1/auth/me", a.me)
-	mux.HandleFunc("GET /api/v1/auth/close-preferences", a.requireOwner(a.closePreferences))
-	mux.HandleFunc("PUT /api/v1/auth/close-preferences", a.mutation(a.requireOwner(a.saveClosePreferences)))
+	mux.HandleFunc("GET /api/v1/auth/close-preferences", a.ownerOrDevice(a.requireOwner(a.closePreferences), a.closePreferences))
+	mux.HandleFunc("PUT /api/v1/auth/close-preferences", a.ownerOrDevice(a.mutation(a.requireOwner(a.saveClosePreferences)), a.saveClosePreferences))
 	mux.HandleFunc("POST /api/v1/auth/mfa/setup", a.mutation(a.requireRecent(a.beginMFASetup)))
 	mux.HandleFunc("POST /api/v1/auth/mfa/confirm", a.mutation(a.requireRecent(a.confirmMFASetup)))
 	mux.HandleFunc("DELETE /api/v1/auth/mfa", a.mutation(a.requireRecent(a.disableMFA)))
@@ -535,25 +536,35 @@ func writeAPIError(w http.ResponseWriter, status int, code, message string) {
 func (a authAPI) closePreferences(w http.ResponseWriter, r *http.Request, owner auth.Owner) {
 	enabled, err := a.service.DeleteOnLastTab(r.Context(), owner.ID)
 	if err != nil {
+		logRequestError(r, "read close preferences", err)
 		writeAPIError(w, 503, "preferences_unavailable", "Close preferences could not be loaded")
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"delete_sandbox_on_last_tab": enabled})
+	writeJSON(w, 200, mobileview.ClosePreferences{DeleteSandboxOnLastTab: enabled})
 }
+
 func (a authAPI) saveClosePreferences(w http.ResponseWriter, r *http.Request, owner auth.Owner) {
 	var input struct {
 		Enabled *bool `json:"delete_sandbox_on_last_tab"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !a.decodeChange(w, r, &input) {
 		return
 	}
 	if input.Enabled == nil {
 		writeAPIError(w, 400, "invalid_request", "delete_sandbox_on_last_tab is required")
 		return
 	}
-	if err := a.service.SetDeleteOnLastTab(r.Context(), owner.ID, *input.Enabled); err != nil {
+	principal, _ := mobileCaller(r)
+	err := a.service.SetDeleteOnLastTab(r.Context(), owner.ID, principal.Device, *input.Enabled)
+	var rejected *auth.MobileAuthError
+	if errors.As(err, &rejected) {
+		writeMobileUnauthorized(w, rejected.Reason)
+		return
+	}
+	if err != nil {
+		logRequestError(r, "save close preferences", err)
 		writeAPIError(w, 503, "preferences_unavailable", "Close preference could not be saved")
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"delete_sandbox_on_last_tab": *input.Enabled})
+	writeJSON(w, 200, mobileview.ClosePreferences{DeleteSandboxOnLastTab: *input.Enabled})
 }

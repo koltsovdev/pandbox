@@ -72,7 +72,7 @@ func TestSandboxCountAndNameSettings(t *testing.T) {
 	mux := http.NewServeMux()
 	api := authAPI{service: service, publicOrigin: site}
 	registerSandboxCount(mux, api, fixture)
-	registerSandboxNames(mux, api, fixture)
+	registerSandboxNames(mux, api, fixture, nil)
 	const count, names = "/v1/settings/sandbox-count", "/v1/settings/sandbox-names"
 	check := func(method, path, body string, status int, want string) {
 		t.Helper()

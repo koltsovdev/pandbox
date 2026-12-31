@@ -65,6 +65,11 @@ func ownerOrMobile(browser http.HandlerFunc, next sessionHandler) http.HandlerFu
 	}
 }
 
+// ownerOrDevice is ownerOrMobile for a handler that takes the owner.
+func (a authAPI) ownerOrDevice(browser http.HandlerFunc, next ownerHandler) http.HandlerFunc {
+	return principalOrMobile(browser, func(w http.ResponseWriter, r *http.Request, p auth.Principal) { next(w, r, p.Owner) })
+}
+
 // questionMutation keeps the original browser credential and Origin errors.
 // Only the mobile gate can supply a verified owner without a browser cookie.
 func (a authAPI) questionMutation(next principalHandler) http.HandlerFunc {
@@ -101,6 +106,21 @@ type deviceSignedOut auth.MobileInvalidReason
 
 func (reason deviceSignedOut) write(w http.ResponseWriter) {
 	writeMobileUnauthorized(w, auth.MobileInvalidReason(reason))
+}
+
+// decodeChange reads the body of a change. The owner may have revoked the
+// device meanwhile, so it is checked again before anything is written.
+func (a authAPI) decodeChange(w http.ResponseWriter, r *http.Request, input any) bool {
+	if !decodeJSON(w, r, input) {
+		return false
+	}
+	if principal, call := mobileCaller(r); call == mobileCallVerified {
+		if refusal := a.recheckDevice(r, principal); refusal != nil {
+			refusal.write(w)
+			return false
+		}
+	}
+	return true
 }
 
 // recheckDevice checks again after receiving the body and before spending

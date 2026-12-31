@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/koltsovdev/pandbox/internal/installation"
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 )
 
 type GitIdentitySettingsStore interface {
@@ -16,6 +17,7 @@ type GitIdentitySettingsStore interface {
 type gitIdentityAPI struct {
 	store   GitIdentitySettingsStore
 	auth    authAPI
+	changed func(owner string)
 	setting ownerSetting[installation.GitIdentitySettings]
 }
 
@@ -42,8 +44,13 @@ func (api gitIdentityAPI) register(mux routes) {
 			}
 			return saved.Effective().String()
 		},
+		view: func(saved installation.GitIdentitySettings) any {
+			return gitIdentityView{Name: saved.Name, Email: saved.Email, Revision: saved.Revision, Default: installation.DefaultGitIdentity()}
+		},
+		device:  func(saved installation.GitIdentitySettings) any { return mobileview.FromGitIdentity(saved) },
+		changed: api.changed,
 	}
-	api.setting.register(mux, api.auth, api.update, api.respond)
+	api.setting.register(mux, api.auth, api.update)
 }
 
 func (api gitIdentityAPI) update(w http.ResponseWriter, r *http.Request, owner string) {
@@ -52,7 +59,7 @@ func (api gitIdentityAPI) update(w http.ResponseWriter, r *http.Request, owner s
 		Name     *string `json:"name"`
 		Email    *string `json:"email"`
 	}
-	if !decodeJSON(w, r, &input) {
+	if !api.auth.decodeChange(w, r, &input) {
 		return
 	}
 	if input.Revision == nil || *input.Revision < 0 || input.Name == nil || input.Email == nil {
@@ -60,22 +67,14 @@ func (api gitIdentityAPI) update(w http.ResponseWriter, r *http.Request, owner s
 		return
 	}
 	settings, err := api.store.SaveGitIdentity(r.Context(), owner, *input.Revision, *input.Name, *input.Email)
-	if errors.Is(err, installation.ErrGitIdentityConflict) {
-		api.setting.conflict(w, r, owner)
-		return
-	}
-	api.respond(w, r, settings, err)
-}
-
-func (api gitIdentityAPI) respond(w http.ResponseWriter, r *http.Request, settings installation.GitIdentitySettings, err error) {
+	api.setting.notify(owner, err)
 	var invalid *installation.InvalidGitIdentityError
-	if errors.As(err, &invalid) {
+	switch {
+	case errors.Is(err, installation.ErrGitIdentityConflict):
+		api.setting.conflict(w, r, owner)
+	case errors.As(err, &invalid):
 		writeAPIError(w, http.StatusBadRequest, "invalid_git_identity", invalid.Reason)
-		return
-	}
-	if err != nil {
+	default:
 		api.setting.respond(w, r, settings, err)
-		return
 	}
-	writeJSON(w, http.StatusOK, gitIdentityView{Name: settings.Name, Email: settings.Email, Revision: settings.Revision, Default: installation.DefaultGitIdentity()})
 }

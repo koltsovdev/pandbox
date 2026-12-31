@@ -181,17 +181,23 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 		if cfg.ConversationHistory != nil {
 			conversationHistoryAPI{history: cfg.ConversationHistory, auth: authEndpoints}.register(mux)
 		}
+		// The settings of the Account page, open to a device.
+		accountChanged := func(owner string) {
+			if cfg.Workspace != nil {
+				cfg.Workspace.NotifySettings(owner, workspace.SettingsAccount)
+			}
+		}
 		if cfg.TimeZoneSettings != nil {
-			timeZoneAPI{store: cfg.TimeZoneSettings, auth: authEndpoints}.register(mux)
+			timeZoneAPI{store: cfg.TimeZoneSettings, auth: authEndpoints, changed: accountChanged}.register(mux)
 		}
 		if cfg.GitIdentitySettings != nil {
-			gitIdentityAPI{store: cfg.GitIdentitySettings, auth: authEndpoints}.register(mux)
+			gitIdentityAPI{store: cfg.GitIdentitySettings, auth: authEndpoints, changed: accountChanged}.register(mux)
 		}
 		if cfg.WorkspaceLimits != nil {
 			workspaceLimitsAPI{service: cfg.WorkspaceLimits, auth: authEndpoints}.register(mux)
 		}
 		if cfg.RecapDefaults != nil {
-			registerRecapDefaults(mux, authEndpoints, cfg.RecapDefaults)
+			registerRecapDefaults(mux, authEndpoints, cfg.RecapDefaults, accountChanged)
 		}
 		if questions, ok := cfg.Conversations.(QuestionService); ok {
 			questionAPI{service: questions, auth: authEndpoints}.register(mux)
@@ -200,7 +206,7 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			registerSandboxCount(mux, authEndpoints, cfg.SandboxCount)
 		}
 		if cfg.SandboxNames != nil {
-			registerSandboxNames(mux, authEndpoints, cfg.SandboxNames)
+			registerSandboxNames(mux, authEndpoints, cfg.SandboxNames, accountChanged)
 		}
 		if cfg.OwnerViewSettings != nil {
 			registerOwnerView(mux, authEndpoints, cfg.OwnerViewSettings, cfg.Workspace)
@@ -209,10 +215,10 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			registerSessionGroups(mux, authEndpoints, cfg.SessionGroups, cfg.Workspace)
 		}
 		if cfg.ThemeSettings != nil {
-			themeAPI{store: cfg.ThemeSettings, auth: authEndpoints}.register(mux)
+			themeAPI{store: cfg.ThemeSettings, auth: authEndpoints, changed: accountChanged}.register(mux)
 		}
 		if cfg.ReleaseUpdates != nil {
-			registerReleaseUpdates(mux, authEndpoints, cfg.ReleaseUpdates)
+			registerReleaseUpdates(mux, authEndpoints, cfg.ReleaseUpdates, accountChanged)
 		}
 		if cfg.IntegrationIcons.Store != nil {
 			if cfg.Workspace != nil {

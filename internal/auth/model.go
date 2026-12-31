@@ -182,6 +182,8 @@ type Repository interface {
 
 type DurableRepository interface {
 	Repository
+	// ReplaceOwnerCAS returns a *writeoutcome.UnconfirmedError for a write whose
+	// result is unknown, and ErrConflict for a revision that is no longer current.
 	ReplaceOwnerCAS(context.Context, int64, Owner) error
 	RotateWebSession(context.Context, string, WebSession) error
 }

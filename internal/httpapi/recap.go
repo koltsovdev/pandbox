@@ -29,7 +29,7 @@ func (p recapPatch) valid() bool {
 	return p.Enabled != nil && p.Revision != nil && *p.Revision >= 0
 }
 
-func registerRecapDefaults(mux routes, auth authAPI, store RecapDefaultsStore) {
+func registerRecapDefaults(mux routes, auth authAPI, store RecapDefaultsStore, changed func(owner string)) {
 	setting := ownerSetting[recap.Setting]{
 		path: "/v1/settings/session-recap", title: "Session summary defaults", savedName: "default",
 		unavailableCode: "session_recap_defaults_unavailable", conflictMessage: "The session summary default changed.",
@@ -39,10 +39,12 @@ func registerRecapDefaults(mux routes, auth authAPI, store RecapDefaultsStore) {
 			}
 			return "Off"
 		},
+		device:  func(saved recap.Setting) any { return mobileview.FromRecapDefault(saved) },
+		changed: changed,
 	}
 	setting.register(mux, auth, func(w http.ResponseWriter, r *http.Request, owner string) {
 		var input recapPatch
-		if !decodeJSON(w, r, &input) {
+		if !auth.decodeChange(w, r, &input) {
 			return
 		}
 		if !input.valid() {
@@ -50,12 +52,13 @@ func registerRecapDefaults(mux routes, auth authAPI, store RecapDefaultsStore) {
 			return
 		}
 		saved, err := store.SaveRecapDefault(r.Context(), owner, *input.Revision, *input.Enabled)
+		setting.notify(owner, err)
 		if errors.Is(err, recap.ErrRevisionConflict) {
 			setting.conflict(w, r, owner)
 			return
 		}
 		setting.respond(w, r, saved, err)
-	}, setting.respond)
+	})
 }
 
 func (api sessionAPI) patchSession(w http.ResponseWriter, r *http.Request, owner string) {

@@ -222,7 +222,7 @@ func TestMobileIconsAndSettingsEvents(t *testing.T) {
 			cfg.Workspace = manager
 			cfg.IntegrationIcons = integrationicons.New(&iconFixture{values: map[string]integrationicons.Image{"gitlab": saved}}, nil, auth.OwnerID)
 		})
-		f.service.SetRecoveryCodesNotifier(func(owner string) { manager.NotifySettings(owner, workspace.SettingsAccount) })
+		f.service.SetAccountNotifier(func(owner string) { manager.NotifySettings(owner, workspace.SettingsAccount) })
 		token := f.signIn()
 		get := func(path string) *httptest.ResponseRecorder {
 			return f.serve(withBearer(httptest.NewRequest(http.MethodGet, path, nil), token))
