@@ -3,7 +3,8 @@
     "conversation": {
       "actions": {
         "can_send": false,
-        "can_stop": false
+        "can_stop": false,
+        "send_blocked": "stopped"
       },
       "created_at": "2026-12-02T12:00:00Z",
       "event_seq": 43,

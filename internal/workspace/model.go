@@ -38,10 +38,11 @@ const (
 )
 
 type SessionConversation struct {
-	Mode        string
-	ActivityAt  time.Time
-	Integration chatintegrations.ConversationIntegration
-	Work        *conversation.WorkSummary // absent when no conversation is open
+	Mode              string
+	ActivityAt        time.Time
+	Integration       chatintegrations.ConversationIntegration
+	Work              *conversation.WorkSummary // absent when no conversation is open
+	ServiceControlled bool                      // only for the open conversation
 	// AsksQuestions: the latest conversation was created with questions to
 	// the user. OpenQuestions are the numbers of the open ones.
 	AsksQuestions bool
@@ -161,7 +162,8 @@ type Session struct {
 	// Retain the input for rebinding on an independent conversation delta.
 	executionObservation *appRuntime.ExecutionObservation
 	// mobile is the stored part of the session's mobile card.
-	mobile *mobileview.SessionBase
+	mobile            *mobileview.SessionBase
+	serviceControlled bool
 }
 
 // InitialTerminal is intentionally a lifecycle reference, not the accepted

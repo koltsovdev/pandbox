@@ -61,14 +61,15 @@ type SessionCard struct {
 	Recap           *CardRecap    `json:"recap,omitempty"`
 	// ChatAvailable says the session has a chat (it is headless); whether
 	// a message can be sent is the conversation's own answer.
-	ChatAvailable   bool          `json:"chat_available"`
-	Presentation    Presentation  `json:"presentation"`
-	Provisioning    *StateReason  `json:"provisioning,omitempty"`
-	Recovery        *StateReason  `json:"recovery,omitempty"`
-	Incompatibility *Reason       `json:"incompatibility,omitempty"`
-	CurrentDeletion *CardDeletion `json:"current_deletion,omitempty"`
-	LastDeletion    *CardResult   `json:"last_deletion_result,omitempty"`
-	OpenQuestions   []int64       `json:"open_questions,omitempty"`
+	ChatAvailable     bool          `json:"chat_available"`
+	ServiceControlled bool          `json:"service_controlled,omitempty"`
+	Presentation      Presentation  `json:"presentation"`
+	Provisioning      *StateReason  `json:"provisioning,omitempty"`
+	Recovery          *StateReason  `json:"recovery,omitempty"`
+	Incompatibility   *Reason       `json:"incompatibility,omitempty"`
+	CurrentDeletion   *CardDeletion `json:"current_deletion,omitempty"`
+	LastDeletion      *CardResult   `json:"last_deletion_result,omitempty"`
+	OpenQuestions     []int64       `json:"open_questions,omitempty"`
 }
 
 // CardIdentity, CardAgent, CardDeletion and CardResult have the fields of
@@ -156,9 +157,10 @@ type sessionFacts struct {
 
 // SessionLive is what the workspace observes besides the record.
 type SessionLive struct {
-	OpenQuestions  []int64
-	Mode           string
-	LastActivityAt *time.Time
+	ServiceControlled bool
+	OpenQuestions     []int64
+	Mode              string
+	LastActivityAt    *time.Time
 	// ActivityFailed: the conversation activity read failed.
 	ActivityFailed bool
 	// Working is the conversation's answer; nil when the read found no
@@ -264,6 +266,7 @@ func launchMode(value string) string {
 // Card completes the stored part with the live observation.
 func (b SessionBase) Card(live SessionLive) SessionCard {
 	card := b.card
+	card.ServiceControlled = live.ServiceControlled
 	card.OpenQuestions = append([]int64(nil), live.OpenQuestions[:min(len(live.OpenQuestions), CardOpenQuestions)]...)
 	card.SessionMode = Code(live.Mode)
 	card.LastActivityAt = live.LastActivityAt

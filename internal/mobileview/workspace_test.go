@@ -200,6 +200,18 @@ func TestCardLaunchModeIsKnownOrUnknown(t *testing.T) {
 	}
 }
 
+func TestServiceControlChangesCardFingerprint(t *testing.T) {
+	base := NewSessionBase(readyHeadless())
+	plain := base.Card(SessionLive{})
+	controlled := base.Card(SessionLive{ServiceControlled: true})
+	if strings.Contains(encoded(t, plain), `"service_controlled"`) || !strings.Contains(encoded(t, controlled), `"service_controlled":true`) {
+		t.Fatalf("plain = %+v, controlled = %+v", plain, controlled)
+	}
+	if base.Fingerprint(plain) == base.Fingerprint(controlled) {
+		t.Fatal("service control did not change the fingerprint")
+	}
+}
+
 // An observation moves view_revision and updated_at with every step; the
 // fingerprint ignores them, and sees details the card does not carry.
 func TestCardFingerprintIgnoresObservationRevisions(t *testing.T) {

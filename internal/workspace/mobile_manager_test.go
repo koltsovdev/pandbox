@@ -136,6 +136,24 @@ func TestMobileAndWebChangesStayApart(t *testing.T) {
 			t.Fatalf("device frames = %+v", frames)
 		}
 
+		for _, controlled := range []bool{true, false} {
+			source.change(func(source *standSource) {
+				v := source.conversations["headless"]
+				v.ServiceControlled = controlled
+				source.conversations["headless"] = v
+			})
+			s.manager.Invalidate("owner")
+			s.flush()
+			if web := available(t, browser); len(web) != 0 {
+				t.Fatalf("service control reached the web: %s", payloads(web))
+			}
+			frames := numbered(decodeMobile(t, available(t, device)))
+			if len(frames) != 1 || frames[0].Kind != "session" || frames[0].ID != "headless" ||
+				strings.Contains(string(frames[0].Data), `"service_controlled"`) != controlled {
+				t.Fatalf("service_controlled=%v: %+v", controlled, frames)
+			}
+		}
+
 		webOnly := []func(*standSource){
 			func(source *standSource) { source.terminals["interactive"][0].Title = "zsh" },
 			func(source *standSource) {

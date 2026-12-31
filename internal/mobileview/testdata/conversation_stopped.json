@@ -38,6 +38,7 @@
   ],
   "actions": {
     "can_send": false,
+    "send_blocked": "stopped",
     "can_stop": false
   }
 }

@@ -552,7 +552,9 @@ paths:
         agent_selection, recap (summary of 2 KiB, truncated, updated_at),
         chat_available, presentation, provisioning, recovery, incompatibility,
         current_deletion and last_deletion_result; the details are read with
-        GET /v1/sessions/{id}. presentation is the server's meaning of the
+        GET /v1/sessions/{id}. The optional service_controlled flag is present
+        only when true, meaning a program controls the open conversation and
+        ordinary messages are not accepted. presentation is the server's meaning of the
         state: state (error, ended, starting, unknown, working, idle), code
         (unavailable_after_update, closing, deleted, failed, preparing,
         status_unavailable, termination_unconfirmed, stopping, working, idle),
@@ -5617,7 +5619,14 @@ components:
           description: merge_delete_branch requests source branch deletion after merging. On GitHub this requires the same repository and an unchanged branch.
         sha: { type: string, description: The commit the user saw. Optional only for an immediate return. }
         target_branch: { type: string, description: Required for deferred merge and merge_delete_branch. Checked when supplied for deferred close. Informational for a return. }
-        undo: { type: boolean, default: false, description: Give all owner sessions five seconds to cancel before execution. }
+        undo:
+          type: boolean
+          default: false
+          description: >-
+            If true, the decision appears in pending with an initial five-second countdown.
+            Follow can_undo even after undo_until. While the decision is pending, waiting_since
+            marks the first temporary failure. Pending merge, merge_delete_branch and close
+            decisions expire ten minutes after undo_until. This limit does not apply to return.
         text: { type: string, description: "A comment for the agent, required for a return; at most 4096 bytes in UTF-8." }
     MergeRequestPipelineJobs:
       type: object
@@ -7191,6 +7200,13 @@ components:
           required: [can_send, can_stop]
           properties:
             can_send: { type: boolean, description: A message to at least one participant would be accepted. }
+            send_blocked:
+              type: string
+              description: >-
+                Present only when can_send is false. In order of precedence, stopped means the conversation
+                has ended, service_controlled means a service controls it, stopping means it is shutting down,
+                and agent_stopped means all participants have stopped in an open conversation.
+                For unknown values, show a generic message that sending is unavailable.
             can_stop: { type: boolean }
     MobileSessionConversations:
       type: object
