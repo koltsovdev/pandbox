@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/url"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -1157,6 +1158,19 @@ const AttachmentDirectory = "/workspace/attachments"
 func AttachmentName(name string) (normalized string, valid bool) {
 	name = strings.TrimSpace(name)
 	return name, validFileName(name)
+}
+
+var attachmentUploadPrefix = regexp.MustCompile(`^([0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}|` +
+	`web-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}-([1-9]|10))-`)
+
+// AttachmentDisplayName removes one upload prefix for display only.
+// The stored name still identifies the file for downloads and agent input.
+func AttachmentDisplayName(file string) string {
+	prefix := attachmentUploadPrefix.FindString(file)
+	if len(prefix) == len(file) {
+		return file
+	}
+	return file[len(prefix):]
 }
 
 // AttachmentPath is the sandbox path of a valid attachment name.

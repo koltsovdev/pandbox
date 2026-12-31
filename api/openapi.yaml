@@ -7258,6 +7258,12 @@ components:
             kind:
               not:
                 enum: [user_message, agent_message, sandbox_message, agent_text, thinking, tool, plan, turn_outcome, file_export, notice, question]
+    MobileMessageAttachment:
+      type: object
+      required: [file, name]
+      properties:
+        file: { type: string, description: Stored name used for downloads and message requests. }
+        name: { type: string, description: Display name with one recognized upload prefix removed when a nonempty name remains. }
     FeedQuestionData:
       type: object
       description: >-
@@ -7268,6 +7274,7 @@ components:
       properties:
         number: { type: integer, format: int64, minimum: 1 }
         card_kind: { type: string, enum: [question, merge_request] }
+        url: { type: string, format: uri, description: "HTTPS link for merge_request cards only, without user information, query or fragment." }
         text: { type: string, description: Question or merge request title up to 512 UTF-8 bytes. }
         truncated: { type: boolean, description: The short title was cut. }
         choice: { type: integer, minimum: 1, description: One-based selected option when present. }
@@ -7334,7 +7341,7 @@ components:
         truncated: { type: boolean }
         attachments:
           type: array
-          items: { type: object, required: [file], properties: { file: { type: string } } }
+          items: { $ref: '#/components/schemas/MobileMessageAttachment' }
         accepted_at: { type: string, format: date-time }
         sent_at: { type: string, format: date-time }
         delivered_at: { type: string, format: date-time }
@@ -7410,11 +7417,18 @@ components:
         output_gap: { type: boolean }
     FeedFileExportData:
       type: object
-      description: Download from /v1/conversations/{id}/history/{origin_seq}/file.
+      description: >-
+        Download from /v1/conversations/{id}/history/{origin_seq}/file.
+        Image dimensions in pixels are present together when known.
       required: [name, size]
+      dependentRequired:
+        width: [height]
+        height: [width]
       properties:
         name: { type: string }
         size: { type: integer, format: int64, minimum: 0, maximum: 10485760 }
+        width: { type: integer, minimum: 1 }
+        height: { type: integer, minimum: 1 }
     FeedNoticeData:
       type: object
       required: [code]
@@ -7563,7 +7577,7 @@ components:
         text: { type: string }
         attachments:
           type: array
-          items: { type: object, required: [file], properties: { file: { type: string } } }
+          items: { $ref: '#/components/schemas/MobileMessageAttachment' }
         accepted_at: { type: string, format: date-time }
         sent_at: { type: string, format: date-time }
         received_at: { type: string, format: date-time }

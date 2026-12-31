@@ -9,7 +9,8 @@
     "text": "A text stored before its block was V1's",
     "attachments": [
       {
-        "file": "screenshot.png"
+        "file": "screenshot.png",
+        "name": "screenshot.png"
       }
     ],
     "accepted_at": "2026-12-02T12:08:00Z",

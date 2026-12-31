@@ -112,14 +112,14 @@ func TestHistoryProjectionRejectsNestedPrivateFieldsInOldEvents(t *testing.T) {
 	for _, event := range []Event{
 		{Type: EventAgentProcess, Data: map[string]any{"settings": bson.D{{Key: "argv", Value: bson.A{"private"}}, {Key: "env_names", Value: bson.A{"private"}}}, "reason": "start"}},
 		{Type: EventAgentSubagent, Data: map[string]any{"thread_id": "private", "description": "private", "phase": "started"}},
-		{Type: EventUserInput, Data: map[string]any{"text": "answer", "attachments": bson.A{bson.D{{Key: "file", Value: "a.png"}, {Key: "path", Value: "private"}}}}},
+		{Type: EventUserInput, Data: map[string]any{"text": "answer", "attachments": bson.A{bson.D{{Key: "file", Value: "1234567812344abc8def123456789abc-a.png"}, {Key: "name", Value: "private"}, {Key: "path", Value: "private"}}}}},
 		{Type: EventSandboxMessage, Data: map[string]any{"from": bson.D{{Key: "sandbox", Value: "sender"}, {Key: "session_id", Value: "private"}}}},
 	} {
 		raw, err := json.Marshal(event.historyWire())
 		if err != nil || strings.Contains(string(raw), "private") {
 			t.Fatalf("%s projection = %s, %v", event.Type, raw, err)
 		}
-		if event.Type == EventUserInput && !strings.Contains(string(raw), "a.png") {
+		if event.Type == EventUserInput && (!strings.Contains(string(raw), `"name":"a.png"`) || !strings.Contains(string(raw), `"file":"1234567812344abc8def123456789abc-a.png"`)) {
 			t.Fatalf("attachment name missing: %s", raw)
 		}
 	}

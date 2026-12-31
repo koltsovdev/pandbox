@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -162,8 +163,12 @@ func (r *read) question(number int64) (*v.FeedItem, error) {
 		data.Choice = int(n)
 	}
 	name := "Question"
-	if str(first.Data, "merge_url") != "" || str(last.Data, "merge_url") != "" {
+	if link := cmp.Or(str(last.Data, "merge_url"), str(first.Data, "merge_url")); link != "" {
 		data.CardKind, name = v.FeedCardMergeRequest, "Merge request"
+		if u, err := url.Parse(link); err == nil && u.Scheme == "https" && u.Hostname() != "" {
+			clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
+			data.URL = clean.String()
+		}
 	}
 	data.Text, data.Truncated = cut(cmp.Or(str(last.Data, "question"), str(first.Data, "question")), v.FeedQuestionTextBytes)
 	state := strings.ReplaceAll(v.Code(i.State), "_", " ")
@@ -280,7 +285,11 @@ func single(e Event) *v.FeedItem {
 		}
 		i.Kind, i.FallbackText = v.FeedFileExport, "Exported file"
 		i.Visibility = visibility(v.FeedShowSystem)
-		i.Data = v.FeedFileExportData{Name: name, Size: *size}
+		data := v.FeedFileExportData{Name: name, Size: *size}
+		if w, h := numberField(d, "width"), numberField(d, "height"); w > 0 && h > 0 {
+			data.Width, data.Height = w, h
+		}
+		i.Data = data
 		return &i
 	case c.EventConversationStatus:
 		switch str(d, "status") {

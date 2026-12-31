@@ -967,6 +967,31 @@ func TestUploadFileIsBoundedAndConfinedToAttachmentDirectory(t *testing.T) {
 	}
 }
 
+func TestAttachmentDisplayName(t *testing.T) {
+	const compact = "1234567812344abc8def123456789abc-"
+	const web = "web-12345678-1234-4abc-bdef-123456789abc-"
+	const nonASCII = "résumé.pdf"
+	for _, tc := range []struct{ file, want string }{
+		{compact + "report.pdf", "report.pdf"},
+		{web + "1-report.pdf", "report.pdf"},
+		{web + "10-" + nonASCII, nonASCII},
+		{"report.pdf", "report.pdf"},
+		{compact, compact},
+		{web + "1-", web + "1-"},
+		{compact + web + "2-a", web + "2-a"},
+		{"1234567812341abc8def123456789abc-a", "1234567812341abc8def123456789abc-a"},
+		{"1234567812344abccdef123456789abc-a", "1234567812344abccdef123456789abc-a"},
+		{strings.ToUpper(compact) + "a", strings.ToUpper(compact) + "a"},
+		{"web-12345678-1234-5abc-bdef-123456789abc-1-a", "web-12345678-1234-5abc-bdef-123456789abc-1-a"},
+		{web + "0-a", web + "0-a"},
+		{web + "11-a", web + "11-a"},
+	} {
+		if got := AttachmentDisplayName(tc.file); got != tc.want {
+			t.Errorf("AttachmentDisplayName(%q) = %q, want %q", tc.file, got, tc.want)
+		}
+	}
+}
+
 // The upload and a conversation message that names an
 // uploaded file share one rule: spaces around the name are dropped, and
 // the name is one path element inside the attachment directory.

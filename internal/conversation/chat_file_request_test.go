@@ -158,6 +158,42 @@ func chatFileWorkspaceHarness(t *testing.T, ref FileExportRef, resolveErr error)
 	return h, files
 }
 
+func TestChatFileExportImageDimensions(t *testing.T) {
+	png := questionPNG(t)
+	for _, tc := range []struct {
+		name    string
+		content string
+		image   bool
+	}{
+		{"shot.png", string(png), true},
+		{"notes.txt", "notes", false},
+		{"broken.png", string(png[:len(png)-1]), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, files := chatFileWorkspaceHarness(t, FileExportRef{}, ErrNoChatFileTarget)
+			files.edit(func() { files.source = tc.content })
+			id := h.executionOf(Primary)
+			emitChatFileRequest(h, id, "export", map[string]any{"path": "repo/" + tc.name})
+			if result := chatFileReply(h, id, "export"); !result.OK {
+				t.Fatalf("export refused: %+v", result)
+			}
+			events := h.eventsOf(EventAgentFileExport)
+			if len(events) != 1 {
+				t.Fatalf("exports = %+v", events)
+			}
+			width, hasWidth := events[0].Data["width"]
+			height, hasHeight := events[0].Data["height"]
+			if hasWidth != tc.image || hasHeight != tc.image || tc.image && (width != 4 || height != 3) {
+				t.Fatalf("export metadata = %+v", events[0].Data)
+			}
+			name, data, err := h.service.HistoryFile(t.Context(), "owner", h.pair.ID, events[0].Seq)
+			if err != nil || name != tc.name || string(data) != tc.content {
+				t.Fatalf("download = %q, %d bytes, %v", name, len(data), err)
+			}
+		})
+	}
+}
+
 func TestChatFileWithoutAChatIsKeptForTheWebConversation(t *testing.T) {
 	h, files := chatFileWorkspaceHarness(t, FileExportRef{}, ErrNoChatFileTarget)
 	id := h.executionOf(Primary)

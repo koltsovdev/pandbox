@@ -159,7 +159,7 @@ func messageText(d map[string]any) (string, []v.Attachment, *v.Incomplete) {
 			valid = false
 			return
 		}
-		views = append(views, v.Attachment{File: name})
+		views = append(views, v.FromAttachment(name))
 		files = append(files, c.FileAttachment{File: name, Path: cmp.Or(str(field, "path"), session.AttachmentPath(name))})
 	}
 	switch values := d["attachments"].(type) {

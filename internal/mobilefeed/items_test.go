@@ -125,8 +125,10 @@ func (j *journal) read(t *testing.T) *read {
 func TestFeedMessage(t *testing.T) {
 	var j journal
 	j.add(c.EventUserInput, map[string]any{"message_id": "m", "to": "primary", "text": "hello"})
-	j.add(c.EventMessageEdited, map[string]any{"message_id": "m", "revision": int32(2), "text": "changed" + c.AttachmentHeader + "- /workspace/attachments/log.txt\n",
-		"attachments": bson.A{bson.D{{Key: "file", Value: "log.txt"}, {Key: "path", Value: "/workspace/attachments/log.txt"}}}})
+	const file = "1234567812344abc8def123456789abc-log.txt"
+	const path = "/workspace/attachments/" + file
+	j.add(c.EventMessageEdited, map[string]any{"message_id": "m", "revision": int32(2), "text": "changed" + c.AttachmentHeader + "- " + path + "\n",
+		"attachments": bson.A{bson.D{{Key: "file", Value: file}, {Key: "path", Value: path}}}})
 	j.add(c.EventMessageSending, map[string]any{"message_id": "m"})
 	j.add(c.EventMessageRequeued, map[string]any{"message_id": "m"})
 	first := j.read(t)
@@ -138,7 +140,7 @@ func TestFeedMessage(t *testing.T) {
 			t.Fatal(err)
 		}
 		m := got.Data.(v.FeedMessageData)
-		if got.Rev != r.through || got.OriginSeq != 1 || m.Text != "changed" || m.Revision != 2 || len(m.Attachments) != 1 || m.Attachments[0].File != "log.txt" {
+		if got.Rev != r.through || got.OriginSeq != 1 || m.Text != "changed" || m.Revision != 2 || len(m.Attachments) != 1 || m.Attachments[0].File != file || m.Attachments[0].Name != "log.txt" {
 			t.Fatalf("%+v", got)
 		}
 		if r == first && (m.SentAt != nil || m.State != "accepted") || r != first && (m.State != "delivered" || m.TurnID != "t" || m.SentAt == nil || !m.SentAt.Equal(sent)) {
@@ -162,6 +164,71 @@ func TestFeedComposedText(t *testing.T) {
 		m := i.Data.(v.FeedMessageData)
 		if m.Text != tc.want || i.FallbackText == "" || m.Incomplete == nil || m.Incomplete.ReasonCode != "text_composed" {
 			t.Fatal(i)
+		}
+	}
+}
+
+func TestFeedFileExportDimensions(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		width, height any
+		want          bool
+	}{
+		{"image", int32(4), int64(3), true},
+		{"old event", nil, nil, false},
+		{"width only", 4, nil, false},
+		{"height only", nil, 3, false},
+		{"zero width", 0, 3, false},
+		{"negative height", 4, -1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var j journal
+			data := map[string]any{"name": "shot.png", "size": 123}
+			if tc.width != nil {
+				data["width"] = tc.width
+			}
+			if tc.height != nil {
+				data["height"] = tc.height
+			}
+			j.add(c.EventAgentFileExport, data)
+			items := j.answer(t, Query{}).(v.FeedPage).Items
+			want := v.FeedFileExportData{Name: "shot.png", Size: 123}
+			if tc.want {
+				want.Width, want.Height = 4, 3
+			}
+			if len(items) != 1 || items[0].Kind != v.FeedFileExport || items[0].Data != want {
+				t.Fatalf("file export = %+v, want %+v", items, want)
+			}
+			raw, err := json.Marshal(items[0].Data)
+			if err != nil || strings.Contains(string(raw), `"width"`) != tc.want || strings.Contains(string(raw), `"height"`) != tc.want {
+				t.Fatalf("file export JSON = %s, %v", raw, err)
+			}
+		})
+	}
+}
+
+func TestFeedQuestionURL(t *testing.T) {
+	const link = "https://example.invalid/team/project/pull/4"
+	for _, tc := range []struct{ phase, first, last, want string }{
+		{"open", link, "", link},
+		{"merged", "https://example.invalid/old", link, link},
+		{"merged", link, "", link},
+		{"merged", link, "http://example.invalid/4", ""},
+		{"open", "https://user:password@example.invalid/team/project/pull/4?key=value#note", "", link},
+		{"open", "https:///missing-host", "", ""},
+	} {
+		var j journal
+		j.add(c.EventUserQuestion, map[string]any{"question_id": 7, "phase": "open", "merge_url": tc.first})
+		if tc.phase != "open" {
+			j.add(c.EventUserQuestion, map[string]any{"question_id": 7, "phase": tc.phase, "merge_url": tc.last})
+		}
+		card, err := j.read(t).question(7)
+		if err != nil || card == nil {
+			t.Fatal(card, err)
+		}
+		data := card.Data.(v.FeedQuestionData)
+		if data.CardKind != v.FeedCardMergeRequest || data.URL != tc.want || card.State != tc.phase {
+			t.Errorf("%+v: got %+v", tc, card)
 		}
 	}
 }

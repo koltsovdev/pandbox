@@ -4,7 +4,8 @@
       "accepted_at": "2026-12-02T12:02:00Z",
       "attachments": [
         {
-          "file": "screenshot.png"
+          "file": "screenshot.png",
+          "name": "screenshot.png"
         }
       ],
       "delivery": "steer",
