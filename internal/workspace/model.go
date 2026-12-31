@@ -77,6 +77,7 @@ type ClaudeConnectionStatus struct {
 	CheckStage         string                           `json:"check_stage,omitempty"`
 	Diagnostic         string                           `json:"diagnostic,omitempty"`
 	SubscriptionLimits *agents.SubscriptionUsage        `json:"subscription_limits,omitempty"`
+	CheckPhase         string                           `json:"-"`
 }
 
 type LoginFlow struct {
@@ -92,6 +93,8 @@ type LoginFlow struct {
 }
 
 type IntegrationStatus struct {
+	// signIn is for devices alone; the browser reads Login.
+	signIn          signInState
 	Login           *LoginFlow             `json:"login,omitempty"`
 	Claude          ClaudeConnectionStatus `json:"claude_connection"`
 	GitLab          bool                   `json:"gitlab"`

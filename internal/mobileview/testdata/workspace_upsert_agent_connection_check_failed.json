@@ -7,6 +7,7 @@
     "state": "check_failed",
     "reason_code": "check_timeout",
     "can_launch": true,
-    "check_running": true
+    "check_running": true,
+    "check_stage": "cleanup"
   }
 }

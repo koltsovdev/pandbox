@@ -433,12 +433,11 @@ func (s *Service) consumeMobileFactor(ctx context.Context, owner *Owner, value s
 		}
 		return "", fmt.Errorf("consume second factor: %w", err)
 	}
-	action, used := "second_factor_verified", MobileFactorTOTP
+	s.recordFactor(owner.ID, recoveryUsed)
 	if recoveryUsed {
-		action, used = "recovery_code_used", MobileFactorRecovery
+		return MobileFactorRecovery, nil
 	}
-	s.record(AuditEvent{Action: action, ActorID: owner.ID, Outcome: "completed"})
-	return used, nil
+	return MobileFactorTOTP, nil
 }
 
 // issueMobileDevice snapshots the owner state confirmed by the factor CAS.

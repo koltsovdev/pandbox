@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/github"
 	"github.com/koltsovdev/pandbox/internal/integrations"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
+	"github.com/koltsovdev/pandbox/internal/workspace"
 )
 
 type integrationAPI struct {
@@ -59,7 +61,7 @@ func (api connectionCheckAPI) claude(w http.ResponseWriter, r *http.Request, own
 }
 
 func (api integrationAPI) register(mux routes) {
-	mux.HandleFunc("GET /api/v1/integrations", api.auth.requireOwner(api.status))
+	mux.HandleFunc("GET /api/v1/integrations", principalOrMobile(api.auth.requireOwner(api.status), api.mobileStatus))
 	connectionCheckAPI{service: api.service, auth: api.auth}.register(mux)
 	mux.HandleFunc("PUT /api/v1/integrations/claude/context", api.auth.requireOwner(api.setClaudeContext))
 	mux.HandleFunc("PUT /api/v1/integrations/claude", api.auth.requireOwner(api.connectClaude))
@@ -93,6 +95,25 @@ func (api integrationAPI) status(w http.ResponseWriter, r *http.Request, owner a
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"integrations": status})
+}
+
+// mobileStatus is a device's own view: see mobileview.Integrations. A sign-in
+// that cannot be read is left out; the status names a broken record itself.
+func (api integrationAPI) mobileStatus(w http.ResponseWriter, r *http.Request, principal auth.Principal) {
+	owner := principal.Owner.ID
+	status, err := api.service.Status(r.Context(), owner)
+	if err != nil {
+		logRequestError(r, "read integrations for a device", err)
+		writeAPIError(w, http.StatusServiceUnavailable, "dependency_unavailable", "Integration status is unavailable")
+		return
+	}
+	var signIn *bool
+	if running, err := api.service.SignInRunning(r.Context(), owner); err != nil {
+		logRequestError(r, "read the Codex sign-in for a device", err)
+	} else {
+		signIn = &running
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"integrations": workspace.MobileIntegrations(status, signIn, time.Now())})
 }
 
 func (api integrationAPI) connectGitLab(w http.ResponseWriter, r *http.Request, owner auth.Owner) {

@@ -68,6 +68,8 @@ type Manager struct {
 	// catalogs are the accepted version refreshes devices wait for.
 	catalogs        map[catalogWatchKey]*catalogWatch
 	catalogsReading bool
+	// settingsRevision counts the settings events since the start, for logs.
+	settingsRevision int64
 }
 
 type Stats struct {
@@ -231,6 +233,9 @@ func (m *Manager) invalidateScope(ownerID, scope, cause string) {
 		owner.pending = map[string]struct{}{}
 	}
 	owner.pending[scope] = struct{}{}
+	if scope == scopeIntegrations && owner.mobile != nil {
+		owner.mobile.integrationsTouched = true
+	}
 	if scope == "" && owner.load != nil {
 		owner.dirty = true
 	}
@@ -551,6 +556,13 @@ func (m *Manager) startIntegrationsLocked(ownerID string, owner *ownerProjection
 		}
 		next := cloneSnapshot(owner.snapshot)
 		if err == nil {
+			if status.signIn.err != nil {
+				m.observeSignIn(ownerID, status.signIn.err)
+				status.signIn = signInState{err: status.signIn.err}
+				if owner.snapshot.Integrations != nil {
+					status.signIn.running = owner.snapshot.Integrations.signIn.running
+				}
+			}
 			next.Integrations = &status
 			next.SourceHealth["integrations"] = "healthy"
 			next.SourceObservedAt["integrations"] = time.Now().UTC()

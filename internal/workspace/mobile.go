@@ -31,6 +31,13 @@ type mobilePublication struct {
 	resources []mobileResource
 	health    mobileSourceState
 	snapshot  *mobileSnapshot
+	// integrations is the settings view a device could have read last, nil
+	// until the first read. integrationsTouched: a change was announced to
+	// the server while this publication lives.
+	integrations        *mobileview.Integrations
+	integrationsTouched bool
+	// signInMissed: the last read could not tell whether a sign-in runs.
+	signInMissed bool
 }
 
 // mobileSnapshot is an immutable plan shared by the mobile subscriptions
@@ -135,7 +142,9 @@ func (m *Manager) startMobileLocked(owner *ownerProjection) {
 		return
 	}
 	resources := mobileResources(owner.snapshot, m.cfg.Now())
-	owner.mobile = &mobilePublication{hashes: mobileHashes(resources), resources: resources, health: m.mobileHealthLocked(owner, owner.snapshot)}
+	owner.mobile = &mobilePublication{hashes: mobileHashes(resources), resources: resources, health: m.mobileHealthLocked(owner, owner.snapshot),
+		integrations: m.settingsIntegrations(owner.snapshot),
+		signInMissed: owner.snapshot.Integrations != nil && owner.snapshot.Integrations.signIn.err != nil}
 }
 
 // publishMobileLocked sends what changed for devices: cards first, then
@@ -164,6 +173,7 @@ func (m *Manager) publishMobileLocked(owner *ownerProjection, next Snapshot) {
 		return
 	}
 	mobile.hashes, mobile.resources = hashes, resources
+	m.publishIntegrationSettingsLocked(owner, next)
 	m.publishMobileHealthLocked(owner, next)
 }
 
@@ -189,6 +199,7 @@ func (m *Manager) refreshMobileCodexLocked(owner *ownerProjection) {
 	mobile.resources = slices.Clone(mobile.resources)
 	mobile.resources[index] = resource
 	mobile.hashes[key] = resource.hash
+	m.publishIntegrationSettingsLocked(owner, owner.snapshot)
 }
 
 // publishMobileHealthLocked announces each source whose health changed,

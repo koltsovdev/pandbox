@@ -2,6 +2,7 @@ package integrations
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -356,4 +357,91 @@ func TestClaudeCheckCleanupSkipsCreationReservation(t *testing.T) {
 	if err != nil || saved.Check != nil || w.deleted != 0 || w.created != 0 {
 		t.Fatalf("cleanup touched a reserved key: %v", err)
 	}
+}
+
+// During the cleanup of a check a new one only joins it. A device is told so;
+// the browser's answer has no check then, as before.
+func TestClaudeCheckCleanupIsNamedForDevicesOnly(t *testing.T) {
+	s, _, _ := newClaudeCheckFixture(t)
+	set := func(check *claudeCheck) ClaudeConnectionStatus {
+		t.Helper()
+		c, record, err := s.loadClaude(t.Context(), "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Check = check
+		if err := s.saveClaude(t.Context(), "owner", record, c); err != nil {
+			t.Fatal(err)
+		}
+		status, err := s.claudeStatus(t.Context(), "owner")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return status
+	}
+	for _, phase := range []string{"prepare", "request", "cleanup"} {
+		status := set(&claudeCheck{ID: "check", Revision: 1, Phase: phase})
+		browser := phase != "cleanup"
+		if status.CheckPhase != phase || status.CheckRunning != browser || (status.CheckStage == phase) != browser {
+			t.Fatalf("%s = %+v", phase, status)
+		}
+		if raw, _ := json.Marshal(status); strings.Contains(string(raw), "cleanup") {
+			t.Fatalf("the browser's answer changed: %s", raw)
+		}
+	}
+	if status := set(nil); status.CheckPhase != "" || status.CheckRunning {
+		t.Fatalf("no check = %+v", status)
+	}
+}
+
+func TestSignInRunning(t *testing.T) {
+	for phase, want := range map[codexConnectionPhase]bool{
+		connectionProvisioning: true, connectionAuthorizing: true, connectionVerifying: true,
+		connectionActive: false, connectionRecovering: false, connectionClosed: false, connectionFailed: false,
+		// An old record without the phase it closes from.
+		connectionClosing: false,
+	} {
+		s, _, _ := newClaudeCheckFixture(t)
+		if running, err := s.SignInRunning(t.Context(), "owner"); running || err != nil {
+			t.Fatalf("no sign-in = %t, %v", running, err)
+		}
+		if _, _, err := s.connections.create(t.Context(), "owner", codexConnectionMetadata{SchemaVersion: codexConnectionSchemaVersion, Revision: 1,
+			Phase: phase, Generation: "sign-in", SessionID: "codex-owner"}); err != nil {
+			t.Fatal(err)
+		}
+		if running, err := s.SignInRunning(t.Context(), "owner"); running != want || err != nil {
+			t.Fatalf("%s = %t, %v", phase, running, err)
+		}
+		// A failed one without a container leaves no record at all.
+		if phase == connectionClosed || phase == connectionClosing || phase == connectionFailed {
+			continue
+		}
+		// The disconnect saves its intent and waits for a coordinator that does
+		// not run here. Only a sign-in stays one while it is cleaned up.
+		s.disconnectTimeout = 10 * time.Millisecond
+		err := s.Disconnect(t.Context(), "owner", "codex")
+		stored, loadErr := s.connections.load(t.Context(), "owner")
+		if loadErr != nil || stored.Metadata.Phase != connectionClosing || stored.Metadata.CloseFromPhase != phase {
+			t.Fatalf("disconnect from %s = %+v, %v, %v", phase, stored.Metadata, err, loadErr)
+		}
+		if running, err := s.SignInRunning(t.Context(), "owner"); running != want || err != nil {
+			t.Fatalf("closing from %s = %t, %v", phase, running, err)
+		}
+		if flow, err := s.CurrentLoginFlow("owner"); err != nil || flow.Status != "canceling" {
+			t.Fatalf("the browser's flow changed: %+v, %v", flow, err)
+		}
+	}
+	// A sign-in in memory: every state the browser offers to continue.
+	s, _, _ := newClaudeCheckFixture(t)
+	for status, want := range map[string]bool{"starting": true, "waiting": true, "canceling": true, "cleanup_pending": true, "connected": false, "canceled": false, "failed": false} {
+		s.mu.Lock()
+		s.flows["flow"] = &flowState{ownerID: "owner", flow: LoginFlow{ID: "flow", Status: status}}
+		s.mu.Unlock()
+		if running, err := s.SignInRunning(t.Context(), "owner"); running != want || err != nil {
+			t.Fatalf("%s = %t, %v", status, running, err)
+		}
+	}
+	s.mu.Lock()
+	delete(s.flows, "flow")
+	s.mu.Unlock()
 }

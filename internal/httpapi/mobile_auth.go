@@ -53,11 +53,14 @@ type mobileAccessState struct {
 	EnvironmentCreate      bool   `json:"environment_create"`
 	EnvironmentDelete      bool   `json:"environment_delete"`
 	EnvironmentEdit        bool   `json:"environment_edit"`
+	IntegrationIcons       bool   `json:"integration_icons"`
+	IntegrationStatus      bool   `json:"integration_status"`
 	MergeUndo              bool   `json:"merge_undo"`
 	MessengerOptions       bool   `json:"messenger_options"`
 	QuestionUndo           bool   `json:"question_undo"`
 	SandboxCount           bool   `json:"sandbox_count"`
 	SandboxDetails         bool   `json:"sandbox_details"`
+	TwoFactorStatus        bool   `json:"two_factor_status"`
 	TwoStepLogin           bool   `json:"two_step_login"`
 	Available              bool   `json:"available"`
 	UnavailableReason      string `json:"unavailable_reason,omitempty"`
@@ -69,7 +72,8 @@ type mobileAccessState struct {
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	state := mobileAccessState{AgentConnections: true, CheckedDeletion: true, Available: api.available,
 		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
-		MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true, SandboxDetails: true, TwoStepLogin: true}
+		IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true,
+		SandboxDetails: true, TwoFactorStatus: true, TwoStepLogin: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason
 	}
@@ -233,7 +237,30 @@ func (api mobileAPI) session(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"device": viewMobileDevice(*principal.Device), "expires_at": principal.Device.ExpiresAt,
-		"owner": map[string]string{"username": principal.Owner.Username}})
+		"owner": map[string]string{"username": principal.Owner.Username}, "two_factor": viewTwoFactor(principal.Owner.MFA)})
+}
+
+// twoFactorView is what a device learns of the owner's second factor.
+type twoFactorView struct {
+	Enabled                  bool       `json:"enabled"`
+	ConnectedAt              *time.Time `json:"connected_at,omitempty"`
+	RecoveryCodesRemaining   int        `json:"recovery_codes_remaining"`
+	RecoveryCodesGeneratedAt *time.Time `json:"recovery_codes_generated_at,omitempty"`
+	LastUsedAt               *time.Time `json:"last_used_at,omitempty"`
+}
+
+func viewTwoFactor(mfa *auth.ActiveMFA) twoFactorView {
+	if mfa == nil {
+		return twoFactorView{}
+	}
+	view := twoFactorView{Enabled: true, RecoveryCodesRemaining: len(mfa.RecoveryHashes), LastUsedAt: mfa.LastUsedAt}
+	if !mfa.EnabledAt.IsZero() {
+		view.ConnectedAt = &mfa.EnabledAt
+	}
+	if !mfa.RecoveryCodesGeneratedAt.IsZero() {
+		view.RecoveryCodesGeneratedAt = &mfa.RecoveryCodesGeneratedAt
+	}
+	return view
 }
 
 func (api mobileAPI) listDevices(w http.ResponseWriter, r *http.Request, principal auth.Principal) {

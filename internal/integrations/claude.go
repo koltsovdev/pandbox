@@ -26,6 +26,9 @@ type ClaudeConnectionStatus struct {
 	CheckStage         string                           `json:"check_stage,omitempty"`
 	Diagnostic         string                           `json:"diagnostic,omitempty"`
 	SubscriptionLimits *agents.SubscriptionUsage        `json:"subscription_limits,omitempty"`
+	// CheckPhase is the check a new one would join, cleanup included. The
+	// browser is told only of the phases before cleanup.
+	CheckPhase string `json:"-"`
 }
 type claudeConnection struct {
 	ContextSettings   *appRuntime.ClaudeContextSettings `json:"context_settings,omitempty"`
@@ -87,8 +90,11 @@ func (s *Service) claudeStatus(ctx context.Context, owner string) (ClaudeConnect
 			status.State, status.Reason = "publication_failed", c.PublicationFailure
 		}
 	}
-	if c.Check != nil && c.sameToken(c.Check.Revision) && c.Check.Phase != "cleanup" {
-		status.CheckRunning, status.CheckStage = true, c.Check.Phase
+	if c.Check != nil && c.sameToken(c.Check.Revision) {
+		status.CheckPhase = c.Check.Phase
+		if c.Check.Phase != "cleanup" {
+			status.CheckRunning, status.CheckStage = true, c.Check.Phase
+		}
 	}
 
 	status.SubscriptionLimits = s.shownLimits(ctx, owner, agents.Claude, c.limitsAccount())

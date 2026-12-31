@@ -16,7 +16,7 @@ func TestMobileFramesConnections(t *testing.T) {
 	until := now.Add(time.Minute)
 	status := IntegrationStatus{GitLab: true, Login: &LoginFlow{ID: "secret"},
 		Codex:  CodexConnectionStatus{State: "connected", CanLaunch: true, Generation: "secret", FreshUntil: &until, AccessExpiresAt: &until},
-		Claude: ClaudeConnectionStatus{State: "check_failed", Reason: "check_timeout", CanLaunch: true, CheckRunning: true, Diagnostic: "secret"}}
+		Claude: ClaudeConnectionStatus{State: "check_failed", Reason: "check_timeout", CanLaunch: true, CheckPhase: "cleanup", Diagnostic: "secret"}}
 	snapshot := Snapshot{Integrations: &status}
 	const id = "m9Qx2kVt"
 	frame, err := encodeMobileChunk(id, repositoriesResource(status))

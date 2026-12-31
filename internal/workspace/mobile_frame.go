@@ -205,12 +205,21 @@ func codexResource(snapshot Snapshot, now time.Time) mobileResource {
 	if status.State == "connected" && snapshot.SourceHealth["integrations"] == mobileHealthDegraded {
 		status = staleCodexConnection(status)
 	}
-	launch := status.CanLaunch && status.State == "connected"
-	return agentResource(agents.Codex, mobileview.NewAgentConnection(status.State, status.Reason, launch, false))
+	return agentResource(agents.Codex, codexConnection(status))
+}
+
+func codexConnection(status CodexConnectionStatus) mobileview.AgentConnection {
+	return mobileview.NewAgentConnection(status.State, status.Reason, status.CanLaunch && status.State == "connected", "")
 }
 
 func claudeResource(status ClaudeConnectionStatus) mobileResource {
-	return agentResource(agents.Claude, mobileview.NewAgentConnection(status.State, status.Reason, status.CanLaunch, status.CheckRunning))
+	return agentResource(agents.Claude, claudeConnection(status))
+}
+
+// claudeConnection counts the cleanup of a check as the check: a new one
+// asked for during it would only join it.
+func claudeConnection(status ClaudeConnectionStatus) mobileview.AgentConnection {
+	return mobileview.NewAgentConnection(status.State, status.Reason, status.CanLaunch, status.CheckPhase)
 }
 
 func ownerViewSignal(revision int64) mobileResource {
