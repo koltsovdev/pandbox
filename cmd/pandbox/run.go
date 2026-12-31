@@ -451,7 +451,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	terminalService.SetSessionChangeNotifier(workspaceManager.InvalidateSession)
 	integrationService.SetChangeNotifier(workspaceManager.InvalidateIntegrations)
 	credentialService.SetChangeNotifier(workspaceManager.InvalidateIntegrations)
-	authService.SetRecoveryCodesNotifier(func(owner string) { workspaceManager.NotifySettings(owner, workspace.SettingsAccount) })
+	authService.SetAccountNotifier(func(owner string) { workspaceManager.NotifySettings(owner, workspace.SettingsAccount) })
 	lifecycleStore, ok := store.(session.LifecycleRepository)
 	if !ok {
 		return errors.New("typed session lifecycle repository is unavailable")

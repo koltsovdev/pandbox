@@ -71,7 +71,7 @@ func TestRecoveryCodesNotifier(t *testing.T) {
 			f := newMobileFixture(t, true)
 			var heard []string
 			remaining := -1
-			f.service.SetRecoveryCodesNotifier(func(ownerID string) {
+			f.service.SetAccountNotifier(func(ownerID string) {
 				heard = append(heard, ownerID)
 				// What a device reads on the event is already saved.
 				owner, err := f.repo.OwnerByID(f.ctx, ownerID)

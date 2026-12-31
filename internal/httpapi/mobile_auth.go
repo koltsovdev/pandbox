@@ -46,6 +46,7 @@ func viewMobileDevice(device auth.MobileDevice) mobileDeviceView {
 }
 
 type mobileAccessState struct {
+	AccountSettings        bool   `json:"account_settings"`
 	AgentConnections       bool   `json:"agent_connections"`
 	CheckedDeletion        bool   `json:"checked_deletion"`
 	ComponentRefresh       bool   `json:"component_refresh"`
@@ -70,7 +71,7 @@ type mobileAccessState struct {
 // versions answer and whether mobile access works here; nothing about the
 // owner or their second factor.
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
-	state := mobileAccessState{AgentConnections: true, CheckedDeletion: true, Available: api.available,
+	state := mobileAccessState{AccountSettings: true, AgentConnections: true, CheckedDeletion: true, Available: api.available,
 		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
 		IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true,
 		SandboxDetails: true, TwoFactorStatus: true, TwoStepLogin: true}

@@ -42,14 +42,14 @@ const (
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$`)
 
 type Service struct {
-	repository    Repository
-	durable       DurableRepository
-	mobile        MobileDeviceRepository
-	cipher        *cryptoutil.AEAD
-	now           func() time.Time
-	passwordSlots chan struct{}
-	audit         func(AuditEvent)
-	codesChanged  func(ownerID string)
+	repository     Repository
+	durable        DurableRepository
+	mobile         MobileDeviceRepository
+	cipher         *cryptoutil.AEAD
+	now            func() time.Time
+	passwordSlots  chan struct{}
+	audit          func(AuditEvent)
+	accountChanged func(ownerID string)
 	// Keep all password operations together so tests can substitute them
 	// on one service and count both browser and mobile verifications.
 	hashPassword       func(password string) (string, error)
@@ -119,17 +119,23 @@ func NewServiceWithCipher(repository Repository, cipher *cryptoutil.AEAD) (*Serv
 
 func (s *Service) SetAuditRecorder(recorder func(AuditEvent)) { s.audit = recorder }
 
-// SetRecoveryCodesNotifier installs what hears that the saved recovery codes
-// changed: one was used or all were replaced. Call it before serving requests.
-func (s *Service) SetRecoveryCodesNotifier(notify func(ownerID string)) { s.codesChanged = notify }
+// SetAccountNotifier installs what hears that something a device shows of the
+// account changed here: the saved recovery codes (one was used or all were
+// replaced) or the choice to delete a sandbox with its last tab. Call it
+// before serving requests.
+func (s *Service) SetAccountNotifier(notify func(ownerID string)) { s.accountChanged = notify }
+
+func (s *Service) notifyAccount(ownerID string) {
+	if s.accountChanged != nil {
+		s.accountChanged(ownerID)
+	}
+}
 
 // recordRecoveryCodes follows the saved owner at once: issuing the session or
 // the device may still fail, and the codes stay as saved.
 func (s *Service) recordRecoveryCodes(action, ownerID string) {
 	s.record(AuditEvent{Action: action, ActorID: ownerID, Outcome: "completed"})
-	if s.codesChanged != nil {
-		s.codesChanged(ownerID)
-	}
+	s.notifyAccount(ownerID)
 }
 
 func (s *Service) recordFactor(ownerID string, recoveryUsed bool) {

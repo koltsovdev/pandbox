@@ -26,6 +26,7 @@ import (
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
 	"github.com/koltsovdev/pandbox/internal/tools"
+	"github.com/koltsovdev/pandbox/internal/writeoutcome"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
@@ -1313,10 +1314,13 @@ func (s *Store) ReplaceOwnerCAS(ctx context.Context, expectedRevision int64, own
 		delete(filter, "revision")
 	}
 	result, err := s.authCollection(OwnersCollection).ReplaceOne(ctx, filter, owner)
-	if err == nil && result.MatchedCount != 1 {
+	if err != nil {
+		return &writeoutcome.UnconfirmedError{Err: err}
+	}
+	if result.MatchedCount != 1 {
 		return auth.ErrConflict
 	}
-	return err
+	return nil
 }
 
 func (s *Store) ResetOwnerPassword(ctx context.Context, ownerID, passwordHash string, now time.Time) error {

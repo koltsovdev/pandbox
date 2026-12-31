@@ -554,7 +554,11 @@ paths:
         comparing the server's own reads, so changes close together are one event, times alone are none, and a read
         that fails sends nothing. icons is GET /v1/settings/integration-icons and /v1/settings/owner-avatar, after an
         icon was saved or reset. account is two_factor of GET /api/v1/mobile/auth/session, after a recovery
-        code was used or the codes were replaced; last_used_at alone is no event. Skip an unknown section. settings
+        code was used or the codes were replaced (last_used_at alone is no event), and the settings that account_settings
+        opens: one event for every save, from a browser or a device, also of an equal value, and for a
+        close-preferences choice remembered while closing a last tab. A save whose result the server does not know
+        (503) sends it too, so the page may be unchanged. A refusal sends nothing, and a new available version is
+        not announced. Skip an unknown section. settings
         never appears in snapshots and is not repeated: reread the open page once after every snapshot.end.
         A component_catalog upsert says that a
         requested refresh of a component's versions moved on: reread
@@ -2154,7 +2158,7 @@ paths:
   /api/v1/auth/close-preferences:
     get:
       operationId: getClosePreferences
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Server-side owner preference for every client.
@@ -2165,7 +2169,11 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateClosePreferences
-      security: [{ cookieAuth: [] }]
+      description: >-
+        There is no revision, the last change stays. A device is checked again after the body is read; a revocation of
+        all devices, a new password or second factor and the expiry are also checked at the write. A device refused by
+        either check gets 401 and changes nothing.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ClosePreferences" } } }
@@ -2916,7 +2924,7 @@ paths:
   /v1/settings/theme:
     get:
       operationId: getThemeSettings
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Owner-only appearance settings. The defaults are dark and badge at revision 0.
       responses:
         "200": { $ref: "#/components/responses/ThemeSettings" }
@@ -2925,8 +2933,8 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateThemeSettings
-      security: [{ cookieAuth: [] }]
-      description: Saves appearance settings with a trusted origin and the expected revision. Omitting sandbox_name_style keeps the saved style. A revision conflict message includes the saved theme when it can be read.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Saves appearance settings with the expected revision; a browser also needs a trusted origin. A device returns the theme of the same read as the revision, so a theme changed meanwhile is a revision_conflict and is kept. Omitting sandbox_name_style keeps the saved style. A revision conflict message includes the saved theme when it can be read.
       requestBody:
         required: true
         content:
@@ -2950,7 +2958,7 @@ paths:
   /v1/settings/updates:
     get:
       operationId: getReleaseUpdateSettings
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Reads the owner preference and any newer public release available in the Manager cache. Stable signed public installations default to enabled at revision 0. Other installations receive an unsupported state.
       responses:
         "200": { $ref: "#/components/responses/ReleaseUpdateSettings" }
@@ -2959,8 +2967,8 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: saveReleaseUpdateSettings
-      security: [{ cookieAuth: [] }]
-      description: Saves the owner preference with a trusted origin and the expected revision. The Manager must have a current public installation identity.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Saves the owner preference with the expected revision; a browser also needs a trusted origin. The Manager must have a current public installation identity, otherwise 409 release_identity_unavailable. The preference only allows the check for a new version and installs nothing; a new version appears after a later check.
       requestBody:
         required: true
         content:
@@ -3091,7 +3099,7 @@ paths:
   /v1/settings/time-zone:
     get:
       operationId: getTimeZoneSettings
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Owner-only display time zone. An owner who has never saved it receives UTC at revision 0.
       responses:
         "200": { $ref: "#/components/responses/TimeZoneSettings" }
@@ -3100,8 +3108,8 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateTimeZoneSettings
-      security: [{ cookieAuth: [] }]
-      description: Saves an IANA time zone using the owner cookie, trusted origin and expected revision. Revision 0 saves over the defaults.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Saves an IANA time zone with the expected revision; a browser also needs a trusted origin. Revision 0 saves over the defaults.
       requestBody:
         required: true
         content:
@@ -3124,7 +3132,7 @@ paths:
   /v1/settings/git-identity:
     get:
       operationId: getGitIdentitySettings
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Owner-only author and committer that new sandboxes write into their global Git configuration. Empty name and email at revision 0 mean nothing was saved; sandboxes then use the returned default.
       responses:
         "200": { $ref: "#/components/responses/GitIdentitySettings" }
@@ -3133,8 +3141,8 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateGitIdentitySettings
-      security: [{ cookieAuth: [] }]
-      description: Saves the Git identity for new sandboxes using the owner cookie, trusted origin and expected revision. Both values are trimmed; both empty return to the default, and only one empty returns invalid_git_identity with the reason to show. Existing sandboxes keep the identity they received.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Saves the Git identity for new sandboxes with the expected revision; a browser also needs a trusted origin. Both values are trimmed; both empty return to the default, and only one empty returns invalid_git_identity with the reason to show. Existing sandboxes keep the identity they received.
       requestBody:
         required: true
         content:
@@ -3252,7 +3260,7 @@ paths:
   /v1/settings/sandbox-names:
     get:
       operationId: getSandboxNames
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: The set new sandboxes take their names from, initially space at revision 0.
       responses:
         "200": { description: Current setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxNames" } } } }
@@ -3261,7 +3269,7 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateSandboxNames
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: Changes the set for new sandboxes. Existing sandboxes keep their names.
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SandboxNamesUpdate" } } } }
       responses:
@@ -3274,7 +3282,7 @@ paths:
   /v1/settings/session-recap:
     get:
       operationId: getRecapDefaults
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: The owner default for new agent tabs and headless sessions, initially false at revision 0.
       responses:
         "200": { description: Current default., content: { application/json: { schema: { $ref: "#/components/schemas/RecapDefaults" } } } }
@@ -3283,8 +3291,8 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateRecapDefaults
-      security: [{ cookieAuth: [] }]
-      description: Changes the default for future agent tabs and headless sessions using the owner cookie and expected revision.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Changes the default for future agent tabs and headless sessions with the expected revision.
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RecapSettingUpdate" } } } }
       responses:
         "200": { description: Saved default., content: { application/json: { schema: { $ref: "#/components/schemas/RecapDefaults" } } } }
@@ -6895,7 +6903,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_icons, integration_status, two_factor_status]
+          required: [account_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_icons, integration_status, two_factor_status]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6905,6 +6913,12 @@ components:
             invalid) are answered before 403 mobile_unavailable, and sign-in refuses any credential with
             400 ambiguous_credentials.
           properties:
+            account_settings:
+              type: boolean
+              description: >-
+                A device reads and changes the settings of the Account page: updates, time-zone, session-recap,
+                sandbox-names, git-identity and theme under /v1/settings, and close-preferences. The workspace stream
+                carries settings with id account. Older servers omit this flag.
             available: { type: boolean }
             question_undo:
               type: boolean

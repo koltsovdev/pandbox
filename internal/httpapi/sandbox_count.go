@@ -56,5 +56,5 @@ func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore) {
 			count.Maximum, count.Revision = *input.Maximum, *input.Revision+1
 			setting.respond(w, r, count, nil)
 		}
-	}, setting.respond)
+	})
 }

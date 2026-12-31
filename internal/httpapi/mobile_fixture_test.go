@@ -22,13 +22,14 @@ import (
 // mobileAuthStore is an in-memory auth store with durable owner CAS and
 // mobile devices. Every owner read returns its own copy, as decoding does.
 type mobileAuthStore struct {
-	mu            sync.Mutex
-	owner         *auth.Owner
-	sessions      map[string]auth.WebSession
-	tokens        map[string]auth.ServiceToken
-	devices       map[string]auth.MobileDevice
-	deviceReadErr error
-	ownerWriteErr error
+	mu               sync.Mutex
+	owner            *auth.Owner
+	sessions         map[string]auth.WebSession
+	tokens           map[string]auth.ServiceToken
+	devices          map[string]auth.MobileDevice
+	deviceReadErr    error
+	ownerWriteErr    error
+	beforeOwnerWrite func() // runs once, outside the lock, before an owner write
 	// stallDeviceReads makes a device read wait for its context to end, as
 	// a store that does not answer.
 	stallDeviceReads bool
@@ -91,6 +92,10 @@ func (s *mobileAuthStore) ResetOwnerPassword(_ context.Context, id, hash string,
 	return nil
 }
 func (s *mobileAuthStore) ReplaceOwnerCAS(_ context.Context, expected int64, owner auth.Owner) error {
+	if hook := s.beforeOwnerWrite; hook != nil {
+		s.beforeOwnerWrite = nil
+		hook()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.ownerWriteErr != nil {

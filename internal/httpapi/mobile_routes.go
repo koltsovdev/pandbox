@@ -63,11 +63,11 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // sending a message, canceling a participant's turn and stopping a
 // conversation; creating, editing, retrying and deleting a profile and
 // choosing its API connections by name; refreshing a component's versions;
-// sidebar settings; the number of sandboxes and its maximum; questions;
-// dictation; the state of the integrations, their icons and checking an
-// agent's connection; and the workspace stream. What
-// a device receives is built by internal/mobileview; the workspace stream
-// sends a device only its own frames. Dictation answers a device as the
+// sidebar settings; the settings of the Account page; the number of
+// sandboxes and its maximum; questions; dictation; the state of the
+// integrations, their icons and checking an agent's connection; and the
+// workspace stream. What a device receives is built by internal/mobileview;
+// the workspace stream sends a device only its own frames. Dictation answers a device as the
 // browser: its answer holds the text alone.
 var mobileOpenRoutes = []string{
 	"GET /v1/settings/view",
@@ -75,6 +75,20 @@ var mobileOpenRoutes = []string{
 	"GET /v1/settings/session-groups",
 	"PUT /v1/settings/session-groups",
 	"GET /v1/settings/sandbox-count",
+	"GET /v1/settings/updates",
+	"PUT /v1/settings/updates",
+	"GET /v1/settings/time-zone",
+	"PUT /v1/settings/time-zone",
+	"GET /v1/settings/session-recap",
+	"PUT /v1/settings/session-recap",
+	"GET /v1/settings/sandbox-names",
+	"PUT /v1/settings/sandbox-names",
+	"GET /v1/settings/git-identity",
+	"PUT /v1/settings/git-identity",
+	"GET /v1/settings/theme",
+	"PUT /v1/settings/theme",
+	"GET /api/v1/auth/close-preferences",
+	"PUT /api/v1/auth/close-preferences",
 	"GET /v1/settings/integration-icons",
 	"GET /v1/settings/integration-icons/{service}/image",
 	"GET /v1/settings/owner-avatar",
@@ -148,8 +162,6 @@ var mobileClosedRoutes = []string{
 	"POST /api/v1/auth/fresh",
 	"POST /api/v1/auth/logout",
 	"GET /api/v1/auth/me",
-	"GET /api/v1/auth/close-preferences",
-	"PUT /api/v1/auth/close-preferences",
 	"POST /api/v1/auth/mfa/setup",
 	"POST /api/v1/auth/mfa/confirm",
 	"DELETE /api/v1/auth/mfa",
@@ -174,22 +186,10 @@ var mobileClosedRoutes = []string{
 	"PUT /v1/settings/execution-output",
 	"GET /v1/settings/conversation-history",
 	"PUT /v1/settings/conversation-history",
-	"GET /v1/settings/git-identity",
-	"PUT /v1/settings/git-identity",
-	"GET /v1/settings/sandbox-names",
-	"PUT /v1/settings/sandbox-names",
 	"PUT /v1/settings/sandbox-count",
-	"GET /v1/settings/time-zone",
-	"PUT /v1/settings/time-zone",
 	"GET /v1/settings/sandbox-limits",
 	"PUT /v1/settings/sandbox-limits",
 	"POST /v1/settings/sandbox-limits/reapply",
-	"GET /v1/settings/session-recap",
-	"PUT /v1/settings/session-recap",
-	"GET /v1/settings/theme",
-	"PUT /v1/settings/theme",
-	"GET /v1/settings/updates",
-	"PUT /v1/settings/updates",
 	"PUT /v1/settings/integration-icons/{service}",
 	"DELETE /v1/settings/integration-icons/{service}",
 	"GET /v1/settings/storage",

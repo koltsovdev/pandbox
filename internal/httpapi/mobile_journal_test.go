@@ -81,6 +81,8 @@ func TestMobileJournalNamesTheObject(t *testing.T) {
 		{"POST /v1/conversations/{id}/questions/{number}/answer", "/v1/conversations/c1/questions/4/answer", "conversations", "c1"},
 		{"POST /v1/components/{kind}/{id}/versions/refresh", "/v1/components/tools/go/versions/refresh", "components", "tools/go"},
 		{"PUT /v1/settings/view", "/v1/settings/view", "settings", ""},
+		{"PUT /v1/settings/updates", "/v1/settings/updates", "settings", ""},
+		{"PUT /api/v1/auth/close-preferences", "/api/v1/auth/close-preferences", "auth", ""},
 		{"POST " + mobileLogoutPath, mobileLogoutPath, "mobile", ""},
 	} {
 		if kind, id := journaledObject(tc.pattern, tc.path); kind != tc.kind || id != tc.id {
