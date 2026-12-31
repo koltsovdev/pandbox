@@ -37,6 +37,9 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 		if reason == "not_admitted" {
 			value.Status = conversation.StatusFailed
 		}
+		if id == "plain-api" {
+			value.Status, value.OpenSession, value.ServiceControlled = conversation.StatusActive, session, true
+		}
 		if ok, err := store.InsertConversation(t.Context(), value); err != nil || !ok {
 			t.Fatalf("insert %s: %v %v", id, ok, err)
 		}
@@ -71,6 +74,9 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 	if !got["pair"].AsksQuestions || got["solo"].AsksQuestions || got["api"].AsksQuestions {
 		t.Fatalf("rooms with questions = %+v", got)
 	}
+	if !got["api"].ServiceControlled || got["solo"].ServiceControlled || got["pair"].ServiceControlled {
+		t.Fatalf("service control = %+v", got)
+	}
 	foreign, err := store.SessionConversations(t.Context(), "other", ids, links)
 	if err != nil || len(foreign) != 0 {
 		t.Fatalf("foreign metadata = %+v, err = %v", foreign, err)
@@ -79,5 +85,20 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 	got, err = store.SessionConversations(t.Context(), "owner", []string{"pair", "api"}, links)
 	if err != nil || got["pair"].Integration != chatintegrations.IntegrationMattermost || got["api"].Integration != chatintegrations.IntegrationUnknown {
 		t.Fatalf("metadata during a link read failure = %+v, err = %v", got, err)
+	}
+
+	// The latest conversation still carries the flag after it ends.
+	ended, err := store.ConversationByID(t.Context(), "plain-api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended.Status, ended.OpenSession = conversation.StatusStopped, ""
+	ended.Revision++
+	if ok, err := store.ReplaceConversation(t.Context(), ended); err != nil || !ok {
+		t.Fatalf("stop controlled conversation: %v %v", ok, err)
+	}
+	got, err = store.SessionConversations(t.Context(), "owner", []string{"api"}, links)
+	if err != nil || got["api"].Mode != "solo" || got["api"].ServiceControlled {
+		t.Fatalf("ended conversation = %+v, err = %v", got, err)
 	}
 }

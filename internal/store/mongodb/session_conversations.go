@@ -43,7 +43,7 @@ func (s *Store) SessionConversations(ctx context.Context, ownerID string, ids []
 					{{Key: "$match", Value: open}},
 					{{Key: "$sort", Value: bson.D{{Key: "_id", Value: 1}}}},
 					{{Key: "$limit", Value: 1}},
-					{{Key: "$project", Value: bson.M{"_id": 0, "agents.role": 1, "agents.state": 1, "agents.background": 1,
+					{{Key: "$project", Value: bson.M{"_id": 0, "service_controlled": 1, "agents.role": 1, "agents.state": 1, "agents.background": 1,
 						"agents.background_overflow": 1, "agents.spec.kind": 1, "agents.gapped": 1, "agents.execution_id": 1, "agents.process_ended": 1,
 						"questions.number": 1, "questions.state": 1, "questions.action.state": 1, "merge_requests.number": 1, "merge_requests.stage": 1, "merge_requests.action.state": 1}}},
 				},
@@ -70,6 +70,7 @@ func (s *Store) SessionConversations(ctx context.Context, ownerID string, ids []
 			metadata := workspace.SessionConversation{ActivityAt: row.Conversation.ActivityAt, Integration: links.Integration(""),
 				AsksQuestions: row.Conversation.AsksQuestions}
 			if len(row.Open) != 0 {
+				metadata.ServiceControlled = row.Open[0].ServiceControlled
 				work := row.Open[0].WorkSummary()
 				metadata.Work, metadata.OpenQuestions = &work, row.Open[0].OpenQuestions()
 			}

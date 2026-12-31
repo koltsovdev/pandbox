@@ -2,6 +2,7 @@ package mobileview
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -63,21 +64,37 @@ func TestConversationActionsFollowTheRefusals(t *testing.T) {
 		name                        string
 		change                      func(*conversation.Conversation)
 		send, stop, primary, cancel bool
+		blocked                     string
 	}{
-		{"active", func(*conversation.Conversation) {}, true, true, true, true},
-		{"provisioning: a message waits for the sandbox", func(c *conversation.Conversation) { c.Status = conversation.StatusProvisioning }, true, true, true, false},
-		{"stopping", func(c *conversation.Conversation) { c.StopStatus = conversation.StatusStopped }, false, false, false, false},
-		{"stopped", func(c *conversation.Conversation) { c.Status = conversation.StatusStopped }, false, false, false, false},
-		{"service controlled", func(c *conversation.Conversation) { c.ServiceControlled = true }, false, true, false, false},
-		{"primary stopped", func(c *conversation.Conversation) { c.Participants[0].State = conversation.AgentStopped }, true, true, false, false},
+		{"active", func(*conversation.Conversation) {}, true, true, true, true, ""},
+		{"provisioning: a message waits for the sandbox", func(c *conversation.Conversation) { c.Status = conversation.StatusProvisioning }, true, true, true, false, ""},
+		{"stopping", func(c *conversation.Conversation) { c.StopStatus = conversation.StatusStopped }, false, false, false, false, "stopping"},
+		{"stopped", func(c *conversation.Conversation) { c.Status = conversation.StatusStopped }, false, false, false, false, "stopped"},
+		{"service controlled", func(c *conversation.Conversation) { c.ServiceControlled = true }, false, true, false, false, "service_controlled"},
+		{"primary stopped", func(c *conversation.Conversation) { c.Participants[0].State = conversation.AgentStopped }, true, true, false, false, ""},
+		{"all stopped", func(c *conversation.Conversation) {
+			for i := range c.Participants {
+				c.Participants[i].State = conversation.AgentStopped
+			}
+		}, false, true, false, false, "agent_stopped"},
+		{"controlled and stopping", func(c *conversation.Conversation) {
+			c.ServiceControlled, c.StopStatus = true, conversation.StatusStopped
+		}, false, false, false, false, "service_controlled"},
+		{"controlled and failed", func(c *conversation.Conversation) {
+			c.ServiceControlled, c.Status = true, conversation.StatusFailed
+		}, false, false, false, false, "stopped"},
 		{"a cancel open", func(c *conversation.Conversation) {
 			c.Operations = []conversation.Operation{{ID: "op", Kind: conversation.OperationCancel, Role: conversation.Primary}}
-		}, true, true, true, false},
+		}, true, true, true, false, ""},
 	}
 	for _, tc := range cases {
 		c := conversationFixture()
 		tc.change(&c)
 		view := FromConversation(c, "")
+		hasReason := slices.Contains(keys(t, view.Actions), "send_blocked")
+		if view.Actions.SendBlocked != tc.blocked || hasReason == view.Actions.CanSend {
+			t.Errorf("%s: actions %+v, want send_blocked %q", tc.name, view.Actions, tc.blocked)
+		}
 		primary := view.Participants[0]
 		if view.Actions.CanSend != tc.send || view.Actions.CanStop != tc.stop || primary.CanSend != tc.primary || primary.CanCancel != tc.cancel {
 			t.Errorf("%s: actions %+v, primary send %v cancel %v", tc.name, view.Actions, primary.CanSend, primary.CanCancel)

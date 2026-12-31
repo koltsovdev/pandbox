@@ -41,7 +41,7 @@ func TestMaximalMobileFramesFitTheLimit(t *testing.T) {
 	record.Lifecycle.Delete = &session.DeleteLifecycle{OperationID: hostile(mobileview.CardIDBytes), Step: session.StepDeleteResources}
 	record.Lifecycle.LastDeleteResult = &session.DeleteResult{OperationID: hostile(mobileview.CardIDBytes), Outcome: "rejected", Reason: hostile(64), CompletedAt: since}
 	live := mobileview.SessionLive{Mode: hostile(64), OpenQuestions: make([]int64, mobileview.CardOpenQuestions), LastActivityAt: &since, Working: new(bool),
-		Observation: &mobileview.Observation{State: "no_recent_progress", PendingBoundary: "provider_tool_pending", PendingSince: &since}}
+		ServiceControlled: true, Observation: &mobileview.Observation{State: "no_recent_progress", PendingBoundary: "provider_tool_pending", PendingSince: &since}}
 	for i := range live.OpenQuestions {
 		live.OpenQuestions[i] = math.MaxInt64 - int64(i)
 	}

@@ -87,8 +87,9 @@ type ConversationTurn struct {
 // backlog still refuses for a while). CanStop: the conversation is open
 // and not stopping.
 type ConversationActions struct {
-	CanSend bool `json:"can_send"`
-	CanStop bool `json:"can_stop"`
+	CanSend     bool   `json:"can_send"`
+	SendBlocked string `json:"send_blocked,omitempty"`
+	CanStop     bool   `json:"can_stop"`
 }
 
 // Linked chats: where else the conversation is visible. LinkedChatUnknown:
@@ -131,8 +132,25 @@ func FromConversation(c conversation.Conversation, linkedChat string) Conversati
 		view.Participants = append(view.Participants, participant)
 		view.Actions.CanSend = view.Actions.CanSend || participant.CanSend
 	}
+	if !view.Actions.CanSend {
+		view.Actions.SendBlocked = sendBlocked(c)
+	}
 	view.Actions.CanStop = open
 	return view
+}
+
+// sendBlocked explains why no participant can receive a message.
+func sendBlocked(c conversation.Conversation) string {
+	switch {
+	case c.Status.Terminal():
+		return "stopped"
+	case c.ServiceControlled:
+		return "service_controlled"
+	case c.StopStatus != "":
+		return "stopping"
+	default:
+		return "agent_stopped"
+	}
 }
 
 // SessionConversation is one conversation of a session's list.

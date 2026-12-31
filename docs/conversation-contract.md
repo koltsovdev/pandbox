@@ -52,7 +52,10 @@ or `sessions:write`, as required by the endpoint. Handle errors by
   `action` (`merge`, `merge_delete_branch`, `close` or `return`), the displayed
   `sha` and an optional comment in `text` (required for a return). With
   `undo: true`, a merge also needs the displayed `target_branch`. The decision
-  appears in `pending` and the owner can cancel it on any device for five seconds.
+  appears in `pending` with an initial five-second countdown. Follow `can_undo`
+  even after `undo_until`. While the decision is pending, `waiting_since` marks
+  the first temporary failure. Pending `merge`, `merge_delete_branch` and `close`
+  decisions expire ten minutes after `undo_until`. This limit does not apply to `return`.
   An uncertain write enters `checking`. Pandbox reads the outcome without repeating
   the write. Without Undo, a successful immediate decision returns 204.
   GitLab requires the `api` scope for merge and close. GitHub requires write
