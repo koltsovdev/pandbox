@@ -27,8 +27,12 @@ func (api conversationAPI) conversationForCaller(r *http.Request, ownerID string
 	if _, call := mobileCaller(r); call != mobileCallVerified {
 		return c.Snapshot()
 	}
+	return mobileview.FromConversation(c, api.linkedChat(r, ownerID, c.ID))
+}
+
+func (api conversationAPI) linkedChat(r *http.Request, ownerID, id string) string {
 	links := chatintegrations.ReadConversationLinks(r.Context(), ownerID, api.mattermostLinks, api.telegramLinks)
-	return mobileview.FromConversation(c, linkedChat(links, c.ID))
+	return linkedChat(links, id)
 }
 
 // messageForCaller is a message as the caller receives it.

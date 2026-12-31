@@ -142,6 +142,7 @@ func TestPerformanceGroupsAndFirstWrite(t *testing.T) {
 		"/v1/conversations/PRIVATE/questions/7/images/0":      "questions",
 		"/v1/conversations/PRIVATE/merge-requests":            "questions",
 		"/v1/conversations/PRIVATE/merge-requests/7/pipeline": "questions",
+		"/v1/sessions/PRIVATE/resources/events":               "events",
 		"/v1/sessions/PRIVATE/conversations":                  "conversations",
 		"/v1/sessions/PRIVATE/conversations/42":               "conversations",
 		"/v1/sessions/PRIVATE/conversations-extra":            "sessions",

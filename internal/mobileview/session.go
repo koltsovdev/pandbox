@@ -22,6 +22,7 @@ type Session struct {
 	ID               string           `json:"id"`
 	Title            string           `json:"title,omitempty"`
 	DisplayTitle     string           `json:"display_title"`
+	CanRename        bool             `json:"can_rename,omitempty"`
 	TaskDescription  string           `json:"task_description,omitempty"`
 	Status           string           `json:"status"`
 	ReadyForWork     bool             `json:"ready_for_work"`
@@ -44,6 +45,12 @@ type Session struct {
 	Incompatibility  *Reason          `json:"incompatibility,omitempty"`
 	CurrentDeletion  *CurrentDeletion `json:"current_deletion,omitempty"`
 	LastDeletion     *DeletionResult  `json:"last_deletion_result,omitempty"`
+
+	// Single-session reads only.
+	RepositoryWebURL string              `json:"repository_web_url,omitempty"`
+	CheckoutBranch   string              `json:"checkout_branch,omitempty"`
+	CheckoutCommit   string              `json:"checkout_commit,omitempty"`
+	Environment      *SessionEnvironment `json:"environment,omitempty"`
 }
 
 type SessionIdentity struct {
@@ -59,9 +66,21 @@ type SessionAgent struct {
 	Effort string `json:"effort"`
 }
 
+type SessionEnvironment struct {
+	Tools    []ProfileResolvedTool `json:"tools"`
+	Services []SessionService      `json:"services"`
+	Browser  *ProfileResolvedTool  `json:"browser,omitempty"`
+}
+
+type SessionService struct {
+	ProfileResolvedService
+	State string `json:"state,omitempty"`
+}
+
 type SessionTool struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	FullAccess bool   `json:"full_access,omitempty"`
+	Name       string `json:"name"`
+	Version    string `json:"version"`
 }
 
 type SessionRecap struct {
@@ -131,6 +150,16 @@ func Code(value string) string {
 	return UnknownCode
 }
 
+func provisioningReason(reason string) string {
+	switch reason {
+	case "EACCES":
+		return "setup_permission_denied"
+	case "ENOSPC":
+		return "setup_disk_full"
+	}
+	return Code(reason)
+}
+
 // deletionReasons are the reasons a device receives as they are;
 // any other reason, including free error text, is UnknownCode.
 var deletionReasons = map[string]bool{
@@ -154,7 +183,7 @@ func allowedCode(value string, allowed map[string]bool) string {
 func FromSession(record session.Record, withReport bool) Session {
 	view := Session{
 		ID: record.ID, Title: record.Title, DisplayTitle: session.DisplayTitle(record), TaskDescription: record.TaskDescription, Status: Code(string(record.Status)),
-		ReadyForWork: record.ReadyForWork, LaunchMode: Code(record.LaunchMode), ViewRevision: record.ViewRevision,
+		CanRename: record.CanRename(), ReadyForWork: record.ReadyForWork, LaunchMode: Code(record.LaunchMode), ViewRevision: record.ViewRevision,
 		CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt, FirstWorkReadyAt: record.FirstWorkReadyAt,
 		RepositoryID: record.RepositoryID, RepositoryPath: session.SafeRepositoryPath(record.RepositoryPath), ProfileID: record.ProfileID,
 		Tools: []SessionTool{}, RuntimeReachable: record.RuntimeReachable, ActiveExecutions: record.ActiveExecutions,
@@ -174,7 +203,7 @@ func FromSession(record session.Record, withReport bool) Session {
 		view.Recap = &SessionRecap{Summary: recap.Summary, UpdatedAt: recap.UpdatedAt}
 	}
 	if p := record.Provisioning; p != nil {
-		view.Provisioning = &StateReason{State: Code(p.State), ReasonCode: Code(p.ReasonCode)}
+		view.Provisioning = &StateReason{State: Code(p.State), ReasonCode: provisioningReason(p.ReasonCode)}
 	}
 	if p := record.Recovery; p != nil {
 		view.Recovery = &StateReason{State: Code(p.State), ReasonCode: Code(p.ReasonCode)}
@@ -236,4 +265,28 @@ func FromCloseReport(report session.CloseReport) (*CloseCheck, bool) {
 // nonNil copies a list; an empty or missing list is an empty list.
 func nonNil(values []string) []string {
 	return append([]string{}, values...)
+}
+
+// DetailedSession adds checkout and environment details only for a single
+// session read. The workspace fingerprints the same fields without the report.
+func DetailedSession(record session.Record, withReport bool) Session {
+	view := FromSession(record, withReport)
+	view.RepositoryWebURL, view.CheckoutBranch, view.CheckoutCommit = record.RepositoryWebURL, record.CheckoutBranch, record.CheckoutCommit
+	for i, tool := range record.Tools {
+		view.Tools[i].FullAccess = tool.FullAccess
+	}
+	if env := resolved(record.Environment); env != nil {
+		view.Environment = &SessionEnvironment{Tools: env.Tools, Browser: env.Browser, Services: []SessionService{}}
+		for _, item := range env.Services {
+			service := SessionService{ProfileResolvedService: item}
+			for _, live := range record.Services {
+				if live.ID == item.ID {
+					service.State = Code(live.State)
+					break
+				}
+			}
+			view.Environment.Services = append(view.Environment.Services, service)
+		}
+	}
+	return view
 }

@@ -48,6 +48,7 @@ type SessionCard struct {
 	ID              string        `json:"id"`
 	Title           string        `json:"title,omitempty"`
 	DisplayTitle    string        `json:"display_title"`
+	CanRename       bool          `json:"can_rename,omitempty"`
 	TitleTruncated  bool          `json:"title_truncated,omitempty"`
 	Status          string        `json:"status"`
 	LaunchMode      string        `json:"launch_mode"`
@@ -153,6 +154,7 @@ type sessionFacts struct {
 	ownerDeletion    bool
 	runtimeReachable bool
 	preparationReady bool
+	setupFailed      bool
 	headless         bool
 	activeExecutions int
 }
@@ -184,7 +186,7 @@ type Observation struct {
 // Session, so the two forms cannot drift apart.
 func NewSessionBase(record session.Record) SessionBase {
 	card := SessionCard{ID: identifier(record.ID), Status: Code(string(record.Status)), LaunchMode: launchMode(record.LaunchMode),
-		ViewRevision: record.ViewRevision, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
+		CanRename: record.CanRename(), ViewRevision: record.ViewRevision, CreatedAt: record.CreatedAt, UpdatedAt: record.UpdatedAt,
 		RepositoryPath: session.SafeRepositoryPath(record.RepositoryPath), ProfileID: identifier(record.ProfileID),
 		ChatAvailable: record.IsHeadless()}
 	card.DisplayTitle = session.DisplayTitle(record)
@@ -201,7 +203,7 @@ func NewSessionBase(record session.Record) SessionBase {
 		card.Recap.Summary, card.Recap.Truncated = cut(recap.Summary, CardRecapBytes)
 	}
 	if p := record.Provisioning; p != nil {
-		card.Provisioning = &StateReason{State: Code(p.State), ReasonCode: Code(p.ReasonCode)}
+		card.Provisioning = &StateReason{State: Code(p.State), ReasonCode: provisioningReason(p.ReasonCode)}
 	}
 	if p := record.Recovery; p != nil {
 		card.Recovery = &StateReason{State: Code(p.State), ReasonCode: Code(p.ReasonCode)}
@@ -216,9 +218,11 @@ func NewSessionBase(record session.Record) SessionBase {
 	if last != nil {
 		card.LastDeletion = &CardResult{OperationID: identifier(last.OperationID), Outcome: last.Outcome, ReasonCode: last.ReasonCode, CompletedAt: last.CompletedAt}
 	}
+	preparation := record.Lifecycle.ProjectPreparation
 	return SessionBase{card: card, details: sessionDetails(record), facts: sessionFacts{
 		status: record.Status, incompatible: record.Status == session.StateIncompatible || record.Incompatibility != nil,
 		ownerDeletion:    ownerRequestedDeletion(record.Lifecycle),
+		setupFailed:      preparation != nil && preparation.State == "failed",
 		runtimeReachable: record.RuntimeReachable, preparationReady: record.ProjectPreparationReady(),
 		headless: record.IsHeadless(), activeExecutions: record.ActiveExecutions,
 	}}
@@ -248,7 +252,7 @@ func (b SessionBase) Fingerprint(card SessionCard) [32]byte {
 // without the revision, the update time and the execution count, which
 // change with observations.
 func sessionDetails(record session.Record) [32]byte {
-	view := FromSession(record, false)
+	view := DetailedSession(record, false)
 	view.ViewRevision, view.UpdatedAt, view.ActiveExecutions = 0, time.Time{}, 0
 	payload, _ := json.Marshal(view)
 	return sha256.Sum256(payload)
@@ -299,7 +303,7 @@ func (f sessionFacts) presentation(live SessionLive) Presentation {
 		return fact(PresentationEnded, "closing")
 	case f.incompatible:
 		return fact(PresentationError, "unavailable_after_update")
-	case f.status == session.StateFailed:
+	case f.status == session.StateFailed || f.setupFailed:
 		return fact(PresentationError, "failed")
 	case f.status == session.StateProvisioning:
 		return fact(PresentationStarting, "preparing")

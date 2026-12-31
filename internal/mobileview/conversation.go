@@ -5,6 +5,7 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
 	"github.com/koltsovdev/pandbox/internal/execution"
+	"github.com/koltsovdev/pandbox/internal/session"
 )
 
 // Conversation is the only form in which a conversation's state reaches a
@@ -25,6 +26,25 @@ type Conversation struct {
 	LinkedChat   string                    `json:"linked_chat,omitempty"`
 	Participants []ConversationParticipant `json:"participants"`
 	Actions      ConversationActions       `json:"actions"`
+}
+
+type ConversationDetails struct {
+	Conversation
+	Messenger     string `json:"messenger,omitempty"`
+	AsksQuestions bool   `json:"asks_questions"`
+}
+
+func DetailedConversation(c conversation.Conversation, linkedChat string) ConversationDetails {
+	view := ConversationDetails{Conversation: FromConversation(c, linkedChat), AsksQuestions: c.AsksQuestions()}
+	switch c.Messenger {
+	case conversation.MessengerUnsupported:
+		view.Messenger = conversation.MessengerUnsupported
+	case "", conversation.MessengerOn:
+		if c.MessengerScope == "" || c.MessengerScope == string(session.MessengerProject) {
+			view.Messenger = string(session.MessengerPosition(c.Messenger == conversation.MessengerOn, c.MessengerScope))
+		}
+	}
+	return view
 }
 
 // ConversationParticipant is one participant. CanSend: a message to it

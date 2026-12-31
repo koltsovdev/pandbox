@@ -556,7 +556,7 @@ paths:
         /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
         when a session with open questions disappears. A
         session card is id, display_title (always present, as in MobileSession),
-        title and title_truncated (512 bytes), status,
+        title and title_truncated (512 bytes), can_rename (absent means false), status,
         launch_mode, session_mode, view_revision, created_at, updated_at,
         last_activity_at, display_identity, repository_path, profile_id,
         agent_selection, recap (summary of 2 KiB, truncated, updated_at),
@@ -1681,8 +1681,8 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
     patch:
       operationId: updateSessionRecap
-      description: "Sets the summary preference or renames one headless session. Requires sessions:write and a trusted origin for browser sessions. A rename updates the owner's session title and advances its view revision atomically. A rename whose write was not acknowledged is settled by reading the session back: a committed title is confirmed with 200, and a newer rename that replaced it returns 409 session_rename_superseded with the current session. Otherwise the rename is unconfirmed (503 session_rename_unavailable): the stored title is the one before, which can also be a newer rename back to it, or it could not be read. The owner's workspace reloads in every case."
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: "Sets the summary preference or renames one headless session. A mobileBearer may only rename, with title alone (other fields return 400 invalid_request). Its 200 and superseded 409 responses carry MobileSession. Other callers require sessions:write and a trusted origin for browser sessions. A rename updates the owner's session title and advances its view revision atomically. A rename whose write was not acknowledged is settled by reading the session back: a committed title is confirmed with 200, and a newer rename that replaced it returns 409 session_rename_superseded with the current session. Otherwise the rename is unconfirmed (503 session_rename_unavailable): the stored title is the one before, which can also be a newer rename back to it, or it could not be read. The owner's workspace reloads in every case."
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       requestBody:
         required: true
@@ -1693,7 +1693,7 @@ paths:
                 - $ref: "#/components/schemas/RecapSettingUpdate"
                 - $ref: "#/components/schemas/SessionTitleUpdate"
       responses:
-        "200": { description: Confirmed session., content: { application/json: { schema: { $ref: "#/components/schemas/SessionEnvelope" } } } }
+        "200": { description: Confirmed session., content: { application/json: { schema: { anyOf: [{ $ref: "#/components/schemas/SessionEnvelope" }, { $ref: "#/components/schemas/MobileSessionEnvelope" }] } } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -1708,7 +1708,7 @@ paths:
                 required: [error]
                 properties:
                   error: { $ref: "#/components/schemas/Error/properties/error" }
-                  session: { $ref: "#/components/schemas/Session" }
+                  session: { anyOf: [{ $ref: "#/components/schemas/Session" }, { $ref: "#/components/schemas/MobileSession" }] }
         "503": { $ref: "#/components/responses/Error" }
     delete:
       operationId: deleteSession
@@ -1752,6 +1752,36 @@ paths:
             cancel_creation when the sandbox has been ready for work or has no preparation record.
             No deletion is admitted or upgraded by that request.
           content: { application/json: { schema: { anyOf: [{ $ref: "#/components/schemas/Error" }, { $ref: "#/components/schemas/MobileDeletionRefusal" }] } } }
+        "503": { $ref: "#/components/responses/Error" }
+  /v1/sessions/{id}/resources/events:
+    get:
+      operationId: streamSessionResources
+      description: >-
+        Owner browser or device only. Each resources event replaces the previous hour of readings for this
+        sandbox, immediately on connection and after new observations. No event ids or cursor. Reconnect
+        after a retryable source error, retaining the last readings. An end event means the sandbox is gone.
+        A quiet stream sends a keepalive comment every 15 seconds. Shares the device limit of eight streams
+        with conversation events (429 too_many_streams with Retry-After), including their credential rechecks
+        and expiry limits. Cache-Control is no-store.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      x-pandbox-sse-events:
+        resources: { $ref: "#/components/schemas/SandboxResourceWindow" }
+        end: { type: object, additionalProperties: false }
+        error:
+          type: object
+          required: [code, retryable]
+          properties:
+            code: { type: string, const: source_unavailable }
+            retryable: { type: boolean, const: true }
+      responses:
+        "200":
+          description: SSE wire frames with data described by x-pandbox-sse-events.
+          content: { text/event-stream: { schema: { type: string } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /v1/sessions/{id}/close-check:
     get:
@@ -3612,7 +3642,7 @@ paths:
     get:
       operationId: getConversation
       security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
-      description: With mobileBearer the conversation is a MobileConversation.
+      description: With mobileBearer the MobileConversation includes asks_questions and the messenger position when known.
       parameters: [{ name: id, in: path, required: true, schema: { type: string } }]
       responses:
         "200":
@@ -6728,7 +6758,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [available, two_step_login, question_undo, merge_undo]
+          required: [available, two_step_login, question_undo, merge_undo, sandbox_details]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6748,6 +6778,11 @@ components:
                 Clients that update independently of the server use this flag to detect support for
                 deferred merge decisions. If absent or false, keep client-side Undo for decisions.
                 The web app shipped with the server does not read this flag.
+            sandbox_details:
+              type: boolean
+              description: >-
+                Single-session details, the conversation messenger and asks_questions fields, and the
+                resource event stream are available. Older servers omit this flag.
             two_step_login:
               type: boolean
               description: Supports startMobileLogin and completeMobileLogin. Older servers omit this flag and support only signInMobileDevice.
@@ -6821,6 +6856,59 @@ components:
           required: [username]
           properties:
             username: { type: string }
+    SandboxResourceWindow:
+      type: object
+      additionalProperties: false
+      description: >-
+        Times are UTC. Missing current values were not measured. Stopped sandboxes keep their history.
+        Compute and disk measurements have independent timestamps and freshness.
+      required: [from, to, compute, disk]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        compute:
+          type: object
+          additionalProperties: false
+          required: [state, step_seconds, points]
+          properties:
+            state: { type: string, enum: [live, stale, unavailable] }
+            captured_at: { type: string, format: date-time }
+            uptime_seconds: { type: integer }
+            vcpu: { type: number, description: CPU cores. }
+            memory_bytes: { type: integer }
+            cpu_partial: { type: boolean }
+            memory_partial: { type: boolean }
+            step_seconds: { type: integer }
+            points:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [at, vcpu, memory_bytes]
+                properties:
+                  at: { type: string, format: date-time }
+                  vcpu: { type: number }
+                  memory_bytes: { type: integer }
+                  break_before: { type: boolean, description: Start a new line segment here. }
+        disk:
+          type: object
+          additionalProperties: false
+          required: [state, step_seconds, points]
+          properties:
+            state: { type: string, enum: [live, stale, unavailable] }
+            captured_at: { type: string, format: date-time }
+            bytes: { type: integer }
+            partial: { type: boolean }
+            step_seconds: { type: integer }
+            points:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [at]
+                properties:
+                  at: { type: string, format: date-time }
+                  bytes: { type: integer }
     MobileSessionEnvelope:
       type: object
       additionalProperties: false
@@ -6863,6 +6951,7 @@ components:
       properties:
         id: { type: string }
         display_title: { $ref: "#/components/schemas/SessionDisplayTitle" }
+        can_rename: { type: boolean, default: false }
         title: { type: string }
         task_description: { type: string }
         status: { type: string }
@@ -6882,6 +6971,28 @@ components:
             foreground: { type: string }
         repository_id: { type: string }
         repository_path: { type: string, description: Only a safe path; any other is left out. }
+        repository_web_url: { type: string, description: Repository page on a single session read only. }
+        checkout_branch: { type: string, description: Original checkout on a single session read only. }
+        checkout_commit: { type: string, pattern: '^(?:[a-f0-9]{40}|[a-f0-9]{64})$', description: Original checkout on a single session read only. }
+        environment:
+          type: object
+          description: Resolved components on a single session read only, if recorded.
+          required: [tools, services]
+          properties:
+            tools:
+              type: array
+              items: { $ref: "#/components/schemas/MobileResolvedComponent" }
+            services:
+              type: array
+              items:
+                type: object
+                required: [id, version]
+                properties:
+                  id: { type: string }
+                  version: { type: string }
+                  mongo_mode: { type: string }
+                  state: { type: string }
+            browser: { $ref: "#/components/schemas/MobileResolvedComponent" }
         profile_id: { type: string }
         agent_selection:
           type: object
@@ -6898,6 +7009,7 @@ components:
             properties:
               name: { type: string }
               version: { type: string }
+              full_access: { type: boolean, description: Only on a single session read. Absent means standard access. }
         recap:
           type: object
           description: Present only when the recap is shown (the setting is on and there is no task description).
@@ -7299,6 +7411,8 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         stopped_at: { type: string, format: date-time }
+        messenger: { type: string, enum: ["off", project, all, unsupported], description: Only on a single conversation read. Absent when unknown. }
+        asks_questions: { type: boolean, description: Always present on a single conversation read only. }
         linked_chat:
           type: string
           enum: [mattermost, telegram, unknown]

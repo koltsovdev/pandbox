@@ -221,3 +221,20 @@ func TestConversationContextMeasurement(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationDetailsExposeOnlyTheMessengerPositionAndQuestionSetting(t *testing.T) {
+	c := conversationFixture()
+	if view := DetailedConversation(c, ""); view.Messenger != "" || !strings.Contains(encoded(t, view), `"asks_questions":false`) || strings.Contains(encoded(t, view), secret) {
+		t.Fatal(encoded(t, view))
+	}
+	c.Configuration = &conversation.Configuration{AskQuestions: true}
+	for _, tc := range []struct{ legacy, scope, want string }{
+		{"", "", "off"}, {"", "project", "project"}, {"on", "", "all"}, {"unsupported", "project", "unsupported"},
+	} {
+		c.Messenger, c.MessengerScope = tc.legacy, tc.scope
+		view := DetailedConversation(c, LinkedChatTelegram)
+		if !view.AsksQuestions || view.Messenger != tc.want || strings.Join(keys(t, view), " ") != "actions asks_questions created_at event_seq id linked_chat messenger participants session_id state_seq status updated_at" {
+			t.Fatal(encoded(t, view))
+		}
+	}
+}

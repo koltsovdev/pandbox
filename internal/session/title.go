@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -11,6 +12,16 @@ import (
 	"github.com/koltsovdev/pandbox/internal/agents"
 	"github.com/koltsovdev/pandbox/internal/terminaltitle"
 )
+
+// RenameableStates is also the status filter for the atomic title update.
+func RenameableStates() []State {
+	return []State{StateProvisioning, StateReady, StateRunning, StateFailed, StateIncompatible}
+}
+
+func (r Record) CanRename() bool {
+	return r.IsHeadless() && slices.Contains(RenameableStates(), r.Status) &&
+		r.Lifecycle.PendingDelete == nil && r.Lifecycle.Delete == nil
+}
 
 // DisplayTitle is derived from the stored session alone. Live integrations
 // can change without a new session revision.

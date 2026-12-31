@@ -239,8 +239,12 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			}
 			voiceAPI{auth: authEndpoints, credentials: cfg.Credentials, openai: cfg.OpenAI, slots: admission}.register(mux)
 		}
+		var statistics *statisticsFeed
 		if cfg.Resources != nil {
-			resourceAPI{service: cfg.Resources, sessions: sessionAPI{auth: authEndpoints, lifecycleCtx: cfg.LifecycleContext}}.register(mux)
+			if cfg.Sessions != nil {
+				statistics = newStatisticsFeed(cfg.LifecycleContext, cfg.Resources, cfg.Storage)
+			}
+			resourceAPI{service: cfg.Resources, feed: statistics, sessions: sessionAPI{service: cfg.Sessions, auth: authEndpoints, lifecycleCtx: cfg.LifecycleContext}}.register(mux)
 		}
 		if cfg.Diagnostics != nil {
 			sessions := sessionAPI{auth: authEndpoints, lifecycleCtx: cfg.LifecycleContext}
@@ -289,10 +293,6 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 				terminalAPI{service: cfg.Terminals, sessions: sessions, workspace: cfg.Workspace}.register(mux)
 			}
 			if cfg.Workspace != nil {
-				var statistics *statisticsFeed
-				if cfg.Resources != nil {
-					statistics = newStatisticsFeed(cfg.LifecycleContext, cfg.Resources, cfg.Storage)
-				}
 				workspaceAPI{manager: cfg.Workspace, sessions: sessions, statistics: statistics}.register(mux)
 			}
 			if cfg.PIDHistory != nil {
