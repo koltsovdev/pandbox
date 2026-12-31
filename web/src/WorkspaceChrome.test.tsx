@@ -3,7 +3,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { TerminalHeader, WorkspaceSidebar, useTerminalRename } from "./WorkspaceChrome";
-import type { Session, TerminalResource } from "./api";
+import { api, type Session, type TerminalResource } from "./api";
+import { OwnerViewProvider } from "./features/account/OwnerViewProvider";
+import { SessionGroupsProvider } from "./features/sessionGroups/SessionGroupsProvider";
 
 const sandbox = {
   id: "sandbox-1", display_title: "io",
@@ -60,14 +62,51 @@ it("uses one inline rename flow with Unicode validation and retryable errors", a
   expect(attempts).toBe(2);
 });
 
-it("renders flat and grouped views from the same rows and keeps the pinned controls accessible", () => {
-  const properties = {
-    owner: { id: "owner", username: "owner", setup_state: "active", mfa_enabled: false },
-    sandboxes: [sandbox], tabs: { [sandbox.id]: [tab] }, repositories: [{ id: "7", source: "gitlab", name: "pandbox", path_with_namespace: "example/pandbox", default_branch: "main" }],
+function sidebarProperties() {
+  return {
+    owner: { id: "owner", username: "owner", setup_state: "active" as const, mfa_enabled: false },
+    sandboxes: [sandbox], tabs: { [sandbox.id]: [tab] }, repositories: [{ id: "7", source: "gitlab" as const, name: "pandbox", path_with_namespace: "example/pandbox", default_branch: "main" }],
     selectedSandbox: sandbox.id, selectedTab: tab.id, settingsSelected: false, creation: null,
     grouped: false, inventoryReady: true, now: Date.now(), cursors: {}, pageLoads: {}, pageErrors: {}, width: 272,
-    mobileOpen: false, blocked: false, onWidth: vi.fn(), onGrouped: vi.fn(), onNew: vi.fn(), onSettings: vi.fn(), onSelectSandbox: vi.fn(), onSelectTab: vi.fn(), onOpenTab: vi.fn(), onLoadMore: vi.fn(), onLoadMoreSessions: vi.fn(), canOpenTab: () => true, onHideMobile: vi.fn(), onNavigate: vi.fn(),
+    mobileOpen: false, blocked: false, onWidth: vi.fn(), onGrouped: vi.fn(), onNew: vi.fn(), onSettings: vi.fn(), onSelectCreation: vi.fn(), onSelectSandbox: vi.fn(), onSelectTab: vi.fn(), onOpenTab: vi.fn(), onLoadMore: vi.fn(), onLoadMoreSessions: vi.fn(), canOpenTab: () => true, onHideMobile: vi.fn(), onNavigate: vi.fn(),
   };
+}
+
+function renderWithGroups(sidebar: React.ReactNode) {
+  vi.spyOn(api, "ownerViewSettings").mockResolvedValue({ revision: 1, view: {
+    group_by_repository: false, session_group: "groups", hidden_feed_sources: [], session_show: "all",
+  } });
+  vi.spyOn(api, "sessionGroups").mockResolvedValue({ revision: 1, groups: [
+    { id: "one", name: "Release", session_ids: [] },
+  ] });
+  render(<SessionGroupsProvider>
+    <OwnerViewProvider ownerID="owner">{sidebar}</OwnerViewProvider>
+  </SessionGroupsProvider>);
+}
+
+it("returns focus to the second terminal tab after escaping New group from its menu", async () => {
+  HTMLInputElement.prototype.scrollIntoView ??= vi.fn();
+  const second = { ...tab, id: "tab-2", operation_id: "open-2", title: "Second tab" };
+  renderWithGroups(<WorkspaceSidebar {...sidebarProperties()} tabs={{ [sandbox.id]: [tab, second] }} />);
+  screen.getByRole("navigation", { name: "Sessions" }).scrollTo = vi.fn();
+  const menus = await screen.findAllByRole("button", { name: "Move sandbox" });
+  const row = screen.getByRole("button", { name: "Second tab: Idle" });
+  fireEvent.click(menus[1]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "New group…" }));
+  const input = screen.getByRole("textbox", { name: "Group name" });
+  expect(input).toHaveFocus();
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(row).toHaveFocus();
+});
+
+it("uses Move sandbox on both the terminal sandbox trigger and its menu", async () => {
+  renderWithGroups(<WorkspaceSidebar {...sidebarProperties()} grouped tabs={{}} selectedTab={null} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Move sandbox" }));
+  expect(screen.getByRole("menu", { name: "Move sandbox" })).toHaveTextContent("Move sandbox");
+});
+
+it("renders flat and grouped views from the same rows and keeps the pinned controls accessible", () => {
+  const properties = sidebarProperties();
   const view = render(<WorkspaceSidebar {...properties as any} />);
   expect(screen.getByRole("button", { name: "Codex @ pandbox: Idle" })).toBeVisible();
   expect(screen.queryByRole("button", { name: /^io$/i })).not.toBeInTheDocument();

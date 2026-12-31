@@ -1,9 +1,7 @@
 import { isAgentTab } from "./agents";
 import { WorkspaceConnectionBadge, type ConnectionBadgeState } from "./WorkspaceConnectionBadge";
-import { isUnfinishedCreation } from "./sessionProjection";
-import {apiSessionActivity, integrationUnverified, type RuntimeSource} from "./headlessPresentation";
-import { Button } from "./ui/Button";
-import { useDateTime } from "./ui/DateTime";
+import { SessionList } from "./features/sessionList/SessionList";
+import {integrationUnverified, type RuntimeSource} from "./headlessPresentation";
 import { useTitleRename, type RenameController } from "./ui/InlineTitleEditor";
 import { useRecapSetting } from "./features/recap/useRecapSetting";
 import { SessionTitleMenu } from "./ui/SessionTitleMenu";
@@ -14,25 +12,20 @@ import "./features/recap/recap.css";
 import "./features/questions/questions.css";
 import { IconInbox } from "@tabler/icons-react";
 import {
-  Fragment,
   type CSSProperties,
   type ReactNode,
   type KeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
   useEffect,
-  useId,
-  useMemo,
   useRef,
 } from "react";
-import { ActivityIndicator, SessionActivityIndicator, tabPresentation } from "./AgentStatus";
-import { api, type IntegrationStatus, type Owner, type OwnerView, type Repository, type Session, type TerminalResource } from "./api";
+import { ActivityIndicator, tabPresentation } from "./AgentStatus";
+import { api, type IntegrationStatus, type Owner, type Repository, type Session, type TerminalResource } from "./api";
 import type { PendingCreation } from "./features/new-sandbox/preferences";
 import { ThemeToggle } from "./features/account/ThemeControls";
 import { SubscriptionLimits } from "./features/subscription-limits/SubscriptionLimits";
-import { useOwnerView } from "./features/account/OwnerViewProvider";
-import { SidebarViewOptions } from "./features/account/SidebarViewOptions";
-import { CloseIcon, ContainerIcon, GearIcon, MenuIcon, PlusIcon } from "./WorkspaceIcons";
+import { CloseIcon, GearIcon, MenuIcon } from "./WorkspaceIcons";
 
 async function requestTabTitle(id: string, title: string) {
   return (await api.renameTerminal(id, title)).terminal;
@@ -43,102 +36,6 @@ export function useTerminalRename(onChanged: (tab: TerminalResource) => void, sc
 }
 
 export { SandboxBadge };
-
-function repositoryLabel(sandbox: Session, repositories: Repository[]) {
-  if (sandbox.repository_path) return sandbox.repository_path;
-  if (!sandbox.repository_id) return "";
-  return repositories.find((value) => String(value.id) === sandbox.repository_id)?.path_with_namespace ?? "";
-}
-
-type SidebarProject = {
-  key: string;
-  title?: string;
-  sessions: Session[];
-};
-
-const projectOrder = new Intl.Collator("en", { sensitivity: "base", numeric: true });
-// Terminal sandboxes are always solo; an API session reports its own mode.
-const shownSessionMode = { pairs: "pair", solo: "solo" } as const satisfies
-  Record<Exclude<OwnerView["session_show"], "all">, NonNullable<Session["session_mode"]>>;
-
-function sidebarProjects(sandboxes: Session[], repositories: Repository[], group: boolean): SidebarProject[] {
-  if (!group) return [{ key: "flat", sessions: sandboxes }];
-  const known = new Map<string, SidebarProject>();
-  const unavailable: SidebarProject = { key: "unavailable", title: "Repository unavailable", sessions: [] };
-  const noRepository: SidebarProject = { key: "none", title: "No repository", sessions: [] };
-  for (const sandbox of sandboxes) {
-    const repository = repositoryLabel(sandbox, repositories);
-    let project = repository ? known.get(repository) : sandbox.repository_id ? unavailable : noRepository;
-    if (!project) {
-      project = { key: `repository:${repository}`, title: repository, sessions: [] };
-      known.set(repository, project);
-    }
-    project.sessions.push(sandbox);
-  }
-  const ordered = [...known.values()].sort((a, b) => projectOrder.compare(a.title ?? "", b.title ?? ""));
-  return [...ordered, unavailable, noRepository].filter(project => project.sessions.length);
-}
-
-function sessionActivity(sandbox: Session) {
-  return Date.parse(sandbox.last_activity_at ?? sandbox.created_at) || 0;
-}
-
-function orderSidebarSessions(sessions: Session[], sort: NonNullable<OwnerView["session_sort"]>) {
-  if (sort === "name") return [...sessions].sort((a, b) => projectOrder.compare(
-    a.display_title, b.display_title,
-  ));
-  // Keep API rows ahead of terminal rows when their timestamps tie.
-  return [...sessions].sort((a, b) => sessionActivity(b) - sessionActivity(a) ||
-    Number(a.launch_mode !== "headless") - Number(b.launch_mode !== "headless"));
-}
-
-function SessionRow({ sandbox, title, label, ariaLabel, tooltip, indicator, grouped, selected, onSelect, terminalID, badge }: {
-  sandbox: Session; title: string; label: string; indicator: ReactNode; grouped: boolean; selected: boolean;
-  onSelect: () => void; terminalID?: string; badge?: ReactNode; ariaLabel?: string; tooltip?: string;
-}) {
-  return <div className={`session-row ${grouped ? "grouped-tab-row" : "flat-tab-row"}`}>
-    <Button variant="secondary" className={`session-link tab-link${selected ? " active" : ""}`} aria-current={selected ? "page" : undefined} aria-label={ariaLabel ?? `${title}: ${label}`} title={tooltip} data-full-label={title} data-terminal-id={terminalID} onClick={onSelect}>
-      {indicator}<span>{badge ? <span className="session-row-title"><strong dir="auto">{title}</strong>{badge}</span> : <strong>{title}</strong>}{grouped ? null : <SandboxBadge sandbox={sandbox} />}</span>
-    </Button>
-  </div>;
-}
-
-function HeadlessRow({ sandbox, source, now, selected, onSelect }: {
-  sandbox: Session; source?: RuntimeSource; now: number; selected: boolean; onSelect: () => void;
-}) {
-  const { timeZone } = useDateTime();
-  const view = apiSessionActivity(sandbox, source, now, timeZone);
-  const title = sandbox.display_title;
-  const name = sandbox.display_identity?.name;
-  const integration = sandbox.session_integration;
-  const messenger = integration === "mattermost" ? "Mattermost" : integration === "telegram" ? "Telegram" : undefined;
-  const provider = integration === "api" ? "API" : messenger;
-  const label = provider ? `${provider} sandbox` : "Sandbox";
-  const verification = integration === "unknown" ? ` · ${integrationUnverified}` : "";
-  const ariaLabel = `${label}${name ? ` ${name}` : ""}${verification} · ${title}: ${view.label}`;
-  const origin = messenger
-    ? <svg className="session-chat-mark" width="16" height="16" viewBox="0 0 24 24" fill="none"
-        stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 4h12a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7l-6 4v-4a3 3 0 0 1-2-3V7a3 3 0 0 1 3-3Z" />
-    </svg> : integration === "api" ? <small className="api-session-label">API</small> : undefined;
-  return <section className="sandbox-group" data-sandbox-id={sandbox.id} data-sidebar-kind="api">
-    <SessionRow sandbox={sandbox} title={title} label={view.label} ariaLabel={ariaLabel} tooltip={title}
-      indicator={<SessionActivityIndicator view={view} />} grouped={false} selected={selected} onSelect={onSelect} badge={origin} />
-  </section>;
-}
-
-function TabRow({ sandbox, tab, grouped, selected, now, onSelect }: {
-  sandbox: Session;
-  tab: TerminalResource;
-  grouped: boolean;
-  selected: boolean;
-  now: number;
-  onSelect: () => void;
-}) {
-  const view = tabPresentation(tab, now);
-  return <SessionRow sandbox={sandbox} title={tab.title} label={view.label} grouped={grouped} selected={selected}
-    onSelect={onSelect} terminalID={tab.id} indicator={<ActivityIndicator tab={tab} now={now} />} />;
-}
 
 const minSidebarWidth = 224;
 const maxSidebarWidth = 480;
@@ -186,7 +83,6 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
   onNavigate: (target: "workspace" | "modal") => void;
 }) {
   const mobileClose = useRef<HTMLButtonElement>(null);
-  const projectID = useId();
   useEffect(() => { if (mobileOpen) mobileClose.current?.focus(); }, [mobileOpen]);
   const navigate = (action: () => boolean | void, target: "workspace" | "modal" = "workspace") => {
     if (action() !== false) onNavigate(target);
@@ -229,85 +125,20 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
     onWidth(next);
     onWidthCommit?.(next);
   };
-  const viewSettings = useOwnerView();
-  const { group_by_repository, session_sort, session_show } = viewSettings.view;
-  const creatingID = creation?.sessionId;
-  const visible = useMemo(() => sandboxes.filter(sandbox => {
-    if (session_show === "all" || sandbox.id === creatingID || isUnfinishedCreation(sandbox)) return true;
-    const mode = sandbox.launch_mode === "headless" ? sandbox.session_mode : shownSessionMode.solo;
-    return !mode || mode === shownSessionMode[session_show];
-  }), [sandboxes, session_show, creatingID]);
-  const hasUnknownModes = session_show !== "all" && visible.some(sandbox =>
-    sandbox.launch_mode === "headless" && !sandbox.session_mode);
-  const projects = useMemo(() => visible.length ? sidebarProjects(visible, repositories, group_by_repository)
-    .map(project => ({ ...project, sessions: orderSidebarSessions(project.sessions, session_sort) })) : [],
-  [visible, repositories, group_by_repository, session_sort]);
-  const canGroup = visible.some(sandbox => sandbox.launch_mode !== "headless");
-  const grouped = canGroup && groupPreference;
-  const pageable = visible.some(sandbox => sandbox.launch_mode !== "headless" && !sandbox.incompatibility && cursors[sandbox.id]);
-  const renderTerminalSandbox = (sandbox: Session) => {
-    const unavailable = Boolean(sandbox.incompatibility);
-    const rows = (unavailable ? [] : tabs[sandbox.id] ?? []).map(tab => (
-      <TabRow key={tab.id} sandbox={sandbox} tab={tab} grouped={grouped} selected={selectedTab === tab.id}
-        now={now} onSelect={() => navigate(() => onSelectTab(sandbox.id, tab.id))} />
-    ));
-    if (!grouped && rows.length) return <Fragment key={sandbox.id}>{rows}</Fragment>;
-
-    const selected = selectedSandbox === sandbox.id && (!grouped || !selectedTab || unavailable);
-    const openAllowed = sandbox.status === "ready" && canOpenTab(sandbox);
-    const name = sandbox.display_title;
-    const link = <Button variant="secondary" className={`session-link sandbox-link${selected ? " active" : ""}`}
-      aria-current={selected ? "page" : undefined} onClick={() => navigate(() => onSelectSandbox(sandbox))} data-full-label={name}>
-      <span><SandboxBadge sandbox={sandbox} className="sandbox-title-badge" />
-        {unavailable ? <small>Unavailable after update</small> : !grouped ? <small>No open tabs</small> : null}
-      </span>
-    </Button>;
-    return <section className="sandbox-group" key={sandbox.id} data-sandbox-id={sandbox.id}>
-      {grouped ? <>
-        <div className="sandbox-heading">
-          {link}
-          {sandbox.status === "ready" && <Button variant="secondary" className="sandbox-add-tab"
-            aria-label={openAllowed ? `Open tab in ${name}` : "Tab limit reached"}
-            title={openAllowed ? "Open tab" : "Tab limit reached"} disabled={!openAllowed}
-            onClick={() => navigate(() => onOpenTab(sandbox), "modal")}><PlusIcon /></Button>}
-        </div>
-        {rows.length > 0 && <div className="tab-list">{rows}</div>}
-        {!unavailable && cursors[sandbox.id] && <Button variant="secondary" className="open-tab-link" disabled={pageLoads[sandbox.id]}
-          onClick={() => onLoadMore(sandbox.id)}>{pageLoads[sandbox.id] ? "Loading…" : pageErrors[sandbox.id] ? "Retry loading tabs" : "Load more tabs"}</Button>}
-      </> : link}
-    </section>;
-  };
   return <aside id="workspace-sidebar" className={`sidebar${mobileOpen ? " mobile-menu-open" : ""}`} aria-label="Primary navigation" inert={blocked || undefined} style={{ "--sidebar-width": `${width}px` } as CSSProperties}>
     <div className="sidebar-header"><div className="brand"><span className="brand-mark"><WorkspaceConnectionBadge state={connectionBadge ?? null} /></span><strong>Pandbox</strong></div><button ref={mobileClose} className="mobile-menu-close" aria-label="Hide menu" title="Hide menu" onClick={onHideMobile}><CloseIcon /></button></div>
-    <button className="new-session" onClick={() => navigate(onNew, "modal")}><PlusIcon /><strong>New session</strong></button>
-    {questions && <button className="questions-link" aria-current={questions.selected ? "page" : undefined}
-      aria-label={questions.count > 0 ? `Questions, ${questions.count} open` : "Questions"} onClick={() => navigate(questions.onSelect)}>
-      <IconInbox aria-hidden="true" /><span>Questions</span>
-      {questions.count > 0 && <span className="questions-count" aria-hidden="true">{questions.count}</span>}
-    </button>}
-    <nav className="session-nav" aria-label="Sessions">
-      <div className="nav-heading"><SidebarViewOptions settings={viewSettings} />{canGroup && <Button variant="secondary" className={`group-toggle${grouped ? " active" : ""}`} aria-label="Group by sandbox" title="Group terminal tabs by sandbox" aria-pressed={grouped} onClick={() => onGrouped(!grouped)}><ContainerIcon /></Button>}</div>
-      {!inventoryReady && !sandboxes.length ? <div className="loading-row" role="status" aria-label="Loading sessions"><span /><span /></div> : null}
-      {creation && (!creation.sessionId || (!grouped && !tabs[creation.sessionId]?.some((tab) => tab.operation_id === creation.initialOperation))) ? <section className="sandbox-group creation-group"><button className="session-link sandbox-link" onClick={() => navigate(onSelectCreation)}><span className={`status-dot ${creation.state === "failed" ? "failed" : "starting"}`} /><span><strong>New sandbox</strong><small>{creation.state === "failed" ? "Failed" : "Creating…"}</small></span></button></section> : null}
-      {inventoryReady && !sandboxes.length && !creation ? <p className="empty-note">No sandboxes yet</p> : null}
-      {hasUnknownModes ? <p className="empty-note" role="status">Sessions with unverified modes remain visible.</p> : null}
-      {sandboxes.length > 0 && !visible.length && !creation
-        ? <p className="empty-note">{session_show === "pairs" ? "No pair sessions" : "No solo sessions"}</p> : null}
-      {projects.length > 0 && <div className="sidebar-projects">
-        {projects.map((project, index) => {
-          const headingID = project.title ? `${projectID}-${index}` : undefined;
-          return <section className="sidebar-project" key={project.key} aria-labelledby={headingID}>
-            {project.title && <h3 className="sidebar-project-title" id={headingID} title={project.title}>{project.title}</h3>}
-            {project.sessions.map(sandbox => sandbox.launch_mode === "headless"
-              ? <HeadlessRow key={sandbox.id} sandbox={sandbox}
-                source={runtimeSource} now={now} selected={selectedSandbox === sandbox.id}
-                onSelect={() => navigate(() => onSelectSandbox(sandbox))} />
-              : renderTerminalSandbox(sandbox))}
-          </section>;
-        })}
-      </div>}
-      {!grouped && pageable ? <Button variant="secondary" className="open-tab-link load-more-sessions" disabled={Object.values(pageLoads).some(Boolean)} onClick={onLoadMoreSessions}>{Object.values(pageLoads).some(Boolean) ? "Loading…" : Object.values(pageErrors).some(Boolean) ? "Retry loading sessions" : "Load more sessions"}</Button> : null}
-    </nav>
+    <SessionList navigate={navigate} onNew={onNew}
+      sandboxes={sandboxes} tabs={tabs} repositories={repositories} selectedSandbox={selectedSandbox} selectedTab={selectedTab}
+      creation={creation} grouped={groupPreference} inventoryReady={inventoryReady} runtimeSource={runtimeSource} now={now}
+      cursors={cursors} pageLoads={pageLoads} pageErrors={pageErrors} onGrouped={onGrouped} onSelectCreation={onSelectCreation}
+      onSelectSandbox={onSelectSandbox} onSelectTab={onSelectTab} onOpenTab={onOpenTab}
+      onLoadMore={onLoadMore} onLoadMoreSessions={onLoadMoreSessions} canOpenTab={canOpenTab}>
+      {questions && <button className="questions-link" aria-current={questions.selected ? "page" : undefined}
+        aria-label={questions.count > 0 ? `Questions, ${questions.count} open` : "Questions"} onClick={() => navigate(questions.onSelect)}>
+        <IconInbox aria-hidden="true" /><span>Questions</span>
+        {questions.count > 0 && <span className="questions-count" aria-hidden="true">{questions.count}</span>}
+      </button>}
+    </SessionList>
     <div className="sidebar-footer">
       <ThemeToggle />
       {integrations && <SubscriptionLimits integrations={integrations} />}

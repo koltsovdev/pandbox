@@ -83,10 +83,11 @@ describe("WorkspaceCoordinator", () => {
     vi.restoreAllMocks();
   });
 
-  it("refreshes the owner view on each completed snapshot and on saved revisions", () => {
+  it("refreshes both settings on snapshots and only the changed setting on a revision", () => {
     vi.useFakeTimers();
     const refresh = vi.fn();
-    const coordinator = new WorkspaceCoordinator("owner", () => {}, refresh);
+    const groups = vi.fn();
+    const coordinator = new WorkspaceCoordinator("owner", () => {}, refresh, groups);
     activeCoordinators.push(coordinator);
     coordinator.start();
     const socket = FakeSocket.instances[0];
@@ -98,10 +99,12 @@ describe("WorkspaceCoordinator", () => {
     const signal = { epoch: "views", type: "resource.upsert", kind: "owner_view", id: "owner" };
     socket.message({ ...signal, sequence: 1, data: { revision: 7 } });
     socket.message({ ...signal, sequence: 2, data: { revision: 8 } });
-    const replacement = { ...snapshot, snapshot_id: "next", snapshot_boundary: 2 };
+    socket.message({ ...signal, kind: "session_groups", sequence: 3, data: { revision: 4 } });
+    const replacement = { ...snapshot, snapshot_id: "next", snapshot_boundary: 3 };
     socket.message({ ...replacement, type: "snapshot.begin" });
     socket.message({ ...replacement, type: "snapshot.end" });
     expect(refresh.mock.calls).toEqual([[], [7], [8], []]);
+    expect(groups.mock.calls).toEqual([[], [4], []]);
     expect(socket.readyState).toBe(1);
   });
 

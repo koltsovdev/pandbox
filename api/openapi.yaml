@@ -484,9 +484,9 @@ paths:
         carries neither PTY bytes nor mutation acknowledgements. Semantic
         resources exclude observation clocks; compact profile resolutions retain
         readiness and version summaries (full profiles use the existing GET).
-        An owner_view upsert with id owner carries only data.revision, the saved view revision.
-        Reread GET /v1/settings/view on a newer revision and after every snapshot.end.
-        The snapshot does not contain the view.
+        The owner_view and session_groups upserts with id owner carry only data.revision.
+        Reread GET /v1/settings/view or GET /v1/settings/session-groups on a newer revision of
+        the corresponding setting. Neither is in the snapshot. Read both after every snapshot.end.
         A conversation_list upsert identifies a sandbox ID whose saved
         conversation list or question cards changed. Clients reread that sandbox's list
         after the upsert and reconcile the selected list on replacement snapshots.
@@ -2876,7 +2876,7 @@ paths:
         Unknown, foreign and deleted session IDs are discarded. Duplicate group or session IDs, invalid
         groups and more than 1000 session IDs in total return 400 invalid_groups. On 409 revision_conflict
         or a lost response, reread the groups before retrying. A successful save signals the new revision
-        to the owner's mobile streams only. Storage failures return 503 session_groups_unavailable.
+        to the owner's browser and mobile streams. Storage failures return 503 session_groups_unavailable.
       requestBody:
         required: true
         content:

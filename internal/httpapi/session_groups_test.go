@@ -149,7 +149,7 @@ func TestSessionGroupValidation(t *testing.T) {
 	}
 }
 
-func TestSessionGroupSignalsReachOnlyOwnerDevices(t *testing.T) {
+func TestSessionGroupSignalsReachOnlyTheSavingOwner(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		manager, err := workspace.NewManager(t.Context(), &mobileWorkspaceSource{}, workspace.DefaultConfig())
 		if err != nil {
@@ -198,11 +198,11 @@ func TestSessionGroupSignalsReachOnlyOwnerDevices(t *testing.T) {
 				}
 				count++
 				var got deviceFrame
-				if sub != device || json.Unmarshal(frame.Payload, &got) != nil || got.Type != "resource.upsert" || got.Kind != "session_groups" || got.ID != "owner" || string(got.Data) != fmt.Sprintf(`{"revision":%d}`, count) {
+				if sub == other || json.Unmarshal(frame.Payload, &got) != nil || got.Type != "resource.upsert" || got.Kind != "session_groups" || got.ID != "owner" || string(got.Data) != fmt.Sprintf(`{"revision":%d}`, count) {
 					t.Fatalf("unexpected group signal %s", frame.Payload)
 				}
 			}
-			if sub == device && count != 2 {
+			if sub != other && count != 2 {
 				t.Fatalf("got %d group signals, want 2", count)
 			}
 		}
