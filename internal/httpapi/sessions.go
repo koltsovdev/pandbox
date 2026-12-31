@@ -37,7 +37,7 @@ func (api sessionAPI) register(mux routes) {
 	mux.HandleFunc("POST /v1/sessions", api.authorize("sessions:write", api.create))
 	mux.HandleFunc("POST /v1/sessions/resolve-creation", api.authorize("sessions:write", api.resolveCreation))
 	mux.HandleFunc("GET /v1/sessions/{id}", api.authorize("sessions:read", api.get))
-	mux.HandleFunc("PATCH /v1/sessions/{id}", api.authorize("sessions:write", api.updateSession))
+	mux.HandleFunc("PATCH /v1/sessions/{id}", api.authorize("sessions:write", api.patchSession))
 	mux.HandleFunc("GET /v1/instance", api.authorize("sessions:read", api.instance))
 	mux.HandleFunc("PATCH /v1/sessions/{id}/agent-selection", api.authorize("sessions:write", api.updateAgentSelection))
 	mux.HandleFunc("GET /v1/sessions/{id}/close-check", api.authorize("sessions:read", api.closeCheck))
@@ -363,7 +363,11 @@ func (api sessionAPI) get(w http.ResponseWriter, r *http.Request, ownerID string
 		writeAPIError(w, http.StatusInternalServerError, "internal_error", "Could not load session")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"session": sessionForCaller(r, record)})
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		writeJSON(w, http.StatusOK, map[string]any{"session": mobileview.DetailedSession(record, true)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"session": record})
 }
 
 func readSessionCreation(w http.ResponseWriter, r *http.Request, ownerID string) (session.CreateRequest, bool) {

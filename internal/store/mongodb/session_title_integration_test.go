@@ -66,6 +66,10 @@ func TestSessionTitlePersistsAndPreviousReaderIgnoresIt(t *testing.T) {
 			t.Fatalf("saved groups = %+v: %v", saved, err)
 		}
 	})
+	insert("cleanup", session.LaunchHeadless, session.StateFailed, false)
+	if _, err := collection.UpdateOne(ctx, bson.M{"_id": "cleanup"}, bson.M{"$set": bson.M{"cleanup_pending": true}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, target := range []struct {
 		owner, id string
 		want      error
@@ -79,6 +83,10 @@ func TestSessionTitlePersistsAndPreviousReaderIgnoresIt(t *testing.T) {
 		if _, err := store.UpdateSessionTitle(ctx, target.owner, target.id, "Rejected"); !errors.Is(err, target.want) {
 			t.Fatalf("%s: got %v, want %v", target.id, err, target.want)
 		}
+	}
+	// A lost runtime can require cleanup without an active deletion.
+	if saved, err := store.UpdateSessionTitle(ctx, owner, "cleanup", "Recovery"); err != nil || saved.Title != "Recovery" || !saved.CanRename() {
+		t.Fatalf("rename before deletion: title=%q, err=%v", saved.Title, err)
 	}
 	saved, err := store.UpdateSessionTitle(ctx, owner, original.ID, "Release checks")
 	if err != nil || saved.Title != "Release checks" || saved.ViewRevision != original.ViewRevision+1 ||

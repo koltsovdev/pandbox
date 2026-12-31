@@ -101,6 +101,9 @@ func performanceGroup(path string) string {
 		}
 		return "conversations"
 	case "sessions":
+		if action == "resources/events" {
+			return "events"
+		}
 		if section == "conversations" {
 			return "conversations"
 		}

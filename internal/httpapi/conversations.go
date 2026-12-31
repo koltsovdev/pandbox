@@ -512,7 +512,11 @@ func (api conversationAPI) get(w http.ResponseWriter, r *http.Request, ownerID s
 		writeConversationError(w, r, "load conversation", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"conversation": api.conversationForCaller(r, ownerID, c)})
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		writeJSON(w, http.StatusOK, map[string]any{"conversation": mobileview.DetailedConversation(c, api.linkedChat(r, ownerID, c.ID))})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"conversation": c.Snapshot()})
 }
 
 func (api conversationAPI) stop(w http.ResponseWriter, r *http.Request, ownerID string) {

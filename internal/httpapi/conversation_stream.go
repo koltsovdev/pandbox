@@ -74,70 +74,24 @@ func (api conversationAPI) events(w http.ResponseWriter, r *http.Request, ownerI
 		}
 		cursor = parsed
 	}
-	keepaliveEvery, revalidateEvery, writeBudget := api.keepalive, api.revalidate, 5*time.Second
+	keepaliveEvery, revalidateEvery := api.keepalive, api.revalidate
 	if keepaliveEvery <= 0 {
-		keepaliveEvery = 15 * time.Second
+		keepaliveEvery = eventKeepalive
 	}
 	if revalidateEvery <= 0 {
-		revalidateEvery = 10 * time.Second
+		revalidateEvery = eventRevalidation
 	}
-	// ctx is the stream's own context. For a mobile device it is also ended
-	// by a recheck that runs apart from reads and writes, so a revoked device
-	// loses the stream within one period plus the recheck budget, and at most
-	// one write budget more for a write already in progress
-	// (mobileRevocationBound). A device's periods are fixed.
-	ctx := r.Context()
-	if mobile {
-		slots := api.streams
-		if slots == nil {
-			slots = mobileStreamSlots
-		}
-		release, ok := slots.acquire(principal.Device.ID)
-		if !ok {
-			w.Header().Set("Retry-After", "5")
-			writeAPIError(w, http.StatusTooManyRequests, "too_many_streams", "This device has too many open event streams")
-			return
-		}
-		defer release()
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		writeBudget = mobileWriteBudget
-		go api.revalidateMobileStream(ctx, cancel, principal, mobileRevalidateEvery)
+	ctx, release := api.sessions.auth.openEventStream(w, r, principal, api.streams)
+	if release == nil {
+		return
 	}
+	defer release()
 	events, wake, p, err := api.service.Events(ctx, ownerID, id, cursor, conversationEventBatch)
 	if err != nil {
 		writeConversationError(w, r, "read conversation events", err)
 		return
 	}
-	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache")
-	if mobile {
-		w.Header().Set("Cache-Control", "no-store")
-	}
-	w.Header().Set("X-Accel-Buffering", "no")
-	controller := http.NewResponseController(w)
-	write := func(frame string) error {
-		// Nothing is written once the stream's context ended, and no write
-		// outlives the context's deadline (for a device, its token expiry).
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		// Behind the proxy the deadline covers one write. Served over HTTP/2
-		// directly, a device's write deadline would have to be cleared after
-		// each Flush, or an idle stream would break before its keepalive.
-		deadline := time.Now().Add(writeBudget)
-		if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
-			deadline = end
-		}
-		if err := controller.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
-			return err
-		}
-		if _, err := w.Write([]byte(frame)); err != nil {
-			return err
-		}
-		return controller.Flush()
-	}
+	write := eventWriter(ctx, w, mobile)
 	if err := write(": conversation events\n\n"); err != nil {
 		api.service.ReleaseWaiter(id, wake)
 		return
@@ -162,7 +116,7 @@ func (api conversationAPI) events(w http.ResponseWriter, r *http.Request, ownerI
 		if mobile {
 			return ctx.Err() == nil
 		}
-		return api.authorized(r)
+		return api.sessions.auth.streamAuthorized(r)
 	}
 	for ; ; events, wake, p, err = api.service.Events(ctx, ownerID, id, cursor, conversationEventBatch) {
 		if err != nil {
@@ -304,11 +258,77 @@ func stillAuthorized(due <-chan time.Time, authorized func() bool) bool {
 	}
 }
 
+const (
+	eventKeepalive    = 15 * time.Second
+	eventRevalidation = 10 * time.Second
+)
+
+func (api authAPI) openEventStream(w http.ResponseWriter, r *http.Request, principal auth.Principal, slots *deviceSlots) (context.Context, func()) {
+	// ctx is the stream's own context. For a mobile device it is also ended
+	// by a recheck that runs apart from reads and writes, so a revoked device
+	// loses the stream within one period plus the recheck budget, and at most
+	// one write budget more for a write already in progress
+	// (mobileRevocationBound). A device's periods are fixed.
+	ctx := r.Context()
+	if principal.Device == nil {
+		return ctx, func() {}
+	}
+
+	if slots == nil {
+		slots = mobileStreamSlots
+	}
+	release, ok := slots.acquire(principal.Device.ID)
+	if !ok {
+		w.Header().Set("Retry-After", "5")
+		writeAPIError(w, http.StatusTooManyRequests, "too_many_streams", "This device has too many open event streams")
+		return nil, nil
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	go api.revalidateMobileStream(ctx, cancel, principal, mobileRevalidateEvery)
+	return ctx, func() { cancel(); release() }
+}
+
+func eventWriter(ctx context.Context, w http.ResponseWriter, mobile bool) func(string) error {
+	writeBudget := 5 * time.Second
+	if mobile {
+		writeBudget = mobileWriteBudget
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	if mobile {
+		w.Header().Set("Cache-Control", "no-store")
+	}
+	w.Header().Set("X-Accel-Buffering", "no")
+	controller := http.NewResponseController(w)
+	return func(frame string) error {
+		// Nothing is written once the stream's context ended, and no write
+		// outlives the context's deadline (for a device, its token expiry).
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Behind the proxy the deadline covers one write. Served over HTTP/2
+		// directly, a device's write deadline would have to be cleared after
+		// each Flush, or an idle stream would break before its keepalive.
+		deadline := time.Now().Add(writeBudget)
+		if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+			deadline = end
+		}
+		if err := controller.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return err
+		}
+		if _, err := w.Write([]byte(frame)); err != nil {
+			return err
+		}
+		return controller.Flush()
+	}
+}
+
 // revalidateMobileStream rechecks the streaming device every period, each
 // time within its own budget, and ends the stream when the device no longer
 // authenticates or the check cannot be made. It reads only: last use is not
 // recorded.
-func (api conversationAPI) revalidateMobileStream(ctx context.Context, end context.CancelFunc, principal auth.Principal, every time.Duration) {
+func (api authAPI) revalidateMobileStream(ctx context.Context, end context.CancelFunc, principal auth.Principal, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	for {
@@ -318,7 +338,7 @@ func (api conversationAPI) revalidateMobileStream(ctx context.Context, end conte
 		case <-ticker.C:
 		}
 		check, cancel := context.WithTimeout(ctx, mobileRevalidateTimeout)
-		err := api.sessions.auth.service.RevalidateMobile(check, principal)
+		err := api.service.RevalidateMobile(check, principal)
 		cancel()
 		if err != nil {
 			end()
@@ -327,15 +347,15 @@ func (api conversationAPI) revalidateMobileStream(ctx context.Context, end conte
 	}
 }
 
-// authorized rechecks a browser or service credential from the request.
-func (api conversationAPI) authorized(r *http.Request) bool {
+// streamAuthorized rechecks a browser or service credential from the request.
+func (api authAPI) streamAuthorized(r *http.Request) bool {
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	authorization := strings.TrimSpace(r.Header.Get("Authorization"))
 	if strings.HasPrefix(authorization, "Bearer ") {
-		_, err := api.sessions.auth.service.AuthenticateService(ctx, strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer ")), "sessions:read")
+		_, err := api.service.AuthenticateService(ctx, strings.TrimSpace(strings.TrimPrefix(authorization, "Bearer ")), "sessions:read")
 		return err == nil
 	}
-	_, err := api.sessions.auth.service.AuthenticatePrincipal(ctx, r)
+	_, err := api.service.AuthenticatePrincipal(ctx, r)
 	return err == nil
 }

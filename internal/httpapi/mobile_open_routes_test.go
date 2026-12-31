@@ -65,8 +65,8 @@ func TestMobileOpenRoutesAdmitOnlyAValidDevice(t *testing.T) {
 		}
 		wantMobile401(t, result, "revoked")
 	}
-	if open != 47 {
-		t.Fatalf("%d routes open to a device token, want 47", open)
+	if open != 49 {
+		t.Fatalf("%d routes open to a device token, want 49", open)
 	}
 }
 
@@ -149,6 +149,8 @@ func TestMobileHistoryIsClosedAndExportedFilesOpen(t *testing.T) {
 // token read them as before.
 func TestMobileConversationsAreServedAsTheMobileView(t *testing.T) {
 	f, fixture, token, serviceToken := mobileConversationFixture(t)
+	fixture.pair.Configuration = &conversation.Configuration{AskQuestions: true}
+	fixture.pair.MessengerScope = "project"
 	reason := mobileSecret
 	turn := "turn-1"
 	fixture.message = conversation.Message{ID: "m1", To: conversation.Primary, State: conversation.MessageFailed, StateReason: &reason, Delivery: "steer",
@@ -163,6 +165,9 @@ func TestMobileConversationsAreServedAsTheMobileView(t *testing.T) {
 		body := device.Body.String()
 		if device.Code != http.StatusOK || device.Header().Get("Cache-Control") != "no-store" || !strings.Contains(body, tc.want) {
 			t.Fatalf("device %s = %d %s", tc.target, device.Code, body)
+		}
+		if tc.target == "/v1/conversations/p1" && (!strings.Contains(body, `"asks_questions":true`) || !strings.Contains(body, `"messenger":"project"`)) {
+			t.Fatal(body)
 		}
 		for _, marker := range []string{mobileSecret, "/workspace/attachments", "execution_id", "native_conversation_id", "active_tools", "inbox",
 			"usage_totals", "integration", "Attached files"} {
@@ -200,6 +205,7 @@ type secretSessions struct{ session.Repository }
 func secretSession() session.Record {
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 	return session.Record{ID: "s1", OwnerID: auth.OwnerID, Title: "Title", Status: session.StateReady, CreatedAt: now, UpdatedAt: now,
+		Environment:    &environment.Resolution{BaseImage: mobileSecret, Services: []environment.Service{{ID: "mongo", Version: "8", Image: mobileSecret}}},
 		RepositoryPath: "group/" + mobileSecret + "/../x", Failure: mobileSecret, APIConnectionIDs: []string{mobileSecret},
 		InitialTerminal: &session.InitialTerminalIntent{Argv: []string{"sh", "-c", mobileSecret}, WorkingDir: "/" + mobileSecret,
 			Environment: []string{"TOKEN=" + mobileSecret}}}
@@ -234,6 +240,9 @@ func TestMobileSessionsAreServedAsTheMobileView(t *testing.T) {
 		if strings.Contains(body, mobileSecret) || strings.Contains(body, "initial_terminal") || strings.Contains(body, "api_connection_ids") ||
 			!strings.Contains(body, `"id":"s1"`) || !strings.Contains(body, `"tools":[]`) {
 			t.Fatalf("device %s = %s", target, body)
+		}
+		if strings.Contains(body, `"state":"preparing"`) != (target == "/v1/sessions/s1") {
+			t.Fatalf("unexpected service details: %s", body)
 		}
 		for name, r := range map[string]*http.Request{
 			"browser": withBrowser(httptest.NewRequest(http.MethodGet, target, nil), f.browser, false),

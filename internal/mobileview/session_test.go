@@ -259,3 +259,80 @@ func TestCloseCheckIsBoundedAndKeepsTheVerdict(t *testing.T) {
 		t.Fatalf("stored truncation = %+v", last)
 	}
 }
+
+func TestRenamePermissionMatchesInSessionAndCard(t *testing.T) {
+	record := session.Record{LaunchMode: session.LaunchHeadless}
+	check := func(want bool) {
+		t.Helper()
+		if FromSession(record, false).CanRename != want || NewSessionBase(record).Card(SessionLive{}).CanRename != want {
+			t.Fatalf("rename permission for %s, want %t", record.Status, want)
+		}
+	}
+	for _, state := range []session.State{session.StateProvisioning, session.StateRunning, session.StateReady, session.StateIncompatible, session.StateFailed} {
+		record.Status = state
+		check(true)
+	}
+	record.CleanupPending = true
+	check(true)
+	record.CleanupPending = false
+	record.Lifecycle.PendingDelete = &session.DeleteIntent{}
+	check(false)
+	record.Lifecycle = session.Lifecycle{Delete: &session.DeleteLifecycle{}}
+	check(false)
+	record.Lifecycle = session.Lifecycle{}
+	for _, state := range []session.State{session.StateCheckingClose, session.StateDeleting, session.StateDeleted} {
+		record.Status = state
+		check(false)
+	}
+	record.Status, record.LaunchMode = session.StateReady, session.LaunchInteractive
+	check(false)
+}
+
+func TestDetailedSessionAllowlistAndWorkspaceChanges(t *testing.T) {
+	r := secretRecord()
+	r.RepositoryWebURL, r.CheckoutBranch, r.CheckoutCommit = "https://example.com/group/repo", "main", strings.Repeat("b", 64)
+	r.Tools[0].FullAccess = true
+	r.Environment.Tools = []environment.Tool{{ID: "node", Version: "24", SourceIdentity: secret}}
+	r.Environment.Services = []environment.Service{{ID: "mongo", Version: "8", MongoMode: "replica_set", Image: secret}}
+	r.Environment.Browser = &environment.BrowserChoice{ID: "chromium", Version: "141", Integrity: secret}
+	r.Environment.ValidUntil = r.CreatedAt
+	view := DetailedSession(r, true)
+	if strings.Contains(encoded(t, view), secret) || view.RepositoryWebURL != r.RepositoryWebURL || view.CheckoutBranch != "main" || view.CheckoutCommit != r.CheckoutCommit || !view.Tools[0].FullAccess {
+		t.Fatalf("session details = %s", encoded(t, view))
+	}
+	env := view.Environment
+	if env == nil || len(env.Tools) != 1 || len(env.Services) != 1 || env.Services[0].State != "ready" || env.Browser == nil {
+		t.Fatalf("environment = %+v", env)
+	}
+	for _, tc := range []struct {
+		value any
+		want  string
+	}{
+		{view, "active_executions checkout_branch checkout_commit created_at display_title environment id launch_mode profile_id provisioning ready_for_work recap recovery repository_id repository_web_url runtime_reachable status title tools updated_at view_revision"},
+		{view.Tools[0], "full_access name version"},
+		{env, "browser services tools"},
+		{env.Tools[0], "id version"},
+		{env.Services[0], "id mongo_mode state version"},
+		{env.Browser, "id version"},
+	} {
+		if got := strings.Join(keys(t, tc.value), " "); got != tc.want {
+			t.Fatalf("fields = %s, want %s", got, tc.want)
+		}
+	}
+	for _, report := range []bool{false, true} {
+		base := FromSession(r, report)
+		if base.Environment != nil || base.Tools[0].FullAccess || base.CheckoutCommit != "" || base.CheckoutBranch != "" || base.RepositoryWebURL != "" {
+			t.Fatal("details escaped the single session read")
+		}
+	}
+	before := NewSessionBase(r)
+	r.Services[0].State = "degraded"
+	after := NewSessionBase(r)
+	card := before.Card(SessionLive{})
+	if before.Fingerprint(card) == after.Fingerprint(card) || strings.Contains(encoded(t, card), "environment") {
+		t.Fatal("service changes must refresh the card without sending the environment")
+	}
+	if got := encoded(t, DetailedSession(session.Record{ID: "old"}, true)); strings.Contains(got, "environment") || strings.Contains(got, "checkout_") {
+		t.Fatal(got)
+	}
+}

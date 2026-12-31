@@ -34,6 +34,9 @@ func TestSessionPresentationFollowsTheOrder(t *testing.T) {
 		return r
 	}
 	failed := with(func(r *session.Record) { r.Status = session.StateFailed; r.RuntimeReachable = false })
+	setupFailed := with(func(r *session.Record) {
+		r.Lifecycle.ProjectPreparation = &projectsetup.Preparation{State: "failed"}
+	})
 	incompatible := with(func(r *session.Record) {
 		r.Status = session.StateIncompatible
 		r.Incompatibility = &session.IncompatibilityProjection{ReasonCode: "runtime_contract"}
@@ -60,6 +63,8 @@ func TestSessionPresentationFollowsTheOrder(t *testing.T) {
 			r.Incompatibility = &session.IncompatibilityProjection{ReasonCode: "runtime_contract"}
 		}), SessionLive{}, Presentation{State: "error", Code: "unavailable_after_update"}},
 		{"failed", failed, SessionLive{}, Presentation{State: "error", Code: "failed"}},
+		{"project preparation failed", setupFailed, SessionLive{}, Presentation{State: "error", Code: "failed"}},
+		{"requested deletion after failed preparation", requested(setupFailed), SessionLive{}, Presentation{State: "ended", Code: "closing"}},
 		{"provisioning", with(func(r *session.Record) { r.Status = session.StateProvisioning }), SessionLive{}, Presentation{State: "starting", Code: "preparing"}},
 		{"unknown future status", with(func(r *session.Record) { r.Status = "hibernating" }), SessionLive{Working: &yes}, Presentation{State: "unknown", Code: "status_unavailable"}},
 		{"headless runtime unreachable", with(func(r *session.Record) { r.RuntimeReachable = false }), SessionLive{Working: &yes}, Presentation{State: "unknown", Code: "status_unavailable", Live: true}},
@@ -93,6 +98,17 @@ func TestSessionPresentationFollowsTheOrder(t *testing.T) {
 				t.Fatalf("presentation = %s, want %s", encoded(t, got), encoded(t, tc.want))
 			}
 		})
+	}
+}
+
+func TestProjectPreparationReasons(t *testing.T) {
+	for reason, want := range map[string]string{"EACCES": "setup_permission_denied", "ENOSPC": "setup_disk_full", "EIO": UnknownCode} {
+		record := readyHeadless()
+		record.Provisioning = &session.ProvisioningProjection{State: "failed", ReasonCode: reason}
+		card, full := NewSessionBase(record).Card(SessionLive{}), FromSession(record, true)
+		if card.Provisioning.ReasonCode != want || full.Provisioning.ReasonCode != want || Code(reason) != UnknownCode {
+			t.Fatalf("%s: card %q, session %q, general code %q", reason, card.Provisioning.ReasonCode, full.Provisioning.ReasonCode, Code(reason))
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/recap"
 	"github.com/koltsovdev/pandbox/internal/session"
 	"github.com/koltsovdev/pandbox/internal/terminal"
@@ -55,6 +56,14 @@ func registerRecapDefaults(mux routes, auth authAPI, store RecapDefaultsStore) {
 		}
 		setting.respond(w, r, saved, err)
 	}, setting.respond)
+}
+
+func (api sessionAPI) patchSession(w http.ResponseWriter, r *http.Request, owner string) {
+	if _, call := mobileCaller(r); call == mobileCallVerified {
+		api.renameSession(w, r, owner)
+		return
+	}
+	api.updateSession(w, r, owner)
 }
 
 // updateSession routes a session PATCH to its one operation: a body with a
@@ -150,21 +159,29 @@ func (api sessionAPI) renameSession(w http.ResponseWriter, r *http.Request, owne
 	if !api.writeOriginAllowed(w, r) {
 		return
 	}
-	var patch struct {
-		Title    json.RawMessage `json:"title"`
-		Enabled  json.RawMessage `json:"recap_enabled"`
-		Revision json.RawMessage `json:"expected_revision"`
-	}
+	var patch map[string]json.RawMessage
 	outcome = "invalid_patch"
 	if !decodeJSON(w, r, &patch) {
 		return
 	}
 	var title string
-	if patch.Enabled != nil || patch.Revision != nil || json.Unmarshal(patch.Title, &title) != nil {
+	if len(patch) != 1 || json.Unmarshal(patch["title"], &title) != nil {
 		writeAPIError(w, http.StatusBadRequest, "invalid_request", "A rename requires only a session title")
 		return
 	}
+	principal, call := mobileCaller(r)
+	if call == mobileCallVerified {
+		if refusal := api.auth.recheckDevice(r, principal); refusal != nil {
+			outcome = "device_refused"
+			refusal.write(w)
+			return
+		}
+	}
 	record, err := api.service.Rename(r.Context(), owner, r.PathValue("id"), title)
+	var result any = record
+	if call == mobileCallVerified {
+		result = mobileview.FromSession(record, false)
+	}
 	switch {
 	case errors.Is(err, session.ErrInvalidTitle):
 		outcome = "invalid_title"
@@ -178,7 +195,7 @@ func (api sessionAPI) renameSession(w http.ResponseWriter, r *http.Request, owne
 	case errors.Is(err, session.ErrRenameSuperseded):
 		outcome = "superseded"
 		api.invalidateWorkspace(owner)
-		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": "session_rename_superseded", "message": "A newer rename replaced this name"}, "session": record})
+		writeJSON(w, http.StatusConflict, map[string]any{"error": map[string]string{"code": "session_rename_superseded", "message": "A newer rename replaced this name"}, "session": result})
 	case err != nil:
 		outcome = "unavailable"
 		logRequestError(r, "rename session", err)
@@ -190,7 +207,7 @@ func (api sessionAPI) renameSession(w http.ResponseWriter, r *http.Request, owne
 	default:
 		outcome = "renamed"
 		api.invalidateWorkspace(owner)
-		writeJSON(w, http.StatusOK, map[string]any{"session": record})
+		writeJSON(w, http.StatusOK, map[string]any{"session": result})
 	}
 }
 

@@ -33,7 +33,7 @@ func TestMobileConfigIsPublicAndMinimal(t *testing.T) {
 	if plain.Code != http.StatusOK || plain.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("config = %d %v", plain.Code, plain.Header())
 	}
-	want := `{"mobile_access":{"available":true,"merge_undo":true,"question_undo":true,"two_step_login":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
+	want := `{"mobile_access":{"available":true,"merge_undo":true,"question_undo":true,"sandbox_details":true,"two_step_login":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
 	if got, _ := json.Marshal(decodeBody(t, plain)); string(got) != want {
 		t.Fatalf("config body = %s, want %s", got, want)
 	}
@@ -54,7 +54,7 @@ func TestMobileConfigIsPublicAndMinimal(t *testing.T) {
 	}
 
 	insecure := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.PublicOrigin = "http://pandbox.example" })
-	want = `{"mobile_access":{"available":false,"merge_undo":true,"question_undo":true,"two_step_login":true,"unavailable_reason":"https_origin_required"},"product":"pandbox","supported_mobile_api_versions":[1]}`
+	want = `{"mobile_access":{"available":false,"merge_undo":true,"question_undo":true,"sandbox_details":true,"two_step_login":true,"unavailable_reason":"https_origin_required"},"product":"pandbox","supported_mobile_api_versions":[1]}`
 	if got, _ := json.Marshal(decodeBody(t, insecure.serve(httptest.NewRequest(http.MethodGet, mobileConfigPath, nil)))); string(got) != want {
 		t.Fatalf("config without HTTPS = %s", got)
 	}
