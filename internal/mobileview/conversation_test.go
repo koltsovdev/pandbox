@@ -153,6 +153,49 @@ func TestMessageTextIsTheUsers(t *testing.T) {
 	}
 }
 
+func TestParticipantAgentMatchesCurrentProcess(t *testing.T) {
+	p := conversationFixture().Snapshot().Participants[0]
+	requested := SessionAgent{Kind: p.Agent.Kind, Model: p.Agent.Model, Effort: p.Agent.Effort}
+	current := SessionAgent{Kind: "codex", Model: "gpt-5.5", Effort: "medium"}
+	p.Selection = &conversation.RunningSelection{Generation: p.Generation, ExecutionID: p.ExecutionID,
+		Selection: conversation.Selection{Model: current.Model, Effort: current.Effort}}
+	if got := participantAgent(p); got != current {
+		t.Errorf("participant execution: got %+v, want %+v", got, current)
+	}
+	p.Process = &conversation.ProcessInfo{Generation: p.Generation, ExecutionID: "new-run"}
+	if got := participantAgent(p); got != requested {
+		t.Errorf("previous execution: got %+v, want %+v", got, requested)
+	}
+	p.Selection.ExecutionID = p.Process.ExecutionID
+	if got := participantAgent(p); got != current {
+		t.Errorf("process execution: got %+v, want %+v", got, current)
+	}
+	p.Selection.Generation--
+	if got := participantAgent(p); got != requested {
+		t.Errorf("previous generation: got %+v, want %+v", got, requested)
+	}
+}
+
+func TestConversationContextFollowsCodexModelChange(t *testing.T) {
+	c := conversationFixture()
+	p := &c.Participants[0]
+	model, effort := "gpt-5.5", "medium"
+	p.Confirmed = conversation.Confirmation{Model: &model, Effort: &effort}
+	p.Context = &execution.ClaudeContext{Model: p.Spec.Model, Used: 100}
+	primary := FromConversation(c, "").Participants[0]
+	want := SessionAgent{Kind: "codex", Model: model, Effort: effort}
+	if primary.Agent != want {
+		t.Fatalf("agent = %+v, want %+v", primary.Agent, want)
+	}
+	if primary.Context != nil {
+		t.Errorf("previous model usage = %+v", primary.Context)
+	}
+	p.Context = &execution.ClaudeContext{Model: model, Used: 200}
+	if got := FromConversation(c, "").Participants[0].Context; got == nil || got.Used != 200 {
+		t.Errorf("current model usage = %+v", got)
+	}
+}
+
 func TestConversationContextMeasurement(t *testing.T) {
 	window, threshold, limit, zero := int64(200000), int64(160000), int64(120000), int64(0)
 	for _, tc := range []struct {
@@ -163,11 +206,12 @@ func TestConversationContextMeasurement(t *testing.T) {
 		{"absent", nil, "null"},
 		{"unknown", &execution.ClaudeContext{Used: -1}, "null"},
 		{"measured zero", &execution.ClaudeContext{Used: 0}, `{"used":0}`},
-		{"above limit", &execution.ClaudeContext{Used: 180000, Limit: &limit, PercentageBase: "threshold", Threshold: &threshold, Window: &window}, `{"used":180000,"limit":120000}`},
-		{"threshold", &execution.ClaudeContext{Used: 1, PercentageBase: "threshold", Threshold: &threshold, Window: &window}, `{"used":1,"limit":160000}`},
+		{"above limit", &execution.ClaudeContext{Used: 180000, Limit: &limit, PercentageBase: "threshold", Threshold: &threshold, Window: &window}, `{"used":180000,"limit":120000,"percentage_base":"threshold"}`},
+		{"threshold", &execution.ClaudeContext{Used: 1, PercentageBase: "threshold", Threshold: &threshold, Window: &window}, `{"used":1,"limit":160000,"percentage_base":"threshold"}`},
 		{"missing threshold", &execution.ClaudeContext{Used: 1, PercentageBase: "threshold", Window: &window}, `{"used":1}`},
-		{"window", &execution.ClaudeContext{Used: 1, Threshold: &threshold, Window: &window}, `{"used":1,"limit":200000}`},
-		{"nonpositive", &execution.ClaudeContext{Used: 1, Limit: &zero, Window: &window}, `{"used":1}`},
+		{"window", &execution.ClaudeContext{Used: 1, PercentageBase: "window", Threshold: &threshold, Window: &window}, `{"used":1,"limit":200000,"percentage_base":"window"}`},
+		{"unknown base", &execution.ClaudeContext{Used: 1, PercentageBase: "other", Window: &window}, `{"used":1,"limit":200000}`},
+		{"nonpositive", &execution.ClaudeContext{Used: 1, Limit: &zero, PercentageBase: "window", Window: &window}, `{"used":1}`},
 	} {
 		c := conversationFixture()
 		c.Participants[0].Context = tc.measurement

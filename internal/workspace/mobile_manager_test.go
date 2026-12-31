@@ -144,13 +144,12 @@ func TestMobileAndWebChangesStayApart(t *testing.T) {
 			})
 			s.manager.Invalidate("owner")
 			s.flush()
-			if web := available(t, browser); len(web) != 0 {
-				t.Fatalf("service control reached the web: %s", payloads(web))
-			}
-			frames := numbered(decodeMobile(t, available(t, device)))
-			if len(frames) != 1 || frames[0].Kind != "session" || frames[0].ID != "headless" ||
-				strings.Contains(string(frames[0].Data), `"service_controlled"`) != controlled {
-				t.Fatalf("service_controlled=%v: %+v", controlled, frames)
+			for _, stream := range []*Subscription{browser, device} {
+				msg := nextSessionUpsert(t, stream)
+				flag, present := msg.Data.(map[string]any)["service_controlled"]
+				if msg.ID != "headless" || present != controlled || present && flag != true {
+					t.Fatalf("service_controlled=%v: %+v", controlled, msg)
+				}
 			}
 		}
 

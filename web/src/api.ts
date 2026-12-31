@@ -636,6 +636,9 @@ export interface Session {
   last_activity_at?: string;
   /** Its agent can put questions to the user. */
   asks_questions?: boolean;
+  /** A program controls the latest conversation, even if it has ended.
+   * Before the first chat, this marks a headless sandbox created through the API. */
+  service_controlled?: boolean;
   open_questions?: number[];
   execution_observation?: ExecutionObservation | null;
   recap?: { summary: string; updated_at: string };

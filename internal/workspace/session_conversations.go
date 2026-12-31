@@ -69,7 +69,7 @@ func applySessionConversations(snapshot *Snapshot, previous Snapshot, pending <-
 		read.values = make(map[string]SessionConversation, len(previous.Sessions))
 		for _, old := range previous.Sessions {
 			value := SessionConversation{Mode: old.SessionMode, Integration: old.SessionIntegration, AsksQuestions: old.AsksQuestions,
-				OpenQuestions: old.OpenQuestions, ServiceControlled: old.serviceControlled}
+				OpenQuestions: old.OpenQuestions, ServiceControlled: old.ServiceControlled}
 			if old.LastActivityAt != nil {
 				value.ActivityAt = *old.LastActivityAt
 			}
@@ -100,7 +100,7 @@ func applySessionConversation(value *Session, read sessionConversationRead) {
 		}
 	}
 	metadata, found := read.values[value.ID]
-	value.serviceControlled = metadata.ServiceControlled
+	value.ServiceControlled = metadata.ServiceControlled
 	value.LastActivityAt, value.AsksQuestions, value.OpenQuestions = nil, metadata.AsksQuestions, metadata.OpenQuestions
 	if found {
 		value.SessionMode = metadata.Mode
@@ -110,6 +110,7 @@ func applySessionConversation(value *Session, read sessionConversationRead) {
 		}
 	} else if read.err == nil {
 		// Standalone headless sandboxes can exist without a conversation.
+		value.ServiceControlled = value.creationOrigin == session.CreationOriginAPI
 		value.SessionMode = SessionModeSolo
 		value.SessionIntegration = chatintegrations.IntegrationAPI
 	}

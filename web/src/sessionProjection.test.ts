@@ -14,13 +14,17 @@ it('fences late Ready and stop completion behind retained/deleting revisions', (
 });
 
 it('keeps sidebar conversation metadata across REST updates and accepts new workspace metadata', () => {
-  const existing = { id: 'one', status: 'ready', session_mode: 'pair', session_integration: 'telegram',
-    last_activity_at: '2026-11-22T14:00:00Z' } as Session;
-  const rest = { id: 'one', status: 'ready', view_revision: 2 } as Session;
+  const base = { id: 'one', display_title: 'Review', created_at: '2026-11-22T13:00:00Z', capabilities: [] };
+  const existing: Session = { ...base, status: 'ready', session_mode: 'pair', session_integration: 'telegram',
+    last_activity_at: '2026-11-22T14:00:00Z', conversation_activity: { working: true }, service_controlled: true };
+  const rest: Session = { ...base, status: 'deleting', view_revision: 2 };
   const merged = mergeSessionProjection(existing, rest);
   expect(merged).toMatchObject({ session_mode: 'pair', session_integration: 'telegram', last_activity_at: existing.last_activity_at, view_revision: 2 });
-  const solo = { ...rest, session_mode: 'solo', session_integration: 'unknown' } as const;
-  expect(mergeSessionProjection(merged, solo)).toBe(solo);
+  expect(merged).toMatchObject({ status: 'deleting', service_controlled: true });
+  const solo = { ...rest, session_mode: 'solo', session_integration: 'unknown', conversation_activity: null } as const;
+  const updated = mergeSessionProjection(merged, solo);
+  expect(updated).toBe(solo);
+  expect(updated.service_controlled).toBeUndefined();
 });
 
 

@@ -24,14 +24,15 @@ func TestMobileConversationContextGET(t *testing.T) {
 		}
 		return w.Body.String()
 	}
-	if body := get(); !strings.Contains(body, `"context":{"used":64000,"limit":200000}`) || strings.Contains(body, "percentage_base") {
+	const windowContext = `"context":{"used":64000,"limit":200000,"percentage_base":"window"}`
+	if body := get(); !strings.Contains(body, windowContext) {
 		t.Fatal(body)
 	}
 	// The latest count survives a new generation. A compaction ID
 	// alone cannot tell whether the count preceded compaction.
 	p.Generation++
 	p.Compacts = []string{"compact"}
-	if body := get(); !strings.Contains(body, `"context":{"used":64000,"limit":200000}`) {
+	if body := get(); !strings.Contains(body, windowContext) {
 		t.Fatal(body)
 	}
 	// An idle participant can still hold the previous model's measurement.
