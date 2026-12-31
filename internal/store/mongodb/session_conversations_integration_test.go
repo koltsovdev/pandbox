@@ -37,8 +37,9 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 		if reason == "not_admitted" {
 			value.Status = conversation.StatusFailed
 		}
-		if id == "plain-api" {
-			value.Status, value.OpenSession, value.ServiceControlled = conversation.StatusActive, session, true
+		if id == "plain-api" || id == "ordinary" {
+			value.Status, value.OpenSession = conversation.StatusActive, session
+			value.ServiceControlled = id == "plain-api"
 		}
 		if ok, err := store.InsertConversation(t.Context(), value); err != nil || !ok {
 			t.Fatalf("insert %s: %v %v", id, ok, err)
@@ -98,7 +99,12 @@ func TestSessionConversationsBatchProjectsLatestOwnerConversation(t *testing.T) 
 		t.Fatalf("stop controlled conversation: %v %v", ok, err)
 	}
 	got, err = store.SessionConversations(t.Context(), "owner", []string{"api"}, links)
-	if err != nil || got["api"].Mode != "solo" || got["api"].ServiceControlled {
+	if err != nil || got["api"].Mode != "solo" || !got["api"].ServiceControlled || got["api"].Work != nil {
 		t.Fatalf("ended conversation = %+v, err = %v", got, err)
+	}
+	create("ordinary", "api", "owner", "", 3*time.Second, false)
+	got, err = store.SessionConversations(t.Context(), "owner", []string{"api"}, links)
+	if err != nil || got["api"].ServiceControlled || got["api"].Work == nil {
+		t.Fatalf("new ordinary conversation = %+v, err = %v", got, err)
 	}
 }

@@ -499,6 +499,9 @@ paths:
         asks_questions is true when the sandbox's latest conversation was created with questions to the user. open_questions
         lists the numbers of the open cards of its open conversation: questions, and merge requests that wait for a decision.
         Both are omitted when false or empty. Read GET /v1/questions again when open_questions changes.
+        service_controlled is present only when true. It identifies a sandbox whose latest visible
+        conversation is managed by a program, even after that conversation ends.
+        Before the first conversation, it identifies a headless sandbox created through the API.
         Headless session resources may include session_integration (api,
         mattermost, telegram, none, or unknown). API requires a recorded API
         creation origin. None means there is no verified messenger link and
@@ -559,8 +562,10 @@ paths:
         chat_available, presentation, provisioning, recovery, incompatibility,
         current_deletion and last_deletion_result; the details are read with
         GET /v1/sessions/{id}. The optional service_controlled flag is present
-        only when true, meaning a program controls the open conversation and
-        ordinary messages are not accepted. presentation is the server's meaning of the
+        only when true, meaning a program manages the latest visible conversation,
+        even after it ends. Before the first conversation, it is present for headless
+        sandboxes created through the API. The conversation's actions.can_send and actions.send_blocked
+        describe current message availability. presentation is the server's meaning of the
         state: state (error, ended, starting, unknown, working, idle), code
         (unavailable_after_update, closing, deleted, failed, preparing,
         status_unavailable, termination_unconfirmed, stopping, working, idle),
@@ -7194,6 +7199,9 @@ components:
               role: { type: string, enum: [primary, peer] }
               agent:
                 type: object
+                description: >-
+                  The participant's agent kind and the model and effort selected for its current process.
+                  Falls back to the requested model and effort when no selection matches the current generation and execution.
                 required: [kind, model, effort]
                 properties:
                   kind: { type: string }
@@ -7220,6 +7228,12 @@ components:
                       The denominator displayed by the web header. Use the provider limit when present.
                       Otherwise use the compaction threshold when percentage_base is threshold, or the
                       context window for any other base. Omitted when unknown or nonpositive.
+                  percentage_base:
+                    type: string
+                    enum: [window, threshold]
+                    description: >-
+                      Identifies the model context window (window) or the compaction threshold (threshold).
+                      Omitted when limit is absent or the basis is unknown.
               turn:
                 type: object
                 required: [id]

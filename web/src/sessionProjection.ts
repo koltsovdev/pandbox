@@ -18,7 +18,11 @@ export function mergeSessionProjection(existing: Session | undefined, incoming: 
     incoming = { ...incoming, session_integration: existing.session_integration };
   }
   if (incoming.conversation_activity === undefined && existing.conversation_activity !== undefined) {
-    incoming = { ...incoming, asks_questions: existing.asks_questions, open_questions: existing.open_questions, conversation_activity: existing.conversation_activity, execution_observation: existing.execution_observation };
+    incoming = {
+      ...incoming, service_controlled: existing.service_controlled,
+      asks_questions: existing.asks_questions, open_questions: existing.open_questions,
+      conversation_activity: existing.conversation_activity, execution_observation: existing.execution_observation,
+    };
   }
   if ((incoming.agent_selection_revision ?? 0) < (existing.agent_selection_revision ?? 0)) {
     return {

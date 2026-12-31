@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
+	"github.com/koltsovdev/pandbox/internal/execution"
 )
 
 // Conversation is the only form in which a conversation's state reaches a
@@ -43,21 +44,31 @@ type ConversationParticipant struct {
 	CanCancel   bool                 `json:"can_cancel"`
 }
 
-// ConversationContext has just the numbers the web header displays.
-// Limit can be the compaction threshold rather than the model window.
-type ConversationContext struct {
-	Used  int64  `json:"used"`
-	Limit *int64 `json:"limit,omitempty"`
+func participantAgent(p conversation.ParticipantSnapshot) SessionAgent {
+	agent := SessionAgent{Kind: p.Agent.Kind, Model: p.Agent.Model, Effort: p.Agent.Effort}
+	executionID := p.ExecutionID
+	if p.Process != nil {
+		executionID = p.Process.ExecutionID
+	}
+	if s := p.Selection; s != nil && s.Generation == p.Generation && s.ExecutionID == executionID {
+		agent.Model, agent.Effort = s.Model, s.Effort
+	}
+	return agent
 }
 
-func participantContext(p conversation.ParticipantSnapshot) *ConversationContext {
-	value := p.Context
+// ConversationContext reports token usage and the basis of the displayed limit.
+type ConversationContext struct {
+	Used           int64  `json:"used"`
+	Limit          *int64 `json:"limit,omitempty"`
+	PercentageBase string `json:"percentage_base,omitempty"`
+}
+
+func participantContext(agent SessionAgent, value *execution.ClaudeContext) *ConversationContext {
 	if value == nil || value.Used < 0 {
 		return nil
 	}
-	// The device displays the requested model. Drop a known mismatch
-	// for Codex. Claude can report a resolved name for a requested alias.
-	if p.Agent.Kind == "codex" && value.Model != "" && p.Agent.Model != "" && value.Model != p.Agent.Model {
+	// Claude can report a resolved name for a requested alias.
+	if agent.Kind == "codex" && value.Model != "" && agent.Model != "" && value.Model != agent.Model {
 		return nil
 	}
 	limit := value.Limit
@@ -71,7 +82,11 @@ func participantContext(p conversation.ParticipantSnapshot) *ConversationContext
 	if limit != nil && *limit <= 0 {
 		limit = nil
 	}
-	return &ConversationContext{Used: value.Used, Limit: limit}
+	view := &ConversationContext{Used: value.Used, Limit: limit}
+	if limit != nil && (value.PercentageBase == "window" || value.PercentageBase == "threshold") {
+		view.PercentageBase = value.PercentageBase
+	}
+	return view
 }
 
 type ConversationTurn struct {
@@ -112,8 +127,9 @@ func FromConversation(c conversation.Conversation, linkedChat string) Conversati
 	// not service controlled, and the participant is not stopped.
 	open := view.Status == string(conversation.StatusActive) || view.Status == string(conversation.StatusProvisioning)
 	for _, p := range snapshot.Participants {
-		participant := ConversationParticipant{Role: string(p.Role), Agent: SessionAgent{Kind: p.Agent.Kind, Model: p.Agent.Model, Effort: p.Agent.Effort},
-			State: string(p.State), StateReason: Code(p.StateReason), Generation: p.Generation, Waiting: p.Waiting != nil, Context: participantContext(p),
+		agent := participantAgent(p)
+		participant := ConversationParticipant{Role: string(p.Role), Agent: agent,
+			State: string(p.State), StateReason: Code(p.StateReason), Generation: p.Generation, Waiting: p.Waiting != nil, Context: participantContext(agent, p.Context),
 			CanSend: open && !snapshot.ServiceControlled && p.State != conversation.AgentStopped}
 		if p.Stream != nil {
 			participant.Connection = Code(p.Stream.State)

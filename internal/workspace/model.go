@@ -42,7 +42,7 @@ type SessionConversation struct {
 	ActivityAt        time.Time
 	Integration       chatintegrations.ConversationIntegration
 	Work              *conversation.WorkSummary // absent when no conversation is open
-	ServiceControlled bool                      // only for the open conversation
+	ServiceControlled bool                      // the latest conversation, even after it ends
 	// AsksQuestions: the latest conversation was created with questions to
 	// the user. OpenQuestions are the numbers of the open ones.
 	AsksQuestions bool
@@ -120,6 +120,9 @@ type CodexConnectionStatus struct {
 type Session struct {
 	SessionIntegration chatintegrations.ConversationIntegration `json:"session_integration,omitempty"`
 	creationOrigin     session.CreationOrigin
+	// ServiceControlled follows the latest conversation, even after it ends.
+	// Before the first chat it marks a headless sandbox created through the API.
+	ServiceControlled bool `json:"service_controlled,omitempty"`
 
 	SessionMode            string                             `json:"session_mode,omitempty"`
 	ConversationActivity   *ConversationActivity              `json:"conversation_activity"`
@@ -164,8 +167,7 @@ type Session struct {
 	// Retain the input for rebinding on an independent conversation delta.
 	executionObservation *appRuntime.ExecutionObservation
 	// mobile is the stored part of the session's mobile card.
-	mobile            *mobileview.SessionBase
-	serviceControlled bool
+	mobile *mobileview.SessionBase
 }
 
 // InitialTerminal is intentionally a lifecycle reference, not the accepted

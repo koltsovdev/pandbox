@@ -93,7 +93,11 @@ func TestInventoryReadsConversationMetadataInOneOwnerBatch(t *testing.T) {
 		if owner != "owner" || !slices.Equal(ids, []string{"pair", "standalone"}) {
 			t.Errorf("unexpected batch %q %v", owner, ids)
 		}
-		return map[string]SessionConversation{"pair": {Mode: "pair", ActivityAt: at, Integration: chatintegrations.IntegrationMattermost, AsksQuestions: true, OpenQuestions: []int64{17}}}, readErr
+		if readErr != nil {
+			return nil, readErr
+		}
+		return map[string]SessionConversation{"pair": {Mode: "pair", ActivityAt: at, Integration: chatintegrations.IntegrationMattermost,
+			ServiceControlled: true, AsksQuestions: true, OpenQuestions: []int64{17}}}, nil
 	}}}
 	assertMetadata := func(snapshot Snapshot, err error) {
 		t.Helper()
@@ -106,6 +110,9 @@ func TestInventoryReadsConversationMetadataInOneOwnerBatch(t *testing.T) {
 		}
 		if !pair.AsksQuestions || !slices.Equal(pair.OpenQuestions, []int64{17}) || standalone.AsksQuestions || standalone.OpenQuestions != nil {
 			t.Errorf("questions = %+v, %+v", pair, standalone)
+		}
+		if !pair.ServiceControlled || !standalone.ServiceControlled || terminal.ServiceControlled {
+			t.Errorf("service control = %+v", snapshot.Sessions)
 		}
 		if standalone.SessionIntegration != chatintegrations.IntegrationAPI || terminal.SessionIntegration != "" {
 			t.Errorf("integration without a conversation: standalone = %q, terminal = %q", standalone.SessionIntegration, terminal.SessionIntegration)
@@ -137,6 +144,10 @@ func TestHeadlessSandboxIntegrationUsesCreationOriginAcrossLinkChanges(t *testin
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			value := projectSession(session.Record{ID: "sandbox", LaunchMode: session.LaunchHeadless, CreationOrigin: tc.origin})
+			applySessionConversation(&value, sessionConversationRead{})
+			if value.ServiceControlled != (tc.origin == session.CreationOriginAPI) {
+				t.Errorf("service control before the first conversation = %v", value.ServiceControlled)
+			}
 			for _, step := range []struct {
 				name  string
 				links chatintegrations.ConversationLinks
@@ -148,6 +159,9 @@ func TestHeadlessSandboxIntegrationUsesCreationOriginAcrossLinkChanges(t *testin
 			} {
 				metadata := SessionConversation{Mode: SessionModeSolo, Integration: step.links.Integration("conversation")}
 				applySessionConversation(&value, sessionConversationRead{values: map[string]SessionConversation{value.ID: metadata}})
+				if value.ServiceControlled {
+					t.Errorf("%s: ordinary conversation marked as service controlled", step.name)
+				}
 				if value.SessionIntegration != step.want {
 					t.Errorf("%s: integration = %q, want %q", step.name, value.SessionIntegration, step.want)
 				}
