@@ -2,15 +2,21 @@ import { APIError, type QuestionForm } from "../../api";
 import { formatNumber } from "../../ui/formatNumber";
 import { isAuthInterruption, resourceError } from "../auth/authOutcome";
 
-/** V1 stores an answer of at most this many bytes with its question. */
+/** Older servers omit answer_max_chars and count UTF-8 bytes. */
 const answerByteLimit = 4096;
+const showRemainingAt = 0.8;
 const encoder = new TextEncoder();
 
 /** What is left of the limit, in characters of this text; undefined while the limit is far. */
-export function answerRoom(text: string): number | undefined {
+export function answerRoom(text: string, maxChars?: number): number | undefined {
   const trimmed = text.trim();
+  if (maxChars !== undefined) {
+    if (trimmed.length < maxChars * showRemainingAt) return;
+    const count = Array.from(trimmed).length;
+    return count < maxChars * showRemainingAt ? undefined : maxChars - count;
+  }
   const bytes = encoder.encode(trimmed).length;
-  if (bytes < answerByteLimit * .8) return;
+  if (bytes < answerByteLimit * showRemainingAt) return;
   const room = (answerByteLimit - bytes) * trimmed.length / bytes;
   return room < 0 ? Math.floor(room) : Math.trunc(room);
 }

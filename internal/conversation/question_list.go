@@ -39,10 +39,11 @@ type QuestionView struct {
 
 // QuestionList is what the owner's Questions page shows.
 type QuestionList struct {
-	ServerTime string         `json:"server_time"`
-	Pending    []QuestionView `json:"pending"`
-	Open       []QuestionView `json:"open"`
-	Closed     []QuestionView `json:"closed"`
+	AnswerMaxChars int            `json:"answer_max_chars"`
+	ServerTime     string         `json:"server_time"`
+	Pending        []QuestionView `json:"pending"`
+	Open           []QuestionView `json:"open"`
+	Closed         []QuestionView `json:"closed"`
 	// Merges are the merge requests that wait for a decision. A page from
 	// before them would take a card without options for a broken question.
 	Merges []QuestionView `json:"merges"`
@@ -53,7 +54,7 @@ type QuestionList struct {
 // then the others, each group oldest first; the closed ones newest first. A
 // question closed by its conversation ending is listed only for a failed answer.
 func (s *Service) Questions(ctx context.Context, ownerID string) (QuestionList, error) {
-	list := QuestionList{Pending: []QuestionView{}, Open: []QuestionView{}, Closed: []QuestionView{}, Merges: []QuestionView{}}
+	list := QuestionList{AnswerMaxChars: maxMessageChars, Pending: []QuestionView{}, Open: []QuestionView{}, Closed: []QuestionView{}, Merges: []QuestionView{}}
 	if s.questions == nil {
 		list.ServerTime = QuestionTime(s.now())
 		return list, nil

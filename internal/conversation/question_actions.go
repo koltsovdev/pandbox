@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/koltsovdev/pandbox/internal/auth"
 )
@@ -24,6 +25,9 @@ const (
 	answerCommand      = "question_answer"
 	cancelBeforeAnswer = "question_undo"
 	answerDelay        = 5 * time.Second
+
+	// Reserve room for pending outcomes even if the archive stops accepting writes.
+	actionTextLimit = 4 << 20
 )
 
 // QuestionAction is immutable. Deadline and Access are private, and the
@@ -133,7 +137,7 @@ func (s *Service) ApplyQuestionAction(ctx context.Context, in QuestionActionRequ
 		!in.Cancel && in.Merge == nil && (in.Choice < 0 || in.Choice == 0 && in.Text == "") {
 		return QuestionAction{}, ErrInvalidInput
 	}
-	if len(in.Text) > questionAnswerBytes {
+	if utf8.RuneCountInString(in.Text) > maxMessageChars {
 		return QuestionAction{}, ErrAnswerTooLong
 	}
 	c, err := s.loadConversation(ctx, in.OwnerID, in.ConversationID, false, nil)
@@ -200,6 +204,11 @@ func (s *Service) lookupAnswer(ctx context.Context, c Conversation, in QuestionA
 	}
 	for _, q := range c.Questions {
 		if q.Action != nil && q.Action.ID == id {
+			if q.State == QuestionAnswered && q.Action.State == AnswerExecuted {
+				action := *q.Action
+				action.Text = q.Answer
+				return &action, id, nil
+			}
 			return q.Action, id, nil
 		}
 	}
@@ -219,6 +228,29 @@ func (s *Service) lookupAnswer(ctx context.Context, c Conversation, in QuestionA
 		return nil, "", ErrQuestionNotFound
 	}
 	return nil, id, nil
+}
+
+// actionTextBytes counts unarchived outcomes and the actions that will join
+// them. A completed action still on its card is already counted in the archive
+// queue or has been archived.
+func (c *Conversation) actionTextBytes() int {
+	total := 0
+	for _, op := range c.FinishedOperations {
+		if op.QuestionAction != nil {
+			total += len(op.QuestionAction.Text)
+		}
+	}
+	for _, q := range c.Questions {
+		if q.Action.Active() {
+			total += len(q.Action.Text)
+		}
+	}
+	for _, mr := range c.MergeRequests {
+		if mr.Action.Active() {
+			total += len(mr.Action.Text)
+		}
+	}
+	return total
 }
 
 func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, error) {
@@ -278,6 +310,9 @@ func (r *runner) applyQuestionAction(in QuestionActionRequest) (QuestionAction, 
 			}
 		}
 		if r.finishedCount() >= finishedAdmission || r.backlogged.Load() {
+			return QuestionAction{}, ErrBacklog
+		}
+		if !in.Cancel && r.conv.actionTextBytes()+len(in.Text) > actionTextLimit {
 			return QuestionAction{}, ErrBacklog
 		}
 		if id == "" {

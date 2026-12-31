@@ -2,7 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { api, type QuestionList } from "../../api";
+import { api } from "../../api";
 import { answerRoom } from "./answers";
 import { card, closedOf, drafts, front, limit, listOf, pendingMerge, refusal, renderQuestions, session, wait } from "./questions.test.fixtures";
 
@@ -133,11 +133,21 @@ it("says where to turn questions on once no sandbox has them", async () => {
   expect(screen.getByText("All decided")).toBeVisible();
 });
 
-it("takes an answer without lists for an empty one", async () => {
-  const { ready, serve } = renderQuestions();
+it("keeps the cards and draft when a 200 response ends partway through the list", async () => {
+  const { ready, questions, app } = renderQuestions({ open: [limit, drafts] });
   await ready();
-  await serve({} as QuestionList);
-  expect(screen.getByText("All decided")).toBeVisible();
+  fireEvent.change(card().getByLabelText("Your own answer"), { target: { value: "Keep this draft" } });
+
+  questions.mockRestore();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response('{"open":[', { status: 200 })));
+  act(() => app.state.reload());
+  await ready();
+
+  expect(screen.getByRole("alert")).toHaveTextContent("Questions could not be loaded.");
+  expect(app.state.list?.open).toEqual([limit, drafts]);
+  expect(app.state.missed).toHaveLength(0);
+  expect(front()).toHaveAccessibleName(limit.question);
+  expect(card().getByLabelText("Your own answer")).toHaveValue("Keep this draft");
 });
 
 it("offers to load the list again after a failure", async () => {

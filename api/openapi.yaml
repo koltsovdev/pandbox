@@ -484,6 +484,9 @@ paths:
         carries neither PTY bytes nor mutation acknowledgements. Semantic
         resources exclude observation clocks; compact profile resolutions retain
         readiness and version summaries (full profiles use the existing GET).
+        An owner_view upsert with id owner carries only data.revision, the saved view revision.
+        Reread GET /v1/settings/view on a newer revision and after every snapshot.end.
+        The snapshot does not contain the view.
         A conversation_list upsert identifies a sandbox ID whose saved
         conversation list or question cards changed. Clients reread that sandbox's list
         after the upsert and reconcile the selected list on replacement snapshots.
@@ -535,9 +538,11 @@ paths:
         with server_time and fresh_for_ms, no sequence). sequence is the mobile
         stream's own and counts from the snapshot boundary within one connection;
         there is no epoch. Kinds are session (a session card), environment_profile
-        (a profile card), conversation_list (the session id, no data),
-        subscription_limits and voice. The last two use id owner and the
-        data shapes under x-pandbox-mobile-resources. Both appear after the
+        (a profile card), conversation_list (the session id, no data), owner_view,
+        subscription_limits and voice. The last three use id owner and the
+        data shapes under x-pandbox-mobile-resources. An owner_view upsert signals
+        a saved view revision and never appears in a snapshot. Reread GET /v1/settings/view
+        on a newer revision and after every snapshot.end. Subscription limits and voice appear after the
         first successful integrations read and retain their last values while
         degraded. Each subscription_limits frame replaces both providers.
         After the initial voice snapshot chunk or upsert, the server sends
@@ -571,6 +576,12 @@ paths:
         replaced by a newer stream of the same device (one per device; do not
         reconnect), 1002 protocol violation, 1011 server failure.
       x-pandbox-mobile-resources:
+        owner_view:
+          type: object
+          additionalProperties: false
+          required: [revision]
+          properties:
+            revision: { type: integer, format: int64, minimum: 1 }
         voice:
           type: object
           additionalProperties: false
@@ -2790,16 +2801,13 @@ paths:
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: |
         Owner view preferences. Revision 0 without a view means the owner has never saved a view.
-        Devices receive only the sandbox list preferences. Browser sessions also receive hidden_feed_sources.
+        The sandbox list preferences and hidden_feed_sources apply across all sessions and devices.
       responses:
         "200":
           description: The current view and revision.
           content:
             application/json:
-              schema:
-                anyOf:
-                  - $ref: "#/components/schemas/OwnerViewSettings"
-                  - $ref: "#/components/schemas/MobileOwnerViewSettings"
+              schema: { $ref: "#/components/schemas/OwnerViewSettings" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -2808,8 +2816,11 @@ paths:
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: |
         Saves the owner view at the expected revision. Browser sessions require a trusted origin and the
-        complete OwnerView. Devices send MobileOwnerView and preserve the saved hidden_feed_sources.
-        Both share the same revision. On revision_conflict, reread the settings before retrying.
+        complete OwnerView. Devices may send the same view or omit hidden_feed_sources (MobileOwnerView)
+        to preserve the filters at the expected revision. An array replaces all filters and an empty array
+        shows every source. Null, unknown sources and duplicates return 400 invalid_view.
+        On revision_conflict, reread the settings before retrying. A successful save signals the new
+        revision to the owner's workspace streams with an owner_view upsert.
       requestBody:
         required: true
         content:
@@ -2829,10 +2840,7 @@ paths:
           description: The saved view and revision.
           content:
             application/json:
-              schema:
-                anyOf:
-                  - $ref: "#/components/schemas/OwnerViewSettings"
-                  - $ref: "#/components/schemas/MobileOwnerViewSettings"
+              schema: { $ref: "#/components/schemas/OwnerViewSettings" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -4382,7 +4390,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
         "413":
           description: >-
-            answer_too_long: the text exceeds 4096 bytes in UTF-8.
+            answer_too_long: the trimmed text exceeds 20000 Unicode code points or the request body exceeds 256 KiB.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "415": { $ref: "#/components/responses/Error" }
         "429":
@@ -4566,7 +4574,7 @@ paths:
           content: { application/json: { schema: { $ref: "#/components/schemas/QuestionActionConflict" } } }
         "413":
           description: >-
-            answer_too_long: the text exceeds 4096 bytes in UTF-8.
+            answer_too_long: the trimmed text exceeds 20000 Unicode code points or the request body exceeds 256 KiB.
           content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } }
         "415": { $ref: "#/components/responses/Error" }
         "429":
@@ -5468,6 +5476,11 @@ components:
       additionalProperties: false
       required: [open, closed, merges, pending, server_time]
       properties:
+        answer_max_chars:
+          type: integer
+          minimum: 1
+          example: 20000
+          description: Maximum Unicode code points in an answer or merge comment after trimming whitespace. Older servers omit this field and limit the text to 4096 UTF-8 bytes.
         server_time: { $ref: "#/components/schemas/QuestionTime" }
         pending:
           type: array
@@ -5553,7 +5566,7 @@ components:
         repository: { type: string }
         merge: { $ref: "#/components/schemas/MergeRequestCard" }
         action: { $ref: "#/components/schemas/QuestionAction", description: Present only in pending. The card itself still has state open. }
-        last_action: { $ref: "#/components/schemas/QuestionAction", description: Last completed action on this card until the next action. A failed answer returns to open unless the question ended. }
+        last_action: { $ref: "#/components/schemas/QuestionAction", description: Last completed action on this card until the next action. A failed answer returns to open unless the question ended. For answered questions read the text from answer instead of last_action.text. }
     QuestionAnswer:
       type: object
       additionalProperties: false
@@ -5564,7 +5577,7 @@ components:
       properties:
         undo: { type: boolean, default: false, description: Send immediately to the server and defer delivery to the agent for five seconds. }
         choice: { type: integer, minimum: 0, maximum: 5, description: "The number of an option, starting at 1. Zero is the same as absent." }
-        text: { type: string, description: "The user's own answer, or a comment on the choice; at most 4096 bytes in UTF-8. White space around it is removed." }
+        text: { type: string, description: "The user's own answer, or a comment on the choice; at most 20000 Unicode code points after trimming whitespace." }
     MergeRequestCard:
       type: object
       additionalProperties: false
@@ -5628,7 +5641,7 @@ components:
             Follow can_undo even after undo_until. While the decision is pending, waiting_since
             marks the first temporary failure. Pending merge, merge_delete_branch and close
             decisions expire ten minutes after undo_until. This limit does not apply to return.
-        text: { type: string, description: "A comment for the agent, required for a return; at most 4096 bytes in UTF-8." }
+        text: { type: string, description: "A comment for the agent, required for a return; at most 20000 Unicode code points after trimming whitespace." }
     MergeRequestPipelineJobs:
       type: object
       additionalProperties: false
@@ -5723,14 +5736,6 @@ components:
           default: activity
           description: When absent, the sidebar sorts by last activity.
         session_show: { type: string, enum: [all, pairs, solo] }
-    MobileOwnerViewSettings:
-      description: At revision 0, view is absent. Defaults are group_by_repository true, session_sort activity and session_show all.
-      type: object
-      additionalProperties: false
-      required: [revision]
-      properties:
-        revision: { type: integer, format: int64, minimum: 0 }
-        view: { $ref: "#/components/schemas/MobileOwnerView" }
     MobileOwnerView:
       type: object
       additionalProperties: false

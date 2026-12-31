@@ -417,3 +417,90 @@ func TestQuestionActionConcurrentUndo(t *testing.T) {
 		t.Fatal("late answer revived cancellation")
 	}
 }
+
+func TestLongQuestionAnswerReachesAgentOnce(t *testing.T) {
+	for _, mode := range []string{"immediate", "deferred"} {
+		t.Run(mode, func(t *testing.T) {
+			_, h := newAnswerRoom(t, nil)
+			if got := h.cards().AnswerMaxChars; got != 20_000 {
+				t.Fatalf("advertised answer limit = %d", got)
+			}
+			text := strings.Repeat("🌍", 20_000)
+			padded := " \n" + text + "\u2003"
+			if mode == "deferred" {
+				in := h.deferred("long", 1)
+				in.Text = text + "!"
+				if _, err := h.service.ApplyQuestionAction(t.Context(), in); !errors.Is(err, ErrAnswerTooLong) {
+					t.Fatalf("over limit: %v", err)
+				}
+				in.Text = padded
+				a := h.action(in, AnswerPending)
+				h.clock.Add(answerDelay)
+				h.executeDue(a)
+				h.onRunner(func(r *runner) { r.housekeeping() })
+				stored := h.stored()
+				card := stored.Questions[0]
+				if len(stored.FinishedOperations) != 0 || card.Answer != text || card.Action == nil || card.Action.Text != "" {
+					t.Fatal("expected the archived answer only in the card's answer field")
+				}
+				if op, err := h.repo.OperationOutcome(t.Context(), h.pair.ID, a.ID); err != nil || op.QuestionAction == nil || op.QuestionAction.Text != text {
+					t.Fatalf("archive missing the full answer: %v", err)
+				}
+				if again := h.action(in, AnswerExecuted); again.ID != a.ID || again.Text != text {
+					t.Fatal("replay changed the answer")
+				}
+				if last := h.cards().Closed[0].LastAction; last == nil || last.Text != "" {
+					t.Fatal("closed card repeats the answer in last_action")
+				}
+			} else {
+				first, err := h.answer("long", 1, 2, padded)
+				if err != nil {
+					t.Fatal(err)
+				}
+				again, err := h.answer("long", 1, 2, text)
+				if err != nil || again.ID != first.ID || again.Text != first.Text {
+					t.Fatalf("replay changed the message: %v", err)
+				}
+			}
+			h.deliveredCount(1)
+			process := h.executions.process(h.executionOf(Primary))
+			if len(h.eventsOf(EventUserInput)) != 1 || !slices.ContainsFunc(claudeInputs(t, process), func(input string) bool {
+				return strings.Contains(input, text)
+			}) || h.cards().Closed[0].Answer != text {
+				t.Fatal("expected one complete answer in the agent input and closed card")
+			}
+		})
+	}
+}
+
+func TestQuestionActionArchiveByteLimit(t *testing.T) {
+	_, h := newAnswerRoom(t, nil)
+	h.ask("q2")
+	h.fault(func(m *memoryRepository, _ *fakeExecutions) { m.failOperationOutcomes = 1 << 20 })
+	in := h.deferred("first", 1)
+	in.Text = strings.Repeat("🌍", 20_000)
+	// Fill the archive queue up to the space needed by the first action.
+	h.onRunner(func(r *runner) {
+		for left := actionTextLimit - len(in.Text); left > 0; left -= len(in.Text) {
+			r.finishAction(QuestionAction{ID: newMessageID(), Kind: "answer", ConversationID: r.conv.ID,
+				Number: 1, Text: in.Text[:min(left, len(in.Text))]}, AnswerCancelled, "")
+		}
+	})
+	first := h.action(in, AnswerPending)
+	second := h.deferred("second", 2)
+	wantBacklog := func() {
+		t.Helper()
+		if _, err := h.service.ApplyQuestionAction(t.Context(), second); !errors.Is(err, ErrBacklog) {
+			t.Fatalf("full archive queue: %v", err)
+		}
+	}
+	wantBacklog()
+	h.clock.Add(answerDelay)
+	h.executeDue(first)
+	h.action(in, AnswerExecuted)
+	h.deliveredCount(1)
+	wantBacklog()
+	h.fault(func(m *memoryRepository, _ *fakeExecutions) { m.failOperationOutcomes = 0 })
+	h.onRunner(func(r *runner) { r.housekeeping() })
+	h.action(second, AnswerPending)
+}

@@ -5,9 +5,9 @@ import { useQuestionReads, type QuestionSignals } from "./useQuestionReads";
 import { actionAnswer, isMerge, type OpenCard } from "./mergeDecision";
 import { createDrafts, isAnswer, keyOf, matchesAnswer, questionKey, type AnswerError, type CardList, type QuestionAnswer, type QuestionRef, type QuestionState } from "./questionsContext";
 
-function cardList({ open = [], merges = [], closed = [], pending = [], server_time }: QuestionList): CardList {
+function cardList({ open = [], merges = [], closed = [], pending = [], server_time, answer_max_chars }: QuestionList): CardList {
   return {
-    closed, open: [...open, ...merges].sort(cardOrder),
+    answerMaxChars: answer_max_chars, closed, open: [...open, ...merges].sort(cardOrder),
     pending: pending.map(item => ({ ...item, until: server_time ? deadline(item.action, server_time) : undefined })),
   };
 }

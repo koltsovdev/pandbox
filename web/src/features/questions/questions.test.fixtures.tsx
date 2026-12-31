@@ -46,7 +46,7 @@ export const later: Question = { ...limit, number: 19, question: "Rename the exp
 export const closedOf = ({ context: _context, problem: _problem, options: _options, recommended: _recommended, reason: _reason, details: _details, ...rest }: Question,
   outcome: Pick<ClosedQuestion, "state"> & Partial<ClosedQuestion>): ClosedQuestion => ({ ...rest, closed_at: "2026-12-25T10:03:00Z", ...outcome });
 
-export const session = { id: "s1", asks_questions: true, display_identity: { name: "umbriel" } } as unknown as Session;
+export const session = { id: "s1", display_title: "API limits", asks_questions: true, display_identity: { name: "umbriel" } } as unknown as Session;
 // Use a different clock from the browser.
 export const serverTime = "2026-12-25T11:00:00.000Z";
 export function pendingOf(question: Question, actionID = "other"): PendingQuestion {

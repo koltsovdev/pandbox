@@ -2,12 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
 	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/installation"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
+	"github.com/koltsovdev/pandbox/internal/workspace"
 )
 
 type OwnerViewSettingsStore interface {
@@ -15,7 +17,7 @@ type OwnerViewSettingsStore interface {
 	SaveOwnerView(context.Context, string, int64, installation.OwnerView) (installation.OwnerViewSettings, error)
 }
 
-func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore) {
+func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore, streams *workspace.Manager) {
 	setting := ownerSetting[installation.OwnerViewSettings]{
 		path: "/v1/settings/view", title: "View settings", load: store.LoadOwnerView,
 		unavailableCode: "view_settings_unavailable",
@@ -39,6 +41,9 @@ func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore) {
 		if errors.Is(err, installation.ErrOwnerViewConflict) {
 			respondConflict(w)
 			return
+		}
+		if err == nil && streams != nil {
+			streams.NotifyOwnerView(owner, saved.Revision)
 		}
 		respond(w, r, saved, err)
 	}
@@ -68,9 +73,10 @@ func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore) {
 		var input struct {
 			Revision *int64 `json:"expected_revision"`
 			View     *struct {
-				GroupByRepository *bool  `json:"group_by_repository"`
-				SessionSort       string `json:"session_sort"`
-				SessionShow       string `json:"session_show"`
+				HiddenFeedSources json.RawMessage `json:"hidden_feed_sources"`
+				GroupByRepository *bool           `json:"group_by_repository"`
+				SessionSort       string          `json:"session_sort"`
+				SessionShow       string          `json:"session_show"`
 			} `json:"view"`
 		}
 		if !decodeJSON(w, r, &input) {
@@ -82,24 +88,31 @@ func registerOwnerView(mux routes, api authAPI, store OwnerViewSettingsStore) {
 		}
 		view := installation.OwnerView{HiddenFeedSources: []string{}, GroupByRepository: *input.View.GroupByRepository,
 			SessionSort: input.View.SessionSort, SessionShow: input.View.SessionShow}
+		sources := input.View.HiddenFeedSources
+		if sources != nil && json.Unmarshal(sources, &view.HiddenFeedSources) != nil {
+			invalidView(w)
+			return
+		}
 		if !view.Valid() {
 			invalidView(w)
 			return
 		}
-		// Copy browser filters only from the revision the device is editing.
-		// SaveOwnerView checks that revision again against concurrent writes.
 		owner := principal.Owner.ID
-		current, err := setting.load(r.Context(), owner)
-		if err != nil {
-			respond(w, r, current, err)
-			return
-		}
-		if current.Revision != *input.Revision {
-			respondConflict(w)
-			return
-		}
-		if current.View != nil {
-			view.HiddenFeedSources = current.View.HiddenFeedSources
+		if sources == nil {
+			// Older devices omit the filters. Preserve them from the revision
+			// being edited. SaveOwnerView checks it again against concurrent writes.
+			current, err := setting.load(r.Context(), owner)
+			if err != nil {
+				respond(w, r, current, err)
+				return
+			}
+			if current.Revision != *input.Revision {
+				respondConflict(w)
+				return
+			}
+			if current.View != nil {
+				view.HiddenFeedSources = current.View.HiddenFeedSources
+			}
 		}
 		if refusal := api.recheckDevice(r, principal); refusal != nil {
 			refusal.write(w)

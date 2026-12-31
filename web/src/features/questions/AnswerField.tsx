@@ -14,7 +14,7 @@ export type AnswerVoice = { controller: VoiceController; openai: boolean };
 export function AnswerField({ question, label, placeholder = label, active, pending, voice, onSend }: {
   question: OpenCard; label: string; placeholder?: string; active: boolean; pending?: boolean; voice?: AnswerVoice; onSend: (text: string) => void;
 }) {
-  const { drafts } = useQuestions();
+  const { drafts, list } = useQuestions();
   const [draft, setDraft] = useDraft(questionRef(question));
   const key = keyOf(question);
   const shown = useRef(false);
@@ -29,7 +29,7 @@ export function AnswerField({ question, label, placeholder = label, active, pend
     return true;
   }, [drafts, key]);
 
-  const room = answerRoom(draft.text);
+  const room = answerRoom(draft.text, list?.answerMaxChars);
   const tooLong = room !== undefined && room < 0;
   const terminalId = `question:${key}`;
   const canInsert = (result: VoiceResult) => active && result.conversation === true && result.terminalId === terminalId;
