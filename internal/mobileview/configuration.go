@@ -101,10 +101,3 @@ func fromRecentConfiguration(entry conversation.RecentConfiguration, current map
 	}
 	return view
 }
-
-// SandboxCount tells the create form how many sandboxes exist and how many
-// there may be. It is a hint: the create itself decides.
-type SandboxCount struct {
-	Used    int `json:"used"`
-	Maximum int `json:"maximum"`
-}

@@ -456,6 +456,13 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			workspaceManager.NotifySettings(owner, workspace.SettingsMessengers)
 		}
 	})
+	resourcesChanged := func() { workspaceManager.NotifySettingsLater(auth.OwnerID, workspace.SettingsResources) }
+	if outputBudget != nil {
+		outputBudget.OnApplied(func(string) { resourcesChanged() })
+	}
+	if historyKeeper != nil {
+		historyKeeper.OnMeasured(resourcesChanged)
+	}
 	messengersChanged := func() { workspaceManager.NotifySettingsLater(auth.OwnerID, workspace.SettingsMessengers) }
 	authService.SetAccountNotifier(func(owner string) { workspaceManager.NotifySettings(owner, workspace.SettingsAccount) })
 	authService.SetServiceTokenNotifier(func() { workspaceManager.NotifySettings(auth.OwnerID, workspace.SettingsServiceTokens) })

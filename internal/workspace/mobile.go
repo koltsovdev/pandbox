@@ -38,6 +38,8 @@ type mobilePublication struct {
 	integrationsTouched bool
 	// signInMissed: the last read could not tell whether a sign-in runs.
 	signInMissed bool
+	// preparationRead: a device read a queue other than the published one.
+	preparationRead bool
 	// settingsDue are the sections whose event waits for the next heartbeat.
 	settingsDue map[SettingsSection]struct{}
 }

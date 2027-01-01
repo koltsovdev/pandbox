@@ -74,7 +74,8 @@ type HistoryKeeper struct {
 	// to remove, at that quick use; within: the quick use the next estimate
 	// waits for after one found the use within the limit while the quick
 	// use was above it (that quick use plus the room the estimate left);
-	// removed: who is told of removed events (history_removed.go).
+	// removed: who is told of removed events (history_removed.go);
+	// measured: who is told that Usage has a new estimate or failure.
 	requested, settledSince, failed, unfinished, forced, retryDue, urgent bool
 	blocked, within                                                       *int64
 	lastCheck                                                             time.Time
@@ -84,6 +85,7 @@ type HistoryKeeper struct {
 	estimate                                                              *HistoryEstimate // the last complete pass
 	lastError                                                             string
 	removed                                                               func(ownerID, sessionID string)
+	measured                                                              func()
 }
 
 const (
@@ -291,12 +293,17 @@ func (k *HistoryKeeper) fail(code, what string, err error) {
 	k.mu.Lock()
 	k.failed, k.unfinished, k.lastError, k.estimating = true, true, code, nil
 	k.mu.Unlock()
+	k.tellMeasured()
 }
 
 func (k *HistoryKeeper) settle(blocked, within *int64) {
 	k.mu.Lock()
+	cleared := k.lastError != ""
 	k.failed, k.lastError, k.blocked, k.within = false, "", blocked, within
 	k.mu.Unlock()
+	if cleared {
+		k.tellMeasured() // the estimate was told of beside the old error
+	}
 }
 
 // historyUnit is one unit a round removes: the prefix of a conversation's

@@ -46,8 +46,12 @@ func (s ownerSetting[T]) register(mux routes, auth authAPI, update sessionHandle
 // notify follows a write that returned err. A write whose result is not known
 // is told of too: it only asks to read again.
 func (s ownerSetting[T]) notify(owner string, err error) {
-	if s.changed != nil && writeoutcome.MayHaveSaved(err) {
-		s.changed(owner)
+	tellSaved(s.changed, owner, err)
+}
+
+func tellSaved(changed func(owner string), owner string, err error) {
+	if changed != nil && writeoutcome.MayHaveSaved(err) {
+		changed(owner)
 	}
 }
 

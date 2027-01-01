@@ -45,6 +45,8 @@ func viewMobileDevice(device auth.MobileDevice) mobileDeviceView {
 	return mobileDeviceView{ID: device.ID, Name: device.Name, Platform: device.Platform, CreatedAt: device.CreatedAt, ExpiresAt: device.ExpiresAt, LastUsedAt: device.LastUsedAt}
 }
 
+// mobileAccessState never gets "resource_settings": an app already installed
+// reads it as leave to lower the limits without asking the user to confirm.
 type mobileAccessState struct {
 	AccountSettings        bool   `json:"account_settings"`
 	AgentConnections       bool   `json:"agent_connections"`
@@ -61,7 +63,9 @@ type mobileAccessState struct {
 	MergeUndo              bool   `json:"merge_undo"`
 	MessengerOptions       bool   `json:"messenger_options"`
 	MessengerSettings      bool   `json:"messenger_settings"`
+	PreparationQueue       bool   `json:"preparation_queue"`
 	QuestionUndo           bool   `json:"question_undo"`
+	ResourceLimits         bool   `json:"resource_limits"`
 	SandboxCount           bool   `json:"sandbox_count"`
 	SandboxDetails         bool   `json:"sandbox_details"`
 	ServiceTokenRevoke     bool   `json:"service_token_revoke"`
@@ -78,7 +82,7 @@ type mobileAccessState struct {
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	state := mobileAccessState{AccountSettings: true, AgentConnections: true, APIConnectionEdit: true, CheckedDeletion: true, Available: api.available,
 		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
-		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, MessengerSettings: true, QuestionUndo: true, SandboxCount: true,
+		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, MessengerSettings: true, PreparationQueue: true, QuestionUndo: true, ResourceLimits: true, SandboxCount: true,
 		SandboxDetails: true, ServiceTokenRevoke: true, TwoFactorStatus: true, TwoStepLogin: true, Unread: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason

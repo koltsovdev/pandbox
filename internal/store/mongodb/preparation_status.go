@@ -142,6 +142,10 @@ func (s *Store) PreparationStatusForCatalog(ctx context.Context, _ tools.Service
 	})
 	result.Queue.Omitted = max(0, len(items)-preparationDisplayLimit)
 	result.Queue.Items = items[:min(len(items), preparationDisplayLimit)]
+	waiting := tools.PreparationProfiles(profiles)
+	for i := range result.Queue.Items {
+		result.Queue.Items[i].ProfileIDs = waiting[result.Queue.Items[i].BuildKey]
+	}
 	if result.WorkerState == "ready" {
 		available := max(0, min(tools.PreparationConcurrency, pool.Effective)-result.ActiveCount)
 		result.AvailableCount = &available

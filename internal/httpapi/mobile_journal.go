@@ -13,7 +13,7 @@ import (
 // mobileJournal watches the answer to a device's request and writes one log
 // line when the request changed something or may have: which device, which
 // route and which object. Names, texts and values are never in it, except a value
-// from a short fixed list (journalValue). A 5xx says
+// from a short fixed list and a number (journalValue). A 5xx says
 // that Pandbox failed, not that nothing was saved, so its line has the outcome
 // unconfirmed, also when the failure came before the write. A refusal, 4xx,
 // leaves no line, unless the handler noted a change before it.
@@ -25,12 +25,12 @@ type mobileJournal struct {
 	// any other answer than success says that only a part of the request is.
 	noted, saved bool
 	// value is what the change set, for a setting that takes its value from a
-	// short fixed list.
+	// short fixed list or is a number.
 	value string
 }
 
 // journalValue notes the new value of such a setting. A refused one leaves no
-// line, so what is logged is from the list.
+// line, so what is logged is from the list or within the bounds.
 func journalValue(w http.ResponseWriter, value any) {
 	if journal, ok := w.(*mobileJournal); ok {
 		encoded, _ := json.Marshal(value)

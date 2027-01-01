@@ -23,6 +23,8 @@ const (
 	SettingsAPIConnections SettingsSection = "api_connections"
 	SettingsServiceTokens  SettingsSection = "service_tokens"
 	SettingsMessengers     SettingsSection = "messengers"
+	SettingsResources      SettingsSection = "resources"
+	settingsPreparation    SettingsSection = "preparation"
 	settingsIntegrations   SettingsSection = "integrations"
 )
 

@@ -594,7 +594,12 @@ paths:
         an event at once for every bot connected, changed or disconnected and every owner linked, also when the server does
         not know the result; and one with a heartbeat, within seconds, after their presentation changed, Telegram started or
         stopped receiving updates, or Pandbox learned whether Mattermost shows agent names. token_last_used_at and the right
-        to pin alone are no event. Skip an unknown section. settings
+        to pin alone are no event. resources is the three limits, GET /v1/settings/sandbox-count, /execution-output and
+        /conversation-history: an event at once for every change, from a browser or a device, also when the server does not
+        know the result; and one with a heartbeat after a lowered output limit was applied or could not be, and after the use
+        of the history was estimated. Sandboxes in use and the use of the output alone are no event. preparation is GET
+        /v1/preparation: an event after what a device sees of the queue changed. The server reads the queue at least
+        once a minute, so it may come up to a minute later; started_at tells the time a job takes. Skip an unknown section. settings
         never appears in snapshots and is not repeated: reread the open page once after every snapshot.end.
         A component_catalog upsert says that a
         requested refresh of a component's versions moved on: reread
@@ -1472,14 +1477,17 @@ paths:
   /v1/preparation:
     get:
       operationId: getPreparationStatus
-      description: Installation-wide preparation capacity fixed at one and unique jobs, observed from durable claims. Requires sessions:read. Unavailable capacity must not be rendered as idle slots.
-      security: [{ cookieAuth: [] }, { bearerAuth: [] }]
+      description: >-
+        Installation-wide preparation capacity fixed at one and unique jobs, observed from durable claims. Requires
+        sessions:read. Unavailable capacity must not be rendered as idle slots. With mobileBearer the answer is a
+        MobilePreparationQueue; mobile_access.preparation_queue says that the server has it.
+      security: [{ cookieAuth: [] }, { bearerAuth: [] }, { mobileBearer: [] }]
       responses:
         "200":
           description: Current queue and capacity observed by the worker.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/PreparationStatus" }
+              schema: { anyOf: [{ $ref: "#/components/schemas/PreparationStatus" }, { $ref: "#/components/schemas/MobilePreparationQueue" }] }
         "401": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /v1/agents:
@@ -2649,9 +2657,9 @@ paths:
   /v1/settings/conversation-history:
     get:
       operationId: getConversationHistoryPolicy
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
-        Owner-only limit of the stored conversation history (events, message documents, conversation states and their
+        The limit, for the owner's browser and devices, of the stored conversation history (events, message documents, conversation states and their
         retention records) and the last complete estimate of its use. Service tokens cannot access this setting. The history
         is kept by size, not by time: above the limit the oldest events go first, each with the earlier events of its
         conversation, and whole message sets of finished, settled conversations by their end. The limit is soft: open
@@ -2667,8 +2675,13 @@ paths:
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateConversationHistoryPolicy
-      security: [{ cookieAuth: [] }]
-      description: Durable owner limit CAS (expected_revision 0 for the default never saved). Lowering it removes the oldest history. Uses existing browser origin protection.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        Durable owner limit CAS (expected_revision 0 for the default never saved). Lowering it removes the oldest history of
+        every conversation for good. There is no delay to count on: a pass already running may take the new limit at once.
+        Nothing removed comes back; raising the limit again only stops the next round, and the round that runs is finished.
+        A client must ask the user to confirm before it lowers the limit. After 503 the limit may be saved: read it again. A
+        browser needs the mutation policy.
       requestBody:
         required: true
         content:
@@ -2695,8 +2708,8 @@ paths:
   /v1/settings/execution-output:
     get:
       operationId: getExecutionOutputPolicy
-      security: [{ cookieAuth: [] }]
-      description: Owner-only aggregate execution output quota across all owned Sandboxes. Service tokens cannot access this setting. Retention is space-based, with no TTL.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Aggregate execution output quota across all owned Sandboxes, for the owner's browser and devices. Service tokens cannot access this setting. Retention is space-based, with no TTL.
       responses:
         "200":
           description: Durable requested/effective quota and last observed retained usage. Unknown usage is explicitly marked.
@@ -2708,10 +2721,16 @@ paths:
                   policy: { $ref: "#/components/schemas/ExecutionOutputPolicy" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateExecutionOutputPolicy
-      security: [{ cookieAuth: [] }]
-      description: Durable owner policy CAS. Lowering the quota may reclaim oldest output segments. Applying/blocked means retained grants have not yet confirmed contraction; effective_limit_bytes is not the requested promise. Uses existing browser origin protection.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        Durable owner policy CAS. Lowering the quota removes the oldest execution output of the sandboxes for good: there is
+        no delay to count on and no way to undo it, and raising the quota again brings nothing back. A client must ask the
+        user to confirm before it lowers the quota. Applying/blocked means retained grants have not yet confirmed contraction;
+        effective_limit_bytes is not the requested promise. A command is refused while its own sandbox cannot get or confirm
+        the least allocation. After 503 the quota may be saved: read it again. A browser needs the mutation policy.
       requestBody:
         required: true
         content:
@@ -3338,17 +3357,18 @@ paths:
       operationId: getSandboxCount
       security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
-        How many sandboxes exist and the maximum. The maximum is initially 32 at revision 0. With mobileBearer the
-        answer is a MobileSandboxCount; mobile_access.sandbox_count says that the server has it.
+        How many sandboxes exist and the maximum. The maximum is initially 32 at revision 0.
+        mobile_access.sandbox_count says that a device may read it; ceiling and revision come with
+        mobile_access.resource_limits.
       responses:
-        "200": { description: Current setting., content: { application/json: { schema: { oneOf: [{ $ref: "#/components/schemas/SandboxCount" }, { $ref: "#/components/schemas/MobileSandboxCount" }] } } } }
+        "200": { description: Current setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCount" } } } }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
     put:
       operationId: updateSandboxCount
-      security: [{ cookieAuth: [] }]
-      description: Changes the maximum from the next creation on, without a restart. A maximum below the number in use deletes nothing; creation is refused with sandbox_limit_reached until fewer sandboxes are left.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: Changes the maximum from the next creation on, without a restart. A maximum below the number in use deletes nothing; creation is refused with sandbox_limit_reached until fewer sandboxes are left. After 503 the maximum may be saved, so read it again.
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCountUpdate" } } } }
       responses:
         "200": { description: Saved setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCount" } } } }
@@ -6630,7 +6650,7 @@ components:
         measured_at: { type: string, format: date-time }
     ExecutionOutputPolicy:
       type: object
-      required: [revision, execution_output_storage_limit_bytes, effective_limit_bytes, retained_bytes, usage_known, status]
+      required: [revision, execution_output_storage_limit_bytes, effective_limit_bytes, retained_bytes, usage_known, status, min_bytes, max_bytes]
       properties:
         revision: { type: integer, format: int64 }
         execution_output_storage_limit_bytes: { type: integer, format: int64, default: 1073741824 }
@@ -6640,6 +6660,8 @@ components:
         usage_observed_at: { type: string, format: date-time, description: Time of the oldest included validated measurement across the current grants. Absent when usage is unknown or there are no grants. }
         status: { type: string, enum: [applied, applying, blocked] }
         reason: { type: string }
+        min_bytes: { type: integer, format: int64, description: The least limit that can be saved. }
+        max_bytes: { type: integer, format: int64, description: The greatest limit that can be saved. }
     AgentCatalogEntry:
       type: object
       additionalProperties: false
@@ -7079,7 +7101,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
+          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, preparation_queue, resource_limits, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -7124,6 +7146,12 @@ components:
                 A device reads both bots, changes the channel header or status card mode and the presentation, retries
                 Telegram and disconnects a bot; the workspace stream carries settings with id messengers. A bot is connected
                 and its owner linked only in the browser. Older servers omit this flag.
+            preparation_queue: { type: boolean, description: "getPreparationStatus accepts a device, and the workspace stream carries settings with id preparation. Older servers omit this flag." }
+            resource_limits:
+              type: boolean
+              description: >-
+                A device reads and changes the maximum of sandboxes and the limits of the execution output and the
+                conversation history; the workspace stream carries settings with id resources. Older servers omit this flag.
             environment_connections: { type: boolean, description: listAPIConnections and assignProfileAPIConnections accept a device. Older servers omit this flag. }
             environment_create: { type: boolean, description: createEnvironmentProfile and retryEnvironmentProfile accept a device. Older servers omit this flag. }
             environment_edit: { type: boolean, description: updateEnvironmentProfile and discardEnvironmentProfileCandidate accept a device. Older servers omit this flag. }
@@ -8044,14 +8072,6 @@ components:
               model: { type: string }
               effort: { type: string }
               succeeded_at: { type: string, format: date-time }
-    MobileSandboxCount:
-      type: object
-      additionalProperties: false
-      required: [used, maximum]
-      description: At used >= maximum a create is refused with 409 sandbox_limit_reached. The device cannot change the maximum.
-      properties:
-        used: { type: integer, minimum: 0 }
-        maximum: { type: integer, minimum: 1 }
     MobileRecentConfiguration:
       type: object
       description: >-
@@ -8125,6 +8145,45 @@ components:
         created_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time, description: Absent before the first use. }
         revoked_at: { type: string, format: date-time, description: "Only in the answer to a browser, of a revoked token." }
+    MobilePreparationJob:
+      type: object
+      additionalProperties: false
+      required: [kind, state, profile_ids]
+      properties:
+        kind: { type: string, description: "tool, workspace_environment or check. The set may grow." }
+        state: { type: string, enum: [active, queued, retry, blocked] }
+        stage: { type: string, description: "The set may grow. Do not show an unknown stage." }
+        profile_ids: { type: array, items: { type: string }, description: "The profiles that wait for it, several or none." }
+        component: { type: string }
+        version: { type: string }
+        started_at: { type: string, format: date-time }
+        retry_at: { type: string, format: date-time }
+        position: { type: integer, minimum: 1, description: Absent when the place in the queue is not known. }
+    MobilePreparationQueue:
+      type: object
+      additionalProperties: false
+      required: [worker_state, observed_at, revision, queued_count, retry_count, blocked_count, current, queue]
+      properties:
+        worker_state: { type: string, enum: [ready, unavailable, blocked] }
+        reason_code: { type: string, description: Why the worker is not ready. }
+        observed_at: { type: string, format: date-time }
+        revision: { type: integer, format: int64 }
+        queued_count: { type: integer, minimum: 0 }
+        retry_count: { type: integer, minimum: 0 }
+        blocked_count: { type: integer, minimum: 0 }
+        current:
+          description: The first active job, null when none is.
+          anyOf: [{ $ref: "#/components/schemas/MobilePreparationJob" }, { type: "null" }]
+        queue:
+          description: Active jobs first. Null when the details are not known.
+          anyOf:
+            - type: object
+              additionalProperties: false
+              required: [items, omitted]
+              properties:
+                items: { type: array, maxItems: 64, items: { $ref: "#/components/schemas/MobilePreparationJob" } }
+                omitted: { type: integer, minimum: 0, description: Jobs outside the list. }
+            - { type: "null" }
     MobileChatPresentation:
       type: object
       additionalProperties: false
