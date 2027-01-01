@@ -38,6 +38,8 @@ type mobilePublication struct {
 	integrationsTouched bool
 	// signInMissed: the last read could not tell whether a sign-in runs.
 	signInMissed bool
+	// settingsDue are the sections whose event waits for the next heartbeat.
+	settingsDue map[SettingsSection]struct{}
 }
 
 // mobileSnapshot is an immutable plan shared by the mobile subscriptions

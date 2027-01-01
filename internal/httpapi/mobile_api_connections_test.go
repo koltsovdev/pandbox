@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -48,12 +49,12 @@ func assignRequest(path, body string) *http.Request {
 	return jsonRequest(http.MethodPut, path, json.RawMessage(body))
 }
 
-// A device chooses connections by name for its owner's environments. Nothing
-// it receives, and nothing logged for it, tells an address or a token.
+// A device chooses connections for its owner's environments. Nothing it
+// receives, and nothing logged for it, tells a token.
 func TestMobileAPIConnections(t *testing.T) {
 	known, other, deleted := connectionID("1"), connectionID("2"), connectionID("3")
 	record := func(id, name string) apiconnections.Connection {
-		return apiconnections.Connection{ID: id, Name: name, BaseURL: "https://" + mobileSecret + ".example/", Documentation: mobileSecret,
+		return apiconnections.Connection{ID: id, Name: name, BaseURL: savedAddress, Documentation: "Use it",
 			TokenCiphertext: []byte(mobileSecret), Revision: 4}
 	}
 	store := &apiConnectionStoreFixture{profile: secretProfile("live", false),
@@ -75,13 +76,14 @@ func TestMobileAPIConnections(t *testing.T) {
 
 	list := device(httptest.NewRequest(http.MethodGet, "/api/v1/api-connections", nil))
 	var body struct {
-		Connections []map[string]string `json:"api_connections"`
+		Connections []map[string]any `json:"api_connections"`
 	}
 	if err := json.Unmarshal(list.Body.Bytes(), &body); err != nil || list.Code != http.StatusOK || len(body.Connections) != 2 {
 		t.Fatalf("list = %d %s (%v)", list.Code, list.Body.String(), err)
 	}
 	for _, connection := range body.Connections {
-		if len(connection) != 2 || connection["id"] == "" || connection["name"] == "" {
+		want := map[string]any{"id": connection["id"], "name": connection["name"], "base_url": savedAddress, "documentation": "Use it", "state": "connected", "token_configured": true, "revision": 4.0}
+		if !reflect.DeepEqual(connection, want) || connection["id"] == "" || connection["name"] == "" {
 			t.Fatalf("a connection for a device = %v", connection)
 		}
 	}
@@ -117,17 +119,8 @@ func TestMobileAPIConnections(t *testing.T) {
 	if store.assignments != 1 {
 		t.Fatalf("a refusal wrote: %d writes", store.assignments)
 	}
-	// The connections themselves are the browser's.
-	for _, r := range []*http.Request{
-		jsonRequest(http.MethodPost, "/api/v1/api-connections", map[string]string{"name": "New"}),
-		jsonRequest(http.MethodPut, "/api/v1/api-connections/"+known, map[string]string{"name": "New"}),
-		jsonRequest(http.MethodDelete, "/api/v1/api-connections/"+known, map[string]int{"expected_revision": 4}),
-		jsonRequest(http.MethodDelete, "/api/v1/api-connections/"+known+"/token", map[string]int{"expected_revision": 4}),
-	} {
-		wantError(t, device(r), http.StatusForbidden, "mobile_route_forbidden")
-	}
 	if strings.Contains(logs.String(), mobileSecret) || strings.Contains(logs.String(), "Billing") || strings.Contains(list.Body.String(), mobileSecret) {
-		t.Fatal("an address, a token or a name reached the device or the log")
+		t.Fatal("a token reached the device, or a token or a name the log")
 	}
 }
 
