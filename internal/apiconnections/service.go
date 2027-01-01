@@ -73,14 +73,14 @@ func (s *Service) List(ctx context.Context) ([]Connection, error) {
 
 // Save creates a connection or, with an id, replaces one. With an error the
 // connection may hold the id alone: of a write whose result is unknown.
-func (s *Service) Save(ctx context.Context, id string, input Input, device ...DeviceCheck) (Connection, error) {
+func (s *Service) Save(ctx context.Context, by Caller, id string, input Input) (Connection, error) {
 	if err := input.Validate(); err != nil {
 		return Connection{}, err
 	}
 	now := time.Now().UTC()
 	var c Connection
 	if id == "" {
-		if tokenRequired(device, c, input) {
+		if by.needsToken(c, input) {
 			return c, ErrTokenRequired
 		}
 		if input.Token == nil {
@@ -103,7 +103,7 @@ func (s *Service) Save(ctx context.Context, id string, input Input, device ...De
 		if c.Revision != input.ExpectedRevision {
 			return Connection{}, ErrConflict
 		}
-		if tokenRequired(device, c, input) {
+		if by.needsToken(c, input) {
 			return Connection{}, ErrTokenRequired
 		}
 	}
@@ -120,7 +120,7 @@ func (s *Service) Save(ctx context.Context, id string, input Input, device ...De
 		}
 		c.TokenCiphertext = encrypted
 	}
-	if err := mayWrite(ctx, device); err != nil {
+	if err := by.check(ctx); err != nil {
 		return Connection{}, err
 	}
 	var err error
@@ -143,7 +143,7 @@ func (s *Service) Save(ctx context.Context, id string, input Input, device ...De
 	return s.public(c), nil
 }
 
-func (s *Service) Disconnect(ctx context.Context, id string, revision int64, device ...DeviceCheck) (Connection, error) {
+func (s *Service) Disconnect(ctx context.Context, by Caller, id string, revision int64) (Connection, error) {
 	if !ValidID(id) || revision < 1 {
 		return Connection{}, ErrInvalid
 	}
@@ -154,6 +154,9 @@ func (s *Service) Disconnect(ctx context.Context, id string, revision int64, dev
 	if c.Revision != revision {
 		return Connection{}, ErrConflict
 	}
+	if err := by.check(ctx); err != nil {
+		return Connection{}, err
+	}
 	if len(c.TokenCiphertext) == 0 {
 		return s.public(c), nil
 	}
@@ -161,20 +164,17 @@ func (s *Service) Disconnect(ctx context.Context, id string, revision int64, dev
 	c.TokenCiphertext = []byte{}
 	c.Revision++
 	c.UpdatedAt = time.Now().UTC()
-	if err := mayWrite(ctx, device); err != nil {
-		return Connection{}, err
-	}
 	if err := s.written("api_connection_disconnected", c, s.store.UpdateAPIConnectionCAS(ctx, c, revision)); err != nil {
 		return Connection{}, err
 	}
 	return s.public(c), nil
 }
 
-func (s *Service) Delete(ctx context.Context, id string, revision int64, device ...DeviceCheck) error {
+func (s *Service) Delete(ctx context.Context, by Caller, id string, revision int64) error {
 	if !ValidID(id) || revision < 1 {
 		return ErrInvalid
 	}
-	if err := mayWrite(ctx, device); err != nil {
+	if err := by.check(ctx); err != nil {
 		return err
 	}
 	deleted := Connection{ID: id, Revision: revision}

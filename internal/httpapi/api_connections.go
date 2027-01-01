@@ -85,7 +85,7 @@ func (a apiConnectionAPI) save(w http.ResponseWriter, r *http.Request, p auth.Pr
 		a.failure(w, r, err)
 		return
 	}
-	c, err := a.service.Save(r.Context(), r.PathValue("id"), input.Input, a.deviceChecks(r, p)...)
+	c, err := a.service.Save(r.Context(), a.caller(r, p), r.PathValue("id"), input.Input)
 	if writeoutcome.MayHaveSaved(err) {
 		journalChange(w, c.ID, err == nil)
 	}
@@ -113,22 +113,21 @@ func (a apiConnectionAPI) respond(w http.ResponseWriter, p auth.Principal, statu
 	writeJSON(w, status, map[string]any{"api_connection": view})
 }
 
-// deviceChecks are none for a browser, which keeps its own rules.
-func (a apiConnectionAPI) deviceChecks(r *http.Request, p auth.Principal) []apiconnections.DeviceCheck {
+func (a apiConnectionAPI) caller(r *http.Request, p auth.Principal) apiconnections.Caller {
 	if p.Device == nil {
-		return nil
+		return apiconnections.Browser()
 	}
-	return []apiconnections.DeviceCheck{a.auth.deviceMayWrite(r)}
+	return apiconnections.Device(a.auth.deviceMayWrite(r))
 }
 
 func (a apiConnectionAPI) remove(w http.ResponseWriter, r *http.Request, p auth.Principal) {
 	var input struct {
 		ExpectedRevision int64 `json:"expected_revision"`
 	}
-	if !a.auth.decodeChange(w, r, &input) {
+	if !decodeJSON(w, r, &input) {
 		return
 	}
-	if err := a.service.Delete(r.Context(), r.PathValue("id"), input.ExpectedRevision, a.deviceChecks(r, p)...); err != nil {
+	if err := a.service.Delete(r.Context(), a.caller(r, p), r.PathValue("id"), input.ExpectedRevision); err != nil {
 		a.failure(w, r, err)
 		return
 	}
@@ -138,10 +137,10 @@ func (a apiConnectionAPI) disconnect(w http.ResponseWriter, r *http.Request, p a
 	var input struct {
 		ExpectedRevision int64 `json:"expected_revision"`
 	}
-	if !a.auth.decodeChange(w, r, &input) {
+	if !decodeJSON(w, r, &input) {
 		return
 	}
-	c, err := a.service.Disconnect(r.Context(), r.PathValue("id"), input.ExpectedRevision, a.deviceChecks(r, p)...)
+	c, err := a.service.Disconnect(r.Context(), a.caller(r, p), r.PathValue("id"), input.ExpectedRevision)
 	if err != nil {
 		a.failure(w, r, err)
 		return

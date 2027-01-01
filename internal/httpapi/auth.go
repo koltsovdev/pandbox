@@ -44,9 +44,7 @@ func (a authAPI) register(mux routes) {
 	mux.HandleFunc("POST /api/v1/auth/mfa/confirm", a.mutation(a.requireRecent(a.confirmMFASetup)))
 	mux.HandleFunc("DELETE /api/v1/auth/mfa", a.mutation(a.requireRecent(a.disableMFA)))
 	mux.HandleFunc("POST /api/v1/auth/mfa/recovery-codes", a.mutation(a.requireRecent(a.regenerateRecoveryCodes)))
-	mux.HandleFunc("GET /api/v1/service-tokens", a.requireOwner(a.listServiceTokens))
-	mux.HandleFunc("POST /api/v1/service-tokens", a.mutation(a.requireTokenActionFresh(a.createServiceToken)))
-	mux.HandleFunc("DELETE /api/v1/service-tokens/{id}", a.mutation(a.requireOwner(a.revokeServiceToken)))
+	a.registerServiceTokens(mux)
 }
 
 func (a authAPI) status(w http.ResponseWriter, r *http.Request) {
@@ -264,43 +262,6 @@ func (a authAPI) allowAttempt(w http.ResponseWriter, r *http.Request, owner, sco
 	w.Header().Set("Retry-After", "300")
 	writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "Too many authentication attempts")
 	return false
-}
-
-func (a authAPI) listServiceTokens(w http.ResponseWriter, r *http.Request, _ auth.Owner) {
-	tokens, err := a.service.ListServiceTokens(r.Context())
-	if err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "Could not list service tokens")
-		return
-	}
-	if tokens == nil {
-		tokens = []auth.ServiceToken{}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"service_tokens": tokens})
-}
-
-func (a authAPI) createServiceToken(w http.ResponseWriter, r *http.Request, _ auth.Principal) {
-	var input struct {
-		Name   string   `json:"name"`
-		Scopes []string `json:"scopes"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	record, token, err := a.service.CreateServiceToken(r.Context(), input.Name, input.Scopes)
-	if err != nil {
-		writeAuthError(w, r, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusCreated, map[string]any{"service_token": record, "token": token})
-}
-
-func (a authAPI) revokeServiceToken(w http.ResponseWriter, r *http.Request, _ auth.Owner) {
-	if err := a.service.RevokeServiceToken(r.Context(), r.PathValue("id")); err != nil {
-		writeAPIError(w, http.StatusInternalServerError, "internal_error", "Could not revoke service token")
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 type ownerHandler func(http.ResponseWriter, *http.Request, auth.Owner)

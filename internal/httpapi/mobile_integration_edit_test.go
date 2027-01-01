@@ -574,7 +574,8 @@ func TestMobileIntegrationIconEdit(t *testing.T) {
 	}
 }
 
-// What stays in the browser: the OpenAI key, the Codex sign-in and the bots.
+// What stays in the browser: the OpenAI key, the Codex sign-in and the codes
+// that bind a bot to its owner.
 func TestMobileIntegrationEditLeavesTheRestClosed(t *testing.T) {
 	f := newMobileHTTPFixture(t, true, nil)
 	_, full, err := newRouter(fullHandlerConfig(t, f.service))
@@ -586,8 +587,7 @@ func TestMobileIntegrationEditLeavesTheRestClosed(t *testing.T) {
 	})}
 	token := f.signIn()
 	for _, target := range []string{"PUT /openai", "POST /codex/login", "GET /codex/login/current", "GET /codex/login/1", "DELETE /codex/login/1",
-		"GET /mattermost", "PUT /mattermost", "DELETE /mattermost", "PATCH /mattermost/presentation", "POST /mattermost/binding-code",
-		"GET /telegram", "PUT /telegram", "DELETE /telegram", "PATCH /telegram/presentation", "POST /telegram/binding-code", "POST /telegram/retry"} {
+		"POST /mattermost/binding-code", "POST /telegram/binding-code"} {
 		method, path, _ := strings.Cut(target, " ")
 		result := httptest.NewRecorder()
 		gate.ServeHTTP(result, withBearer(editRequest(method, integrationsPath+path, "{}"), token))

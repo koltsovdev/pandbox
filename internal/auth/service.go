@@ -21,6 +21,7 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/koltsovdev/pandbox/internal/cryptoutil"
+	"github.com/koltsovdev/pandbox/internal/writeoutcome"
 )
 
 const (
@@ -50,6 +51,7 @@ type Service struct {
 	passwordSlots  chan struct{}
 	audit          func(AuditEvent)
 	accountChanged func(ownerID string)
+	tokensChanged  func()
 	// Keep all password operations together so tests can substitute them
 	// on one service and count both browser and mobile verifications.
 	hashPassword       func(password string) (string, error)
@@ -124,6 +126,18 @@ func (s *Service) SetAuditRecorder(recorder func(AuditEvent)) { s.audit = record
 // replaced) or the choice to delete a sandbox with its last tab. Call it
 // before serving requests.
 func (s *Service) SetAccountNotifier(notify func(ownerID string)) { s.accountChanged = notify }
+
+// SetServiceTokenNotifier installs what hears that a service token was issued or
+// revoked, or may have been. Call it before serving requests.
+func (s *Service) SetServiceTokenNotifier(notify func()) { s.tokensChanged = notify }
+
+// serviceTokensWritten follows a write that returned err, and returns err.
+func (s *Service) serviceTokensWritten(err error) error {
+	if s.tokensChanged != nil && writeoutcome.MayHaveSaved(err) {
+		s.tokensChanged()
+	}
+	return err
+}
 
 func (s *Service) notifyAccount(ownerID string) {
 	if s.accountChanged != nil {
@@ -878,7 +892,7 @@ func (s *Service) CreateServiceToken(ctx context.Context, name string, scopes []
 		return ServiceToken{}, "", err
 	}
 	record := ServiceToken{ID: id, Name: name, TokenHash: hashServiceToken(raw), Scopes: scopes, CreatedAt: s.now().UTC()}
-	if err := s.repository.CreateServiceToken(ctx, record); err != nil {
+	if err := s.serviceTokensWritten(s.repository.CreateServiceToken(ctx, record)); err != nil {
 		return ServiceToken{}, "", fmt.Errorf("create service token: %w", err)
 	}
 	return record, raw, nil
@@ -913,7 +927,7 @@ func (s *Service) RevokeServiceToken(ctx context.Context, id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("service token ID is required")
 	}
-	return s.repository.RevokeServiceToken(ctx, id, s.now().UTC())
+	return s.serviceTokensWritten(s.repository.RevokeServiceToken(ctx, id, s.now().UTC()))
 }
 
 func (s *Service) verifyPassword(ctx context.Context, hash, password string) bool {

@@ -4,6 +4,7 @@ package mongodb
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -95,7 +96,7 @@ func TestMattermostLinkUniquenessAndRollback(t *testing.T) {
 		t.Fatalf("link after credential operations = %v, %v", links, err)
 	}
 	integration := mattermost.New(mattermost.Dependencies{Credentials: vault, Links: store})
-	if err := integration.Disconnect(ctx, owner); err != nil {
+	if err := integration.Disconnect(ctx, owner, func(context.Context) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	// The previous release uses the same vault and optional credential

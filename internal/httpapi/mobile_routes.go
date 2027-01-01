@@ -68,7 +68,9 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // sandboxes and its maximum; questions; dictation; the state of the
 // integrations, their icons and checking an agent's connection; saving the
 // tokens of GitHub, GitLab and Claude Code, disconnecting an integration and
-// changing an icon; and the workspace stream. What a device receives is built by internal/mobileview;
+// changing an icon; reading the Mattermost and Telegram bots, changing how they
+// write and disconnecting one; listing and revoking the tokens of the Pandbox API; and the
+// workspace stream. What a device receives is built by internal/mobileview;
 // the workspace stream sends a device only its own frames. Dictation answers a device as the
 // browser: its answer holds the text alone.
 var mobileOpenRoutes = []string{
@@ -158,6 +160,17 @@ var mobileOpenRoutes = []string{
 	"PUT /api/v1/integrations/gitlab",
 	"PUT /api/v1/integrations/github",
 	"DELETE /api/v1/integrations/{kind}",
+	"GET /api/v1/integrations/mattermost",
+	"PUT /api/v1/integrations/mattermost",
+	"PATCH /api/v1/integrations/mattermost/presentation",
+	"DELETE /api/v1/integrations/mattermost",
+	"GET /api/v1/integrations/telegram",
+	"PUT /api/v1/integrations/telegram",
+	"PATCH /api/v1/integrations/telegram/presentation",
+	"DELETE /api/v1/integrations/telegram",
+	"POST /api/v1/integrations/telegram/retry",
+	"GET /api/v1/service-tokens",
+	"DELETE /api/v1/service-tokens/{id}",
 }
 
 // mobileClosedRoutes lists every other registered route. Each is closed to
@@ -180,20 +193,9 @@ var mobileClosedRoutes = []string{
 	"POST /api/v1/auth/mfa/confirm",
 	"DELETE /api/v1/auth/mfa",
 	"POST /api/v1/auth/mfa/recovery-codes",
-	"GET /api/v1/service-tokens",
 	"POST /api/v1/service-tokens",
-	"DELETE /api/v1/service-tokens/{id}",
-	"GET /api/v1/integrations/mattermost",
-	"PUT /api/v1/integrations/mattermost",
-	"PATCH /api/v1/integrations/mattermost/presentation",
-	"DELETE /api/v1/integrations/mattermost",
 	"POST /api/v1/integrations/mattermost/binding-code",
 	"POST /api/v1/integrations/mattermost/action",
-	"GET /api/v1/integrations/telegram",
-	"PUT /api/v1/integrations/telegram",
-	"PATCH /api/v1/integrations/telegram/presentation",
-	"DELETE /api/v1/integrations/telegram",
-	"POST /api/v1/integrations/telegram/retry",
 	"POST /api/v1/integrations/telegram/binding-code",
 	"POST /api/v1/diagnostics/codex-connection",
 	"GET /v1/settings/execution-output",

@@ -41,7 +41,7 @@ func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 	// The request ends as the driver sends its write.
 	var end context.CancelFunc
 	interrupted := storeWith(t, store, "interrupted-write", &event.CommandMonitor{Started: func(_ context.Context, e *event.CommandStartedEvent) {
-		if slices.Contains([]string{"insert", "update", "delete"}, e.CommandName) && end != nil {
+		if slices.Contains([]string{"insert", "update", "delete", "findAndModify"}, e.CommandName) && end != nil {
 			end()
 		}
 	}})
@@ -102,13 +102,17 @@ func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 		t.Fatalf("failed read = %v", err)
 	}
 
-	// An icon has no revision, so only an unconfirmed write is told apart.
+	// These have no revision, so only an unconfirmed write is told apart.
 	for name, save := range map[string]func(*Store, context.Context) error{
 		"icon": func(s *Store, ctx context.Context) error {
 			return s.SaveIntegrationIcon(ctx, auth.OwnerID, "github", integrationicons.Image{PNG: []byte("png"), Version: "version"})
 		},
 		"icon reset": func(s *Store, ctx context.Context) error {
 			return s.ResetIntegrationIcon(ctx, auth.OwnerID, "github")
+		},
+		"chat presentation": func(s *Store, ctx context.Context) error {
+			_, err := s.SaveChatPresentation(ctx, auth.OwnerID, installation.ChatTelegram, installation.ChatPresentationPatch{AuthorDisplay: installation.ChatAuthorBot})
+			return err
 		},
 	} {
 		if err := save(store, t.Context()); err != nil {

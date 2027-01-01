@@ -12,7 +12,8 @@ import (
 
 // mobileJournal watches the answer to a device's request and writes one log
 // line when the request changed something or may have: which device, which
-// route and which object. Names, texts and values are never in it. A 5xx says
+// route and which object. Names, texts and values are never in it, except a value
+// from a short fixed list (journalValue). A 5xx says
 // that Pandbox failed, not that nothing was saved, so its line has the outcome
 // unconfirmed, also when the failure came before the write. A refusal, 4xx,
 // leaves no line, unless the handler noted a change before it.
@@ -23,6 +24,18 @@ type mobileJournal struct {
 	// noted is a change the handler told of itself. saved: it is stored, so
 	// any other answer than success says that only a part of the request is.
 	noted, saved bool
+	// value is what the change set, for a setting that takes its value from a
+	// short fixed list.
+	value string
+}
+
+// journalValue notes the new value of such a setting. A refused one leaves no
+// line, so what is logged is from the list.
+func journalValue(w http.ResponseWriter, value any) {
+	if journal, ok := w.(*mobileJournal); ok {
+		encoded, _ := json.Marshal(value)
+		journal.value = string(encoded)
+	}
 }
 
 // journalChange notes a change before its request is over: of the object id,
@@ -101,6 +114,9 @@ func (w *mobileJournal) record(r *http.Request, pattern string, device *auth.Mob
 	attrs := []slog.Attr{slog.String("event", "mobile_change"),
 		slog.String("device_id", device.ID), slog.String("action", pattern),
 		slog.String("resource_type", kind), slog.String("resource_id", diagnostics.ID(id))}
+	if w.value != "" {
+		attrs = append(attrs, slog.String("new_value", w.value))
+	}
 	switch {
 	case failed && w.saved:
 		attrs = append(attrs, slog.String("outcome", "partial"))

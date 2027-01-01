@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,6 +32,7 @@ type mobileAuthStore struct {
 	devices          map[string]auth.MobileDevice
 	deviceReadErr    error
 	ownerWriteErr    error
+	tokenErr         error  // of every read and write of service tokens
 	beforeOwnerWrite func() // runs once, outside the lock, before an owner write
 	// stallDeviceReads makes a device read wait for its context to end, as
 	// a store that does not answer.
@@ -148,6 +152,9 @@ func (s *mobileAuthStore) DeleteWebSessionsForOwner(context.Context, string) err
 func (s *mobileAuthStore) CreateServiceToken(_ context.Context, token auth.ServiceToken) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.tokenErr != nil {
+		return s.tokenErr
+	}
 	s.tokens[token.TokenHash] = token
 	return nil
 }
@@ -162,9 +169,24 @@ func (s *mobileAuthStore) ServiceTokenByHash(_ context.Context, hash string) (au
 }
 func (s *mobileAuthStore) TouchServiceToken(context.Context, string, time.Time) error { return nil }
 func (s *mobileAuthStore) ListServiceTokens(context.Context) ([]auth.ServiceToken, error) {
-	return nil, nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.SortedFunc(maps.Values(s.tokens), func(a, b auth.ServiceToken) int { return strings.Compare(a.Name, b.Name) }), s.tokenErr
 }
-func (s *mobileAuthStore) RevokeServiceToken(context.Context, string, time.Time) error { return nil }
+func (s *mobileAuthStore) RevokeServiceToken(_ context.Context, id string, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tokenErr != nil {
+		return s.tokenErr
+	}
+	for hash, token := range s.tokens {
+		if token.ID == id && token.RevokedAt == nil {
+			token.RevokedAt = &now
+			s.tokens[hash] = token
+		}
+	}
+	return nil
+}
 func (s *mobileAuthStore) CreateMobileDevice(_ context.Context, device auth.MobileDevice) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

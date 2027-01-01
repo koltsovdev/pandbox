@@ -451,7 +451,14 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 	terminalService.SetSessionChangeNotifier(workspaceManager.InvalidateSession)
 	integrationService.SetChangeNotifier(workspaceManager.InvalidateIntegrations)
 	credentialService.SetChangeNotifier(workspaceManager.InvalidateIntegrations)
+	credentialService.SetKindNotifier(func(owner, kind string) {
+		if kind == credentials.MattermostKind || kind == credentials.TelegramKind {
+			workspaceManager.NotifySettings(owner, workspace.SettingsMessengers)
+		}
+	})
+	messengersChanged := func() { workspaceManager.NotifySettingsLater(auth.OwnerID, workspace.SettingsMessengers) }
 	authService.SetAccountNotifier(func(owner string) { workspaceManager.NotifySettings(owner, workspace.SettingsAccount) })
+	authService.SetServiceTokenNotifier(func() { workspaceManager.NotifySettings(auth.OwnerID, workspace.SettingsServiceTokens) })
 	apiConnections.SetNotifiers(
 		func() { workspaceManager.NotifySettings(auth.OwnerID, workspace.SettingsAPIConnections) },
 		func() { workspaceManager.NotifySettingsLater(auth.OwnerID, workspace.SettingsAPIConnections) })
@@ -719,6 +726,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			Integrations:      integrationService.Status, Logger: logger, PublicOrigin: cfg.PublicOrigin,
 			Changed: workspaceManager.Invalidate, IconVersion: icons.AgentVersion,
 			ConversationChanged: workspaceManager.InvalidateConversations,
+			SettingsChanged:     messengersChanged,
 		})
 	}
 	if chatStore, ok := store.(interface {
@@ -735,6 +743,7 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			Integrations: integrationService.Status, Logger: logger, Changed: workspaceManager.Invalidate,
 			Voice:               openai.OwnerTranscriber{Client: openAIClient, Keys: credentialService, Admission: voiceAdmission},
 			ConversationChanged: workspaceManager.InvalidateConversations,
+			SettingsChanged:     messengersChanged,
 		})
 	}
 	if roomConnections != nil {

@@ -161,10 +161,22 @@ paths:
   /api/v1/service-tokens:
     get:
       operationId: listServiceTokens
-      security: [{ cookieAuth: [] }]
+      description: >-
+        The tokens of the Pandbox API, newest first, never a token or a part of one. With mobileBearer each is a
+        MobileServiceToken and the revoked ones are left out.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
-        "200": { description: Service-token metadata. }
+        "200":
+          description: Service-token metadata.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service_tokens]
+                properties:
+                  service_tokens: { type: array, items: { $ref: "#/components/schemas/MobileServiceToken" } }
         "401": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
     post:
       operationId: createServiceToken
       description: >-
@@ -203,12 +215,19 @@ paths:
         Revokes only the named token using owner authentication, without an additional
         password-freshness requirement. A required global MFA recheck returns 403
         mfa_required; an expired or revoked browser session returns 401 unauthorized.
-      security: [{ cookieAuth: [] }]
+        A device is asked for no password or factor and is checked again right before the write.
+        A new request with the token is refused at once. Streams that are open with it end at their next check, within
+        seconds: the workspace stream and a terminal check every 2 seconds, conversation events and execution output every
+        10. A request accepted before is completed, and what the token started (sandboxes, agents, executions, terminals)
+        keeps running. A token that is revoked already or does not exist is answered 204 too. After 500 internal_error the
+        token may be revoked: read the list again.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       responses:
         "204": { description: Token revoked. }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "500": { $ref: "#/components/responses/Error" }
   /api/v1/mobile/config:
     get:
       operationId: getMobileConfig
@@ -569,7 +588,13 @@ paths:
         not announced. api_connections is GET /api/v1/api-connections: one event for every connection saved,
         disconnected or deleted, from a browser or a device, also when the server does not know the result (503); and one
         with a heartbeat after a sandbox's request met, changed or cleared a connection's problem, however many requests
-        did. Which connections an environment uses comes as environment_profile. Skip an unknown section. settings
+        did. Which connections an environment uses comes as environment_profile. service_tokens is GET /api/v1/service-tokens: one
+        event for every token issued or revoked, from a browser or a device, also when the server does not know the result;
+        last_used_at alone is no event. messengers is GET /api/v1/integrations/mattermost and /telegram, one section for both bots:
+        an event at once for every bot connected, changed or disconnected and every owner linked, also when the server does
+        not know the result; and one with a heartbeat, within seconds, after their presentation changed, Telegram started or
+        stopped receiving updates, or Pandbox learned whether Mattermost shows agent names. token_last_used_at and the right
+        to pin alone are no event. Skip an unknown section. settings
         never appears in snapshots and is not repeated: reread the open page once after every snapshot.end.
         A component_catalog upsert says that a
         requested refresh of a component's versions moved on: reread
@@ -3380,10 +3405,10 @@ paths:
     get:
       operationId: getMattermostIntegration
       description: >-
-        Owner browser session only. The bot token is write-only. Agent identity
+        With mobileBearer the answer is a MobileMattermost. The bot token is write-only. Agent identity
         override status is kept in memory. An unreadable saved configuration
         returns 400 with invalid_saved_mattermost_settings.
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "200": { $ref: "#/components/responses/MattermostIntegration" }
         "400": { $ref: "#/components/responses/Error" }
@@ -3393,13 +3418,17 @@ paths:
     put:
       operationId: saveMattermostIntegration
       description: >-
-        Owner browser session and browser mutation policy required. Checks the bot
+        With mobileBearer only channel_header_mode is accepted and required, and the answer is a MobileMattermost:
+        Mattermost is not asked, the bot keeps running, and everything else that is saved stays. bot_token, server_url or
+        public_url, even empty, is 403 mobile_option_forbidden and nothing is saved; null is a field that was not sent.
+        Without a configured bot the answer is 409 mattermost_binding_unavailable. After 503 mattermost_unavailable the
+        mode may be saved: read the settings again. A browser needs the owner session and the mutation policy. Checks the bot
         identity and client configuration before saving. The token can be omitted to
         retain it for the same server. A change of server or bot resets the owner
         binding. An empty public URL uses the configured Pandbox public origin when
         available. Mattermost must be able to reach this URL to execute buttons.
         An unreadable saved configuration returns 400 with invalid_saved_mattermost_settings.
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -3407,7 +3436,9 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [server_url]
+              anyOf:
+                - required: [server_url]
+                - required: [channel_header_mode]
               properties:
                 server_url: { type: string, format: uri }
                 bot_token:
@@ -3423,6 +3454,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "415":
           description: Unsupported media type (unsupported_media_type).
           content:
@@ -3432,12 +3464,15 @@ paths:
     delete:
       operationId: disconnectMattermostIntegration
       description: >-
-        Owner browser session and browser mutation policy required. Removes the
+        A browser needs the owner session and the mutation policy. Removes the
         saved bot configuration and owner binding, including an unreadable
         configuration. Invalidates outstanding codes and actions and stops the
         integration worker. Rooms, sandboxes and channel links are retained.
-        Reconnecting requires a new owner binding.
-      security: [{ cookieAuth: [] }]
+        Reconnecting requires a new owner binding and only a browser does it. 204 means disconnected in Pandbox. The bot
+        account, its token and the channel headers in Mattermost stay as they are, and a channel link keeps its place:
+        what people and agents wrote meanwhile may still be delivered once the same bot is connected and bound again. After 503 mattermost_unavailable the
+        result is unknown: read the settings again.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "204":
           description: Disconnected or already unconfigured.
@@ -3447,8 +3482,14 @@ paths:
   /api/v1/integrations/mattermost/presentation:
     patch:
       operationId: updateMattermostPresentation
-      description: Owner browser session and browser mutation policy required. Updates the supplied chat presentation preferences. Author display and chat message filters apply to new output.
-      security: [{ cookieAuth: [] }]
+      description: >-
+        Updates the supplied preferences and leaves the others alone, also before a bot is configured.
+        Author display and chat message filters apply to new output; an empty
+        disabled_message_sources hides nothing. With mobileBearer the answer is a MobileChatPresentation, and null is a field
+        that was not sent. A change of nothing is 400 invalid_mattermost_presentation; an unknown message source is 400
+        invalid_json. After 503 mattermost_unavailable the change may be saved: read the settings again. A browser needs the
+        owner session and the mutation policy.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -3461,11 +3502,7 @@ paths:
                 author_display: { type: string, enum: [automatic, line, bot_only] }
                 disabled_message_sources: { $ref: "#/components/schemas/ChatMessageFilter" }
       responses:
-        "200":
-          description: Effective preferences after the update.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ChatPresentation" }
+        "200": { $ref: "#/components/responses/ChatPresentation" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -3539,8 +3576,8 @@ paths:
   /api/v1/integrations/telegram:
     get:
       operationId: getTelegramIntegration
-      description: Owner browser session only. Returns settings and polling diagnostics. The bot token is write-only.
-      security: [{ cookieAuth: [] }]
+      description: With mobileBearer the answer is a MobileTelegram. Returns settings and polling diagnostics. The bot token is write-only.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "200": { $ref: "#/components/responses/TelegramIntegration" }
         "400": { $ref: "#/components/responses/Error" }
@@ -3550,11 +3587,15 @@ paths:
     put:
       operationId: saveTelegramIntegration
       description: >-
-        Owner browser session and browser mutation policy required. Verifies the bot
+        With mobileBearer only status_card_mode is accepted and required, and the answer is a MobileTelegram: everything
+        else that is saved stays. bot_token, even empty, is 403 mobile_option_forbidden and nothing is saved; null is a
+        field that was not sent. Without a configured bot the answer is 409 telegram_configuration_conflict. After 503
+        telegram_unavailable the mode may be saved: read the settings again. A browser needs the owner session and the
+        mutation policy. Verifies the bot
         before saving a token. A status card mode can be saved without the token for
         an already configured bot. A bot with an existing webhook is refused. Rotating its token
         preserves the binding for the same bot ID. A different bot requires a new binding.
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -3578,10 +3619,13 @@ paths:
     delete:
       operationId: disconnectTelegramIntegration
       description: >-
-        Owner browser session and browser mutation policy required. Removes the
+        A browser needs the owner session and the mutation policy. Removes the
         token and owner binding, stops polling and invalidates outstanding codes
-        and actions. Rooms and links remain scoped to the original bot ID.
-      security: [{ cookieAuth: [] }]
+        and actions. Rooms and links remain scoped to the original bot ID. Reconnecting requires a new owner binding and
+        only a browser does it. 204 means disconnected in Pandbox. Once the same bot is connected and bound again,
+        messages sent to it before that binding are ignored, but what an agent wrote meanwhile may still be posted to a
+        linked chat. After 503 telegram_unavailable the result is unknown: read the settings again.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "204": { description: Disconnected or already unconfigured. }
         "401": { $ref: "#/components/responses/Error" }
@@ -3591,11 +3635,14 @@ paths:
     patch:
       operationId: updateTelegramPresentation
       description: >-
-        Owner browser session and browser mutation policy required. Updates only
-        the supplied installation preferences. Author display, Thinking details and
-        chat message filters apply to new output.
+        Updates the supplied preferences and leaves the others alone, also before a bot is configured.
+        Author display, Thinking details and chat message filters apply to new output; an empty
+        disabled_message_sources hides nothing. With mobileBearer the answer is a MobileChatPresentation, and null is a field
+        that was not sent. A change of nothing is 400 invalid_telegram_presentation; an unknown message source is 400
+        invalid_json. After 503 telegram_unavailable the change may be saved: read the settings again. A browser needs the
+        owner session and the mutation policy.
         Bot credentials and existing messages are unchanged.
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       requestBody:
         required: true
         content:
@@ -3609,11 +3656,7 @@ paths:
                 author_display: { type: string, enum: [line, bot_only] }
                 disabled_message_sources: { $ref: "#/components/schemas/ChatMessageFilter" }
       responses:
-        "200":
-          description: Effective preferences after the update.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/ChatPresentation" }
+        "200": { $ref: "#/components/responses/ChatPresentation" }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -3621,8 +3664,11 @@ paths:
   /api/v1/integrations/telegram/retry:
     post:
       operationId: retryTelegramPolling
-      description: Requires the owner browser session and a trusted mutation origin. Restarts a stopped poller with the saved bot token and preserves the owner binding.
-      security: [{ cookieAuth: [] }]
+      description: >-
+        Restarts a stopped poller with the saved bot token and preserves the owner binding. A poller that is not stopped is
+        left alone. The answer is the settings right after it, so polling turns true later. With mobileBearer it is a
+        MobileTelegram. A browser needs the owner session and a trusted mutation origin.
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       responses:
         "200": { $ref: "#/components/responses/TelegramIntegration" }
         "401": { $ref: "#/components/responses/Error" }
@@ -5066,62 +5112,30 @@ components:
         X-Content-Type-Options: { schema: { type: string, enum: [nosniff] } }
       content:
         image/png: { schema: { type: string, format: binary } }
+    ChatPresentation:
+      description: Effective preferences after the update. With mobileBearer a MobileChatPresentation.
+      content:
+        application/json:
+          schema:
+            anyOf:
+              - { $ref: "#/components/schemas/ChatPresentation" }
+              - { $ref: "#/components/schemas/MobileChatPresentation" }
     TelegramIntegration:
-      description: Telegram configuration without the bot token. IDs are decimal strings and are empty when unset.
+      description: Telegram configuration without the bot token. IDs are decimal strings and are empty when unset. With mobileBearer a MobileTelegram.
       content:
         application/json:
           schema:
-            type: object
-            additionalProperties: false
-            required: [bot_id, bot_username, bound_user_id, privacy_off, status_card_mode, polling]
-            properties:
-              bot_id: { type: string }
-              bot_username: { type: string }
-              bound_user_id: { type: string }
-              privacy_off: { type: boolean }
-              status_card_mode: { $ref: "#/components/schemas/TelegramStatusCardMode" }
-              status_card_pin_unavailable:
-                type: boolean
-                description: The bot lacks pin permission in at least one active linked group.
-              presentation: { $ref: "#/components/schemas/ChatPresentation" }
-              polling:
-                type: boolean
-                description: The current worker has successfully started receiving updates.
-              token_last_used_at:
-                type: string
-                format: date-time
-                description: Most recent successful poll by the current worker.
-              poll_problem: { type: string }
-              binding_code_expires_at: { type: string, format: date-time }
+            anyOf:
+              - { $ref: "#/components/schemas/TelegramIntegration" }
+              - { $ref: "#/components/schemas/MobileTelegram" }
     MattermostIntegration:
-      description: Integration settings and verified bot identity.
+      description: Integration settings and verified bot identity. With mobileBearer a MobileMattermost.
       content:
         application/json:
           schema:
-            type: object
-            additionalProperties: false
-            required: [server_url, public_url, detected_public_url, bot_id, bot_username, bound_user_id, agent_identity_override, channel_header_mode]
-            properties:
-              presentation: { $ref: "#/components/schemas/ChatPresentation" }
-              server_url: { type: string }
-              public_url: { type: string }
-              detected_public_url: { type: string }
-              bot_id: { type: string }
-              bot_username: { type: string }
-              bound_user_id: { type: string }
-              channel_header_mode: { $ref: "#/components/schemas/MattermostChannelHeaderMode" }
-              agent_identity_override:
-                type: string
-                enum: [supported, not_supported, not_checked_yet]
-                description: In-memory status based on the server flags and the props returned by real agent posts. This does not verify client rendering.
-              token_last_used_at:
-                type: string
-                format: date-time
-                description: Most recent event received by the current worker over the authenticated Mattermost WebSocket.
-              binding_code_expires_at:
-                type: string
-                format: date-time
-                description: Expiry of the currently redeemable code. Omitted when no code can be used.
+            anyOf:
+              - { $ref: "#/components/schemas/MattermostIntegration" }
+              - { $ref: "#/components/schemas/MobileMattermost" }
     APIConnection:
       description: Saved connection metadata; credential is write-only.
       content:
@@ -5240,6 +5254,54 @@ components:
         custom: { type: boolean }
         url: { type: string, description: "Same-origin image URL. An empty URL means the frontend uses its default." }
         version: { type: string, pattern: '^([a-f0-9]{64})?$', description: SHA-256 of the served PNG when available. }
+    TelegramIntegration:
+      type: object
+      additionalProperties: false
+      required: [bot_id, bot_username, bound_user_id, privacy_off, status_card_mode, polling]
+      properties:
+        bot_id: { type: string }
+        bot_username: { type: string }
+        bound_user_id: { type: string }
+        privacy_off: { type: boolean }
+        status_card_mode: { $ref: "#/components/schemas/TelegramStatusCardMode" }
+        status_card_pin_unavailable:
+          type: boolean
+          description: The bot lacks pin permission in at least one active linked group.
+        presentation: { $ref: "#/components/schemas/ChatPresentation" }
+        polling:
+          type: boolean
+          description: The current worker has successfully started receiving updates.
+        token_last_used_at:
+          type: string
+          format: date-time
+          description: Most recent successful poll by the current worker.
+        poll_problem: { type: string }
+        binding_code_expires_at: { type: string, format: date-time }
+    MattermostIntegration:
+      type: object
+      additionalProperties: false
+      required: [server_url, public_url, detected_public_url, bot_id, bot_username, bound_user_id, agent_identity_override, channel_header_mode]
+      properties:
+        presentation: { $ref: "#/components/schemas/ChatPresentation" }
+        server_url: { type: string }
+        public_url: { type: string }
+        detected_public_url: { type: string }
+        bot_id: { type: string }
+        bot_username: { type: string }
+        bound_user_id: { type: string }
+        channel_header_mode: { $ref: "#/components/schemas/MattermostChannelHeaderMode" }
+        agent_identity_override:
+          type: string
+          enum: [supported, not_supported, not_checked_yet]
+          description: In-memory status based on the server flags and the props returned by real agent posts. This does not verify client rendering.
+        token_last_used_at:
+          type: string
+          format: date-time
+          description: Most recent event received by the current worker over the authenticated Mattermost WebSocket.
+        binding_code_expires_at:
+          type: string
+          format: date-time
+          description: Expiry of the currently redeemable code. Omitted when no code can be used.
     ChatPresentation:
       type: object
       additionalProperties: false
@@ -5266,11 +5328,17 @@ components:
       type: string
       enum: [off, without_context, full]
       default: "off"
-      description: Off unpins the bot's status card and keeps it in the chat history. Without context shows the harness and model versions. Full adds context usage and the task description or recap.
+      description: >-
+        Off unpins the bot's status card and keeps it in the chat history. Without context shows the harness and model
+        versions. Full adds context usage and the task description or, without one, the recap, for every member of the
+        chat. The task description is shown also when recaps are turned off.
     MattermostChannelHeaderMode:
       type: string
       enum: ['off', without_context, full]
-      description: Controls whether and how Pandbox writes the Mattermost channel header.
+      description: >-
+        Off stops writing the channel header and leaves the last one in place. Without context writes the harness and model
+        versions. Full adds context usage and the task description or, without one, the recap, for every member of the
+        channel. The task description is shown also when recaps are turned off.
     AgentKind:
       type: string
       enum: [codex, claude]
@@ -7011,7 +7079,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [account_settings, api_connection_edit, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
+          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -7045,6 +7113,17 @@ components:
                 createAPIConnection, updateAPIConnection, disconnectAPIConnection and deleteAPIConnection accept a device,
                 listAPIConnections answers it with every field of MobileAPIConnection, and the workspace stream carries
                 settings with id api_connections. Older servers omit this flag and answer id and name alone.
+            service_token_revoke:
+              type: boolean
+              description: >-
+                listServiceTokens and revokeServiceToken accept a device, and the workspace stream carries settings with id
+                service_tokens. A token is issued only in the browser. Older servers omit this flag.
+            messenger_settings:
+              type: boolean
+              description: >-
+                A device reads both bots, changes the channel header or status card mode and the presentation, retries
+                Telegram and disconnects a bot; the workspace stream carries settings with id messengers. A bot is connected
+                and its owner linked only in the browser. Older servers omit this flag.
             environment_connections: { type: boolean, description: listAPIConnections and assignProfileAPIConnections accept a device. Older servers omit this flag. }
             environment_create: { type: boolean, description: createEnvironmentProfile and retryEnvironmentProfile accept a device. Older servers omit this flag. }
             environment_edit: { type: boolean, description: updateEnvironmentProfile and discardEnvironmentProfileCandidate accept a device. Older servers omit this flag. }
@@ -8034,6 +8113,69 @@ components:
         active_terminal: { type: boolean }
         active_executions: { type: integer }
         active_file_writes: { type: integer }
+    MobileServiceToken:
+      type: object
+      required: [id, name, scopes, created_at]
+      description: >-
+        A token of the Pandbox API. A browser gets revoked_at too, of a revoked token; a device gets no revoked token.
+      properties:
+        id: { type: string }
+        name: { type: string }
+        scopes: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, description: Absent before the first use. }
+        revoked_at: { type: string, format: date-time, description: "Only in the answer to a browser, of a revoked token." }
+    MobileChatPresentation:
+      type: object
+      additionalProperties: false
+      required: [author_display, disabled_message_sources]
+      properties:
+        author_display: { type: string, enum: [automatic, line, bot_only] }
+        thinking_details: { type: boolean, description: Telegram only. }
+        disabled_message_sources: { $ref: "#/components/schemas/ChatMessageFilter" }
+    MobileMattermost:
+      type: object
+      additionalProperties: false
+      required: [configured, owner_linked, server_url, public_url, bot_username, channel_header_mode, agent_identity_override]
+      description: The Mattermost bot for a device, without its token, ids and binding code. Strings are empty when unset.
+      properties:
+        configured: { type: boolean }
+        owner_linked: { type: boolean }
+        server_url: { type: string }
+        public_url: { type: string }
+        bot_username: { type: string }
+        token_last_used_at: { type: string, format: date-time }
+        channel_header_mode: { $ref: "#/components/schemas/MattermostChannelHeaderMode" }
+        agent_identity_override:
+          type: string
+          enum: [supported, not_supported, not_checked_yet]
+          description: Whether Mattermost shows agent names and icons. Kept in memory, so not_checked_yet after a restart.
+        presentation:
+          allOf: [{ $ref: "#/components/schemas/MobileChatPresentation" }]
+          description: Always in the answer of GET. Another answer may omit it, and then it has not changed.
+    MobileTelegram:
+      type: object
+      additionalProperties: false
+      required: [configured, owner_linked, bot_username, polling, privacy_off, status_card_mode, status_card_pin_unavailable]
+      description: The Telegram bot for a device, without its token, ids and binding code.
+      properties:
+        configured: { type: boolean }
+        owner_linked: { type: boolean }
+        bot_username: { type: string }
+        polling: { type: boolean, description: The bot receives updates now. }
+        reason_code:
+          type: string
+          enum: [other_receiver, updates_rejected]
+          description: >-
+            Why Pandbox stopped receiving updates until a retry: another poller or webhook receives them, or Telegram
+            rejected the request. Absent while it has not stopped, also during a network failure it retries by itself.
+        privacy_off: { type: boolean, description: The bot sees every message of a group. }
+        status_card_mode: { $ref: "#/components/schemas/TelegramStatusCardMode" }
+        status_card_pin_unavailable: { type: boolean, description: The bot lacks the right to pin in at least one linked group. }
+        token_last_used_at: { type: string, format: date-time }
+        presentation:
+          allOf: [{ $ref: "#/components/schemas/MobileChatPresentation" }]
+          description: Always in the answer of GET. Another answer may omit it, and then it has not changed.
     MobileAPIConnection:
       type: object
       additionalProperties: false
