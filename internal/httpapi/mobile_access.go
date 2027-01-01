@@ -77,7 +77,7 @@ func (a authAPI) questionMutation(next principalHandler) http.HandlerFunc {
 }
 
 // ownerBrowserMutationOrMobile is for browser mutations a device may also
-// make: dictation and the choice of API connections. A verified mobile request
+// make: dictation and the API connections. A verified mobile request
 // passes with its principal: the gate checked the device, which has no
 // cookie or Origin to check. Every other request is decided by
 // ownerBrowserMutation exactly as before.
@@ -118,6 +118,12 @@ func (a authAPI) decodeChange(w http.ResponseWriter, r *http.Request, input any)
 type deviceRefusal struct{ requestFailure }
 
 func (deviceRefusal) Error() string { return "the device may no longer write" }
+
+// signedOut: the sign-in ended, unlike a check that failed.
+func (d deviceRefusal) signedOut() bool {
+	_, ended := d.requestFailure.(deviceSignedOut)
+	return ended
+}
 
 // deviceMayWrite checks the device again when it is called, for a service that
 // writes some time after the request came in. A browser always passes.

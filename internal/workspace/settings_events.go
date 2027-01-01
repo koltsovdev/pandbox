@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"log/slog"
+	"maps"
 	"reflect"
+	"slices"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/diagnostics"
@@ -16,9 +18,10 @@ const mobileKindSettings = "settings"
 type SettingsSection string
 
 const (
-	SettingsAccount      SettingsSection = "account"
-	SettingsIcons        SettingsSection = "icons"
-	settingsIntegrations SettingsSection = "integrations"
+	SettingsAccount        SettingsSection = "account"
+	SettingsIcons          SettingsSection = "icons"
+	SettingsAPIConnections SettingsSection = "api_connections"
+	settingsIntegrations   SettingsSection = "integrations"
 )
 
 // signInState is whether a Codex sign-in is running. With err the published
@@ -44,10 +47,38 @@ func (m *Manager) NotifySettings(ownerID string, section SettingsSection) {
 	}
 }
 
+// NotifySettingsLater is NotifySettings at the owner's next heartbeat, for a
+// change that may come with every request: however many come before it, they
+// are one event.
+func (m *Manager) NotifySettingsLater(ownerID string, section SettingsSection) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	owner := m.owners[ownerID]
+	if owner == nil || owner.mobile == nil {
+		return
+	}
+	if owner.mobile.settingsDue == nil {
+		owner.mobile.settingsDue = map[SettingsSection]struct{}{}
+	}
+	owner.mobile.settingsDue[section] = struct{}{}
+}
+
+func (m *Manager) notifyDueSettingsLocked(owner *ownerProjection) {
+	if owner.mobile == nil {
+		return
+	}
+	for _, section := range slices.Sorted(maps.Keys(owner.mobile.settingsDue)) {
+		m.notifySettingsLocked(owner, section)
+	}
+}
+
+// notifySettingsLocked sends the event now. An event due later for the same
+// section has nothing left to tell.
 func (m *Manager) notifySettingsLocked(owner *ownerProjection, section SettingsSection) {
 	if owner.mobile == nil {
 		return
 	}
+	delete(owner.mobile.settingsDue, section)
 	m.settingsRevision++
 	signal := settingsSignal(section, m.settingsRevision)
 	m.broadcastMobileLocked(owner, func(sequence uint64) (Frame, error) { return encodeMobileUpsert(sequence, signal) })

@@ -33,7 +33,7 @@ func TestMobileConfigIsPublicAndMinimal(t *testing.T) {
 	if plain.Code != http.StatusOK || plain.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("config = %d %v", plain.Code, plain.Header())
 	}
-	want := `{"mobile_access":{"account_settings":true,"agent_connections":true,"available":true,"checked_deletion":true,"component_refresh":true,"environment_connections":true,"environment_create":true,"environment_delete":true,"environment_edit":true,"integration_edit":true,"integration_icons":true,"integration_status":true,"merge_undo":true,"messenger_options":true,"question_undo":true,"sandbox_count":true,"sandbox_details":true,"two_factor_status":true,"two_step_login":true,"unread":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
+	want := `{"mobile_access":{"account_settings":true,"agent_connections":true,"api_connection_edit":true,"available":true,"checked_deletion":true,"component_refresh":true,"environment_connections":true,"environment_create":true,"environment_delete":true,"environment_edit":true,"integration_edit":true,"integration_icons":true,"integration_status":true,"merge_undo":true,"messenger_options":true,"question_undo":true,"sandbox_count":true,"sandbox_details":true,"two_factor_status":true,"two_step_login":true,"unread":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
 	if got, _ := json.Marshal(decodeBody(t, plain)); string(got) != want {
 		t.Fatalf("config body = %s, want %s", got, want)
 	}
@@ -54,7 +54,7 @@ func TestMobileConfigIsPublicAndMinimal(t *testing.T) {
 	}
 
 	insecure := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.PublicOrigin = "http://pandbox.example" })
-	want = `{"mobile_access":{"account_settings":true,"agent_connections":true,"available":false,"checked_deletion":true,"component_refresh":true,"environment_connections":true,"environment_create":true,"environment_delete":true,"environment_edit":true,"integration_edit":true,"integration_icons":true,"integration_status":true,"merge_undo":true,"messenger_options":true,"question_undo":true,"sandbox_count":true,"sandbox_details":true,"two_factor_status":true,"two_step_login":true,"unavailable_reason":"https_origin_required","unread":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
+	want = `{"mobile_access":{"account_settings":true,"agent_connections":true,"api_connection_edit":true,"available":false,"checked_deletion":true,"component_refresh":true,"environment_connections":true,"environment_create":true,"environment_delete":true,"environment_edit":true,"integration_edit":true,"integration_icons":true,"integration_status":true,"merge_undo":true,"messenger_options":true,"question_undo":true,"sandbox_count":true,"sandbox_details":true,"two_factor_status":true,"two_step_login":true,"unavailable_reason":"https_origin_required","unread":true},"product":"pandbox","supported_mobile_api_versions":[1]}`
 	if got, _ := json.Marshal(decodeBody(t, insecure.serve(httptest.NewRequest(http.MethodGet, mobileConfigPath, nil)))); string(got) != want {
 		t.Fatalf("config without HTTPS = %s", got)
 	}

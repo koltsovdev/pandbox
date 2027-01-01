@@ -15,11 +15,22 @@ import (
 // route and which object. Names, texts and values are never in it. A 5xx says
 // that Pandbox failed, not that nothing was saved, so its line has the outcome
 // unconfirmed, also when the failure came before the write. A refusal, 4xx,
-// leaves no line.
+// leaves no line, unless the handler noted a change before it.
 type mobileJournal struct {
 	http.ResponseWriter
 	status  int
 	created string
+	// noted is a change the handler told of itself. saved: it is stored, so
+	// any other answer than success says that only a part of the request is.
+	noted, saved bool
+}
+
+// journalChange notes a change before its request is over: of the object id,
+// stored or, without saved, with an unknown result. A browser has no journal.
+func journalChange(w http.ResponseWriter, id string, saved bool) {
+	if journal, ok := w.(*mobileJournal); ok {
+		journal.created, journal.noted, journal.saved = id, true, saved
+	}
 }
 
 // unjournaledCommands are the commands open to a device that change nothing
@@ -79,8 +90,8 @@ func (w *mobileJournal) record(r *http.Request, pattern string, device *auth.Mob
 		status = http.StatusOK
 	}
 	logger, ok := r.Context().Value(loggerContextKey{}).(*slog.Logger)
-	unconfirmed := status >= http.StatusInternalServerError
-	if !ok || status > 299 && !unconfirmed {
+	failed := status > 299
+	if !ok || failed && status < http.StatusInternalServerError && !w.noted {
 		return
 	}
 	kind, id := journaledObject(pattern, r.URL.Path)
@@ -90,7 +101,10 @@ func (w *mobileJournal) record(r *http.Request, pattern string, device *auth.Mob
 	attrs := []slog.Attr{slog.String("event", "mobile_change"),
 		slog.String("device_id", device.ID), slog.String("action", pattern),
 		slog.String("resource_type", kind), slog.String("resource_id", diagnostics.ID(id))}
-	if unconfirmed {
+	switch {
+	case failed && w.saved:
+		attrs = append(attrs, slog.String("outcome", "partial"))
+	case failed:
 		attrs = append(attrs, slog.String("outcome", "unconfirmed"))
 	}
 	logger.LogAttrs(r.Context(), slog.LevelInfo, "Change from a mobile device", attrs...)

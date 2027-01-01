@@ -62,7 +62,8 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // conversation (a new headless sandbox or the adoption of a free one),
 // sending a message, canceling a participant's turn, stopping a
 // conversation and marking it read; creating, editing, retrying and deleting a profile and
-// choosing its API connections by name; refreshing a component's versions;
+// choosing its API connections; creating, editing, disconnecting and deleting
+// an API connection; refreshing a component's versions;
 // sidebar settings; the settings of the Account page; the number of
 // sandboxes and its maximum; questions; dictation; the state of the
 // integrations, their icons and checking an agent's connection; saving the
@@ -132,6 +133,10 @@ var mobileOpenRoutes = []string{
 	"POST /v1/environment-profiles/{id}/retry",
 	"DELETE /v1/environment-profiles/{id}/candidate",
 	"GET /api/v1/api-connections",
+	"POST /api/v1/api-connections",
+	"PUT /api/v1/api-connections/{id}",
+	"DELETE /api/v1/api-connections/{id}",
+	"DELETE /api/v1/api-connections/{id}/token",
 	"PUT /api/v1/environment-profiles/{id}/api-connections",
 	"GET /v1/agents",
 	"GET /v1/repositories",
@@ -204,10 +209,6 @@ var mobileClosedRoutes = []string{
 	"POST /v1/settings/storage/refresh",
 	"GET /v1/settings/storage/images",
 	"POST /v1/settings/storage/images/removals",
-	"POST /api/v1/api-connections",
-	"PUT /api/v1/api-connections/{id}",
-	"DELETE /api/v1/api-connections/{id}",
-	"DELETE /api/v1/api-connections/{id}/token",
 	"POST /api/v1/integrations/codex/login",
 	"GET /api/v1/integrations/codex/login/current",
 	"GET /api/v1/integrations/codex/login/{id}",
