@@ -6,10 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
-	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 )
 
@@ -94,8 +92,7 @@ func (s *Store) BuildFeedIndexes(ctx context.Context) error {
 		return err
 	}
 	if _, err := s.database.Collection(ConversationEventsCollection).Indexes().CreateMany(ctx, feedIndexes()); err != nil {
-		var command mongo.CommandError
-		if errors.As(err, &command) && (command.Code == 85 || command.Code == 86) {
+		if isIndexConflict(err) {
 			return fmt.Errorf("%w: %w", errFeedIndexDefinition, err)
 		}
 		return fmt.Errorf("create the feed indexes: %w", err)
@@ -111,60 +108,15 @@ func (s *Store) BuildFeedIndexes(ctx context.Context) error {
 	return nil
 }
 
-// FeedIndexBuild is how KeepFeedIndexes tries: each attempt in its own
-// budget, and a pause after a failure that doubles up to MaxPause.
-type FeedIndexBuild struct {
-	Attempt  time.Duration
-	Pause    time.Duration
-	MaxPause time.Duration
-}
-
-// DefaultFeedIndexBuild: half an hour an attempt, then 30 s doubling to
-// 5 min between failures.
-var DefaultFeedIndexBuild = FeedIndexBuild{Attempt: 30 * time.Minute, Pause: 30 * time.Second, MaxPause: 5 * time.Minute}
-
 // KeepFeedIndexes makes the feed's indexes ready and returns: building (or
 // confirming) them until an attempt succeeds, an index is found with
-// another definition, ctx ends (the start of a stop) or the store's
-// mutation fence is lost. The caller waits for it before closing the
-// store. It logs one line per change of state: building, ready, failed
-// with its reason.
-func (s *Store) KeepFeedIndexes(ctx context.Context, logger *slog.Logger, build FeedIndexBuild) {
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	if s.mutationCtx != nil {
-		defer context.AfterFunc(s.mutationCtx, cancel)()
-	}
-	pause, failed := build.Pause, ""
+// another definition, ctx ends or the store's mutation fence is lost. It
+// logs one line per change of state: building, ready, failed with its
+// reason.
+func (s *Store) KeepFeedIndexes(ctx context.Context, logger *slog.Logger, build IndexBuild) {
 	logger.Info("feed indexes building", "state", "building")
-	for {
-		started := time.Now()
-		attemptCtx, cancelAttempt := context.WithTimeout(ctx, build.Attempt)
-		err := s.BuildFeedIndexes(attemptCtx)
-		cancelAttempt()
-		if err == nil {
-			logger.Info("feed indexes ready", "state", "ready", "duration_ms", time.Since(started).Milliseconds())
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		if reason := err.Error(); reason != failed {
-			failed = reason
-			logger.Error("feed indexes failed", "state", "failed", "error", err, "retry_in", pause.String())
-		}
-		if errors.Is(err, errFeedIndexDefinition) {
-			return
-		}
-		timer := time.NewTimer(pause)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		pause = min(2*pause, build.MaxPause)
-	}
+	s.keepIndex(ctx, logger, build, backgroundIndex{attempt: s.BuildFeedIndexes,
+		readyLine: "feed indexes ready", failedLine: "feed indexes failed", conflict: errFeedIndexDefinition})
 }
 
 func feedIndexOptions(builder *options.IndexOptionsBuilder) options.IndexOptions {

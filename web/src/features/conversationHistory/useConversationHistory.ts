@@ -13,6 +13,8 @@ type History = {
   floor: number;
   before: number;
   older: boolean;
+  /** The published position loaded without a gap. Unset while newer pages remain. */
+  through?: number;
 };
 
 type HistoryState = {
@@ -81,6 +83,8 @@ export function mergePage(previous: History | undefined, page: HistoryPage, olde
   return {
     // Count the initial page and pages loaded backwards, never live forward pages.
     floor, before, pages: (previous?.pages ?? 0) + (older ? 1 : 0),
+    // Only a page read up to the published end moves the position, never an older one.
+    through: older ? previous ? previous.through : page.published_through : page.has_more ? undefined : page.next_after,
     anchors: Array.from(references.values()),
     edges,
     events: Array.from(entries.values()).sort((a, b) => a.seq - b.seq),

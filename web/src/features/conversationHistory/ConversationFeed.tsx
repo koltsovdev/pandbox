@@ -4,6 +4,7 @@ import { AGENTS, isAgentKind } from "../../agents";
 import { Button } from "../../ui/Button";
 import { DateTime, useDateTime } from "../../ui/DateTime";
 import { JumpToLatest } from "../../ui/JumpToLatest";
+import { useReadReceipt } from "../unread/useReadReceipt";
 import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
 import { lastSavedSeq, useFeedOpenShown } from "./feedOpenTiming";
 import { historyReason, useHistorySettledObservation } from "./historySettled";
@@ -19,9 +20,11 @@ const maxUnchangedOlderPages = 8;
 const nearTopPixels = 180;
 const nearBottomPixels = 100;
 
-export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden, outbox, composerOverlay }: {
+export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden, unread, outbox, composerOverlay }: {
   sandbox: string; active: boolean; conversationID?: string; emptyMessage?: string; problem?: boolean;
   state: ReturnType<typeof useConversationHistory>; participants?: ConversationParticipant[]; hidden: ReadonlySet<HistorySource>;
+  /** This conversation has unread messages in the session list. */
+  unread?: boolean;
   outbox?: ConversationOutbox;
   composerOverlay: HTMLDivElement | null;
 }) {
@@ -30,7 +33,7 @@ export function ConversationFeed({ sandbox, active, conversationID, emptyMessage
     {problem && <div className="history-notice" role="alert">Conversations could not be loaded. Retrying…</div>}
     {conversationID
       ? <ConversationTimeline key={conversationID} conversationID={conversationID} state={state} sandbox={sandbox} active={active}
-          participants={participants} hidden={hidden} ownerAvatar={ownerAvatar} outbox={outbox} composerOverlay={composerOverlay} />
+          participants={participants} hidden={hidden} ownerAvatar={ownerAvatar} unread={unread} outbox={outbox} composerOverlay={composerOverlay} />
       : emptyMessage
         ? <p className="history-muted">{emptyMessage}</p>
         : !problem && <p className="history-muted" role="status">Loading conversation…</p>}
@@ -40,9 +43,9 @@ export function ConversationFeed({ sandbox, active, conversationID, emptyMessage
 const noOutbox = { subscribe: () => () => {}, getSnapshot: () => emptyOutbox };
 const emptyOutbox = { draft: "", draftAttachments: [], sends: [], aliases: new Map<string, string>() };
 
-function ConversationTimeline({ conversationID, state, sandbox, active, participants, ownerAvatar, hidden, outbox, composerOverlay }: {
+function ConversationTimeline({ conversationID, state, sandbox, active, participants, ownerAvatar, hidden, unread, outbox, composerOverlay }: {
   conversationID: string; state: ReturnType<typeof useConversationHistory>; sandbox: string; active: boolean;
-  participants?: ConversationParticipant[]; ownerAvatar?: string; hidden: ReadonlySet<HistorySource>; outbox?: ConversationOutbox;
+  participants?: ConversationParticipant[]; ownerAvatar?: string; hidden: ReadonlySet<HistorySource>; unread?: boolean; outbox?: ConversationOutbox;
   composerOverlay: HTMLDivElement | null;
 }) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
@@ -238,6 +241,14 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     measured: viewportHeight > 0, fills: viewportHeight > 0 && contentHeight > viewportHeight,
   }, rows.length);
   useFeedOpenShown(conversationID, viewport, lastSavedSeq(rows), inset.height, Boolean(state.history), !hasOlder || olderPaused);
+
+  // Pending sends can fill the screen below an answer nobody has seen: only
+  // the last saved row ends the history. A broken read leaves its end unknown.
+  const lastSaved = entries.reduce((last, entry, index) => "row" in entry && !entry.row.local ? index : last, -1);
+  const behind = state.forwardError || state.streamClosed || state.reconnecting;
+  useReadReceipt({ conversationID, sandbox, viewport, unread: Boolean(unread) && !hidden.has("primary"),
+    through: behind ? undefined : state.history?.through,
+    lastIndex: lastSaved, inset: inset.height });
 
   const restoreFocusOnRetryRemoval = useCallback((button: HTMLButtonElement | null) => {
     if (!button) return;

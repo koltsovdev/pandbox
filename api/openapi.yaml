@@ -502,6 +502,13 @@ paths:
         asks_questions is true when the sandbox's latest conversation was created with questions to the user. open_questions
         lists the numbers of the open cards of its open conversation: questions, and merge requests that wait for a decision.
         Both are omitted when false or empty. Read GET /v1/questions again when open_questions changes.
+        unread is the number of messages the owner has not read in the conversation the sandbox's chat opens, the one
+        that current names in GET /v1/sessions/{id}/conversations, also a closed one: a text and each file of the primary
+        agent count one each. It is 1 to 100, and 100 means more than 99; it is never 0. The field is absent when nothing is
+        unread, when the sandbox has no such conversation, or when the server cannot count: the index for it is still
+        being built or has another definition. A client then shows no number. Messages from before the server's first start with these counts
+        are read. A count the server could not read in time keeps its previous value and follows in a later upsert.
+        PUT /v1/conversations/{id}/read moves the read place.
         service_controlled is present only when true. It identifies a sandbox whose latest visible
         conversation is managed by a program, even after that conversation ends.
         Before the first conversation, it identifies a headless sandbox created through the API.
@@ -579,7 +586,9 @@ paths:
         Each session card may carry open_questions (up to 16 int64 numbers of
         open questions and merge requests, absent when empty). Read GET
         /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
-        when a session with open questions disappears. A
+        when a session with open questions disappears. Each session card may carry unread, as the
+        browser's session resource does: 1 to 100, 100 for more than 99, absent for the same
+        reasons, and then no number is shown. Only the card has it, GET /v1/sessions and /v1/sessions/{id} do not. A
         session card is id, display_title (always present, as in MobileSession),
         title and title_truncated (512 bytes), can_rename (absent means false), status,
         launch_mode, session_mode, session_integration (api, mattermost, telegram, none or
@@ -4104,6 +4113,39 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/conversations/{id}/read:
+    put:
+      operationId: markConversationRead
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      summary: Move the owner's read place of a conversation
+      description: >-
+        Records that the owner has read the conversation, open or closed, through a journal sequence, that one
+        included. The place is the owner's, shared by every browser and device, and only moves forward: a sequence
+        at or below the saved one answers 204 and changes nothing. A move changes unread in the workspace stream
+        shortly after, and neither the conversation nor its activity time. A sequence above the published events
+        answers 400 invalid_read_position. Send the sequence of the end that was shown. In a browser it is
+        published_through of the first latest history page, or next_after once the pages after it are loaded with
+        has_more false. On a device it is through of the feed's tail, or of its changes once all of them are applied
+        with more false: through of a partial answer already names the end of the journal, which is not shown yet.
+        A service token is refused. On 503 the place may be saved; sending it again is safe.
+      parameters: [{ $ref: "#/components/parameters/ResourceID" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [through]
+              properties:
+                through: { type: integer, format: int64, minimum: 0, description: The last published sequence read. }
+      responses:
+        "204": { description: "The place is saved, or was at or above this one already." }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/conversations/{id}/history/{seq}/file:
     get:
       operationId: readConversationExport
@@ -6950,7 +6992,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [account_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status]
+          required: [account_settings, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -6991,6 +7033,7 @@ components:
             integration_icons: { type: boolean, description: "listIntegrationIcons, getOwnerAvatar and getPrivateIntegrationIcon answer a device, and the workspace stream carries settings with id icons. Older servers omit this flag." }
             integration_status: { type: boolean, description: "getIntegrationStatus answers a device, and the workspace stream carries settings with id integrations. Older servers omit this flag." }
             two_factor_status: { type: boolean, description: "getMobileSession carries two_factor, and the workspace stream carries settings with id account. Older servers omit this flag." }
+            unread: { type: boolean, description: "A session card of the workspace stream carries unread, and markConversationRead answers a device. Older servers omit this flag." }
             agent_connections:
               type: boolean
               description: >-

@@ -652,6 +652,8 @@ export interface Session {
    * Before the first chat, this marks a headless sandbox created through the API. */
   service_controlled?: boolean;
   open_questions?: number[];
+  /** Unread messages in the conversation its view opens, 1 to 100. 100 means more than 99. */
+  unread?: number;
   execution_observation?: ExecutionObservation | null;
   recap?: { summary: string; updated_at: string };
   recap_enabled?: boolean;
@@ -1253,6 +1255,8 @@ export const api = {
     request<{ current: ConversationSummary | null; conversations: ConversationSummary[] }>(`/v1/sessions/${encodeURIComponent(id)}/conversations`, { signal, cache: "no-store" }),
   conversationSnapshot: (id: string, signal?: AbortSignal) =>
     request<{ conversation: ConversationSnapshot }>(`/v1/conversations/${encodeURIComponent(id)}`, { signal, cache: "no-store" }),
+  markConversationRead: (id: string, through: number) =>
+    request<void>(`/v1/conversations/${encodeURIComponent(id)}/read`, { method: "PUT", body: JSON.stringify({ through }) }),
   changeMessenger: (id: string, mode: MessengerMode, expected: MessengerMode) =>
     request<{ mode: MessengerMode; changed: boolean }>(`/v1/conversations/${encodeURIComponent(id)}/messenger`, {
       method: "PATCH", body: JSON.stringify({ mode, expected }),

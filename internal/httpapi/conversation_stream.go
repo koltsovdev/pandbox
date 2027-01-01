@@ -21,6 +21,7 @@ type ConversationService interface {
 	SessionConversations(ctx context.Context, ownerID, sessionID string) ([]conversation.HistoryConversation, error)
 	History(ctx context.Context, ownerID, id string, query conversation.HistoryQuery) (conversation.HistoryPage, error)
 	HistoryFile(ctx context.Context, ownerID, id string, seq uint64) (string, []byte, error)
+	MarkRead(ctx context.Context, ownerID, id string, through uint64) error
 	Create(context.Context, conversation.CreateRequest) (conversation.Conversation, error)
 	Get(context.Context, string, string) (conversation.Conversation, error)
 	SendMessage(context.Context, conversation.SendRequest) (conversation.Message, error)

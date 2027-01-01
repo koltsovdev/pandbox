@@ -84,6 +84,7 @@ var collectionNames = [...]string{
 	ConversationsCollection,
 	ConversationEventsCollection,
 	ConversationRetentionCollection,
+	ConversationReadsCollection,
 	ConversationMessagesCollection,
 	RecentConfigurationsCollection,
 	RecentAgentModelsCollection,
@@ -107,6 +108,11 @@ type Store struct {
 	recaps recapGenerationGates
 	// feedReady: the feed's indexes are built (feed_indexes.go).
 	feedReady atomic.Bool
+	// unreadReady: the unread count's index is built. unreadFrom is the date
+	// from which messages count (unread_index.go). unreadFailed: the last
+	// count failed and its line is logged.
+	unreadReady, unreadFailed atomic.Bool
+	unreadFrom                atomic.Pointer[time.Time]
 	// feedTrace sees every feed read; tests explain them.
 	feedTrace func(feedQuery)
 	// defaultPins replaces this build's pins in tests; nil uses them.
@@ -405,6 +411,7 @@ func collectionValidators() map[string]bson.M {
 		ConversationsCollection:         conversationValidator(),
 		ConversationEventsCollection:    conversationEventValidator(),
 		ConversationRetentionCollection: conversationRetentionValidator(),
+		ConversationReadsCollection:     conversationReadValidator(),
 		ConversationMessagesCollection:  conversationMessageValidator(),
 		RecentConfigurationsCollection:  recentConfigurationValidator(),
 		RecentAgentModelsCollection:     recentAgentModelValidator(),

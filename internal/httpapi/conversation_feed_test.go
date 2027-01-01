@@ -194,36 +194,6 @@ func TestConversationFileWithoutAChatIsDownloaded(t *testing.T) {
 	}
 }
 
-func TestCurrentConversationSelectionWithRetainedLaunches(t *testing.T) {
-	canonical := conversation.HistoryConversation{ID: "canonical", Status: conversation.StatusStopped, Canonical: true}
-	open := conversation.HistoryConversation{ID: "reopened", Status: conversation.StatusActive}
-	archived := conversation.HistoryConversation{ID: open.ID, Status: conversation.StatusStopped}
-
-	for _, test := range []struct {
-		name string
-		rows []conversation.HistoryConversation
-		want string
-	}{
-		{"active older release record", []conversation.HistoryConversation{canonical, open}, open.ID},
-		{"same active record in a different order", []conversation.HistoryConversation{open, canonical}, open.ID},
-		{"closed older release record", []conversation.HistoryConversation{archived, canonical}, canonical.ID},
-		{"sole older release record", []conversation.HistoryConversation{archived}, archived.ID},
-		{"multiple closed records without a binding", []conversation.HistoryConversation{archived, {
-			ID: "other", Status: conversation.StatusStopped,
-		}}, ""},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			var current string
-			if index := canonicalConversation(test.rows); index >= 0 {
-				current = test.rows[index].ID
-			}
-			if current != test.want {
-				t.Fatalf("current = %q, want %q", current, test.want)
-			}
-		})
-	}
-}
-
 func TestHistoryPageObservation(t *testing.T) {
 	zero, cursor := uint64(0), uint64(42)
 	for _, tc := range []struct {

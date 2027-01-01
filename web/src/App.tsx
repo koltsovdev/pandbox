@@ -2619,6 +2619,8 @@ function WorkspaceContent({
         inert={mobileNavigationOpen || modalOpen || undefined}
       >
         <MobileMenuButton
+          sessions={sandboxes}
+          selectedSandbox={selectedSandbox}
           open={mobileNavigationOpen}
           connectionBadge={connectionBadge}
           disabled={modalOpen}

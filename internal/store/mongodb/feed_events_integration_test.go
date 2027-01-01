@@ -384,7 +384,7 @@ func TestFeedToolBatchFindsTheNeighboursSeeksFind(t *testing.T) {
 	}
 }
 
-var quickFeedBuild = FeedIndexBuild{Attempt: time.Minute, Pause: 10 * time.Millisecond, MaxPause: 20 * time.Millisecond}
+var quickFeedBuild = IndexBuild{Attempt: time.Minute, Pause: 10 * time.Millisecond, MaxPause: 20 * time.Millisecond}
 
 func feedIndexNames(t *testing.T, store *Store) map[string]bson.D {
 	t.Helper()
@@ -582,7 +582,7 @@ func TestFeedIndexWorkerEndsWithItsContextOrTheFence(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				// Every attempt runs out of its budget; pauses grow to an hour.
-				store.KeepFeedIndexes(ctx, slog.New(recordStates{&states}), FeedIndexBuild{Attempt: time.Nanosecond, Pause: 5 * time.Millisecond, MaxPause: time.Hour})
+				store.KeepFeedIndexes(ctx, slog.New(recordStates{&states}), IndexBuild{Attempt: time.Nanosecond, Pause: 5 * time.Millisecond, MaxPause: time.Hour})
 				close(done)
 			}()
 			time.Sleep(200 * time.Millisecond)

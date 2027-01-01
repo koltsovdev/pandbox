@@ -76,6 +76,10 @@ type SessionCard struct {
 	CurrentDeletion   *CardDeletion `json:"current_deletion,omitempty"`
 	LastDeletion      *CardResult   `json:"last_deletion_result,omitempty"`
 	OpenQuestions     []int64       `json:"open_questions,omitempty"`
+	// Unread is the number of messages the owner has not read, 100 for more
+	// than 99. Only the stream's card has it: a late answer of a read route
+	// would put an older number over a newer one.
+	Unread int `json:"unread,omitempty"`
 }
 
 // CardIdentity, CardAgent, CardDeletion and CardResult have the fields of
@@ -167,6 +171,7 @@ type sessionFacts struct {
 type SessionLive struct {
 	ServiceControlled bool
 	OpenQuestions     []int64
+	Unread            int
 	Mode              string
 	Integration       string
 	LastActivityAt    *time.Time
@@ -280,6 +285,7 @@ func (b SessionBase) Card(live SessionLive) SessionCard {
 	card := b.card
 	card.ServiceControlled = live.ServiceControlled
 	card.OpenQuestions = append([]int64(nil), live.OpenQuestions[:min(len(live.OpenQuestions), CardOpenQuestions)]...)
+	card.Unread = live.Unread
 	card.SessionMode = Code(live.Mode)
 	card.SessionIntegration = Code(live.Integration)
 	card.LastActivityAt = live.LastActivityAt

@@ -17,11 +17,6 @@ func startMobileFeed(parent context.Context, store any, conversations *conversat
 	if !ok || conversations == nil {
 		return mobilefeed.Reader{}, func() {}
 	}
-	ctx, cancel := context.WithCancel(parent)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		db.KeepFeedIndexes(ctx, logger, mongodb.DefaultFeedIndexBuild)
-	}()
-	return mobilefeed.Reader{Store: db, Live: conversations.MobileFeedState}, func() { cancel(); <-done }
+	stop := startBackground(parent, func(ctx context.Context) { db.KeepFeedIndexes(ctx, logger, mongodb.DefaultIndexBuild) })
+	return mobilefeed.Reader{Store: db, Live: conversations.MobileFeedState}, stop
 }

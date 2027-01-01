@@ -34,6 +34,7 @@ type conversationAPI struct {
 func (api conversationAPI) register(mux routes) {
 	api.registerHistory(mux)
 	api.registerControlledTurns(mux)
+	api.registerRead(mux)
 	mux.HandleFunc("POST /v1/conversations", api.sessions.authorize("sessions:write", api.create))
 	mux.HandleFunc("GET /v1/conversations/recent-configurations", api.sessions.authorize("sessions:read", api.recentConfigurations))
 	mux.HandleFunc("GET /v1/conversations/{id}", api.sessions.authorize("sessions:read", api.get))

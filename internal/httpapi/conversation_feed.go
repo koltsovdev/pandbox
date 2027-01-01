@@ -50,7 +50,7 @@ func (api conversationAPI) sessionConversations(w http.ResponseWriter, r *http.R
 		}
 		result = append(result, entry)
 	}
-	index := canonicalConversation(conversations)
+	index := conversation.CurrentConversation(conversations)
 	if _, call := mobileCaller(r); call == mobileCallVerified {
 		view := mobileview.SessionConversations{Conversations: make([]mobileview.SessionConversation, 0, len(conversations))}
 		for _, c := range conversations {
@@ -68,30 +68,6 @@ func (api conversationAPI) sessionConversations(w http.ResponseWriter, r *http.R
 		current = &result[index]
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"conversations": result, "current": current})
-}
-
-// On an upgraded installation, the open-sandbox index still identifies any
-// existing launch. Multiple closed historical records have no default.
-func canonicalConversation(items []conversation.HistoryConversation) int {
-	open, openCount, canonical := -1, 0, -1
-	for i, item := range items {
-		if item.Canonical {
-			canonical = i
-		}
-		if !item.Status.Terminal() {
-			open, openCount = i, openCount+1
-		}
-	}
-	if openCount == 1 {
-		return open
-	}
-	if canonical >= 0 {
-		return canonical
-	}
-	if len(items) == 1 {
-		return 0
-	}
-	return -1
 }
 
 func historyCursor(query url.Values, key string) (*uint64, error) {
