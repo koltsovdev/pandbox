@@ -25,15 +25,9 @@ func (api resourceAPI) events(w http.ResponseWriter, r *http.Request, owner stri
 
 	id := r.PathValue("id")
 	mobile := call == mobileCallVerified
-	keepalive := time.NewTicker(eventKeepalive)
-	defer keepalive.Stop()
-	var recheck <-chan time.Time
-	if !mobile {
-		ticker := time.NewTicker(eventRevalidation)
-		defer ticker.Stop()
-		recheck = ticker.C
-	}
 	var write func(string) error
+	quiet := api.sessions.auth.newQuietStream(r, mobile, func(frame string) error { return write(frame) })
+	defer quiet.stop()
 	for {
 		view, err := api.sandboxResources(ctx, owner, id)
 		if errors.Is(err, session.ErrNotFound) {
@@ -55,29 +49,15 @@ func (api resourceAPI) events(w http.ResponseWriter, r *http.Request, owner stri
 		if err != nil {
 			if ctx.Err() == nil {
 				logRequestError(r, "read sandbox resources", err)
-				_ = write("event: error\ndata: {\"code\":\"source_unavailable\",\"retryable\":true}\n\n")
+				_ = write(sourceUnavailableEvent)
 			}
 			return
 		}
 		if write("event: resources\ndata: "+string(data)+"\n\n") != nil {
 			return
 		}
-	wait:
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-wake:
-				break wait
-			case <-keepalive.C:
-				if write(": keepalive\n\n") != nil {
-					return
-				}
-			case <-recheck:
-				if !api.sessions.auth.streamAuthorized(r) {
-					return
-				}
-			}
+		if _, ok := awaitSignal(ctx, quiet, wake); !ok {
+			return
 		}
 	}
 }

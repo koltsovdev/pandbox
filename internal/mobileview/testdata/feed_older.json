@@ -144,6 +144,7 @@
       "data": {
         "name": "Bash",
         "summary": "npm run dev",
+        "description": "Start the development server",
         "input_preview": "{\"command\":\"npm run dev\",\"run_in_background\":true}",
         "started_at": "2026-12-02T12:07:00Z"
       },

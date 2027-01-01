@@ -54,3 +54,54 @@ func TestMobileFeedLiveRunner(t *testing.T) {
 		t.Fatalf("live tool: %+v", items)
 	}
 }
+
+// The description comes from what the service really stores for a Claude
+// call, where the input of a command is the command alone.
+func TestMobileFeedToolDescription(t *testing.T) {
+	for _, test := range []struct{ tool, arguments, want string }{
+		{"Bash", `{"command":"tail bot.log","description":"Check the bot log"}`, "Check the bot log"},
+		{"Agent", `{"description":"Find the caller","prompt":"Look for it","subagent_type":"Explore"}`, "Find the caller"},
+		{"mcp__tracker__create", `{"description":"The whole text of a task"}`, ""},
+	} {
+		t.Run(test.tool, func(t *testing.T) {
+			event := c.MobileFeedClaudeToolForTest(t, test.tool, test.arguments)
+			got, err := f.Reader{Store: toolJournal{event: event}}.Read(t.Context(), "owner", event.ConversationID, f.Query{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var page struct {
+				Items []struct{ Data v.FeedToolData }
+			}
+			if err := json.Unmarshal(got, &page); err != nil {
+				t.Fatal(err)
+			}
+			if len(page.Items) != 1 || page.Items[0].Data.Description != test.want {
+				t.Fatalf("answer: %s", got)
+			}
+		})
+	}
+}
+
+// Codex says what its own command does at the start and at the end of it, so
+// either event alone gives the row its action.
+func TestMobileFeedToolAction(t *testing.T) {
+	events := c.MobileFeedCodexCommandsForTest(t)
+	if len(events) != 4 {
+		t.Fatalf("got %d events of two commands", len(events))
+	}
+	for _, event := range events {
+		got, err := f.Reader{Store: toolJournal{event: event}}.Read(t.Context(), "owner", event.ConversationID, f.Query{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var page struct {
+			Items []struct{ Data v.FeedToolData }
+		}
+		if err := json.Unmarshal(got, &page); err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Items) != 1 || page.Items[0].Data.Action == nil || *page.Items[0].Data.Action != (v.FeedToolAction{Kind: v.FeedActionRead, Name: "app.go"}) {
+			t.Fatalf("answer: %s", got)
+		}
+	}
+}

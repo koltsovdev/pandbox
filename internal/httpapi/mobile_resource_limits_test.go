@@ -124,7 +124,7 @@ func TestMobileSandboxMaximum(t *testing.T) {
 			t.Fatalf("change = %d %s", result.Code, result.Body)
 		}
 		f.wantHeard("a change", "resources")
-		if lines := changes(t, &f.logs); len(lines) != 1 || lines[0]["action"] != "PUT "+countPath || lines[0]["outcome"] != nil {
+		if lines := changes(t, &f.logs); len(lines) != 1 || lines[0]["action"] != "PUT "+countPath || lines[0]["outcome"] != nil || lines[0]["new_value"] != `{"maximum":5}` {
 			t.Fatalf("a change left %v", lines)
 		}
 		for body, want := range map[string]struct {
@@ -146,7 +146,7 @@ func TestMobileSandboxMaximum(t *testing.T) {
 		f.count.saveErr = &writeoutcome.UnconfirmedError{Err: errors.New("lost")}
 		wantError(t, f.device(http.MethodPut, countPath, `{"expected_revision":4,"maximum":6}`), http.StatusServiceUnavailable, "sandbox_count_unavailable")
 		f.wantHeard("a lost answer", "resources")
-		if lines := changes(t, &f.logs); len(lines) != 1 || lines[0]["outcome"] != "unconfirmed" {
+		if lines := changes(t, &f.logs); len(lines) != 1 || lines[0]["outcome"] != "unconfirmed" || lines[0]["new_value"] != `{"maximum":6}` {
 			t.Fatalf("a lost answer left %v", lines)
 		}
 

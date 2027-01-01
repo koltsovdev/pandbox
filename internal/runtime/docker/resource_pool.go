@@ -27,7 +27,7 @@ const (
 	poolParentScript = `cd /sys/fs/cgroup; mkdir -p control; echo $$ > control/cgroup.procs; i=0; until echo "+cpu +memory +pids" > cgroup.subtree_control; do i=$((i+1)); [ "$i" -lt 10 ]; sleep 1; done; exec sleep infinity`
 	poolCheckBudget  = 20 * time.Second
 	poolRetryAfter   = 30 * time.Second
-	toolPreparation  = "tool-preparation"
+	toolPreparation  = appRuntime.PoolToolPreparation
 )
 
 type resourcePool struct {

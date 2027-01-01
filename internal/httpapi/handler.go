@@ -254,11 +254,13 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			voiceAPI{auth: authEndpoints, credentials: cfg.Credentials, openai: cfg.OpenAI, slots: admission}.register(mux)
 		}
 		var statistics *statisticsFeed
+		var latest *latestReadings
 		if cfg.Resources != nil {
 			if cfg.Sessions != nil {
 				statistics = newStatisticsFeed(cfg.LifecycleContext, cfg.Resources, cfg.Storage)
+				latest = newLatestReadings(cfg.LifecycleContext, statistics, cfg.WorkspaceLimits)
 			}
-			resourceAPI{service: cfg.Resources, feed: statistics, sessions: sessionAPI{service: cfg.Sessions, auth: authEndpoints, lifecycleCtx: cfg.LifecycleContext}}.register(mux)
+			resourceAPI{service: cfg.Resources, feed: statistics, latest: latest, sessions: sessionAPI{service: cfg.Sessions, auth: authEndpoints, lifecycleCtx: cfg.LifecycleContext}}.register(mux)
 		}
 		if cfg.Diagnostics != nil {
 			sessions := sessionAPI{auth: authEndpoints, lifecycleCtx: cfg.LifecycleContext}
