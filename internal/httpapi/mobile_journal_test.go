@@ -124,7 +124,7 @@ func TestMobileJournalNamesTheObject(t *testing.T) {
 	}
 	// No open route escapes the journal but the reads and the commands that
 	// change nothing.
-	commands := []string{"POST /api/v1/voice/transcriptions", "POST /api/v1/integrations/codex/check", "POST /api/v1/integrations/claude/check"}
+	commands := []string{"POST /api/v1/voice/transcriptions", "POST /api/v1/integrations/codex/check", "POST /api/v1/integrations/claude/check", "PUT /v1/conversations/{id}/read"}
 	for _, pattern := range commands {
 		if !slices.Contains(mobileOpenRoutes, pattern) {
 			t.Errorf("%s is not open to a device", pattern)

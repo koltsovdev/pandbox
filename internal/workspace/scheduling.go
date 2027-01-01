@@ -67,6 +67,17 @@ func (m *Manager) InvalidateConversationActivity(ownerID, sessionID string) {
 	}
 }
 
+// RefreshSession rereads one sandbox's sidebar metadata with the next flush,
+// for a change the owner made and looks at: how far a conversation is read.
+// Neither the conversation list nor the inventory is read for it.
+func (m *Manager) RefreshSession(ownerID, sessionID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if owner := m.owners[ownerID]; owner != nil && owner.detached.IsZero() && sessionID != "" {
+		m.requeueSessionSummaryLocked(owner, sessionID)
+	}
+}
+
 type activityMarks struct {
 	mu     sync.Mutex
 	owners map[string]map[string]struct{}
@@ -187,7 +198,7 @@ func (m *Manager) refreshActivity() {
 	marks := m.activity.take()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.readActivityMarksLocked(marks)
+	m.readActivityMarksLocked(m.addDueUnreadLocked(marks))
 	m.startCatalogsLocked()
 	for id, owner := range m.owners {
 		if len(owner.clients) == 0 {
@@ -204,10 +215,11 @@ func (m *Manager) refreshActivity() {
 
 // readActivityMarksLocked reads the sidebar metadata of every marked sandbox
 // of a watched owner in one batch per owner. Marks of unwatched owners are
-// dropped: their next subscription loads the full inventory.
+// dropped: their next subscription loads the full inventory. An owner whose
+// first subscription is still loading is watched already.
 func (m *Manager) readActivityMarksLocked(marks map[string]map[string]struct{}) {
 	for id, changed := range marks {
-		if owner := m.owners[id]; owner != nil && len(owner.clients) > 0 && owner.detached.IsZero() {
+		if owner := m.owners[id]; owner != nil && (len(owner.clients) > 0 || owner.bootstrapping > 0) && owner.detached.IsZero() {
 			m.refreshSessionSummariesLocked(id, owner, changed)
 		}
 	}

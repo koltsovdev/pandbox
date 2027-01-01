@@ -1,5 +1,6 @@
 import { isAgentTab } from "./agents";
 import { WorkspaceConnectionBadge, type ConnectionBadgeState } from "./WorkspaceConnectionBadge";
+import { useUnreadElsewhere } from "./features/unread/UnreadCount";
 import { SessionList } from "./features/sessionList/SessionList";
 import {integrationUnverified, type RuntimeSource} from "./headlessPresentation";
 import { useTitleRename, type RenameController } from "./ui/InlineTitleEditor";
@@ -148,8 +149,14 @@ export function WorkspaceSidebar({ owner, sandboxes, tabs, repositories, selecte
   </aside>;
 }
 
-export function MobileMenuButton({ open, disabled, buttonRef, connectionBadge, onOpen }: { open: boolean; connectionBadge?: ConnectionBadgeState; disabled?: boolean; buttonRef?: RefObject<HTMLButtonElement | null>; onOpen: () => void }) {
-  return <button ref={buttonRef} className="mobile-menu-button workspace-menu-button" aria-label="Open navigation" aria-controls="workspace-sidebar" aria-expanded={open} disabled={disabled} onClick={onOpen}><MenuIcon /><WorkspaceConnectionBadge state={connectionBadge ?? null} /></button>;
+export function MobileMenuButton({ open, disabled, buttonRef, connectionBadge, sessions = [], selectedSandbox = null, onOpen }: {
+  open: boolean; connectionBadge?: ConnectionBadgeState; disabled?: boolean; buttonRef?: RefObject<HTMLButtonElement | null>;
+  sessions?: Session[]; selectedSandbox?: string | null; onOpen: () => void;
+}) {
+  const unread = useUnreadElsewhere(sessions, selectedSandbox);
+  return <button ref={buttonRef} className="mobile-menu-button workspace-menu-button" aria-label={unread ? "Open navigation, unread messages" : "Open navigation"} aria-controls="workspace-sidebar" aria-expanded={open} disabled={disabled} onClick={onOpen}>
+    <MenuIcon />{unread && <span className="menu-unread-dot" aria-hidden="true" />}<WorkspaceConnectionBadge state={connectionBadge ?? null} />
+  </button>;
 }
 
 export function TerminalHeader({ tab, sandbox, workspace, repository, now, rename, closing, error, actionsId, onClose, onForceClose, onRecapChanged }: {

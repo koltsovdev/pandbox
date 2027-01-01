@@ -84,7 +84,7 @@ func mobileResources(snapshot Snapshot, now time.Time) []mobileResource {
 }
 
 func mobileLive(value Session) mobileview.SessionLive {
-	live := mobileview.SessionLive{OpenQuestions: value.OpenQuestions, Mode: value.SessionMode,
+	live := mobileview.SessionLive{OpenQuestions: value.OpenQuestions, Unread: value.Unread, Mode: value.SessionMode,
 		Integration:    string(value.SessionIntegration),
 		LastActivityAt: value.LastActivityAt, ServiceControlled: value.ServiceControlled}
 	if activity := value.ConversationActivity; activity != nil {

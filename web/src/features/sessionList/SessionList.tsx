@@ -12,25 +12,28 @@ import { useOwnerView } from "../account/OwnerViewProvider";
 import { SidebarViewOptions } from "../account/SidebarViewOptions";
 import type { PendingCreation } from "../new-sandbox/preferences";
 import { maxSessionGroups, useSessionGroups } from "../sessionGroups";
+import { UnreadCount, useShownUnread } from "../unread/UnreadCount";
+import { sumUnread, unreadLabel } from "../unread/unread";
 import { sectionActivity, type SessionSection } from "./sections";
 import { useSessionListDrag } from "./useSessionListDrag";
 import { focusSessionRow, type RowTarget } from "./focusSessionRow";
 import { GroupMenu, GroupMenuContext, GroupName, MenuButton, newGroupName, openRowMenu, type Menu } from "./GroupActions";
 
-function SessionRow({ sandbox, title, label, ariaLabel, tooltip, indicator, grouped, selected, onSelect, terminalID, badge }: {
+function SessionRow({ sandbox, title, label, ariaLabel, tooltip, indicator, grouped, selected, onSelect, terminalID, badge, unread = 0 }: {
   sandbox: Session; title: string; label: string; indicator: ReactNode; grouped: boolean; selected: boolean;
-  onSelect: () => void; terminalID?: string; badge?: ReactNode; ariaLabel?: string; tooltip?: string;
+  onSelect: () => void; terminalID?: string; badge?: ReactNode; unread?: number; ariaLabel?: string; tooltip?: string;
 }) {
   return <div className={`session-row ${grouped ? "grouped-tab-row" : "flat-tab-row"}`}>
     <Button variant="secondary" className={`session-link tab-link${selected ? " active" : ""}`} aria-current={selected ? "page" : undefined} aria-label={ariaLabel ?? `${title}: ${label}`} title={tooltip} data-full-label={title} data-sandbox-id={sandbox.id} data-terminal-id={terminalID} onClick={onSelect}>
       {indicator}<span>{badge ? <span className="session-row-title"><strong dir="auto">{title}</strong>{badge}</span> : <strong>{title}</strong>}{grouped ? null : <SandboxBadge sandbox={sandbox} />}</span>
+      <UnreadCount count={unread} />
     </Button>
     <MenuButton label={terminalID ? "Move sandbox" : "Move to group"} target={{ sessionID: sandbox.id, terminalID }} />
   </div>;
 }
 
-function HeadlessRow({ sandbox, source, now, selected, onSelect }: {
-  sandbox: Session; source?: RuntimeSource; now: number; selected: boolean; onSelect: () => void;
+function HeadlessRow({ sandbox, unread, source, now, selected, onSelect }: {
+  sandbox: Session; unread: number; source?: RuntimeSource; now: number; selected: boolean; onSelect: () => void;
 }) {
   const { timeZone } = useDateTime();
   const view = apiSessionActivity(sandbox, source, now, timeZone);
@@ -41,7 +44,7 @@ function HeadlessRow({ sandbox, source, now, selected, onSelect }: {
   const provider = integration === "api" ? "API" : messenger;
   const label = provider ? `${provider} sandbox` : "Sandbox";
   const verification = integration === "unknown" ? ` · ${integrationUnverified}` : "";
-  const ariaLabel = `${label}${name ? ` ${name}` : ""}${verification} · ${title}: ${view.label}`;
+  const ariaLabel = `${label}${name ? ` ${name}` : ""}${verification} · ${title}: ${view.label}${unread ? ` · ${unreadLabel(unread)}` : ""}`;
   const origin = messenger
     ? <svg className="session-chat-mark" width="16" height="16" viewBox="0 0 24 24" fill="none"
         stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" aria-hidden="true">
@@ -49,7 +52,7 @@ function HeadlessRow({ sandbox, source, now, selected, onSelect }: {
     </svg> : integration === "api" ? <small className="api-session-label">API</small> : undefined;
   return <section className="sandbox-group" data-sandbox-id={sandbox.id} data-sidebar-kind="api">
     <SessionRow sandbox={sandbox} title={title} label={view.label} ariaLabel={ariaLabel} tooltip={title}
-      indicator={<SessionActivityIndicator view={view} />} grouped={false} selected={selected} onSelect={onSelect} badge={origin} />
+      indicator={<SessionActivityIndicator view={view} />} grouped={false} selected={selected} onSelect={onSelect} badge={origin} unread={unread} />
   </section>;
 }
 
@@ -66,15 +69,15 @@ function TabRow({ sandbox, tab, grouped, selected, now, onSelect }: {
     onSelect={onSelect} terminalID={tab.id} indicator={<ActivityIndicator tab={tab} now={now} />} />;
 }
 
-function SectionLabel({ title, count, state, waiting }: {
-  title: string; count?: string; state: string; waiting: boolean;
+function SectionLabel({ title, count, state, waiting, unread }: {
+  title: string; count?: string; state: string; waiting: boolean; unread: number;
 }) {
   const name = useRef<HTMLSpanElement>(null);
   const total = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const text = name.current;
     const sessions = total.current;
-    if (!text || !sessions || !state) return;
+    if (!text || !sessions || (!state && !unread)) return;
     // Integer scrollWidth and clientWidth can match even when the last
     // character overflows by a fraction of a pixel.
     const range = document.createRange();
@@ -83,7 +86,7 @@ function SectionLabel({ title, count, state, waiting }: {
       // Measure with both counts before dropping the less important one.
       sessions.hidden = false;
       const width = text.getBoundingClientRect().width;
-      sessions.hidden = width < 72 && range.getBoundingClientRect().width > width;
+      sessions.hidden = (unread > 0 || width < 72) && range.getBoundingClientRect().width > width;
     };
     fit();
     const observer = new ResizeObserver(fit);
@@ -92,11 +95,12 @@ function SectionLabel({ title, count, state, waiting }: {
       observer.disconnect();
       sessions.hidden = false;
     };
-  }, [title, count, state]);
+  }, [title, count, state, unread]);
   return <>
     <span ref={name} dir="auto">{title}</span>
     {count && <span ref={total}> · {count}</span>}
     {state && <span className={waiting ? "section-waiting" : undefined}> · {state}</span>}
+    <UnreadCount count={unread} />
   </>;
 }
 
@@ -135,6 +139,7 @@ export function SessionList({
   const createRowRef = useRef<HTMLDivElement>(null);
   const viewSettings = useOwnerView();
   const { view, extended, available, setCollapsed } = viewSettings;
+  const unreadIn = useShownUnread(selectedSandbox);
   const groupSettings = useSessionGroups();
   const { groups, status } = groupSettings;
   const myGroups = view.session_group === "groups";
@@ -230,7 +235,8 @@ export function SessionList({
     const activity = collapsed ? sectionActivity(sessions, tabs) : undefined;
     const count = sessions.length + (sessions.length === 1 ? " session" : " sessions");
     const state = activity?.waiting ? activity.waiting + " waiting" : activity?.active ? activity.active + " active" : "";
-    const label = collapsed ? [title, count, state].filter(Boolean).join(" · ") : title;
+    const unread = collapsed ? sumUnread(sessions.map(unreadIn)) : 0;
+    const label = collapsed ? [title, count, state, unread ? unreadLabel(unread) : ""].filter(Boolean).join(" · ") : title;
     const current = collapsed && sessions.some(s => s.id === selectedSandbox);
     return <section className="sidebar-project" key={key} aria-labelledby={headingID}
       data-group-id={groupID} data-other={key === "other" || undefined}>
@@ -241,7 +247,7 @@ export function SessionList({
               className={current ? "active" : ""} aria-expanded={!collapsed} title={label} aria-label={label}
               aria-disabled={!available} onClick={available ? () => setCollapsed(key, !collapsed) : undefined}>
               <ChevronDownIcon aria-hidden="true" />
-              <SectionLabel title={title} count={collapsed ? count : undefined} state={state} waiting={Boolean(activity?.waiting)} />
+              <SectionLabel title={title} count={collapsed ? count : undefined} state={state} waiting={Boolean(activity?.waiting)} unread={unread} />
             </button>
             {groupID && <MenuButton label="Group options" target={{ groupID }} />}
           </>}
@@ -250,7 +256,7 @@ export function SessionList({
         <span>Drag a session here</span><span>No sessions</span>
       </p>}
       {(collapsed ? sessions.filter(creating) : sessions).map(sandbox => sandbox.launch_mode === "headless"
-        ? <HeadlessRow key={sandbox.id} sandbox={sandbox} source={runtimeSource} now={now}
+        ? <HeadlessRow key={sandbox.id} sandbox={sandbox} unread={unreadIn(sandbox)} source={runtimeSource} now={now}
           selected={selectedSandbox === sandbox.id} onSelect={() => navigate(() => onSelectSandbox(sandbox))} />
         : renderTerminalSandbox(sandbox))}
     </section>;

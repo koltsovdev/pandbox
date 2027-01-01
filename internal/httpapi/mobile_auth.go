@@ -64,6 +64,7 @@ type mobileAccessState struct {
 	SandboxDetails         bool   `json:"sandbox_details"`
 	TwoFactorStatus        bool   `json:"two_factor_status"`
 	TwoStepLogin           bool   `json:"two_step_login"`
+	Unread                 bool   `json:"unread"`
 	Available              bool   `json:"available"`
 	UnavailableReason      string `json:"unavailable_reason,omitempty"`
 }
@@ -75,7 +76,7 @@ func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	state := mobileAccessState{AccountSettings: true, AgentConnections: true, CheckedDeletion: true, Available: api.available,
 		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
 		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, QuestionUndo: true, SandboxCount: true,
-		SandboxDetails: true, TwoFactorStatus: true, TwoStepLogin: true}
+		SandboxDetails: true, TwoFactorStatus: true, TwoStepLogin: true, Unread: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason
 	}

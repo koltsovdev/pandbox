@@ -91,12 +91,16 @@ type memoryRepository struct {
 	recent                                    map[string]RecentConfiguration
 	failConfigurations, lostConfigurationAcks int
 	configurationWrites                       int
+	// reads are the read places; readWrites counts the writes that reached
+	// the store, failReads fails that many of them after they are applied.
+	reads                 map[string]uint64
+	readWrites, failReads int
 }
 
 func newMemoryRepository() *memoryRepository {
 	return &memoryRepository{pairs: map[string]Conversation{}, events: map[string][]Event{},
 		payloads: map[string]MessagePayload{}, outcomes: map[string]Message{},
-		commands: map[string]OperationCommand{}, operationOutcomes: map[string]Operation{}, recent: map[string]RecentConfiguration{}}
+		commands: map[string]OperationCommand{}, operationOutcomes: map[string]Operation{}, recent: map[string]RecentConfiguration{}, reads: map[string]uint64{}}
 }
 
 // newerSuccess orders recent configurations as the store does: by

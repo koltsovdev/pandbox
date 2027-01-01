@@ -29,6 +29,9 @@ type pairServiceFixture struct {
 	getErr    error
 	created   conversation.CreateRequest
 	released  atomic.Int32
+	// reads are the places MarkRead got; readErr fails it.
+	reads   []uint64
+	readErr error
 	// message commands: the requests seen, and the answer each gets.
 	sends      []conversation.SendRequest
 	edits      []string

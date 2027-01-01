@@ -158,6 +158,7 @@ type Service struct {
 	// conversationActivity reports a stored save that changed only the
 	// conversation's activity.
 	conversationActivity func(ownerID, sessionID string)
+	readMoved            func(ownerID, sessionID string)
 	subscriptionReport   func(SubscriptionReport)
 }
 
@@ -324,6 +325,12 @@ func (s *Service) SetConversationChangeNotifier(changed func(ownerID, sessionID 
 // recovery. It does not invalidate the conversation list.
 func (s *Service) SetConversationActivityNotifier(changed func(ownerID, sessionID string)) {
 	s.conversationActivity = changed
+}
+
+// SetReadNotifier configures, before recovery, who is told that the owner has
+// read a conversation further. Unlike activity, it is shown at once.
+func (s *Service) SetReadNotifier(moved func(ownerID, sessionID string)) {
+	s.readMoved = moved
 }
 
 // SetSubscriptionReporter configures where the subscription usage reported by

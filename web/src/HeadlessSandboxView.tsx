@@ -246,7 +246,8 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
         <Suspense fallback={<p>Loading conversation…</p>}>
           <ConversationFeed sandbox={sandbox.id} active={filesAvailable} conversationID={conversationID} problem={view?.problem}
             emptyMessage={emptyMessage} state={history} outbox={outbox} composerOverlay={composerOverlay}
-            participants={snapshot?.participants} hidden={filters.hidden} />
+            participants={snapshot?.participants} hidden={filters.hidden}
+            unread={conversationID === resolution?.current?.id && Boolean(sandbox.unread)} />
         </Suspense>
         {(showComposer || failure || cancelFailed) && <div className="headless-composer-overlay" ref={setComposerOverlay}>
           {cancelFailed && <ErrorText text="Cancellation could not be confirmed." />}

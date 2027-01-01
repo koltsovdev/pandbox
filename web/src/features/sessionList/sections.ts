@@ -50,12 +50,17 @@ function byGroup(sessions: Session[], groups: SessionGroup[], showEmptyOther: bo
   return sections;
 }
 
+/** Automatic sessions stay out of the list unless the owner shows them or has one open. */
+export function hiddenAutomatic(session: Session, view: Pick<OwnerView, "show_automatic">, selected: string | null) {
+  return Boolean(session.service_controlled) && !view.show_automatic && session.id !== selected;
+}
+
 export function sessionSections({ sandboxes, repositories, groups, view, selectedSandbox, creatingID, frozenIDs, showEmptyOther = false }: {
   sandboxes: Session[]; repositories: Repository[]; groups: SessionGroup[]; view: OwnerView;
   selectedSandbox: string | null; creatingID?: string; frozenIDs?: readonly string[]; showEmptyOther?: boolean;
 }) {
   const creating = (s: Session) => s.id === creatingID || isUnfinishedCreation(s);
-  const visible = sandboxes.filter(s => !s.service_controlled || view.show_automatic || s.id === selectedSandbox || creating(s));
+  const visible = sandboxes.filter(s => !hiddenAutomatic(s, view, selectedSandbox) || creating(s));
   const sessions = orderSidebarSessions(visible, view.session_order ?? view.session_sort ?? "activity", frozenIDs);
   const mode = view.session_group ?? (view.group_by_repository ? "repository" : "none");
   const sections: SessionSection[] = mode === "groups" ? byGroup(sessions, groups, showEmptyOther)

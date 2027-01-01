@@ -48,6 +48,7 @@ type HistoryKeeper struct {
 		oldestUnits(context.Context, int64) ([]historyUnit, error)
 		removeMessageSet(context.Context, string, int64, time.Time) error
 		removeEventPrefix(context.Context, string, uint64) error
+		conversationSandbox(context.Context, string) (string, string, error)
 	}
 	logger *slog.Logger
 	now    func() time.Time
@@ -72,7 +73,8 @@ type HistoryKeeper struct {
 	// waits for its retry; blocked: the use above the limit found nothing
 	// to remove, at that quick use; within: the quick use the next estimate
 	// waits for after one found the use within the limit while the quick
-	// use was above it (that quick use plus the room the estimate left).
+	// use was above it (that quick use plus the room the estimate left);
+	// removed: who is told of removed events (history_removed.go).
 	requested, settledSince, failed, unfinished, forced, retryDue, urgent bool
 	blocked, within                                                       *int64
 	lastCheck                                                             time.Time
@@ -81,6 +83,7 @@ type HistoryKeeper struct {
 	estimating                                                            *HistoryEstimate // the pass in progress
 	estimate                                                              *HistoryEstimate // the last complete pass
 	lastError                                                             string
+	removed                                                               func(ownerID, sessionID string)
 }
 
 const (
@@ -322,7 +325,9 @@ func (k *HistoryKeeper) round(ctx context.Context, used, limit int64) (int, erro
 			}
 			continue
 		}
-		if err := k.store.removeEventPrefix(ctx, unit.conversationID, unit.through); err != nil {
+		err := k.store.removeEventPrefix(ctx, unit.conversationID, unit.through)
+		k.tellRemoved(ctx, unit.conversationID)
+		if err != nil {
 			return 0, err
 		}
 	}

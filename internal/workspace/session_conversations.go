@@ -69,13 +69,14 @@ func applySessionConversations(snapshot *Snapshot, previous Snapshot, pending <-
 		read.values = make(map[string]SessionConversation, len(previous.Sessions))
 		for _, old := range previous.Sessions {
 			value := SessionConversation{Mode: old.SessionMode, Integration: old.SessionIntegration, AsksQuestions: old.AsksQuestions,
-				OpenQuestions: old.OpenQuestions, ServiceControlled: old.ServiceControlled}
+				OpenQuestions: old.OpenQuestions, ServiceControlled: old.ServiceControlled, Unread: old.Unread, UnreadUnknown: old.unreadUnknown}
 			if old.LastActivityAt != nil {
 				value.ActivityAt = *old.LastActivityAt
 			}
 			read.values[old.ID] = value
 		}
 	}
+	keepUnread(snapshot, previous)
 	applySessionModes(snapshot, read)
 }
 
@@ -102,6 +103,9 @@ func applySessionConversation(value *Session, read sessionConversationRead) {
 	metadata, found := read.values[value.ID]
 	value.ServiceControlled = metadata.ServiceControlled
 	value.LastActivityAt, value.AsksQuestions, value.OpenQuestions = nil, metadata.AsksQuestions, metadata.OpenQuestions
+	if value.unreadUnknown = metadata.UnreadUnknown; !value.unreadUnknown {
+		value.Unread = metadata.Unread
+	}
 	if found {
 		value.SessionMode = metadata.Mode
 		value.SessionIntegration = metadata.Integration
@@ -145,6 +149,15 @@ func (m *Manager) refreshSessionSummariesLocked(ownerID string, owner *ownerProj
 	if !ok {
 		return
 	}
+	if len(owner.clients) == 0 || owner.load != nil {
+		// The load, the first subscription's or a later one, may have read
+		// these sandboxes before they changed, and may bring some of them to
+		// the list for the first time.
+		for sessionID := range changed {
+			m.requeueSessionSummaryLocked(owner, sessionID)
+		}
+		return
+	}
 	var ids []string
 	for sessionID := range changed {
 		if snapshotHasConversationSession(owner.snapshot, sessionID) {
@@ -154,7 +167,7 @@ func (m *Manager) refreshSessionSummariesLocked(ownerID string, owner *ownerProj
 	if len(ids) == 0 {
 		return
 	}
-	if owner.load != nil || owner.sessionModeRead != nil || owner.summaryRead != nil {
+	if owner.sessionModeRead != nil || owner.summaryRead != nil {
 		for _, sessionID := range ids {
 			m.requeueSessionSummaryLocked(owner, sessionID)
 		}

@@ -537,6 +537,7 @@ var (
 
 type Repository interface {
 	HistoryRepository
+	ReadRepository
 	MessageRepository
 	OperationRepository
 	ConfigurationRepository

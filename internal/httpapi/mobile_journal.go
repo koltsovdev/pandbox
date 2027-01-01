@@ -22,12 +22,14 @@ type mobileJournal struct {
 	created string
 }
 
-// unjournaledCommands are the POST routes open to a device that change nothing:
-// dictation and the checks of an agent's connection.
+// unjournaledCommands are the commands open to a device that change nothing
+// the journal is kept for: dictation, the checks of an agent's connection, and
+// how far the owner has read, which moves with every answer on the screen.
 var unjournaledCommands = map[string]bool{
 	"POST " + voiceTranscriptPath:            true,
 	"POST /api/v1/integrations/codex/check":  true,
 	"POST /api/v1/integrations/claude/check": true,
+	conversationReadRoute:                    true,
 }
 
 // journaledRoute: every other route open to a device is a change unless it only

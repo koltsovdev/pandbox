@@ -161,11 +161,15 @@ func (r *runner) publish() {
 	if len(r.unsent) == 0 {
 		return
 	}
-	stored, size := 0, 0
+	stored, size, unread := 0, 0, false
 	for _, event := range r.unsent {
 		if err := r.insertEvent(event); err != nil {
 			if errors.Is(err, ErrConflict) {
-				// Another owner numbers this conversation's events.
+				// Another owner numbers this conversation's events. The ones
+				// stored before are in the session list's count.
+				if unread {
+					r.service.notifyConversationActivity(r.conv)
+				}
 				r.fence(r.conv.Revision)
 				return
 			}
@@ -173,6 +177,7 @@ func (r *runner) publish() {
 			break
 		}
 		stored++
+		unread = unread || event.CountsAsUnread()
 		size += eventSize(event)
 		r.storedSeq = max(r.storedSeq, event.Seq)
 		r.auditSandboxMessageOutcome(event)
@@ -184,6 +189,9 @@ func (r *runner) publish() {
 	r.sizeOutbox(-size)
 	r.outboxStale = true
 	r.service.notify(r.conv.ID)
+	if unread {
+		r.service.notifyConversationActivity(r.conv)
+	}
 	r.service.requestRetention(false)
 }
 

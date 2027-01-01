@@ -90,6 +90,9 @@ func (s *Store) SessionConversations(ctx context.Context, ownerID string, ids []
 			return nil, err
 		}
 	}
+	for batch := range slices.Chunk(ids, sessionConversationBatchSize) {
+		s.applyUnread(ctx, ownerID, batch, result)
+	}
 	return result, nil
 }
 

@@ -65,8 +65,8 @@ func TestMobileOpenRoutesAdmitOnlyAValidDevice(t *testing.T) {
 		}
 		wantMobile401(t, result, "revoked")
 	}
-	if open != 85 {
-		t.Fatalf("%d routes open to a device token, want 85", open)
+	if open != 86 {
+		t.Fatalf("%d routes open to a device token, want 86", open)
 	}
 }
 

@@ -97,6 +97,11 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 	frame, err = encodeMobileChunk(snapshotID, mobileExampleCard(t, record, withQuestions))
 	mobileFrameGolden(t, "workspace_snapshot_chunk_session_questions.json", frame, err)
 
+	unread := live
+	unread.Unread = 3
+	frame, err = encodeMobileUpsert(22, mobileExampleCard(t, record, unread))
+	mobileFrameGolden(t, "workspace_upsert_session_unread.json", frame, err)
+
 	// A record from before launch modes reads as interactive.
 	terminal := session.Record{ID: "session-2b91", Title: "Shell", Status: session.StateReady,
 		ViewRevision: 5, CreatedAt: mobileExampleTime(1, 0), UpdatedAt: mobileExampleTime(1, 30), RuntimeReachable: true}

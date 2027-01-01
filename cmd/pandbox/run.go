@@ -566,6 +566,10 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 		conversationService.SetAuditRecorder(audit)
 		conversationService.SetConversationChangeNotifier(workspaceManager.InvalidateConversations)
 		conversationService.SetConversationActivityNotifier(workspaceManager.InvalidateConversationActivity)
+		conversationService.SetReadNotifier(workspaceManager.RefreshSession)
+		if historyKeeper != nil {
+			historyKeeper.OnEventsRemoved(workspaceManager.InvalidateConversationActivity)
+		}
 		conversationService.SetSubscriptionReporter(integrationService.ReportSubscriptionLimits)
 		// Recovery can start agent processes, and their tools are fixed at the
 		// start. The chat resolver follows when the integrations exist.
@@ -575,6 +579,11 @@ func runWithDependencies(ctx context.Context, getenv config.Getenv, logger *slog
 			conversationService.SetAnswerCheck(authService.CheckDeferredAccess)
 			conversationService.SetMergeRequests(gitLabClient, gitHubClient)
 		}
+		stopUnread, err := startUnread(workCtx, store, logger, mongodb.DefaultIndexBuild, func() { workspaceManager.Invalidate(auth.OwnerID) })
+		if err != nil {
+			return err
+		}
+		defer stopUnread()
 		recoveryCtx, recoveryCancel := context.WithTimeout(mutationCtx, 30*time.Second)
 		if err := conversationService.Recover(recoveryCtx); err != nil {
 			logger.Warn("conversation recovery failed; retrying in the background", "error", err)

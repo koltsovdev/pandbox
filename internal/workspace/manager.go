@@ -121,6 +121,7 @@ type ownerProjection struct {
 	// for the next flush; summaryRead is the one batch of them in flight.
 	summaryChanges map[string]struct{}
 	summaryRead    *sessionModeRead
+	unread         unreadRetry
 }
 
 type snapshotPublication struct {

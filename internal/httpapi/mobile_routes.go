@@ -60,8 +60,8 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // state, messages and signal stream; exported files), profiles and the
 // catalog; deleting a session and uploading its files; creating a
 // conversation (a new headless sandbox or the adoption of a free one),
-// sending a message, canceling a participant's turn and stopping a
-// conversation; creating, editing, retrying and deleting a profile and
+// sending a message, canceling a participant's turn, stopping a
+// conversation and marking it read; creating, editing, retrying and deleting a profile and
 // choosing its API connections by name; refreshing a component's versions;
 // sidebar settings; the settings of the Account page; the number of
 // sandboxes and its maximum; questions; dictation; the state of the
@@ -121,6 +121,7 @@ var mobileOpenRoutes = []string{
 	"POST /v1/conversations/{id}/messages",
 	"POST /v1/conversations/{id}/participants/{role}/cancel",
 	"POST /v1/conversations/{id}/stop",
+	conversationReadRoute,
 	"GET /v1/conversations/{id}/history/{seq}/file",
 	"GET /v1/conversations/recent-configurations",
 	"GET /v1/environment-profiles",
