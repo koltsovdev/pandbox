@@ -18,9 +18,14 @@ type sandboxSettingsFixture struct {
 	names session.NameSetting
 	// failReads fails every read after the next save.
 	failReads, unreadable bool
+	saveErr               error
+	onLoad                func()
 }
 
 func (f *sandboxSettingsFixture) LoadSandboxCount(context.Context, string) (session.SandboxCount, error) {
+	if f.onLoad != nil {
+		f.onLoad()
+	}
 	if f.unreadable {
 		return session.SandboxCount{}, errors.New("unreadable")
 	}
@@ -28,6 +33,9 @@ func (f *sandboxSettingsFixture) LoadSandboxCount(context.Context, string) (sess
 }
 
 func (f *sandboxSettingsFixture) SaveSandboxMaximum(_ context.Context, revision int64, maximum int) error {
+	if f.saveErr != nil {
+		return f.saveErr
+	}
 	if maximum > session.MaxSandboxLimit {
 		return session.ErrInvalidSandboxMaximum
 	}
@@ -71,7 +79,7 @@ func TestSandboxCountAndNameSettings(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	api := authAPI{service: service, publicOrigin: site}
-	registerSandboxCount(mux, api, fixture)
+	registerSandboxCount(mux, api, fixture, nil)
 	registerSandboxNames(mux, api, fixture, nil)
 	const count, names = "/v1/settings/sandbox-count", "/v1/settings/sandbox-names"
 	check := func(method, path, body string, status int, want string) {
@@ -112,29 +120,5 @@ func TestSandboxCountAndNameSettings(t *testing.T) {
 	check("PUT", count, `{"expected_revision":2,"maximum":50}`, 503, `"code":"sandbox_count_unavailable"`)
 	if fixture.count.Maximum != 45 {
 		t.Fatalf("an unavailable setting was saved: %+v", fixture.count)
-	}
-}
-
-func TestMobileSandboxCount(t *testing.T) {
-	fixture := &sandboxSettingsFixture{count: session.SandboxCount{Used: 7, Maximum: 32, Ceiling: session.MaxSandboxLimit, Revision: 3}}
-	f := newMobileHTTPFixture(t, true, func(cfg *HandlerConfig) { cfg.SandboxCount = fixture })
-	token := f.signIn()
-	const path = "/v1/settings/sandbox-count"
-	read := func() *httptest.ResponseRecorder {
-		return f.serve(withBearer(httptest.NewRequest(http.MethodGet, path, nil), token))
-	}
-	goldenMobileResponse(t, "sandbox_count.json", read())
-	fixture.unreadable = true
-	if result := read(); result.Code != http.StatusServiceUnavailable || !strings.Contains(result.Body.String(), `"code":"sandbox_count_unavailable"`) {
-		t.Fatalf("failed read = %d %s", result.Code, result.Body)
-	}
-	fixture.unreadable = false
-	change := httptest.NewRequest(http.MethodPut, path, strings.NewReader(`{"expected_revision":3,"maximum":40}`))
-	change.Header.Set("Content-Type", "application/json")
-	if result := f.serve(withBearer(change, token)); result.Code != http.StatusForbidden || !strings.Contains(result.Body.String(), `"code":"mobile_route_forbidden"`) {
-		t.Fatalf("change = %d %s", result.Code, result.Body)
-	}
-	if fixture.count.Maximum != 32 {
-		t.Fatalf("a device changed the maximum: %+v", fixture.count)
 	}
 }

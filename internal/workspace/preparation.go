@@ -104,6 +104,7 @@ func (m *Manager) startPreparationLocked(ownerID string, owner *ownerProjection)
 		if !errors.Is(err, errSourceDisabled) {
 			next := cloneSnapshot(owner.snapshot)
 			if err == nil {
+				m.publishPreparationSettingsLocked(owner, status)
 				next.Preparation = &status
 				next.SourceHealth["preparation"] = "healthy"
 				next.SourceObservedAt["preparation"] = status.ObservedAt

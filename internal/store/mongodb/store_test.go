@@ -10,6 +10,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -216,6 +217,12 @@ func TestHistoryFirstEstimate(t *testing.T) {
 				store := &historyClockStore{}
 				k := NewHistoryKeeper(nil, slog.New(slog.NewTextHandler(&log, nil)))
 				k.store = store
+				var measured atomic.Int32
+				var shown atomic.Value // the error at the last event
+				k.OnMeasured(func() {
+					measured.Add(1)
+					shown.Store(k.Usage().Error)
+				})
 				quick := int64(1)
 				var reads []time.Duration
 				started := time.Now()
@@ -257,6 +264,13 @@ func TestHistoryFirstEstimate(t *testing.T) {
 				}
 				if got := store.firstStep.Sub(started); got != want {
 					t.Fatalf("first estimate at %v, want %v", got, want)
+				}
+				told := int32(1)
+				if reason == "retry" {
+					told = 3 // the failure, the estimate and the cleared error
+				}
+				if measured.Load() != told || shown.Load() != "" {
+					t.Fatalf("told %d times of a new use, want %d, the last with the error %q", measured.Load(), told, shown.Load())
 				}
 				if store.steps != 4 || strings.Count(log.String(), "conversation history estimated") != 1 ||
 					!strings.Contains(log.String(), "reason="+reason) ||

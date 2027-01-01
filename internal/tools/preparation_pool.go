@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/environment"
@@ -53,6 +54,32 @@ type PreparationQueueItem struct {
 	StartedAt *time.Time `json:"started_at,omitempty"`
 	RetryAt   *time.Time `json:"retry_at,omitempty"`
 	Position  int        `json:"position,omitempty"`
+	// ProfileIDs are the active profiles that wait for the build, for a
+	// device. A browser reads them from the profiles themselves.
+	ProfileIDs []string `json:"-"`
+}
+
+// PreparationProfiles names the profiles that wait for each build, in the
+// order of profiles. An archived profile waits for none.
+func PreparationProfiles(profiles []environment.Profile) map[string][]string {
+	waiting := map[string][]string{}
+	for _, profile := range profiles {
+		if profile.ArchivedAt != nil {
+			continue
+		}
+		var keys []string
+		if target := profile.DesiredComposition(); target != nil {
+			keys = slices.Clone(target.Composition.Keys)
+		}
+		if profile.Desired != nil && profile.Desired.WorkspaceBuildKey != "" {
+			keys = append(keys, profile.Desired.WorkspaceBuildKey)
+		}
+		slices.Sort(keys)
+		for _, key := range slices.Compact(keys) {
+			waiting[key] = append(waiting[key], profile.ID)
+		}
+	}
+	return waiting
 }
 
 func (a Artifact) PreparationQueueItem() PreparationQueueItem {

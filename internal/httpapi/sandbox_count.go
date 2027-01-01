@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/koltsovdev/pandbox/internal/mobileview"
 	"github.com/koltsovdev/pandbox/internal/session"
 )
 
@@ -16,15 +15,14 @@ type SandboxCountStore interface {
 	SaveSandboxMaximum(context.Context, int64, int) error
 }
 
-func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore) {
+func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore, changed func(owner string)) {
 	setting := ownerSetting[session.SandboxCount]{
 		path: "/v1/settings/sandbox-count", title: "Sandbox count settings", savedName: "maximum",
 		unavailableCode: "sandbox_count_unavailable", conflictMessage: "The sandbox maximum changed in another session.",
 		load:     store.LoadSandboxCount,
 		describe: func(saved session.SandboxCount) string { return strconv.Itoa(saved.Maximum) },
-		device: func(count session.SandboxCount) any {
-			return mobileview.SandboxCount{Used: count.Used, Maximum: count.Maximum}
-		},
+		device:   func(count session.SandboxCount) any { return count },
+		changed:  changed,
 	}
 	setting.register(mux, auth, func(w http.ResponseWriter, r *http.Request, owner string) {
 		var input struct {
@@ -45,7 +43,12 @@ func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore) {
 		// Read first: a failed read after the write would hide a saved maximum.
 		count, err := store.LoadSandboxCount(r.Context(), owner)
 		if err == nil {
+			// The reads took time: the owner may have revoked the device meanwhile.
+			if writeDeviceRefusal(w, auth.deviceMayWrite(r)(r.Context())) {
+				return
+			}
 			err = store.SaveSandboxMaximum(r.Context(), *input.Revision, *input.Maximum)
+			setting.notify(owner, err)
 		}
 		switch {
 		case errors.Is(err, session.ErrSandboxCountConflict):

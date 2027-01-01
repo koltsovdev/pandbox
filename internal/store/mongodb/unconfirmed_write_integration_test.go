@@ -114,6 +114,14 @@ func TestAccountSettingWritesTellAnUnconfirmedOne(t *testing.T) {
 			_, err := s.SaveChatPresentation(ctx, auth.OwnerID, installation.ChatTelegram, installation.ChatPresentationPatch{AuthorDisplay: installation.ChatAuthorBot})
 			return err
 		},
+		"output limit": func(s *Store, ctx context.Context) error {
+			policy, err := store.LoadOutputPolicy(t.Context(), auth.OwnerID, installation.DefaultExecutionOutputStorageLimit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			policy.LedgerRevision++
+			return s.SaveOutputPolicy(ctx, policy, policy.LedgerRevision-1)
+		},
 	} {
 		if err := save(store, t.Context()); err != nil {
 			t.Fatalf("%s = %v", name, err)

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -316,6 +317,16 @@ func TestBrokenDefaultPinsFailVisiblyThenTheFirstTargetProceeds(t *testing.T) {
 	}
 	if view := project(after, validPins); view.Preparation == nil || view.Preparation.ReasonCode == tools.DefaultPinsInvalid || view.Status == "failed" {
 		t.Fatalf("valid bytes still project the broken bundle: %q %+v", view.Status, view.Preparation)
+	}
+	// The queue names the profile that waits for each of its units.
+	queue, err := store.PreparationStatus(ctx)
+	if err != nil || queue.Queue == nil || len(queue.Queue.Items) == 0 {
+		t.Fatalf("no queue of the first target: %+v, %v", queue, err)
+	}
+	for _, item := range queue.Queue.Items {
+		if !slices.Equal(item.ProfileIDs, []string{after.ID}) {
+			t.Fatalf("%s %s waits for %q", item.Component, item.State, item.ProfileIDs)
+		}
 	}
 }
 

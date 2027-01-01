@@ -65,7 +65,8 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // choosing its API connections; creating, editing, disconnecting and deleting
 // an API connection; refreshing a component's versions;
 // sidebar settings; the settings of the Account page; the number of
-// sandboxes and its maximum; questions; dictation; the state of the
+// sandboxes and its maximum; the limits of the execution output and the
+// history; reading the preparation queue; questions; dictation; the state of the
 // integrations, their icons and checking an agent's connection; saving the
 // tokens of GitHub, GitLab and Claude Code, disconnecting an integration and
 // changing an icon; reading the Mattermost and Telegram bots, changing how they
@@ -79,6 +80,12 @@ var mobileOpenRoutes = []string{
 	"GET /v1/settings/session-groups",
 	"PUT /v1/settings/session-groups",
 	"GET /v1/settings/sandbox-count",
+	"PUT /v1/settings/sandbox-count",
+	"GET /v1/settings/execution-output",
+	"PUT /v1/settings/execution-output",
+	"GET /v1/settings/conversation-history",
+	"PUT /v1/settings/conversation-history",
+	"GET /v1/preparation",
 	"GET /v1/settings/updates",
 	"PUT /v1/settings/updates",
 	"GET /v1/settings/time-zone",
@@ -198,11 +205,6 @@ var mobileClosedRoutes = []string{
 	"POST /api/v1/integrations/mattermost/action",
 	"POST /api/v1/integrations/telegram/binding-code",
 	"POST /api/v1/diagnostics/codex-connection",
-	"GET /v1/settings/execution-output",
-	"PUT /v1/settings/execution-output",
-	"GET /v1/settings/conversation-history",
-	"PUT /v1/settings/conversation-history",
-	"PUT /v1/settings/sandbox-count",
 	"GET /v1/settings/sandbox-limits",
 	"PUT /v1/settings/sandbox-limits",
 	"POST /v1/settings/sandbox-limits/reapply",
@@ -224,7 +226,6 @@ var mobileClosedRoutes = []string{
 	"POST /v1/sessions",
 	"PATCH /v1/sessions/{id}/agent-selection",
 	"POST /v1/sessions/{id}/services/{service_id}/retry",
-	"GET /v1/preparation",
 	"POST /v1/sessions/{id}/executions",
 	"GET /v1/sessions/{id}/executions",
 	"GET /v1/executions/{id}",

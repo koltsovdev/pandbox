@@ -160,7 +160,7 @@ func TestMobileAndWebChangesStayApart(t *testing.T) {
 				source.pid["headless"] = observability.PIDSample{SandboxID: "headless", RuntimeIncarnation: "runtime", PIDsCurrent: 40}
 			},
 			func(source *standSource) { source.integration.VoiceMaxSeconds = 900 },
-			func(source *standSource) { source.preparation.QueuedCount = 2 },
+			func(source *standSource) { source.preparation.EffectiveConcurrency = 2 },
 			func(source *standSource) {
 				// An execution observation the conversation does not bind.
 				source.sessions[1].ExecutionObservation = &appRuntime.ExecutionObservation{ExecutionID: "x", State: "observed"}

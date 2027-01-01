@@ -124,6 +124,7 @@ func (k *HistoryKeeper) estimateUse(ctx context.Context) (*HistoryEstimate, erro
 	k.mu.Lock()
 	k.estimating, k.estimate = nil, estimate
 	k.mu.Unlock()
+	k.tellMeasured()
 	return estimate, nil
 }
 
@@ -283,6 +284,23 @@ func (k *HistoryKeeper) Usage() HistoryUsage {
 		k.mu.Lock()
 	}
 	return usage
+}
+
+// OnMeasured sets who is told that Usage has a new estimate or failure. It may
+// be set while the keeper runs.
+func (k *HistoryKeeper) OnMeasured(measured func()) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.measured = measured
+}
+
+func (k *HistoryKeeper) tellMeasured() {
+	k.mu.Lock()
+	measured := k.measured
+	k.mu.Unlock()
+	if measured != nil {
+		measured()
+	}
 }
 
 // forceEstimate asks for a pass that estimates whatever the quick use says.

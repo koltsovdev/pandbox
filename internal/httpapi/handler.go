@@ -175,11 +175,16 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			telegramAPI{service: cfg.Telegram, auth: authEndpoints}.register(mux)
 		}
 		registerBrowserDiagnostics(mux, authEndpoints)
+		resourcesChanged := func(owner string) {
+			if cfg.Workspace != nil {
+				cfg.Workspace.NotifySettings(owner, workspace.SettingsResources)
+			}
+		}
 		if cfg.OutputStorage != nil {
-			outputStorageAPI{policy: cfg.OutputStorage, auth: authEndpoints}.register(mux)
+			outputStorageAPI{policy: cfg.OutputStorage, auth: authEndpoints, changed: resourcesChanged}.register(mux)
 		}
 		if cfg.ConversationHistory != nil {
-			conversationHistoryAPI{history: cfg.ConversationHistory, auth: authEndpoints}.register(mux)
+			conversationHistoryAPI{history: cfg.ConversationHistory, auth: authEndpoints, changed: resourcesChanged}.register(mux)
 		}
 		// The settings of the Account page, open to a device.
 		accountChanged := func(owner string) {
@@ -203,7 +208,7 @@ func newRouter(cfg HandlerConfig) (http.Handler, *routeRegistry, error) {
 			questionAPI{service: questions, auth: authEndpoints}.register(mux)
 		}
 		if cfg.SandboxCount != nil {
-			registerSandboxCount(mux, authEndpoints, cfg.SandboxCount)
+			registerSandboxCount(mux, authEndpoints, cfg.SandboxCount, resourcesChanged)
 		}
 		if cfg.SandboxNames != nil {
 			registerSandboxNames(mux, authEndpoints, cfg.SandboxNames, accountChanged)
