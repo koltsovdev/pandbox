@@ -80,7 +80,7 @@ func TestMobileErrorExamplesMatchTheContract(t *testing.T) {
 			return f.serve(withBearer(httptest.NewRequest(http.MethodGet, mobileSessionPath, nil), revoked))
 		},
 		"error_route_forbidden.json": func() *httptest.ResponseRecorder {
-			return f.serve(withBearer(httptest.NewRequest(http.MethodGet, "/api/v1/service-tokens", nil), token))
+			return f.serve(withBearer(httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil), token))
 		},
 		"error_mobile_unavailable.json": func() *httptest.ResponseRecorder {
 			result := httptest.NewRecorder()

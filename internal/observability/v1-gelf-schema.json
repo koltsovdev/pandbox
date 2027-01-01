@@ -498,6 +498,7 @@
   "_mount_flags": "string",
   "_native_platform": "string",
   "_nested_call_id": "string",
+  "_new_value": "string",
   "_next_action": "string",
   "_next_attempt_at": "string",
   "_next_retry_at": "string",

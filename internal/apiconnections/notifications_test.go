@@ -51,18 +51,18 @@ func TestEveryWriteIsToldAlsoAnUnconfirmedOne(t *testing.T) {
 	const token, documentation = "token-canary", "documentation-canary"
 	writes := map[string]func(*Service, Connection) error{
 		"api_connection_created": func(s *Service, c Connection) error {
-			_, err := s.Save(t.Context(), "", Input{Name: "name-canary", BaseURL: c.BaseURL, Documentation: documentation, Token: new(token)})
+			_, err := s.Save(t.Context(), Browser(), "", Input{Name: "name-canary", BaseURL: c.BaseURL, Documentation: documentation, Token: new(token)})
 			return err
 		},
 		"api_connection_updated": func(s *Service, c Connection) error {
-			_, err := s.Save(t.Context(), c.ID, Input{Name: "name-canary", BaseURL: c.BaseURL, Documentation: documentation, ExpectedRevision: c.Revision})
+			_, err := s.Save(t.Context(), Browser(), c.ID, Input{Name: "name-canary", BaseURL: c.BaseURL, Documentation: documentation, ExpectedRevision: c.Revision})
 			return err
 		},
 		"api_connection_disconnected": func(s *Service, c Connection) error {
-			_, err := s.Disconnect(t.Context(), c.ID, c.Revision)
+			_, err := s.Disconnect(t.Context(), Browser(), c.ID, c.Revision)
 			return err
 		},
-		"api_connection_deleted": func(s *Service, c Connection) error { return s.Delete(t.Context(), c.ID, c.Revision) },
+		"api_connection_deleted": func(s *Service, c Connection) error { return s.Delete(t.Context(), Browser(), c.ID, c.Revision) },
 	}
 	lost := errors.New("the answer never came: " + token)
 	for event, write := range writes {
@@ -100,12 +100,12 @@ func TestEveryWriteIsToldAlsoAnUnconfirmedOne(t *testing.T) {
 	// A connection without a token has nothing to disconnect: nothing is written.
 	service, _, saved, _ := notedService(t)
 	connection := savedConnection(t, service, "https://api.example/")
-	connection, err := service.Disconnect(t.Context(), connection.ID, connection.Revision)
+	connection, err := service.Disconnect(t.Context(), Browser(), connection.ID, connection.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
 	*saved = 0
-	if _, err := service.Disconnect(t.Context(), connection.ID, connection.Revision); err != nil || *saved != 0 {
+	if _, err := service.Disconnect(t.Context(), Browser(), connection.ID, connection.Revision); err != nil || *saved != 0 {
 		t.Fatalf("a second disconnect = %v, told %d times", err, *saved)
 	}
 }
@@ -141,7 +141,7 @@ func TestAProblemIsToldWhenItChanges(t *testing.T) {
 
 	// An edit hides the problem of the former revision, and its own event says so.
 	step("found again", connection, answered(http.StatusForbidden), 1, "upstream_authentication_failed")
-	edited, err := service.Save(t.Context(), connection.ID, Input{Name: "Edited", BaseURL: connection.BaseURL, ExpectedRevision: connection.Revision})
+	edited, err := service.Save(t.Context(), Browser(), connection.ID, Input{Name: "Edited", BaseURL: connection.BaseURL, ExpectedRevision: connection.Revision})
 	if err != nil || *saved != 1 {
 		t.Fatalf("edit = %v, told %d times", err, *saved)
 	}
@@ -150,7 +150,7 @@ func TestAProblemIsToldWhenItChanges(t *testing.T) {
 	step("a late answer to the former revision", connection, answered(http.StatusOK), 0, "upstream_authentication_failed")
 
 	*saved, *observed = 0, 0
-	if err := service.Delete(t.Context(), edited.ID, edited.Revision); err != nil || *saved != 1 || *observed != 0 {
+	if err := service.Delete(t.Context(), Browser(), edited.ID, edited.Revision); err != nil || *saved != 1 || *observed != 0 {
 		t.Fatalf("delete = %v, told %d times of it and %d of its problem", err, *saved, *observed)
 	}
 }

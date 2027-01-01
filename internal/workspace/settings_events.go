@@ -21,6 +21,8 @@ const (
 	SettingsAccount        SettingsSection = "account"
 	SettingsIcons          SettingsSection = "icons"
 	SettingsAPIConnections SettingsSection = "api_connections"
+	SettingsServiceTokens  SettingsSection = "service_tokens"
+	SettingsMessengers     SettingsSection = "messengers"
 	settingsIntegrations   SettingsSection = "integrations"
 )
 

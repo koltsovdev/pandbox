@@ -138,6 +138,11 @@ type Dependencies struct {
 	Changed           func(string)
 
 	ConversationChanged func(ownerID, sessionID string)
+
+	// SettingsChanged hears that the settings page shows something else: the
+	// presentation, or a state the bot observed. It may come often. A saved
+	// credential is told of by its service.
+	SettingsChanged func()
 }
 
 type Service struct {

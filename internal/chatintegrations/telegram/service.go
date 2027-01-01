@@ -150,6 +150,11 @@ type Dependencies struct {
 	Voice VoiceTranscription
 
 	ConversationChanged func(ownerID, sessionID string)
+
+	// SettingsChanged hears that the settings page shows something else: the
+	// presentation, or a state the bot observed. It may come often. A saved
+	// credential is told of by its service.
+	SettingsChanged func()
 }
 
 type Service struct {
@@ -164,7 +169,7 @@ type Service struct {
 
 	mu          sync.Mutex // protects the saved binding and the active worker
 	worker      *worker
-	pollProblem string
+	pollProblem PollReason
 }
 
 func New(deps Dependencies) *Service {
@@ -194,6 +199,7 @@ type Settings struct {
 	Polling                  bool                           `json:"polling"`
 	TokenLastUsedAt          *time.Time                     `json:"token_last_used_at,omitempty"`
 	PollProblem              string                         `json:"poll_problem,omitempty"`
+	PollReason               PollReason                     `json:"-"`
 	BindingCodeExpiresAt     *time.Time                     `json:"binding_code_expires_at,omitempty"`
 	Presentation             *installation.ChatPresentation `json:"presentation,omitempty"`
 }
@@ -222,7 +228,7 @@ func (s *Service) activeWorker(owner string, config credentials.TelegramConfig) 
 func (s *Service) settings(owner string, c credentials.TelegramConfig) Settings {
 	result := Settings{BotID: idString(c.BotID), BotUsername: c.Username, BoundUserID: idString(c.BoundUserID),
 		PrivacyOff: c.PrivacyOff, StatusCardMode: c.StatusCardMode.Effective(),
-		PollProblem: s.pollProblem, BindingCodeExpiresAt: s.codes.PendingUntil(instance(c.BotID))}
+		PollProblem: s.pollProblem.text(), PollReason: s.pollProblem, BindingCodeExpiresAt: s.codes.PendingUntil(instance(c.BotID))}
 	if w := s.activeWorker(owner, c); w != nil {
 		prefs := w.outputPresentation()
 		result.Presentation = &prefs
@@ -294,7 +300,7 @@ func (s *Service) ConfigureSettings(ctx context.Context, owner, token string, mo
 		return Settings{}, ErrInvalidSettings
 	}
 	if token == "" && mode.Valid() {
-		return s.setStatusCardMode(ctx, owner, mode)
+		return s.SetStatusCardMode(ctx, owner, mode, func(context.Context) error { return nil })
 	}
 	if !credentials.IsTelegramBotToken(token) {
 		return Settings{}, ErrInvalidSettings
@@ -338,7 +344,7 @@ func (s *Service) ConfigureSettings(ctx context.Context, owner, token string, mo
 // reload must run under mu. Run owns joining the prior worker before it
 // starts a new poll, including when only the token for the same bot changed.
 func (s *Service) reload() {
-	s.pollProblem = ""
+	s.setPollProblem("")
 	if s.worker != nil {
 		s.worker.cancel()
 	}
@@ -348,12 +354,17 @@ func (s *Service) reload() {
 	}
 }
 
-func (s *Service) Disconnect(ctx context.Context, owner string) error {
+// Disconnect asks mayWrite right before it removes the configuration.
+func (s *Service) Disconnect(ctx context.Context, owner string, mayWrite func(context.Context) error) error {
 	s.mu.Lock()
 	config, record, err := s.config(ctx, owner)
 	if record.ID == "" && err != nil {
 		s.mu.Unlock()
 		return err
+	}
+	if refusal := mayWrite(ctx); refusal != nil {
+		s.mu.Unlock()
+		return refusal
 	}
 	if record.ID != "" {
 		var deleted bool
@@ -400,8 +411,9 @@ func (s *Service) Disconnect(ctx context.Context, owner string) error {
 	return err
 }
 
-// RetryPolling wakes a stopped poller without changing the saved credential.
-func (s *Service) RetryPolling(ctx context.Context, owner string) (Settings, error) {
+// RetryPolling wakes a stopped poller without changing the saved credential. It
+// asks mayWrite right before.
+func (s *Service) RetryPolling(ctx context.Context, owner string, mayWrite func(context.Context) error) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	config, _, err := s.config(ctx, owner)
@@ -410,6 +422,9 @@ func (s *Service) RetryPolling(ctx context.Context, owner string) (Settings, err
 	}
 	if config.BotID == 0 {
 		return Settings{}, ErrNotConfigured
+	}
+	if err := mayWrite(ctx); err != nil {
+		return Settings{}, err
 	}
 	if s.pollProblem != "" {
 		s.reload()
@@ -504,7 +519,7 @@ func (s *Service) Run(ctx context.Context, owner string) {
 		w.boundAfter.Store(config.BoundAt)
 		w.bound.Store(config.BoundUserID)
 		s.worker = w
-		s.pollProblem = ""
+		s.setPollProblem("")
 		s.mu.Unlock()
 
 		pollErr := poll(workerCtx, w, func() {
@@ -523,11 +538,12 @@ func (s *Service) Run(ctx context.Context, owner string) {
 		s.mu.Lock()
 		s.worker = nil
 		if !errors.Is(pollErr, context.Canceled) && ctx.Err() == nil {
-			s.pollProblem = "Telegram stopped accepting updates. Verify the bot token and check for another poller or webhook."
+			problem := PollUpdatesRejected
 			var refusal apiRefusal
 			if errors.As(pollErr, &refusal) && refusal.code == http.StatusConflict {
-				s.pollProblem = "Another poller or webhook is receiving updates for this bot."
+				problem = PollOtherReceiver
 			}
+			s.setPollProblem(problem)
 			w.logPollStopped(pollErr)
 		}
 		close(w.done)

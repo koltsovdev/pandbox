@@ -1392,8 +1392,10 @@ func (s *Store) CreateServiceToken(ctx context.Context, token auth.ServiceToken)
 	if err := s.checkMutation(); err != nil {
 		return err
 	}
-	_, err := s.database.Collection(ServiceTokensCollection).InsertOne(ctx, token)
-	return err
+	if _, err := s.database.Collection(ServiceTokensCollection).InsertOne(ctx, token); err != nil {
+		return &writeoutcome.UnconfirmedError{Err: err}
+	}
+	return nil
 }
 
 func (s *Store) ServiceTokenByHash(ctx context.Context, tokenHash string) (auth.ServiceToken, error) {
@@ -1425,7 +1427,10 @@ func (s *Store) RevokeServiceToken(ctx context.Context, id string, now time.Time
 		return err
 	}
 	_, err := s.database.Collection(ServiceTokensCollection).UpdateOne(ctx, bson.M{"_id": id, "revoked_at": bson.M{"$exists": false}}, bson.M{"$set": bson.M{"revoked_at": now}})
-	return err
+	if err != nil {
+		return &writeoutcome.UnconfirmedError{Err: err}
+	}
+	return nil
 }
 
 func (s *Store) InsertResourceSample(ctx context.Context, snapshot appRuntime.ResourceSnapshot, expiresAt time.Time) error {

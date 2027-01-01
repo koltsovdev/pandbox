@@ -407,7 +407,7 @@ func TestTelegramScopedCommandsOnBindingAndDisconnect(t *testing.T) {
 		}
 		// Model a stopped poller with its saved binding still present.
 		s.worker = nil
-		if err := s.Disconnect(w.ctx, w.owner); err != nil {
+		if err := s.Disconnect(w.ctx, w.owner, func(context.Context) error { return nil }); err != nil {
 			t.Fatal(err)
 		}
 		if len(f.commandWrites) != 6 {

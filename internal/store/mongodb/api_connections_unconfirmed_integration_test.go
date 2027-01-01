@@ -56,19 +56,19 @@ func TestAPIConnectionWritesTellAnUnconfirmedOne(t *testing.T) {
 		stale error
 	}{
 		"create": {func(ctx context.Context, s *Store, _ apiconnections.Connection) error {
-			_, err := service(s).Save(ctx, "", input)
+			_, err := service(s).Save(ctx, apiconnections.Browser(), "", input)
 			return err
 		}, 1, nil},
 		"edit": {func(ctx context.Context, s *Store, c apiconnections.Connection) error {
-			_, err := service(s).Save(ctx, c.ID, edit(c))
+			_, err := service(s).Save(ctx, apiconnections.Browser(), c.ID, edit(c))
 			return err
 		}, 1, apiconnections.ErrConflict},
 		"disconnect": {func(ctx context.Context, s *Store, c apiconnections.Connection) error {
-			_, err := service(s).Disconnect(ctx, c.ID, c.Revision)
+			_, err := service(s).Disconnect(ctx, apiconnections.Browser(), c.ID, c.Revision)
 			return err
 		}, 1, apiconnections.ErrConflict},
 		"delete": {func(ctx context.Context, s *Store, c apiconnections.Connection) error {
-			return service(s).Delete(ctx, c.ID, c.Revision)
+			return service(s).Delete(ctx, apiconnections.Browser(), c.ID, c.Revision)
 		}, 1, apiconnections.ErrConflict},
 		// The handler tells of an assignment.
 		"assign": {func(ctx context.Context, s *Store, c apiconnections.Connection) error {
@@ -77,7 +77,7 @@ func TestAPIConnectionWritesTellAnUnconfirmedOne(t *testing.T) {
 		}, 0, environment.ErrProfileConflict},
 	} {
 		t.Run(name, func(t *testing.T) {
-			connection, err := service(store).Save(t.Context(), "", input)
+			connection, err := service(store).Save(t.Context(), apiconnections.Browser(), "", input)
 			if err != nil {
 				t.Fatal(err)
 			}

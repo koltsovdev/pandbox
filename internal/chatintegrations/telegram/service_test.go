@@ -265,7 +265,7 @@ func TestTelegramWorkerBindsInDMAndJoinsPollingOnRotation(t *testing.T) {
 			t.Fatal("replacement did not clear the group menu on the previous bot only")
 		}
 		<-listening
-		if err := svc.Disconnect(t.Context(), owner); err != nil || active.Load() != 0 || bootstraps.Load() != 3 {
+		if err := svc.Disconnect(t.Context(), owner, func(context.Context) error { return nil }); err != nil || active.Load() != 0 || bootstraps.Load() != 3 {
 			t.Fatalf("disconnect: %v, active %d, starts %d", err, active.Load(), bootstraps.Load())
 		}
 		if _, err := svc.IssueCode(t.Context(), owner); !errors.Is(err, ErrNotConfigured) {

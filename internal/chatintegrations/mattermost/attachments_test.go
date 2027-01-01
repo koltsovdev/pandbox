@@ -215,7 +215,7 @@ func TestDisconnectDuringFileUploadFencesMessageAdmission(t *testing.T) {
 		done <- struct{}{}
 	}()
 	_ = inboundReceive(t, entered)
-	if err := f.worker.service.Disconnect(t.Context(), "owner"); err != nil {
+	if err := f.worker.service.Disconnect(t.Context(), "owner", anyoneMayWrite); err != nil {
 		t.Fatal(err)
 	}
 	_ = inboundReceive(t, done)
