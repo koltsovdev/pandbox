@@ -52,3 +52,13 @@ func TestStorageTellsOnlyKnownNames(t *testing.T) {
 		t.Fatal(empty)
 	}
 }
+
+// Standard directory names can appear both as items and in the reason
+// another directory has no size of its own.
+func TestStorageIncludesStandardMounts(t *testing.T) {
+	for _, id := range storage.StandardMounts {
+		if !storageItemIDs[id] || storageReason(storage.IncludedInPrefix+id) == storageUnknown {
+			t.Errorf("missing standard storage item %q", id)
+		}
+	}
+}

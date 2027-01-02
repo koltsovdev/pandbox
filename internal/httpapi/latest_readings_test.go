@@ -31,6 +31,8 @@ type liveSource struct {
 	version                          storage.StatisticsVersion
 	err, limitsErr                   error
 	reads, limitReads, versionChecks int
+	storageChecks                    int
+	storageErr                       error
 	// The time a read takes. A read of the limits ends with its context and
 	// then answers that error or, with calm, as if nothing happened.
 	readingsTake, limitsTake time.Duration
@@ -68,7 +70,8 @@ func (s *liveSource) Readings(_ context.Context, owner string) (resources.Readin
 func (s *liveSource) StatisticsVersion(context.Context) (storage.StatisticsVersion, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.version, nil
+	s.storageChecks++
+	return s.version, s.storageErr
 }
 
 // liveLimits are the sandbox limits of a liveSource.
@@ -215,11 +218,13 @@ func TestLiveReadingsAreReadOnceForAllStreams(t *testing.T) {
 			wantEvents(t, "a new measurement", stream, want...)
 		}
 
-		// A measurement of another process is found by its version.
+		// Both disk versions change on the same tick. One read covers both.
 		f.source.mu.Lock()
+		f.source.disk = time.Now()
 		f.source.version.Requested++
 		f.source.mu.Unlock()
 		time.Sleep(statisticsPollPeriod)
+		f.wantReads("both disk versions changed", reads+2, 1)
 		want = append(want, liveEvent("2", savedLimits("1"), "2"))
 		for _, stream := range streams {
 			wantEvents(t, "the disk breakdown", stream, want...)
@@ -239,6 +244,91 @@ func TestLiveReadingsAreReadOnceForAllStreams(t *testing.T) {
 		f.wantReads("all streams closed", reads, 1)
 		wantEvents(t, "opened again", f.open(f.device), liveEvent("3", savedLimits("1"), "2"))
 	})
+}
+
+// The disk breakdown has one shared check per tick. The first reading
+// after a gap checks again, keeping the same revision sequence.
+func TestLiveReadingsShareStorageRevision(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newLiveFixture(t)
+		checks := func(want int) {
+			t.Helper()
+			synctest.Wait()
+			f.source.mu.Lock()
+			defer f.source.mu.Unlock()
+			if got := f.source.storageChecks; got != want {
+				t.Fatalf("%d storage checks, want %d", got, want)
+			}
+		}
+		event := func(revision string) string { return liveEvent("0", savedLimits("1"), revision) }
+		first, second := f.open(f.device), f.open(f.device)
+		wantEvents(t, "initial", first, event("1"))
+		checks(1)
+		f.change(func(s *liveSource) { s.version.Requested++ })
+		checks(1)
+		time.Sleep(statisticsPollPeriod)
+		for _, stream := range []*resourceStream{first, second} {
+			wantEvents(t, "first tick", stream, event("1"), event("2"))
+		}
+		checks(2)
+
+		second.cancel()
+		<-second.done
+		second = f.open(f.device)
+		wantEvents(t, "rejoined", second, event("2"))
+		checks(2)
+		first.cancel()
+		second.cancel()
+		<-first.done
+		<-second.done
+		f.change(func(s *liveSource) { s.version.Completed++ })
+		time.Sleep(statisticsPollPeriod)
+		checks(2)
+		reopened := f.open(f.device)
+		wantEvents(t, "changed while idle", reopened, event("3"))
+		checks(3)
+
+		f.change(func(s *liveSource) {
+			s.storageErr = errors.New("unavailable")
+			s.version.Requested++
+		})
+		time.Sleep(statisticsPollPeriod)
+		wantEvents(t, "failed check", reopened, event("3"))
+		f.change(func(s *liveSource) { s.storageErr = nil })
+		time.Sleep(statisticsPollPeriod)
+		wantEvents(t, "recovered", reopened, event("3"), event("4"))
+		checks(5)
+
+		// A reading started before the gap must not supply the first
+		// revision after it, even if it finishes on the new stream.
+		f.change(func(s *liveSource) { s.readingsTake = time.Second })
+		reopened.cancel()
+		<-reopened.done
+		f.change(func(s *liveSource) {
+			s.readingsTake = 0
+			s.version.Completed++
+		})
+		next := f.open(f.device)
+		time.Sleep(time.Second)
+		wantEvents(t, "reopened during a read", next, event("5"))
+		checks(6)
+	})
+}
+
+func TestLiveReadingsWarnOncePerStorageFailure(t *testing.T) {
+	logs := defaultLogs(t)
+	source := &liveSource{}
+	feed := &statisticsFeed{storage: source}
+	for want := 1; want <= 2; want++ {
+		source.storageErr = nil
+		feed.checkStorage(t.Context(), nil)
+		source.storageErr = errors.New("unavailable")
+		feed.checkStorage(t.Context(), nil)
+		feed.checkStorage(t.Context(), nil)
+		if got := strings.Count(logs.String(), "The state of the disk breakdown could not be read"); got != want {
+			t.Fatalf("got %d warnings, want %d: %s", got, want, logs.String())
+		}
+	}
 }
 
 // Each read of the limits may ask Docker three times.

@@ -161,20 +161,6 @@ type SourceState struct {
 	ObservedAt time.Time `bson:"observed_at" json:"observed_at"`
 }
 
-// Reason codes shared by several sources and categories.
-const (
-	ReasonTimeBudget            = "time_budget"
-	ReasonWorkerUnknown         = "worker_container_unknown"
-	ReasonDiskUsageFailed       = "engine_disk_usage_failed"
-	ReasonContainersUnavailable = "engine_containers_unavailable"
-	ReasonSettingsUnavailable   = "companion_settings_unavailable"
-	ReasonSizeUnknown           = "size_unknown"
-	// ReasonImageSizesOverlap: on containerd's image store an image's size
-	// includes content other images share, and its shared size does not
-	// separate it, so no part of an image is known to be its own.
-	ReasonImageSizesOverlap = "image_sizes_overlap_on_this_image_store"
-)
-
 // Image stores, as the Engine reports them.
 const (
 	ImageStoreContainerd  = "containerd"

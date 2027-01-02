@@ -50,6 +50,12 @@ const (
 	decisionReturn = "return"
 )
 
+// Source branch choices for a merge.
+const (
+	sourceBranchKeep   = "keep"
+	sourceBranchDelete = "delete"
+)
+
 // MessageDecision is what the owner decided. Comment is the whole comment, or
 // the answer in the owner's own words.
 type MessageDecision struct {
@@ -141,9 +147,9 @@ func (m MergeRequest) messageDecision(choice MergeChoice) *MessageDecision {
 	decision := &MessageDecision{Comment: choice.Text}
 	switch choice.Action {
 	case MergeKeepBranch, MergeDeleteBranch:
-		decision.Type, decision.TargetBranch, decision.SourceBranch = decisionMerge, m.TargetBranch, "keep"
+		decision.Type, decision.TargetBranch, decision.SourceBranch = decisionMerge, m.TargetBranch, sourceBranchKeep
 		if choice.Action == MergeDeleteBranch {
-			decision.SourceBranch = "delete"
+			decision.SourceBranch = sourceBranchDelete
 		}
 	case MergeClose:
 		decision.Type = decisionClose

@@ -398,11 +398,13 @@ func (r *runner) finishActionWithReason(a QuestionAction, state, code, reason st
 	return &a
 }
 
+const outcomeUnconfirmed = "outcome_unconfirmed"
+
 var mergeFailureReasons = map[string]string{
 	"merge_request_changed":   "The merge request changed or was decided in GitLab. Check its current state.",
 	"merge_refused":           "GitLab refused the decision. Check the merge request before trying again.",
 	"gitlab_forbidden":        "GitLab did not allow this decision.",
-	"outcome_unconfirmed":     "GitLab did not confirm the decision. Check the merge request in GitLab before deciding again.",
+	outcomeUnconfirmed:        "GitLab did not confirm the decision. Check the merge request in GitLab before deciding again.",
 	"question_withdrawn":      "The agent withdrew the merge request before the decision was sent.",
 	"room_closed":             "The conversation ended before the decision was sent.",
 	"device_revoked":          "The owner revoked the device. The decision was not sent.",
