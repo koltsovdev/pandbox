@@ -66,7 +66,9 @@ var mobileRoutePolicy = func() map[string]mobileAccess {
 // an API connection; refreshing a component's versions;
 // sidebar settings; the settings of the Account page; the number of
 // sandboxes and its maximum; the limits of the execution output and the
-// history; reading the preparation queue; questions; dictation; the state of the
+// history; reading the preparation queue, the sandbox limits and the resource
+// graphs with their live stream; reading the disk breakdown and asking for a
+// new measurement; questions; dictation; the state of the
 // integrations, their icons and checking an agent's connection; saving the
 // tokens of GitHub, GitLab and Claude Code, disconnecting an integration and
 // changing an icon; reading the Mattermost and Telegram bots, changing how they
@@ -86,6 +88,11 @@ var mobileOpenRoutes = []string{
 	"GET /v1/settings/conversation-history",
 	"PUT /v1/settings/conversation-history",
 	"GET /v1/preparation",
+	"GET /v1/settings/sandbox-limits",
+	"GET /v1/settings/statistics",
+	"GET /v1/settings/statistics/events",
+	"GET /v1/settings/storage",
+	"POST /v1/settings/storage/refresh",
 	"GET /v1/settings/updates",
 	"PUT /v1/settings/updates",
 	"GET /v1/settings/time-zone",
@@ -205,12 +212,9 @@ var mobileClosedRoutes = []string{
 	"POST /api/v1/integrations/mattermost/action",
 	"POST /api/v1/integrations/telegram/binding-code",
 	"POST /api/v1/diagnostics/codex-connection",
-	"GET /v1/settings/sandbox-limits",
 	"PUT /v1/settings/sandbox-limits",
 	"POST /v1/settings/sandbox-limits/reapply",
-	"GET /v1/settings/storage",
 	"PUT /v1/settings/storage",
-	"POST /v1/settings/storage/refresh",
 	"GET /v1/settings/storage/images",
 	"POST /v1/settings/storage/images/removals",
 	"POST /api/v1/integrations/codex/login",
@@ -221,7 +225,6 @@ var mobileClosedRoutes = []string{
 	"PUT /api/v1/integrations/openai",
 	"GET /v1/resources/current",
 	"GET /v1/resources/history",
-	"GET /v1/settings/statistics",
 	"GET /v1/diagnostics",
 	"POST /v1/sessions",
 	"PATCH /v1/sessions/{id}/agent-selection",

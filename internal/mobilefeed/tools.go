@@ -179,6 +179,8 @@ func (r *read) toolPair(start Event, result, reused *Event, missing string) (*v.
 		data.OutputPreview, data.OutputTruncated = cut(*detail.Output, v.FeedToolOutputPreviewBytes)
 	}
 	data.Summary = toolSummary(data)
+	data.Description = toolDescription(data.Name, start)
+	data.Action = toolAction(start)
 	i.Data = data
 	if i.State == v.FeedToolOpen {
 		i.Liveness = r.liveness(start, missing == v.IncompleteOutputGap)

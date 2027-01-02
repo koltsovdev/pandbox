@@ -2759,7 +2759,7 @@ paths:
   /v1/settings/statistics:
     get:
       operationId: getStatistics
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Owner-only Docker Engine resource history. The 1h, 6h and 24h ranges use the minute samples and
         startup and shutdown observations. The 7d and 30d ranges use one observation per five-minute UTC bucket,
@@ -2767,6 +2767,9 @@ paths:
         Long history starts at deployment. Each series is limited to 2048 points; when
         decimated, each populated time bin contributes its first observation at the original captured_at.
         Filesystem and sandbox Disk readings have independent timestamps and freshness. Missing readings are omitted.
+        With mobileBearer the answer is MobileStatistics; mobile_access.resource_usage says that the server has it.
+        A sandbox that is unknown or deleted gives the general readings alone: look for its id in sandboxes.
+        The longest answers are about 1 MB, so send Accept-Encoding gzip.
       parameters:
         - in: query
           name: range
@@ -2780,25 +2783,55 @@ paths:
           description: Time range, independent series and latest observations.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Statistics" }
+              schema: { anyOf: [{ $ref: "#/components/schemas/Statistics" }, { $ref: "#/components/schemas/MobileStatistics" }] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /v1/settings/statistics/events:
+    get:
+      operationId: streamResourceReadings
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
+      description: >-
+        Owner browser or device only; mobile_access.resource_usage says that the server has it. The live numbers of the
+        Resources page without graphs. Each readings event replaces the previous one. The first comes on connection, later
+        ones when a measurement changed something, usually once or twice a minute. An event can come for a change in
+        one part, so compare captured_at and last_good_at before adding a point to a graph. No event ids or cursor:
+        after reconnecting read getStatistics and getStorage once. After a retryable source error the stream ends;
+        reconnect and keep the last readings. A quiet stream sends a keepalive comment every 15 seconds. Shares the
+        device limit of eight streams with conversation events (429 too_many_streams with Retry-After), including their
+        credential rechecks and expiry limits. Cache-Control is no-store.
+      x-pandbox-sse-events:
+        readings: { $ref: "#/components/schemas/ResourceReadings" }
+        error:
+          type: object
+          required: [code, retryable]
+          properties:
+            code: { type: string, const: source_unavailable }
+            retryable: { type: boolean, const: true }
+      responses:
+        "200":
+          description: SSE wire frames with data described by x-pandbox-sse-events.
+          content: { text/event-stream: { schema: { type: string } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /v1/settings/storage:
     get:
       operationId: getStorage
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Owner-only. The last stored measurement of where the installation's disk space goes, with its freshness, the
         state of the refresh and the page settings. It returns at once and never waits for a measurement. Service tokens
         cannot read it. A value the sources could not give is absent with a reason, never zero.
+        With mobileBearer the answer is a MobileStorageView; mobile_access.resource_usage says that the server has it.
       responses:
         "200":
           description: The stored view.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/StorageView" }
+              schema: { anyOf: [{ $ref: "#/components/schemas/StorageView" }, { $ref: "#/components/schemas/MobileStorageView" }] }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -2838,16 +2871,17 @@ paths:
   /v1/settings/storage/refresh:
     post:
       operationId: refreshStorage
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Asks the tools worker for one more measurement and returns the stored view at once. Requests merge: several made
-        before a measurement starts are answered by it. Uses existing browser origin protection.
+        before a measurement starts are answered by it. Uses existing browser origin protection. With mobileBearer the answer is a
+        MobileStorageView. After 503 the request may be recorded; repeating it is safe.
       responses:
         "202":
           description: Requested; the view is the stored one.
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/StorageView" }
+              schema: { anyOf: [{ $ref: "#/components/schemas/StorageView" }, { $ref: "#/components/schemas/MobileStorageView" }] }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
@@ -3285,13 +3319,18 @@ paths:
   /v1/settings/sandbox-limits:
     get:
       operationId: getSandboxLimits
-      security: [{ cookieAuth: [] }]
+      security: [{ cookieAuth: [] }, { mobileBearer: [] }]
       description: >-
         Reads the installation's saved limits per workspace container, its latest Docker Engine capacity and, with a
         shared pool, the pool. Revision 0 has no saved limits. Saved limits apply only on an Engine without a pool;
-        under a pool they stay saved for a release without it.
+        under a pool they stay saved for a release without it. With mobileBearer the answer is MobileSandboxLimits;
+        mobile_access.resource_usage says that the server has it. The limits are changed only in the browser.
       responses:
-        "200": { $ref: "#/components/responses/SandboxLimits" }
+        "200":
+          description: Installation limits, and the pool as it is now.
+          content:
+            application/json:
+              schema: { anyOf: [{ $ref: "#/components/schemas/SandboxLimits" }, { $ref: "#/components/schemas/MobileSandboxLimits" }] }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -3360,6 +3399,8 @@ paths:
         How many sandboxes exist and the maximum. The maximum is initially 32 at revision 0.
         mobile_access.sandbox_count says that a device may read it; ceiling and revision come with
         mobile_access.resource_limits.
+        Do not poll it: read it again when the workspace stream brings a new session or resource.remove of one, or
+        settings with id resources. A sandbox being deleted stays in use until it is removed.
       responses:
         "200": { description: Current setting., content: { application/json: { schema: { $ref: "#/components/schemas/SandboxCount" } } } }
         "401": { $ref: "#/components/responses/Error" }
@@ -6461,7 +6502,7 @@ components:
                     type: object
                     required: [id, bytes]
                     properties:
-                      id: { type: string, enum: [sandbox_data, build_cache, prepared_images, images, database, other] }
+                      id: { type: string, enum: [sandbox_data, tool_units, build_cache, prepared_images, images, database, other] }
                       bytes: { type: integer, format: int64, minimum: 0 }
                 prepared_images:
                   type: object
@@ -6586,7 +6627,7 @@ components:
       type: object
       required: [id, state]
       properties:
-        id: { type: string, enum: [service, database, images, sandboxes, build_cache, logs, state_files, companion, shared, unattributed, other] }
+        id: { type: string, enum: [service, database, images, tool_units, sandboxes, build_cache, logs, state_files, companion, shared, unattributed, other] }
         state: { type: string, enum: [measured, partial, not_measured, not_stored] }
         bytes: { type: integer, format: int64, description: Absent when nothing was measured; a known zero is 0. }
         kind: { type: string, enum: [docker_objects, directory_walk, database_statistics, builder_records] }
@@ -7101,7 +7142,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, preparation_queue, resource_limits, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
+          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, preparation_queue, resource_limits, resource_usage, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -7152,6 +7193,11 @@ components:
               description: >-
                 A device reads and changes the maximum of sandboxes and the limits of the execution output and the
                 conversation history; the workspace stream carries settings with id resources. Older servers omit this flag.
+            resource_usage:
+              type: boolean
+              description: >-
+                getStatistics, streamResourceReadings, getStorage, refreshStorage and getSandboxLimits answer a device.
+                Older servers omit this flag.
             environment_connections: { type: boolean, description: listAPIConnections and assignProfileAPIConnections accept a device. Older servers omit this flag. }
             environment_create: { type: boolean, description: createEnvironmentProfile and retryEnvironmentProfile accept a device. Older servers omit this flag. }
             environment_edit: { type: boolean, description: updateEnvironmentProfile and discardEnvironmentProfileCandidate accept a device. Older servers omit this flag. }
@@ -7731,6 +7777,14 @@ components:
       properties:
         name: { type: string }
         summary: { type: string, minLength: 1, description: "One line up to 256 UTF-8 bytes, falling back to the tool name." }
+        description:
+          type: string
+          minLength: 1
+          description: >-
+            What the agent wrote that this call does, on one line of up to 200 UTF-8 bytes. Only for
+            bash, shell, agent and task in any letter case. Absent when the agent gave no description or the
+            start of the call is no longer retained. It may repeat input_preview.
+        action: { $ref: '#/components/schemas/FeedToolAction' }
         input_preview: { type: string, description: At most 4096 UTF-8 bytes. }
         input_truncated: { type: boolean }
         output_preview: { type: string, description: At most 16384 UTF-8 bytes. }
@@ -7741,6 +7795,16 @@ components:
         started_at: { type: string, format: date-time }
         completed_at: { type: string, format: date-time }
         ended_reason: { type: string }
+    FeedToolAction:
+      type: object
+      required: [kind, name]
+      description: >-
+        What a command does, when it only reads one file. Codex itself parses its command and the result is
+        approximate, so keep the command available to the reader. Absent in any doubt and for other agents:
+        absence says nothing about the command.
+      properties:
+        kind: { type: string, description: "read. The set may grow; ignore an action of an unknown kind." }
+        name: { type: string, minLength: 1, description: "Last part of the file's path, up to 200 UTF-8 bytes on one line." }
     FeedToolDetail:
       type: object
       required: [schema, id, origin_seq, rev]
@@ -8159,6 +8223,195 @@ components:
         started_at: { type: string, format: date-time }
         retry_at: { type: string, format: date-time }
         position: { type: integer, minimum: 1, description: Absent when the place in the queue is not known. }
+    ResourceReadings:
+      type: object
+      additionalProperties: false
+      description: The latest readings of the Resources page. Times are UTC.
+      required: [compute, filesystem, sandbox_disk, sandboxes, limits, storage_revision]
+      properties:
+        compute:
+          description: Null while nothing was measured. Its coverage is whole, and break_before is never set.
+          anyOf: [{ $ref: "#/components/schemas/MobileStatisticsPoint" }, { type: "null" }]
+        filesystem:
+          type: object
+          additionalProperties: false
+          required: [state]
+          properties:
+            state: { type: string, enum: [live, stale, unavailable] }
+            last_good_at: { type: string, format: date-time }
+            used_bytes: { type: integer, format: int64, minimum: 0 }
+            total_bytes: { type: integer, format: int64, minimum: 0 }
+        sandbox_disk:
+          type: object
+          additionalProperties: false
+          required: [state]
+          description: When the disk readings in sandboxes were taken.
+          properties:
+            state: { type: string, enum: [live, stale, unavailable] }
+            last_good_at: { type: string, format: date-time }
+        sandboxes: { type: array, items: { $ref: "#/components/schemas/MobileSandboxReading" } }
+        limits:
+          description: >-
+            Read at most once a minute for all streams together, so a change of the limits or the pool comes with a
+            later event. Null when they could not be read.
+          anyOf: [{ $ref: "#/components/schemas/MobileSandboxLimits" }, { type: "null" }]
+        storage_revision:
+          type: integer
+          format: int64
+          minimum: 0
+          description: >-
+            Changes when getStorage has something new, such as a queued, running or finished measurement. It starts
+            again after a server restart, so compare it only for equality within one stream.
+    MobileStatistics:
+      type: object
+      additionalProperties: false
+      description: Statistics for a device. The number of points is the same as in the browser.
+      required: [from, to, compute, filesystem, sandbox_disk, sandboxes, shared_disk, unknown_disk_objects]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        compute:
+          allOf:
+            - $ref: "#/components/schemas/StatisticsSeries"
+            - type: object
+              properties:
+                points:
+                  type: array
+                  maxItems: 2048
+                  description: >-
+                    Here a coverage is present only when known is less than expected, and holds only these two numbers.
+                    Without it everything was measured, or the point is from before coverage was counted: add nothing
+                    to the reading in both cases.
+                  items: { $ref: "#/components/schemas/MobileStatisticsPoint" }
+        filesystem: { $ref: "#/components/schemas/StatisticsDiskSeries" }
+        sandbox_disk: { $ref: "#/components/schemas/StatisticsDiskSeries" }
+        current_compute: { $ref: "#/components/schemas/MobileStatisticsPoint", description: The latest observation with its whole coverage. }
+        current_disk: { $ref: "#/components/schemas/StatisticsFilesystem" }
+        sandboxes: { type: array, items: { $ref: "#/components/schemas/MobileSandboxReading" } }
+        shared_disk: { $ref: "#/components/schemas/StatisticsAttributedDisk" }
+        unknown_disk_objects: { type: integer, minimum: 0 }
+    MobileStatisticsPoint:
+      type: object
+      additionalProperties: false
+      required: [captured_at, cpu_percent, cpus, memory_bytes, memory_total_bytes]
+      properties:
+        captured_at: { type: string, format: date-time }
+        break_before:
+          type: boolean
+          description: >-
+            The server restarted between the previous point and this one, so no line joins them. It can be on a point
+            that is not drawn, such as an unusable one: then each line breaks before its next drawn point.
+        cpu_percent: { type: [number, "null"], minimum: 0, maximum: 100 }
+        cpus: { type: integer, minimum: 0 }
+        memory_bytes: { type: [integer, "null"], format: int64, minimum: 0 }
+        memory_total_bytes: { type: integer, format: int64, minimum: 0 }
+        sandbox_vcpu: { type: number, minimum: 0, description: CPU cores the selected sandbox used. Absent when unobserved. }
+        sandbox_memory_bytes: { type: integer, format: int64, minimum: 0 }
+        cpu_coverage: { $ref: "#/components/schemas/StatisticsCoverage" }
+        memory_coverage: { $ref: "#/components/schemas/StatisticsCoverage" }
+        sandbox_cpu_coverage: { $ref: "#/components/schemas/StatisticsCoverage" }
+        sandbox_memory_coverage: { $ref: "#/components/schemas/StatisticsCoverage" }
+        unusable: { type: boolean, description: True when CPU or memory is missing or has less than 95 percent container coverage. Do not draw it. Omitted otherwise. }
+        sandbox_unusable: { type: boolean, description: The same for the selected sandbox. }
+    MobileSandboxReading:
+      type: object
+      additionalProperties: false
+      description: The latest readings of one sandbox. Its name is in the list of sessions.
+      required: [id]
+      properties:
+        id: { type: string }
+        compute:
+          type: object
+          additionalProperties: false
+          required: [vcpu, memory_bytes, uptime_seconds]
+          properties:
+            vcpu: { type: [number, "null"], minimum: 0 }
+            memory_bytes: { type: [integer, "null"], format: int64, minimum: 0 }
+            uptime_seconds: { type: integer, format: int64, minimum: 0 }
+            cpu_coverage: { $ref: "#/components/schemas/StatisticsCoverage" }
+            memory_coverage: { $ref: "#/components/schemas/StatisticsCoverage" }
+            unusable: { type: boolean, description: True when either metric is missing or has less than 95 percent coverage in this sandbox. Omitted otherwise. }
+        disk: { $ref: "#/components/schemas/StatisticsAttributedDisk" }
+    MobileSandboxLimits:
+      type: object
+      additionalProperties: false
+      description: SandboxLimits for a device, without container IDs and without the result of applying the limits.
+      required: [settings, capacity]
+      properties:
+        settings:
+          type: object
+          additionalProperties: false
+          required: [revision]
+          properties:
+            revision: { type: integer, format: int64, minimum: 0 }
+            cpu_percent: { type: integer, minimum: 10, maximum: 100, multipleOf: 10 }
+            memory_gb: { type: integer, format: int64, minimum: 1 }
+        capacity:
+          type: [object, "null"]
+          description: Null until Docker Engine capacity is known and current.
+          additionalProperties: false
+          required: [cpus, memory_bytes, observed_at]
+          properties:
+            cpus: { type: integer, minimum: 1 }
+            memory_bytes: { type: integer, format: int64, minimum: 1 }
+            observed_at: { type: string, format: date-time }
+        pool:
+          type: object
+          additionalProperties: false
+          description: The properties are those of SandboxPool unless described here.
+          required: [state, outcome]
+          properties:
+            state: { type: string, enum: [active, blocked, unavailable] }
+            outcome: { type: string, enum: [protected, unavailable, close_sandboxes, not_confirmed] }
+            reason: { type: string, description: A code. The set may grow. }
+            cpu_update_pending: { type: boolean }
+            budget:
+              type: object
+              additionalProperties: false
+              required: [capacity, reserved, budget]
+              properties:
+                capacity: { $ref: "#/components/schemas/SandboxPoolAmount" }
+                reserved: { $ref: "#/components/schemas/SandboxPoolAmount" }
+                budget: { $ref: "#/components/schemas/SandboxPoolAmount" }
+                host_physical_cpus: { type: integer, minimum: 1 }
+            applied: { $ref: "#/components/schemas/SandboxPoolAmount" }
+            sandbox: { $ref: "#/components/schemas/SandboxPoolAmount" }
+            usage: { $ref: "#/components/schemas/SandboxPoolAmount" }
+            affected: { type: array, items: { type: string }, description: IDs of the sandboxes to close. }
+            preparation_running: { type: boolean, description: New starts also wait for tool preparation to finish. Omitted otherwise. }
+            containers:
+              type: object
+              additionalProperties: false
+              required: [sandboxes, services, preparation, outside]
+              properties:
+                sandboxes: { type: integer, minimum: 0 }
+                services: { type: integer, minimum: 0 }
+                preparation: { type: integer, minimum: 0 }
+                outside: { type: integer, minimum: 0 }
+    MobileStorageView:
+      type: object
+      additionalProperties: false
+      description: >-
+        StorageView for a device, without the Engine, the page settings, the lists of sources and disks. Categories, items
+        and usage parts are only those the server knows by name, so the items can add up to less than their category.
+        An unknown reason is sent as unknown.
+      required: [snapshot, freshness, refresh]
+      properties:
+        snapshot:
+          type: [object, "null"]
+          additionalProperties: false
+          required: [revision, started_at, observed_at, duration_ms, categories, images]
+          properties:
+            revision: { type: integer, format: int64 }
+            started_at: { type: string, format: date-time }
+            observed_at: { type: string, format: date-time }
+            duration_ms: { type: integer, format: int64 }
+            categories: { type: array, items: { $ref: "#/components/schemas/StorageCategory" } }
+            images: { $ref: "#/components/schemas/StorageSnapshot/properties/images" }
+        breakdown: { $ref: "#/components/schemas/StorageView/properties/breakdown" }
+        breakdown_stale: { type: boolean }
+        freshness: { $ref: "#/components/schemas/StorageView/properties/freshness" }
+        refresh: { $ref: "#/components/schemas/StorageView/properties/refresh" }
     MobilePreparationQueue:
       type: object
       additionalProperties: false

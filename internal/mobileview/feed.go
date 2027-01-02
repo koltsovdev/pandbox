@@ -363,27 +363,42 @@ type FeedTextData struct {
 const (
 	FeedToolSummaryBytes       = 256
 	FeedToolInputPreviewBytes  = 4 << 10
+	FeedToolDescriptionBytes   = 200
+	FeedToolActionNameBytes    = 200
 	FeedToolOutputPreviewBytes = 16 << 10
 	FeedToolChunkBytes         = 512 << 10
 )
 
 // FeedToolData contains previews of the same display fields as web history.
-// The summary is a single line for a collapsed row.
+// The summary is a single line for a collapsed row. The description is the
+// agent's own line about a command or a subagent, absent when it wrote none.
+// The action is what Codex says its command does, absent in any doubt.
 type FeedToolData struct {
-	Name            string     `json:"name"`
-	Summary         string     `json:"summary"`
-	InputPreview    string     `json:"input_preview,omitempty"`
-	InputTruncated  bool       `json:"input_truncated,omitempty"`
-	OutputPreview   string     `json:"output_preview,omitempty"`
-	OutputTruncated bool       `json:"output_truncated,omitempty"`
-	IsError         bool       `json:"is_error,omitempty"`
-	ExitCode        *int       `json:"exit_code,omitempty"`
-	DurationMS      *int64     `json:"duration_ms,omitempty"`
-	StartedAt       *time.Time `json:"started_at,omitempty"`
-	CompletedAt     *time.Time `json:"completed_at,omitempty"`
+	Name            string          `json:"name"`
+	Summary         string          `json:"summary"`
+	Description     string          `json:"description,omitempty"`
+	Action          *FeedToolAction `json:"action,omitempty"`
+	InputPreview    string          `json:"input_preview,omitempty"`
+	InputTruncated  bool            `json:"input_truncated,omitempty"`
+	OutputPreview   string          `json:"output_preview,omitempty"`
+	OutputTruncated bool            `json:"output_truncated,omitempty"`
+	IsError         bool            `json:"is_error,omitempty"`
+	ExitCode        *int            `json:"exit_code,omitempty"`
+	DurationMS      *int64          `json:"duration_ms,omitempty"`
+	StartedAt       *time.Time      `json:"started_at,omitempty"`
+	CompletedAt     *time.Time      `json:"completed_at,omitempty"`
 	// EndedReason: ended, why.
 	EndedReason string `json:"ended_reason,omitempty"`
 }
+
+// FeedToolAction is the one thing a command does: the file it reads.
+type FeedToolAction struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+// FeedActionRead is the only kind so far.
+const FeedActionRead = "read"
 
 // FeedToolDetail is one part of the stored input followed by the output.
 // A pointer distinguishes a recorded empty string from an absent field.

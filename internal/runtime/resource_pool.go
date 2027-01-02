@@ -205,6 +205,10 @@ type ResourcePoolStatus struct {
 	Affected         []string            `json:"affected,omitempty"`
 }
 
+// PoolToolPreparation stands in ResourcePoolStatus.Affected for the
+// containers of tool preparation, which belong to no sandbox.
+const PoolToolPreparation = "tool-preparation"
+
 // ErrSandboxOutsidePool is final for a sandbox created before the pool, or
 // under another parent: it is not started outside the pool, only closed.
 var ErrSandboxOutsidePool = errors.New("sandbox was created outside the resource pool")

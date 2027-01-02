@@ -203,6 +203,7 @@
       "data": {
         "name": "Bash",
         "summary": "go test -race ./...",
+        "description": "Run the tests with the race detector",
         "input_preview": "{\"command\":\"go test -race ./...\"}",
         "started_at": "2026-12-02T12:13:00Z"
       },

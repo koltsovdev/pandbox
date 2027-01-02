@@ -103,7 +103,7 @@ func TestSandboxResourceEvents(t *testing.T) {
 			}
 		}
 
-		for _, closed := range []string{"/v1/settings/statistics", "/v1/resources/current", "/v1/resources/history"} {
+		for _, closed := range []string{"/v1/resources/current", "/v1/resources/history"} {
 			wantError(t, serveWith(handler, request(closed)), 403, "mobile_route_forbidden")
 		}
 		wantError(t, serveWith(handler, withBearer(request(path), "service-token")), 403, "browser_owner_required")

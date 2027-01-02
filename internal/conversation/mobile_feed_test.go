@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -16,6 +17,36 @@ func MobileFeedToolForTest(t *testing.T) (*Service, Event) {
 		t.Fatalf("got %d tool events", len(events))
 	}
 	return h.service, events[0]
+}
+
+// MobileFeedClaudeToolForTest is the start of a Claude call as the service
+// stored it.
+func MobileFeedClaudeToolForTest(t *testing.T, name, arguments string) Event {
+	t.Helper()
+	h := newSoloHarness(t, "claude")
+	session := h.snapshot().View(Primary).ConversationID
+	h.executions.push(h.executionOf(Primary), "stdout", `{"type":"assistant","session_id":"`+session+`","parent_tool_use_id":null,"uuid":"u1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"`+name+`","input":`+arguments+`}]}}`+"\n")
+	h.eventually("stored tool", func() bool { return len(h.eventsOf(EventAgentTool)) == 1 })
+	return h.eventsOf(EventAgentTool)[0]
+}
+
+// MobileFeedCodexCommandsForTest are the commands of a recorded Codex session
+// as the service stored them.
+func MobileFeedCodexCommandsForTest(t *testing.T) []Event {
+	t.Helper()
+	h := newSoloHarness(t, "codex")
+	rows := 0
+	for _, row := range loadProtocol(t, "codex-step3-command-actions") {
+		params, _ := row.fields["params"].(map[string]any)
+		if item, _ := params["item"].(map[string]any); !row.out() || item["type"] != "commandExecution" {
+			continue
+		}
+		recorded, _ := params["threadId"].(string)
+		h.executions.push(h.executionOf(Primary), "stdout", strings.ReplaceAll(string(row.raw), recorded, "thread-1")+"\n")
+		rows++
+	}
+	h.eventually("stored commands", func() bool { return rows > 0 && len(h.eventsOf(EventAgentTool)) == rows })
+	return h.eventsOf(EventAgentTool)
 }
 
 func TestMobileFeedState(t *testing.T) {

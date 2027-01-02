@@ -24,6 +24,7 @@
       "data": {
         "name": "Bash",
         "summary": "go test -race ./...",
+        "description": "Run the tests with the race detector",
         "input_preview": "{\"command\":\"go test -race ./...\"}",
         "output_preview": "ok  \texample.com/app\t4.810s",
         "exit_code": 0,

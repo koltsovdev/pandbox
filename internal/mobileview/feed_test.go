@@ -230,7 +230,7 @@ func goTest(state string) FeedToolData {
 }
 
 func raceTests() FeedToolData {
-	return FeedToolData{Name: "Bash", Summary: "go test -race ./...", InputPreview: `{"command":"go test -race ./..."}`, StartedAt: atRef(13, 0)}
+	return FeedToolData{Name: "Bash", Summary: "go test -race ./...", Description: "Run the tests with the race detector", InputPreview: `{"command":"go test -race ./..."}`, StartedAt: atRef(13, 0)}
 }
 
 func readBuild() FeedToolData {
@@ -264,6 +264,15 @@ func peerTool() FeedItem {
 		ExitCode: intRef(0), DurationMS: int64Ref(85), StartedAt: atRef(15, 20), CompletedAt: atRef(15, 20)}
 	return peer(FeedItem{ID: "t:4302", OriginSeq: 4302, Rev: 4304, Kind: FeedTool, At: at(15, 20), UpdatedAt: at(15, 20),
 		Visibility: show(FeedShowPeer, FeedShowTools), State: FeedToolCompleted, Data: data, FallbackText: "Tool call"}, "turn-5")
+}
+
+// peerRead is a long command, whose file the row would otherwise cut off.
+func peerRead() FeedItem {
+	const command = `/opt/pandbox/runtime/bin/bash -lc "sed -n '1,200p' internal/app/build.go"`
+	return peer(FeedItem{ID: "t:4306", OriginSeq: 4306, Rev: 4307, Kind: FeedTool, At: at(15, 30), UpdatedAt: at(15, 30),
+		Visibility: show(FeedShowPeer, FeedShowTools), State: FeedToolCompleted, Data: FeedToolData{Name: "shell", Summary: command,
+			Action: &FeedToolAction{Kind: FeedActionRead, Name: "build.go"}, InputPreview: command, OutputPreview: "package app\n",
+			ExitCode: intRef(0), DurationMS: int64Ref(12), StartedAt: atRef(15, 30), CompletedAt: atRef(15, 30)}, FallbackText: "Tool call"}, "turn-5")
 }
 
 func turnOutcome(id string, seq uint64, started, completed time.Time, ms int64) FeedItem {
@@ -305,7 +314,7 @@ func exampleFeedOlder() FeedPage {
 	degraded.ID, degraded.OriginSeq, degraded.At, degraded.TurnID = "e:3810", 3810, at(1, 30), "turn-13"
 	degraded.Data = FeedPlanData{PlanKey: FeedPlanKey{Role: "primary", Generation: 1, TurnID: "turn-13"}, Items: degraded.Data.(FeedPlanData).Items}
 	degraded.Incomplete = &Incomplete{ReasonCode: IncompleteTurnStartMissing}
-	background := tool("t:4120", 4120, FeedToolOpen, 4120, at(7, 0), FeedToolData{Name: "Bash", Summary: "npm run dev", InputPreview: `{"command":"npm run dev","run_in_background":true}`,
+	background := tool("t:4120", 4120, FeedToolOpen, 4120, at(7, 0), FeedToolData{Name: "Bash", Summary: "npm run dev", Description: "Start the development server", InputPreview: `{"command":"npm run dev","run_in_background":true}`,
 		StartedAt: atRef(7, 0)})
 	background.TurnID = "turn-15"
 	background.Liveness = &FeedLiveness{State: FeedLiveUnknown, ReasonCode: FeedLiveNotListed, CheckedThrough: 4310}
@@ -481,6 +490,7 @@ func exampleFeedItems() map[string]FeedItem {
 		"tool_failed":               tool("t:4240", 4240, FeedToolFailed, 4241, at(11, 1), goTest(FeedToolFailed)),
 		"tool_ended":                tool("t:4275", 4275, FeedToolEnded, 4340, at(16, 30), ended),
 		"tool_peer":                 peerTool(),
+		"tool_peer_reads_a_file":    peerRead(),
 		"tool_result_without_start": orphan,
 		"tool_result_legacy_scope":  legacy,
 		"tool_without_role":         roleless,

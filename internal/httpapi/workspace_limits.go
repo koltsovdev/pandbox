@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/koltsovdev/pandbox/internal/mobileview"
 	appRuntime "github.com/koltsovdev/pandbox/internal/runtime"
 )
 
@@ -22,13 +23,17 @@ type workspaceLimitsAPI struct {
 func (api workspaceLimitsAPI) register(mux routes) {
 	const path = "/v1/settings/sandbox-limits"
 	const label = "Sandbox limits settings"
-	mux.HandleFunc("GET "+path, api.auth.authorizeOwnerBrowser(label, api.read))
+	mux.HandleFunc("GET "+path, api.auth.authorizeOwnerBrowserOrMobile(label, api.read))
 	mux.HandleFunc("PUT "+path, api.auth.mutation(api.auth.authorizeOwnerBrowser(label, api.save)))
 	mux.HandleFunc("POST "+path+"/reapply", api.auth.mutation(api.auth.authorizeOwnerBrowser(label, api.reapply)))
 }
 
 func (api workspaceLimitsAPI) read(w http.ResponseWriter, r *http.Request, _ string) {
 	state, err := api.service.WorkspaceLimits(r.Context())
+	if _, call := mobileCaller(r); call == mobileCallVerified && err == nil {
+		writeJSON(w, http.StatusOK, mobileview.FromSandboxLimits(state))
+		return
+	}
 	respondWorkspaceLimits(w, r, state, err)
 }
 

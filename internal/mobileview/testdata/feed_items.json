@@ -659,6 +659,7 @@
     "data": {
       "name": "Bash",
       "summary": "go test -race ./...",
+      "description": "Run the tests with the race detector",
       "input_preview": "{\"command\":\"go test -race ./...\"}",
       "started_at": "2026-12-02T12:13:00Z"
     },
@@ -693,6 +694,7 @@
     "data": {
       "name": "Bash",
       "summary": "go test -race ./...",
+      "description": "Run the tests with the race detector",
       "input_preview": "{\"command\":\"go test -race ./...\"}",
       "started_at": "2026-12-02T12:13:00Z"
     },
@@ -724,6 +726,7 @@
     "data": {
       "name": "Bash",
       "summary": "go test -race ./...",
+      "description": "Run the tests with the race detector",
       "input_preview": "{\"command\":\"go test -race ./...\"}",
       "started_at": "2026-12-02T12:13:00Z"
     },
@@ -755,6 +758,7 @@
     "data": {
       "name": "Bash",
       "summary": "go test -race ./...",
+      "description": "Run the tests with the race detector",
       "input_preview": "{\"command\":\"go test -race ./...\"}",
       "started_at": "2026-12-02T12:13:00Z"
     },
@@ -785,6 +789,7 @@
     "data": {
       "name": "Bash",
       "summary": "go test -race ./...",
+      "description": "Run the tests with the race detector",
       "input_preview": "{\"command\":\"go test -race ./...\"}",
       "started_at": "2026-12-02T12:13:00Z"
     },
@@ -816,6 +821,7 @@
     "data": {
       "name": "Bash",
       "summary": "go test -race ./...",
+      "description": "Run the tests with the race detector",
       "input_preview": "{\"command\":\"go test -race ./...\"}",
       "started_at": "2026-12-02T12:13:00Z"
     },
@@ -853,6 +859,40 @@
       "duration_ms": 85,
       "started_at": "2026-12-02T12:15:20Z",
       "completed_at": "2026-12-02T12:15:20Z"
+    },
+    "fallback_text": "Tool call"
+  },
+  "tool_peer_reads_a_file": {
+    "id": "t:4306",
+    "origin_seq": 4306,
+    "rev": 4307,
+    "kind": "tool",
+    "role": "peer",
+    "agent": "codex",
+    "generation": 2,
+    "turn_id": "turn-5",
+    "at": "2026-12-02T12:15:30Z",
+    "updated_at": "2026-12-02T12:15:30Z",
+    "visibility": {
+      "all_of": [
+        "peer",
+        "tools"
+      ]
+    },
+    "state": "completed",
+    "data": {
+      "name": "shell",
+      "summary": "/opt/pandbox/runtime/bin/bash -lc \"sed -n '1,200p' internal/app/build.go\"",
+      "action": {
+        "kind": "read",
+        "name": "build.go"
+      },
+      "input_preview": "/opt/pandbox/runtime/bin/bash -lc \"sed -n '1,200p' internal/app/build.go\"",
+      "output_preview": "package app\n",
+      "exit_code": 0,
+      "duration_ms": 12,
+      "started_at": "2026-12-02T12:15:30Z",
+      "completed_at": "2026-12-02T12:15:30Z"
     },
     "fallback_text": "Tool call"
   },

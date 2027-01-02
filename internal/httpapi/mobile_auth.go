@@ -66,6 +66,7 @@ type mobileAccessState struct {
 	PreparationQueue       bool   `json:"preparation_queue"`
 	QuestionUndo           bool   `json:"question_undo"`
 	ResourceLimits         bool   `json:"resource_limits"`
+	ResourceUsage          bool   `json:"resource_usage"`
 	SandboxCount           bool   `json:"sandbox_count"`
 	SandboxDetails         bool   `json:"sandbox_details"`
 	ServiceTokenRevoke     bool   `json:"service_token_revoke"`
@@ -82,7 +83,7 @@ type mobileAccessState struct {
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	state := mobileAccessState{AccountSettings: true, AgentConnections: true, APIConnectionEdit: true, CheckedDeletion: true, Available: api.available,
 		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
-		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, MessengerSettings: true, PreparationQueue: true, QuestionUndo: true, ResourceLimits: true, SandboxCount: true,
+		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, MessengerSettings: true, PreparationQueue: true, QuestionUndo: true, ResourceLimits: true, ResourceUsage: true, SandboxCount: true,
 		SandboxDetails: true, ServiceTokenRevoke: true, TwoFactorStatus: true, TwoStepLogin: true, Unread: true}
 	if !api.available {
 		state.UnavailableReason = mobileUnavailableReason

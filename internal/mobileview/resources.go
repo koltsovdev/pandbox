@@ -60,10 +60,7 @@ func FromStatistics(record session.Record, stats resources.Statistics) SandboxRe
 	var previous resources.ComputePoint
 	gap := false
 	for _, p := range compute.Points {
-		if previous.ManagerGeneration != 0 && p.ManagerGeneration != 0 && previous.ManagerGeneration != p.ManagerGeneration &&
-			(!previous.CollectorShutdown || p.ManagerGeneration != previous.ManagerGeneration+1) {
-			gap = true
-		}
+		gap = gap || p.RestartedAfter(previous)
 		previous = p
 		if p.SandboxUnusable || p.SandboxVCPU == nil || p.SandboxMemory == nil {
 			continue

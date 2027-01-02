@@ -40,6 +40,7 @@ func registerSandboxCount(mux routes, auth authAPI, store SandboxCountStore, cha
 			writeAPIError(w, http.StatusBadRequest, "invalid_sandbox_maximum", fmt.Sprintf("The maximum must be a whole number from 1 to %d", session.MaxSandboxLimit))
 			return
 		}
+		journalValue(w, map[string]any{"maximum": *input.Maximum})
 		// Read first: a failed read after the write would hide a saved maximum.
 		count, err := store.LoadSandboxCount(r.Context(), owner)
 		if err == nil {
