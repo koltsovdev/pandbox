@@ -113,6 +113,16 @@ func (e Event) historyWire() WireEvent {
 			data["usage"] = usage
 		}
 	}
+	if e.Type == EventAgentTool && data["phase"] == "started" {
+		// The words a device gets, without the stored arguments they are from.
+		name, _ := data["name"].(string)
+		if description := e.ToolDescription(name); description != "" {
+			data["description"] = description
+		}
+		if action := e.ToolAction(); action != nil {
+			data["action"] = action
+		}
+	}
 	if e.Type == EventAgentTodo {
 		if items, ok := e.PlanItems(); ok {
 			data["items"] = items

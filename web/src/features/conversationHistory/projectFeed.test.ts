@@ -19,6 +19,102 @@ const page = (events: HistoryEvent[], extra: Partial<HistoryPage> = {}): History
   events, floor: 0, published_through: 4, next_before: events[0]?.seq ?? 1, next_after: 4, has_more: false, ...extra,
 });
 
+describe("the line of the work", () => {
+  const turn = event(1, "agent.turn", { phase: "started" }, { agent: "claude", ...place(1, "standalone", "root") });
+  const input = (seq: number) => event(seq, "user.input", { text: "Find out why", to: "primary" }, { role: undefined });
+  const text = (seq: number) => event(seq, "agent.text", { text: "I will look." }, place(seq, "text", "text"));
+  const started = (seq: number, anchor: number, kind: "text" | "working" = "text", extra: Partial<HistoryEvent> = {}) =>
+    event(seq, "agent.tool", { phase: "started", name: "Bash" }, { ...place(anchor, kind, "tool_start", seq), ...extra });
+  const ended = (seq: number, start: number, anchor: number, kind: "text" | "working" = "text", extra: Partial<HistoryEvent> = {}) =>
+    event(seq, "agent.tool", { phase: "completed" }, { at: "2026-10-25T00:30:09Z", ...place(anchor, kind, "tool_result", start), ...extra });
+  const finished = (seq: number) => event(seq, "agent.turn", { phase: "completed", status: "completed" }, place(seq, "standalone", "root"));
+  const live = (...events: HistoryEvent[]) => projectFeed(events).filter(post => post.live).map(post => post.seq);
+
+  it("has a bubble of its own before the first text, and then stands in the bubble of the latest one", () => {
+    const [bubble, ...others] = projectFeed([turn]);
+    expect(others).toEqual([]);
+    expect(bubble).toMatchObject({ seq: 1, hideBody: true, tools: [], event: { role: "primary", agent: "claude" },
+      live: { role: "primary", since: Date.parse(at), lost: false } });
+    expect(projectFeed([turn, text(2)]).map(post => post.key)).toEqual(["room:anchor:2"]);
+    expect(live(turn, text(2), started(3, 2), ended(4, 3, 2))).toEqual([2]);
+    expect(live(turn, text(2), started(3, 2), ended(4, 3, 2), text(5))).toEqual([5]);
+    expect(live(turn, text(2), started(3, 2), ended(4, 3, 2), finished(5))).toEqual([]);
+  });
+
+  it("thinks since the end of the last call", () => {
+    expect(projectFeed([turn, text(2), started(3, 2), ended(4, 3, 2)])[0].live?.since).toBe(Date.parse("2026-10-25T00:30:09Z"));
+  });
+
+  it("moves to new text immediately but keeps the turn's clock", () => {
+    const next = { ...text(4), at: "2026-10-25T00:30:05Z" };
+    expect(projectFeed([turn, next])[0].live?.since).toBe(Date.parse(at));
+    const events = [turn, text(2), started(3, 2), next];
+    expect(live(...events)).toEqual([4]);
+    expect(live(...events, started(5, 4))).toEqual([4]);
+    const posts = projectFeed([...events, ended(5, 3, 2), { ...text(6), at: "2026-10-25T00:30:12Z" }]);
+    expect(posts.at(-1)?.live?.since).toBe(Date.parse("2026-10-25T00:30:09Z"));
+  });
+
+  it("ignores late results of a previous turn when timing the next one", () => {
+    const next = { ...turn, seq: 5, turn_id: "next", at: "2026-10-25T00:30:05Z" };
+    const posts = projectFeed([turn, text(2), started(3, 2), finished(4), next, ended(6, 3, 2)]);
+    expect(posts.filter(post => post.live).map(post => post.live?.since)).toEqual([Date.parse(next.at)]);
+  });
+
+  it("is absent until the start of a turn is confirmed", () => {
+    expect(live(input(1))).toEqual([]);
+    expect(live(text(1))).toEqual([]);
+    // The start of a long turn is on a page that is not loaded: its calls confirm it.
+    expect(live(text(11), started(12, 11), ended(13, 12, 11))).toEqual([11]);
+    expect(live(text(11), started(12, 11), finished(13), ended(14, 12, 11))).toEqual([]);
+  });
+
+  it("does not infer a turn from a call after lost output", () => {
+    const gap = event(1, "agent.output_gap", { reason: "line_too_long" });
+    const events = [gap, text(2), started(3, 2)];
+    expect(live(...events)).toEqual([2]);
+    expect(live(...events, ended(4, 3, 2))).toEqual([]);
+    expect(live(gap, { ...turn, seq: 2 }, text(3), started(4, 3), ended(5, 4, 3))).toEqual([3]);
+  });
+
+  it("stays above a message of the owner until the call ends, and goes on below it", () => {
+    const before = [turn, text(2), started(3, 2), input(4)];
+    expect(live(...before)).toEqual([2]);
+    const after = projectFeed([...before, ended(5, 3, 2)]);
+    expect(after.map(post => [post.seq, post.event.type, Boolean(post.live)])).toEqual([
+      [2, "agent.text", false], [4, "user.input", false], [4, "agent.turn", true]]);
+    expect(live(...before, ended(5, 3, 2), started(6, 6, "working"))).toEqual([6]);
+  });
+
+  it("is one for each of two agents", () => {
+    const peer = { role: "peer", turn_id: "other" } as const;
+    const posts = projectFeed([turn, text(2), started(3, 2), event(4, "agent.turn", { phase: "started" }, { ...peer, ...place(4, "standalone", "root") }),
+      started(5, 5, "working", peer), ended(6, 3, 2)]);
+    expect(posts.map(post => [post.seq, post.live?.role, post.tools.length])).toEqual([[2, "primary", 1], [5, "peer", 1]]);
+  });
+
+  it("tells when the connection is lost, and ends with the process", () => {
+    const lost = event(5, "agent.stream", { state: "reconnecting" });
+    const pause = [turn, text(2), started(3, 2), ended(4, 3, 2)];
+    expect(projectFeed([...pause, lost])[0].live?.lost).toBe(true);
+    expect(projectFeed([...pause, lost, event(6, "agent.stream", { state: "connected" })])[0].live?.lost).toBe(false);
+    expect(live(...pause, lost, event(6, "agent.status", { state: "exited" }))).toEqual([]);
+    expect(live(...pause, event(5, "conversation.status", { status: "stopped" }, { role: undefined }))).toEqual([]);
+  });
+
+  it("never shows thinking where a filter hides the calls, or the agent", () => {
+    const posts = projectFeed([turn, text(2), started(3, 2)]);
+    expect(filterFeed(posts, new Set(["tools"])).map(post => [post.seq, post.live])).toEqual([[2, undefined]]);
+    expect(filterFeed(projectFeed([turn]), new Set(["tools"]))).toEqual([]);
+    expect(filterFeed(projectFeed([turn]), new Set(["primary"]))).toEqual([]);
+    expect(filterFeed(projectFeed([turn]), new Set(["peer"]))).toHaveLength(1);
+  });
+
+  it("is absent where the loaded history does not reach the present", () => {
+    expect(projectFeed([turn], [], new Map(), false)).toEqual([]);
+  });
+});
+
 describe("conversation feed anchors", () => {
   it("projects Ready only after activation or for legacy readiness events", () => {
     const statuses = [
@@ -123,6 +219,10 @@ describe("conversation feed anchors", () => {
     const tool = event(3, "agent.tool", start.data, place(1, "thinking", "tool_start", 3));
     const next = event(4, "agent.reasoning", { text: "Second" }, place(4, "thinking", "root"));
     const nextTool = event(5, "agent.tool", start.data, place(4, "thinking", "tool_start", 5));
+    const running = [first, note, tool, next, nextTool];
+    expect(projectFeed(running).filter(post => post.live).map(post => post.seq)).toEqual([4]);
+    const later = { ...tool, data: { ...tool.data, started_at: "2026-10-25T00:30:01Z" } };
+    expect(projectFeed([first, note, later, next, nextTool]).filter(post => post.live).map(post => post.seq)).toEqual([1]);
     const late = event(6, "agent.tool", complete.data, place(1, "thinking", "tool_result", 3));
     const outcome = event(7, "agent.turn", done.data, place(4, "thinking", "outcome"));
     const posts = projectFeed([first, note, tool, next, nextTool, late, outcome]);

@@ -1,12 +1,23 @@
-package mobilefeed
+package conversation
 
 import (
 	"encoding/json"
 	"path"
 	"regexp"
 	"strings"
+)
 
-	v "github.com/koltsovdev/pandbox/internal/mobileview"
+// ToolAction is the one thing a command does: the file it reads.
+type ToolAction struct {
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+const (
+	// ToolActionRead is the only kind so far.
+	ToolActionRead = "read"
+	// ToolActionNameBytes bounds the name of a file.
+	ToolActionNameBytes = 200
 )
 
 var (
@@ -28,24 +39,26 @@ func plainWords(command string) string {
 	return strings.Trim(spaces.ReplaceAllString(quotes.Replace(command), " "), " ")
 }
 
-// toolAction is the file a Codex command reads, as Codex parsed its own
+// ToolAction is the file a Codex command reads, as Codex parsed its own
 // command. Codex leaves out parts of a command it takes for unimportant, also
 // ones that change files (echo x | xargs rm && cat f is a read of f), so the
 // action has to cover all that its shell was given. A wrong label is worse
 // than none: a command that gets one leaves plainRead. The name comes from the
 // path: Codex's own name skips folders like build, so that of scripts/build is
 // scripts, and may be the whole path.
-func toolAction(event Event) *v.FeedToolAction {
+func (e Event) ToolAction() *ToolAction {
+	parsed, _ := e.Data["command_actions_json"].(string)
+	input, _ := e.Data["input"].(string)
 	var actions []struct{ Type, Command, Path string }
-	if json.Unmarshal([]byte(str(event.Data, "command_actions_json")), &actions) != nil || len(actions) != 1 {
+	if json.Unmarshal([]byte(parsed), &actions) != nil || len(actions) != 1 {
 		return nil
 	}
 	action := actions[0]
-	_, script, _ := strings.Cut(plainWords(str(event.Data, "input")), "-lc ")
+	_, script, _ := strings.Cut(plainWords(input), "-lc ")
 	before, covered := strings.CutSuffix(script, plainWords(action.Command))
-	name, _ := cut(strings.Join(strings.Fields(path.Base(action.Path)), " "), v.FeedToolActionNameBytes)
-	if action.Type != v.FeedActionRead || name == "" || name == "." || name == "/" || !covered || !onlyCD.MatchString(before) || !plainRead.MatchString(action.Command) {
+	name := oneLine(path.Base(action.Path), ToolActionNameBytes)
+	if action.Type != ToolActionRead || name == "" || name == "." || name == "/" || !covered || !onlyCD.MatchString(before) || !plainRead.MatchString(action.Command) {
 		return nil
 	}
-	return &v.FeedToolAction{Kind: v.FeedActionRead, Name: name}
+	return &ToolAction{Kind: ToolActionRead, Name: name}
 }

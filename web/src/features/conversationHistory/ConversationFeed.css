@@ -317,6 +317,8 @@
 .history-row-content pre { max-width: 100%; overflow: auto; white-space: pre; }
 .history-row-content .history-full-text { overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere; }
 .history-tool-card { --expandable-preview-height: calc(3lh + .45rem); }
+/* The command or the path has its own line, so the preview grows by it and shows as much of the output. */
+.history-tool-card:has(pre + pre) { --expandable-preview-height: calc(4lh + 1.67rem); }
 .history-card-body { display: grid; min-width: 0; gap: .32rem; }
 .history-row-content[data-kind="anchor"] .history-bubble {
   display: grid;
@@ -328,12 +330,39 @@
 }
 .history-bubble > :is(.history-anchor-status, .history-continuation, .history-hint) { color: var(--color-muted); }
 /* The blocks fit the line of text, so the row keeps its height. */
-.app-shell .history-anchor-status .activity-indicator.working {
+.app-shell :is(.history-running, .history-live) .activity-indicator.working {
   display: inline-grid;
+  flex: none;
   margin-inline-end: .5rem;
   color: var(--color-accent);
   vertical-align: middle;
 }
+/* Only the name of the call gives way: the number and the seconds are always whole. */
+.history-live {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  color: var(--color-muted);
+  font-size: .8rem;
+  font-weight: 400;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.history-bubble > .history-live { min-height: 1.45rem; }
+.history-live > :not(.history-live-name) { flex: none; }
+.history-live-count { color: var(--color-accent); font-weight: 600; }
+.history-live[data-compact] .history-live-failed { position: absolute; visibility: hidden; }
+.history-live-dot { margin-inline: .35em; }
+.history-live-name { min-width: 0; overflow: hidden; color: var(--color-text); font-weight: 500; text-overflow: ellipsis; }
+.history-live-state { color: inherit; font-weight: inherit; }
+code.history-live-name { font-size: .94em; font-weight: 400; }
+.history-live-time { margin-inline-start: .6rem; font-variant-numeric: tabular-nums; }
+.history-live-time:empty::before { content: "0:00"; visibility: hidden; }
+.app-shell .history-live[data-lost] .activity-indicator.working i { animation-play-state: paused; }
+.history-calls-rest { color: var(--color-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.history-call-tool { color: var(--color-muted); }
+.history-bubble:has(.history-live), .history-details:has(> summary > .history-live) { grid-template-columns: minmax(0, 1fr); }
 .history-card, .history-details { display: grid; min-width: 0; }
 .history-card {
   box-sizing: border-box;
@@ -376,6 +405,7 @@
   color: var(--color-accent);
   font-weight: 600;
 }
+.history-details > summary:has(> .history-live) { min-width: 0; max-width: calc(100% + .35rem); box-sizing: border-box; }
 .history-details > summary:hover { background: var(--color-accent-tint); }
 .history-details > summary .account-disclosure,
 .history-details > summary:hover .account-disclosure {
