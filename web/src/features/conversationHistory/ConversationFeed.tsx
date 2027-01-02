@@ -8,11 +8,12 @@ import { openedAgain } from "../unread/unread";
 import { messageFrom, messagesIn, placeInset, stepTo, unreadBelow } from "../unread/unreadPlace";
 import { useReadReceipt } from "../unread/useReadReceipt";
 import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
+import { OriginalDialog, type Original } from "./AnswerBody";
 import { lastSavedSeq, useFeedOpenShown } from "./feedOpenTiming";
 import { historyReason, useHistorySettledObservation } from "./historySettled";
 import { HistoryRowContent } from "./HistoryRow";
 import type { ConversationOutbox } from "./outbox";
-import { filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
+import { answersQuestion, filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
 import type { HistorySource } from "./messageFilterCategories";
 import type { ConversationParticipant } from "./types";
 import type { useConversationHistory } from "./useConversationHistory";
@@ -54,6 +55,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
 }) {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
   const [expandedCard, setExpandedCard] = useState<string>();
+  const [original, setOriginal] = useState<Original>();
   const [focused, setFocused] = useState<string>();
   const [showJump, setShowJump] = useState(false);
   const [seenThrough, setSeenThrough] = useState(0);
@@ -106,16 +108,26 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   useLayoutEffect(() => { if (events) outbox?.reconcile(events); }, [outbox, events]);
   const { formatDateTime } = useDateTime();
   const entries = useMemo(() => {
-    const items: ({ key: string; date: string } | { key: string; row: FeedPost; position: number })[] = [];
+    type Post = { key: string; row: FeedPost; position: number; paired?: boolean };
+    const items: ({ key: string; date: string } | Post)[] = [];
+    let question: Post | undefined;
     let day = "";
     for (const [index, row] of rows.entries()) {
       const label = formatDateTime(row.event.at, { style: "calendar-day" });
-      if (label !== day && label !== "—") items.push({ key: `day:${row.key}`, date: row.event.at });
+      if (label !== day && label !== "—") {
+        items.push({ key: `day:${row.key}`, date: row.event.at });
+        question = undefined;
+      }
       day = label;
-      items.push({ key: row.key, row, position: index + 1 });
+      const item: Post = { key: row.key, row, position: index + 1 };
+      items.push(item);
+      // The temporary Thinking bubble disappears on its own.
+      if (row.live && row.key === `${conversationID}:live:${row.live.role}`) continue;
+      if (question && answersQuestion(question.row, row)) question.paired = item.paired = true;
+      question = !row.hideBody && row.event.type === "user.question" ? item : undefined;
     }
     return items;
-  }, [rows, formatDateTime]);
+  }, [rows, formatDateTime, conversationID]);
   const itemKey = useCallback((index: number) => entries[index].key, [entries]);
   const rangeExtractor = useCallback((range: Range) => {
     const indexes = defaultRangeExtractor(range);
@@ -158,14 +170,18 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     if (inset.follow && initialScroll.current) virtual.scrollToEnd({ behavior: "instant" });
   }, [inset, virtual]);
 
+  function loaded(from?: number) {
+    const first = events?.[0]?.seq ?? 0;
+    const last = events?.at(-1)?.seq ?? 0;
+    return from === undefined ? !state.newer
+      : (from >= first || !state.history?.older) && (from <= last || !state.newer);
+  }
+  if (failedJump && loaded(failedJump.from)) setFailedJump(undefined);
+
   function goTo(from?: number) {
     setFailedJump(undefined);
     olderAnchor.current = undefined;
-    const first = events?.[0]?.seq ?? 0;
-    const last = events?.at(-1)?.seq ?? 0;
-    const loaded = from === undefined ? !state.newer
-      : (from >= first || !state.history?.older) && (from <= last || !state.newer);
-    if (loaded) setSeek({ from });
+    if (loaded(from)) setSeek({ from });
     else void state.open(from).then(opened => {
       if (opened) setSeek({ from });
       else if (opened === false) setFailedJump({ from });
@@ -415,7 +431,8 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   return <div className="conversation-timeline" style={{ "--conversation-composer-height": `${inset.height}px` } as CSSProperties}>
     {state.reconnecting && <p className="history-notice" role="status">Live updates disconnected. Reconnecting…</p>}
     {(state.forwardError || state.streamClosed || failedJump) && <div className="history-notice" role="alert">
-      {state.forwardError || failedJump ? "New events could not be loaded." : "Live updates disconnected."} <Button appearance="compact" variant="link" onClick={() => failedJump ? goTo(failedJump.from) : void state.retryForward()}>Retry</Button>
+      {failedJump?.from !== undefined ? "This message could not be loaded."
+        : state.forwardError || failedJump ? "New events could not be loaded." : "Live updates disconnected."} <Button appearance="compact" variant="link" onClick={() => failedJump ? goTo(failedJump.from) : void state.retryForward()}>Retry</Button>
     </div>}
     {state.history.floor > 0 && <p className="history-notice">Earlier events expired from history.</p>}
     {failures > 0 && <span className="history-older-announcement" role="alert">{olderFailureMessage}</span>}
@@ -464,12 +481,16 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
               onBlurCapture={event => {
                 if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined);
               }}>
-              <HistoryRowContent row={row} sandbox={sandbox} active={active} expansion={expansion} pair={pair}
-                ownerAvatar={ownerAvatar} agents={agents} viewport={viewport} />
+              <HistoryRowContent row={row} paired={entry.paired} sandbox={sandbox} active={active} expansion={expansion} pair={pair}
+                ownerAvatar={ownerAvatar} agents={agents} viewport={viewport} showOriginal={setOriginal} />
             </li>;
           })}
         </ol>
       </div>
+      {original && <OriginalDialog cell={original.cell} onClose={() => {
+        setOriginal(undefined);
+        queueMicrotask(() => (original.button.isConnected ? original.button : viewport.current)?.focus({ preventScroll: true }));
+      }} />}
       {nearTop && loadingOlder && !olderFailed && <p className="history-older-notice" role="status">Loading earlier messages…</p>}
       {(showJump || state.newer) && !seek && rows.length > 0 && <JumpToLatest hasNewMessages={hasNewMessages} onJump={() => {
         viewport.current?.focus({ preventScroll: true });

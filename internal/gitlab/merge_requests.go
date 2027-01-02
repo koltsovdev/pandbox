@@ -30,6 +30,9 @@ var (
 const mergeRequestsPerQuery = 5
 
 const (
+	// failedJobLimit is how many failed jobs pipelineFields asks for. A full
+	// list does not tell whether there are more.
+	failedJobLimit = 10
 	pipelineFields = `id path status duration finishedAt stages { nodes { name status } }
     jobs(statuses: [FAILED], retried: false, first: 10) { nodes { name allowFailure } }`
 	mergeRequestFields = `state title webUrl draft detailedMergeStatus sourceBranch targetBranch diffHeadSha mergeCommitSha
@@ -217,7 +220,8 @@ func (c *Client) pipeline(node *pipelineNode) *Pipeline {
 	// The ID is global, such as gid://gitlab/Ci::Pipeline/42.
 	id, _ := strconv.ParseInt(path.Base(node.ID), 10, 64)
 	pipeline := &Pipeline{ID: id, URL: c.page(node.Path), Status: strings.ToLower(node.Status),
-		Duration: time.Duration(node.Duration) * time.Second, FinishedAt: node.FinishedAt, Stages: node.Stages.Nodes}
+		Duration: time.Duration(node.Duration) * time.Second, FinishedAt: node.FinishedAt, Stages: node.Stages.Nodes,
+		FailedJobsMore: len(node.Jobs.Nodes) >= failedJobLimit}
 	for _, job := range node.Jobs.Nodes {
 		if job.AllowFailure {
 			pipeline.OptionalFailedJobs = append(pipeline.OptionalFailedJobs, job.Name)

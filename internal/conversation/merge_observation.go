@@ -50,7 +50,7 @@ func (r *runner) observeMergeRequest(asked MergeRequest, answer *mergerequest.Me
 				r.failDecision(&request, "gitlab_forbidden", mergeFailureReasons["gitlab_forbidden"])
 				r.replaceMergeRequest(request)
 			}
-			return r.endMergeRequest(request, mergeLost, "The connected GitHub token cannot read this pull request or its checks. Tell the user that a classic token with the repo scope can.")
+			return r.endMergeRequest(request, mergeLost, stoppedWatching(stoppedTokenCannotRead), "The connected GitHub token cannot read this pull request or its checks. Tell the user that a classic token with the repo scope can.")
 		}
 		if request.Action.Active() {
 			var seen *mergerequest.MergeRequest
@@ -61,7 +61,7 @@ func (r *runner) observeMergeRequest(asked MergeRequest, answer *mergerequest.Me
 		}
 		switch {
 		case answer == nil:
-			return r.endMergeRequest(request, mergeLost, request.site()+" is not connected to Pandbox or rejects its token. Pandbox stopped watching it.")
+			return r.endMergeRequest(request, mergeLost, stoppedWatching(stoppedNotConnected), request.site()+" is not connected to Pandbox or rejects its token. Pandbox stopped watching it.")
 		case request.Stage == MergeMerged:
 			return r.observeMergedPipeline(request, answer.Pipeline)
 		default:
@@ -76,8 +76,15 @@ func (r *runner) observeMergeRequest(asked MergeRequest, answer *mergerequest.Me
 
 // endMergeRequest tells the agent why the watch ends without a decision. In
 // the feed a merged one stays merged.
-func (r *runner) endMergeRequest(request MergeRequest, phase, outcome string) error {
+func (r *runner) endMergeRequest(request MergeRequest, phase string, update *MessageUpdate, outcome string) error {
+	if a := request.Action; phase == mergeLost && request.UnseenFailure && a != nil && a.ReasonCode == "outcome_unconfirmed" {
+		// The chat did not take the message of a lost decision, and the next
+		// read ends the watch for its own reason. The decision can still have
+		// been carried out, and nobody was told.
+		update = stoppedWatching(stoppedDecisionUnknown)
+	}
 	return r.tellMergeRequest(request, phase, mergeMessage{
+		update:  update,
 		outcome: outcome,
 		settle: func() {
 			if request.Stage != MergeMerged {
@@ -90,7 +97,7 @@ func (r *runner) endMergeRequest(request MergeRequest, phase, outcome string) er
 
 func (r *runner) observeWaiting(request MergeRequest, seen *mergerequest.MergeRequest, allowed bool) error {
 	if seen == nil {
-		return r.endMergeRequest(request, mergeLost, "Pandbox cannot read it in "+request.site()+" and stopped watching it. Check the link and what the connected token can see.")
+		return r.endMergeRequest(request, mergeLost, stoppedWatching(stoppedNotFound), "Pandbox cannot read it in "+request.site()+" and stopped watching it. Check the link and what the connected token can see.")
 	}
 	now := r.now()
 	previous := request
@@ -115,6 +122,7 @@ func (r *runner) observeWaiting(request MergeRequest, seen *mergerequest.MergeRe
 		choice := request.Choice.of(MergeClose)
 		return r.tellMergeRequest(request, mergeClosed, mergeMessage{
 			choice:  choice,
+			update:  &MessageUpdate{Type: updateClosed},
 			outcome: "closed without merging" + choice.place(request.site()) + choice.comment(),
 			settle: func() {
 				r.recordMergeRequest(Primary, request, mergeClosed, choice.data())
@@ -126,14 +134,14 @@ func (r *runner) observeWaiting(request MergeRequest, seen *mergerequest.MergeRe
 		return nil // The host is changing it. Read it again.
 	}
 	if seen.Draft {
-		return r.endMergeRequest(request, mergeDraft, "it is a draft. Mark it as ready and call "+requestMergeTool+" again.")
+		return r.endMergeRequest(request, mergeDraft, &MessageUpdate{Type: updateDraft}, "it is a draft. Mark it as ready and call "+requestMergeTool+" again.")
 	}
 	return r.observeOpenPipeline(request, previous, seen.Pipeline, now)
 }
 
 func (r *runner) observeOpenPipeline(request, previous MergeRequest, pipeline *mergerequest.Pipeline, now time.Time) error {
 	if pipeline != nil && pipeline.Failed() {
-		return r.endMergeRequest(request, mergeFailed, "its "+request.pipelineReport(*pipeline)+"\nIt does not wait for the user any more. Fix it, push and call "+requestMergeTool+" again.")
+		return r.endMergeRequest(request, mergeFailed, pipelineUpdate(updateFailed, *pipeline), "its "+request.pipelineReport(*pipeline)+"\nIt does not wait for the user any more. Fix it, push and call "+requestMergeTool+" again.")
 	}
 	stage := MergeOpen
 	switch {
@@ -182,6 +190,7 @@ func (r *runner) settleMerged(request MergeRequest, seen *mergerequest.MergeRequ
 	}
 	return r.tellMergeRequest(request, MergeMerged, mergeMessage{
 		choice:  choice,
+		update:  &MessageUpdate{Type: updateMerged, TargetBranch: request.TargetBranch},
 		outcome: outcome,
 		settle: func() {
 			r.recordMergeRequest(Primary, request, MergeMerged, choice.data())
@@ -210,7 +219,8 @@ func (r *runner) observeMergedPipeline(request MergeRequest, pipeline *mergerequ
 		if request.Host == githubHost {
 			outcome = fmt.Sprintf("no checks appeared on the merged commit within %.0f minutes. Nothing more will be reported.", pipelineWait.Minutes())
 		}
-		return r.tellMergeRequest(request, "no_pipeline", mergeMessage{outcome: outcome, settle: drop})
+		return r.tellMergeRequest(request, "no_pipeline", mergeMessage{
+			update: &MessageUpdate{Type: updateNoPipeline, TargetBranch: request.TargetBranch}, outcome: outcome, settle: drop})
 	case age >= mergeResultsKept:
 		drop()
 		return nil
@@ -236,5 +246,7 @@ func (r *runner) observeMergedPipeline(request MergeRequest, pipeline *mergerequ
 			r.replaceMergeRequest(request)
 		}
 	}
-	return r.tellMergeRequest(request, "pipeline:"+result, mergeMessage{outcome: outcome, settle: settle})
+	update := pipelineUpdate(updatePipeline, *pipeline)
+	update.TargetBranch = request.TargetBranch
+	return r.tellMergeRequest(request, "pipeline:"+result, mergeMessage{update: update, outcome: outcome, settle: settle})
 }

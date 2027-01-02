@@ -227,3 +227,17 @@ it("names a closed Return and falls back to the closing reason", async () => {
   expect(closed(question).getByText("Return: not carried out. The request was closed.")).toBeVisible();
   expect(closed(question).getByText("Review this")).toBeVisible();
 });
+
+it("opens and focuses a linked answer when the list arrives with another question still open", async () => {
+  const { ready } = renderQuestions({ open: [drafts], closed: [closedOf(limit, { state: "answered" })], wanted: limit.number });
+  await ready();
+  expect(screen.getByRole("article", { name: limit.question })).toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "Open questions" }));
+  expect(front()).toHaveAccessibleName(drafts.question);
+});
+
+it("prefers the open card when its number is also in Answered", async () => {
+  const { ready } = renderQuestions({ open: [drafts, limit], closed: [closedOf(limit, { state: "answered" })], wanted: limit.number });
+  await ready();
+  expect(front()).toHaveAccessibleName(limit.question);
+});

@@ -216,10 +216,7 @@ func (r *runner) admitChatFile(role Role, generation int, sequence uint64, a *Pa
 			data["width"], data["height"] = admission.width, admission.height
 		}
 		r.record(EventAgentFileExport, role, data)
-		event := &r.unsent[len(r.unsent)-1]
-		before := eventSize(*event)
-		event.FileExport = admission.ref
-		r.sizeOutbox(eventSize(*event) - before)
+		r.amendEvent(func(event *Event) { event.FileExport = admission.ref })
 		decision = execution.PeerDecision{OK: true, MessageID: exportID}
 		if admission.ref.WebOnly() {
 			decision.Message = webOnlyExportNotice

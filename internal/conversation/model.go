@@ -479,6 +479,9 @@ type Event struct {
 	// stored.
 	Full       bool           `bson:"full,omitempty" json:"-"`
 	FileExport *FileExportRef `bson:"file_export,omitempty" json:"-"`
+	// About a card: of user.input. Only the browser's history and the feed
+	// of a device show it, never the event stream.
+	About *MessageAbout `bson:"about,omitempty" json:"-"`
 }
 
 // Event types. Every message between the agents and every user input is

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -165,10 +164,7 @@ func (r *read) question(number int64) (*v.FeedItem, error) {
 	name := "Question"
 	if link := cmp.Or(str(last.Data, "merge_url"), str(first.Data, "merge_url")); link != "" {
 		data.CardKind, name = v.FeedCardMergeRequest, "Merge request"
-		if u, err := url.Parse(link); err == nil && u.Scheme == "https" && u.Hostname() != "" {
-			clean := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path, RawPath: u.RawPath}
-			data.URL = clean.String()
-		}
+		data.URL = c.PublicLink(link)
 	}
 	data.Text, data.Truncated = cut(cmp.Or(str(last.Data, "question"), str(first.Data, "question")), v.FeedQuestionTextBytes)
 	state := strings.ReplaceAll(v.Code(i.State), "_", " ")

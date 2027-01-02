@@ -4224,6 +4224,14 @@ paths:
                               allOf: [{ $ref: "#/components/schemas/FeedToolAction" }]
                               description: On agent.tool with phase started. The event stream omits it.
                             question_id: { type: integer, format: int64, minimum: 1, description: "On user.question, and on user.input about a question or a merge request: its number in GET /v1/questions." }
+                            card:
+                              allOf: [{ $ref: "#/components/schemas/MessageCard" }]
+                              description: >-
+                                On user.input with question_id, together with exactly one of decision and update. All three are
+                                absent on messages stored before the server wrote them. After a message.edited event of the same
+                                message they no longer apply, and the edited text stands alone. The event stream omits them.
+                            decision: { $ref: "#/components/schemas/MessageDecision" }
+                            update: { $ref: "#/components/schemas/MessageUpdate" }
                   anchors:
                     type: array
                     maxItems: 40
@@ -7853,6 +7861,64 @@ components:
             True for a known storage cut, false for output stored as received. When absent the client
             must make no claim about completeness, even on the last part.
         next: { $ref: "#/components/schemas/FeedCursor" }
+    MessageCard:
+      type: object
+      description: The Questions card a message is about, as it was when the message was written.
+      required: [kind]
+      properties:
+        kind: { type: string, enum: [question, merge_request] }
+        text:
+          type: string
+          description: >-
+            The question or the title of the merge request or pull request, up to 512 UTF-8 bytes.
+            Absent when Pandbox never read the title.
+        truncated: { type: boolean, description: True when text was cut to its limit. }
+        host: { type: string, enum: [gitlab, github], description: Of a merge request or pull request. }
+        reference: { type: integer, minimum: 1, description: The number of the merge request or pull request on its host. }
+        url: { type: string, format: uri, description: "HTTPS link without credentials, query or fragment. Absent when there is none." }
+    MessageDecision:
+      type: object
+      description: What the owner decided. Show a message with an unfamiliar type by its text.
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: >-
+            One of choice, yes, no, own, merge, close and return. A question with exactly two options is answered yes or no.
+            An answer without an option is own, also to such a question.
+        choice: { type: integer, minimum: 1, description: "With choice: the number of the option." }
+        choice_label: { type: string, description: "With choice: the wording of the option." }
+        comment: { type: string, description: "The owner's whole comment, or with own the whole answer. Absent when there is none." }
+        target_branch: { type: string, description: "With merge." }
+        source_branch: { type: string, enum: [delete, keep], description: "With merge: what the owner asked for. Deletion can still fail." }
+        earlier_commit: { type: boolean, description: "With return: true when a newer commit appeared after the comment was written." }
+    MessageUpdate:
+      type: object
+      description: What Pandbox itself reports about a merge request or pull request. Show a message with an unfamiliar type by its text.
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: >-
+            One of merged, closed, pipeline (its result after the merge), no_pipeline (none appeared after the merge),
+            failed (the pipeline before the merge), draft and stopped_watching.
+        reason_code:
+          type: string
+          description: >-
+            With stopped_watching, one of token_cannot_read, not_connected, not_found, read_failed and decision_unknown.
+            With decision_unknown access was lost after a decision was sent, so the client must say that its outcome is unknown.
+        target_branch: { type: string, description: "With merged, pipeline and no_pipeline." }
+        status: { type: string, enum: [success, failed, canceled, skipped, manual], description: "With pipeline and failed." }
+        failed_jobs: { type: array, maxItems: 3, items: { type: string }, description: The first failed jobs that are not optional. }
+        failed_jobs_count: { type: integer, minimum: 1, description: "Failed jobs that are not optional. Absent when there are none." }
+        optional_failed_count: { type: integer, minimum: 1, description: "Failed optional jobs. Absent when there are none." }
+        failed_jobs_more:
+          type: boolean
+          description: >-
+            When true both counts mean "at least", and an absent count does not mean zero. Pandbox reads at most ten failed
+            jobs of a GitLab pipeline, required and optional together, so this can be true even when exactly ten failed.
+            On GitHub it is true when the pull request has more checks than Pandbox reads.
+        url: { type: string, format: uri, description: "The pipeline or the checks. HTTPS link without credentials, query or fragment." }
     FeedMessageData:
       type: object
       required: [id, to, state, revision, text, attachments, accepted_at]
@@ -7889,6 +7955,13 @@ components:
           format: int64
           minimum: 1
           description: Related Questions card. A system row is a Pandbox update, an input row is the owner's reply.
+        card:
+          allOf: [{ $ref: "#/components/schemas/MessageCard" }]
+          description: >-
+            With question_number, together with exactly one of decision and update. All three are absent on messages
+            stored before the server wrote them and once the text was edited. Then show the message by its text.
+        decision: { $ref: "#/components/schemas/MessageDecision" }
+        update: { $ref: "#/components/schemas/MessageUpdate" }
         incomplete: { $ref: "#/components/schemas/MobileIncomplete" }
         client_ref: { type: string }
     FeedSandboxMessageData:

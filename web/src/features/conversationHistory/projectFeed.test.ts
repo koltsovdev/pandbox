@@ -406,6 +406,28 @@ describe("questions in the feed", () => {
       ...(placed ? place(1, "text", "tool_result").placement : { part: "tool_result" }), tool_start_seq: seq } as HistoryPlacement }),
   ];
 
+  it.each([
+    ["ask_user", "Question #17 is open."],
+    ["close_question", "Question #17 is closed."],
+    ["request_merge", "Merge request !4 is #17. Pandbox watches it."],
+  ])("shows Thinking below the last question of the turn after hiding %s", (name, output) => {
+    const turn = event(1, "agent.turn", { phase: "started" });
+    const hidden = (seq: number, name: string, output: string) => [
+      event(seq, "agent.tool", { phase: "started", name }, place(seq, "working", "tool_start", seq)),
+      event(seq + 2, "agent.tool", { phase: "completed", output }, place(seq, "working", "tool_result", seq)),
+    ];
+    const [start, end] = hidden(2, name, output);
+    const events = [turn, start, asked, end];
+    expect(projectFeed(events).map(post => post.key)).toEqual(["room:question:17", "room:live:primary"]);
+
+    const [next, result] = hidden(5, "ask_user", "Question #18 is open.");
+    const second = event(6, "user.question", { question_id: 18, phase: "asked", question: "How many?" });
+    const other = event(8, "user.question", { question_id: 19, phase: "asked", question: "When?" }, { role: "peer" });
+    expect(projectFeed([...events, next, second, result, other]).map(post => post.key)).toEqual([
+      "room:question:17", "room:question:18", "room:live:primary", "room:question:19",
+    ]);
+  });
+
   it("closes the card in place", () => {
     const answered = event(9, "user.question", { question_id: 17, phase: "answered", choice: 1 });
     expect(projectFeed([asked, answered])).toMatchObject([{ key: "room:question:17", seq: 3, updates: [answered] }]);
