@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode, type RefObject } from "react";
+import { memo, useState, type ReactNode, type RefObject } from "react";
 import { IconUser } from "@tabler/icons-react";
 import { ActivityBlocks } from "../../AgentStatus";
 import { AGENTS, agentBadgeURL, isAgentKind } from "../../agents";
@@ -11,6 +11,7 @@ import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
 import { attachmentMessageBody } from "./attachmentNames";
+import { callFailed, callInput, callWords } from "./callWords";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
 import { historyInputAuthor } from "./messageFilterCategories";
 import { feedAgentLabel, humanize, isPandboxInput, isRestart, numberField, objectField, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
@@ -19,6 +20,7 @@ import { Card, CardContent, Details, type Expansion } from "./HistoryCard";
 import { MessengerNotice, ProcessStart, ReadyRow } from "./InstructionRows";
 import { QuestionRow } from "./QuestionRow";
 import type { FeedPost } from "./projectFeed";
+import { Clock, growBubble, LiveLine, ToolCalls } from "./ToolCalls";
 import { countsAsUnread } from "../unread/unreadPlace";
 
 /** Pandbox itself wrote it, also when it names the agent it is about. */
@@ -40,50 +42,10 @@ function TextDetails({ id, title, value, expansion }: { id: string; title: strin
   return <Details id={id} title={title} expansion={expansion}><pre>{value}</pre></Details>;
 }
 
-function ToolClock({ started }: { started: string }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  const seconds = Math.floor(Math.max(0, now - Date.parse(started)) / 1000);
-  return Number.isFinite(seconds) ? <> · {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}</> : null;
-}
-
 function formatDuration(ms: number) {
   const seconds = Math.floor(ms / 1000);
   if (seconds < 60) return `${ms / 1000}s`;
   return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
-}
-
-function toolTarget(name: string, details: string | undefined): { caption: string; value: string; code?: boolean } | undefined {
-  if (!details) return;
-  const tool = name.toLowerCase();
-  const args = /^\s*\{/.test(details) ? parseToolArgs(details) : undefined;
-  switch (tool) {
-    case "shell":
-    case "bash":
-      return { caption: "Running", value: textField(args, "command") ?? details, code: true };
-    case "read":
-      return { caption: "Reading", value: textField(args, "file_path") ?? details };
-    case "grep":
-    case "glob":
-    case "web_search":
-      return { caption: "Searching", value: textField(args, "path") ?? textField(args, "pattern") ?? details };
-    case "edit":
-    case "write":
-    case "file_change":
-      return { caption: "Editing", value: textField(args, "file_path") ?? details };
-  }
-}
-
-function parseToolArgs(value: string): HistoryEvent["data"] {
-  try {
-    const data = JSON.parse(value);
-    if (data && typeof data === "object" && !Array.isArray(data)) return data;
-  } catch {
-    // Retained input may be truncated. Keep its recorded text visible.
-  }
 }
 
 function ToolCard({ row, expansion }: { row: FeedPost; expansion: Expansion }) {
@@ -92,23 +54,30 @@ function ToolCard({ row, expansion }: { row: FeedPost; expansion: Expansion }) {
   const phase = textField(data, "phase");
   const exit = numberField(data, "exit_code");
   const duration = numberField(data, "duration_ms");
-  const started = textField(data, "started_at") ?? row.event.at;
-  const target = toolTarget(name, input);
-  const title = target ? <>{target.caption}: {target.code ? <code>{target.value}</code> : target.value}</> : name;
-  const failed = data?.is_error === true || (exit !== undefined && exit !== 0);
-  const tone = failed ? "danger" : row.toolStatus ? "warning" : undefined;
+  const words = callWords(row);
+  const value = input && callInput(name, input);
+  const label = words.code ? <code>{words.text}</code> : words.text;
+  const running = phase === "started" && !row.toolStatus;
+  const title = running ? <span className="history-running"><ActivityBlocks kind="working" />{label}</span> : label;
+  const failed = callFailed(row);
+  const lostAt = row.toolStatus === "reconnecting" ? row.connectionLostAt : undefined;
+  const tone = failed ? "danger" : row.toolStatus === "ended" || lostAt ? "warning" : undefined;
   const state = row.toolStatus === "ended" ? "ended without an outcome"
+    : row.toolStatus === "reconnecting" ? "reconnecting"
     : failed ? "failed" : phase === "completed" ? "completed"
     : phase === "started" ? "in progress" : humanize(phase ?? "status unavailable");
   const output = textField(data, "output");
-  return <Card title={title} tone={tone} preview={{ id: row.key, expansion }} status={row.toolStatus === "reconnecting" ? <>
-    Connection to the agent lost{row.connectionLostAt && <> since <DateTime value={row.connectionLostAt} style="time" showZone={false} seconds={false} /></>}
-  </> : <>
-    {state}{exit === undefined ? "" : ` · exit ${exit}`}
-    {phase === "completed" && (duration === undefined ? " · duration unknown" : ` · ${formatDuration(duration)}`)}
-    {phase === "started" && !row.toolStatus && <ToolClock started={started} />}
+  return <Card title={title} tone={tone} preview={{ id: row.key, expansion }} status={<>
+    {words.text !== name && <span className="history-call-tool">{name} · </span>}
+    {lostAt ? <>
+      Connection to the agent lost since <DateTime value={lostAt} style="time" showZone={false} seconds={false} />
+    </> : <>
+      {state}{exit === undefined ? "" : ` · exit ${exit}`}
+      {phase === "completed" && (duration === undefined ? " · duration unknown" : ` · ${formatDuration(duration)}`)}
+      {running && <Clock since={Date.parse(textField(data, "started_at") ?? row.event.at)} showZero={false} prefix=" · " />}
+    </>}
   </>}>
-    {input && input !== target?.value && <pre>{input}</pre>}
+    {value && value !== words.text && `Search “${value}”` !== words.text && <pre>{value}</pre>}
     {output && <pre>{output}</pre>}
   </Card>;
 }
@@ -392,17 +361,6 @@ type PostProps = {
   viewport: RefObject<HTMLDivElement | null>;
 };
 
-function AnchorStatus({ row, expansion }: { row: FeedPost; expansion: Expansion }) {
-  if (row.outcome) return <TurnCard event={row.outcome} expansion={expansion} footer />;
-  const tools = row.tools.map(tool => ({ tool, data: toolDetails(tool).data })).reverse();
-  const active = tools.find(({ tool, data }) => !tool.toolStatus && data?.phase === "started");
-  if (!active) return null;
-  const { data, tool } = active;
-  return <p className="history-anchor-status"><ActivityBlocks kind="working" />Running {textField(data, "name") ?? "tool"}
-    <ToolClock started={textField(data, "started_at") ?? tool.event.at} />
-  </p>;
-}
-
 export const HistoryRowContent = memo(function HistoryRowContent(props: PostProps) {
   const { row, expansion } = props;
   const { event } = row;
@@ -427,18 +385,20 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
           {!row.hideBody && <DeliveryStatus row={row} />}
         </span>
       </header>
-      <div data-messenger={kind === "messenger" ? "" : undefined} className={done ? "history-bubble history-bubble-done" : "history-bubble"}>
+      <div ref={row.live ? growBubble : undefined} data-messenger={kind === "messenger" ? "" : undefined}
+        className={done ? "history-bubble history-bubble-done" : "history-bubble"}>
         {row.continuation && <p className="history-continuation">Continuation</p>}
         {!row.hideBody && event.type === "agent.reasoning" && <strong className="history-thinking-label">Thinking</strong>}
         {!row.hideBody && <Message event={event}><RowContent {...props} fullText={row.anchored || row.continuation} /></Message>}
         {row.thinking.map(thought => <ThinkingText key={thought.key} event={thought.event} />)}
-        {row.tools.length > 0 && <Details id={`${row.key}/tools`} title={`Tool calls · ${row.tools.length}`} expansion={expansion}>
+        {row.tools.length > 0 && <ToolCalls row={row} expansion={expansion}>
           <ol className="history-thread">{row.tools.map(tool => <li key={tool.key}><ToolCard row={tool} expansion={expansion} /></li>)}</ol>
-        </Details>}
+        </ToolCalls>}
         {row.replies.map(reply => <Message key={reply.key} event={reply.event}><RowContent {...props} row={reply} fullText /></Message>)}
+        {row.live && !row.tools.length && <LiveLine row={row} live={row.live} />}
         {showDoneLabel && <p>Done</p>}
         {done && <Done event={done} viewport={props.viewport} />}
-        {row.anchored && <AnchorStatus row={row} expansion={expansion} />}
+        {row.anchored && row.outcome && <TurnCard event={row.outcome} expansion={expansion} footer />}
       </div>
       {row.local && <PendingSendNotice local={row.local} />}
     </div>

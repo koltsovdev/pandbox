@@ -18,6 +18,50 @@ function sizeViewport(height: number) {
   });
 }
 
+it("keeps one line without a clock until the browser catches up", () => {
+  vi.useFakeTimers({ now: Date.parse("2026-10-25T00:30:04Z") });
+  sizeViewport(500);
+  const history = {
+    pages: 1, floor: 0, before: 1, older: false, anchors: [],
+    events: [{ conversation_id: "room", seq: 1, role: "primary" as const, at: "2026-10-25T00:30:00Z",
+      type: "agent.turn", turn_id: "turn", data: { phase: "started" } }],
+  };
+  const feed = (flags = {}) => <ConversationFeed active sandbox="sandbox" conversationID="room"
+    state={{ history, ...flags, loadOlder: vi.fn(), loadNewer: vi.fn(), open: vi.fn(), retryForward: vi.fn(), retryInitial: vi.fn() }}
+    hidden={new Set()} composerOverlay={null} />;
+  const view = render(feed());
+  const line = view.container.querySelector(".history-live");
+  expect(line?.textContent).toBe("Thinking0:04");
+  for (const flags of [{ reconnecting: true }, { streamClosed: true }, { forwardError: true }]) {
+    view.rerender(feed(flags));
+    expect(view.container.querySelector(".history-live")).toBe(line);
+    expect(line?.textContent).toBe("Reconnecting");
+    view.rerender(feed());
+    expect(line?.textContent).toBe("Thinking0:04");
+  }
+});
+
+it("shows a browser reconnect without an agent warning in the open list", () => {
+  sizeViewport(500);
+  const history = {
+    pages: 1, floor: 0, before: 1, older: false, anchors: [], through: 1,
+    events: [{ conversation_id: "room", seq: 1, role: "primary" as const, at: "2026-10-25T00:30:00Z",
+      type: "agent.tool", turn_id: "turn", data: { phase: "started", name: "Bash", input: "make" },
+      placement: { anchor_seq: 1, anchor_kind: "working" as const, part: "tool_start" as const } }],
+  };
+  const { container } = render(<ConversationFeed active sandbox="sandbox" conversationID="room"
+    state={{ history, reconnecting: true, loadOlder: vi.fn(), loadNewer: vi.fn(), open: vi.fn(), retryForward: vi.fn(), retryInitial: vi.fn() }}
+    hidden={new Set()} composerOverlay={null} />);
+  const details = container.querySelector("details")!;
+  act(() => {
+    details.open = true;
+    details.dispatchEvent(new Event("toggle"));
+  });
+  expect(details.textContent).not.toContain("Connection to the agent lost");
+  expect(details.querySelector(".history-card-status")?.textContent).toBe("Bash · reconnecting");
+  expect(details.querySelector(".history-tool-card")?.hasAttribute("data-tone")).toBe(false);
+});
+
 it("observes a settled short feed once, without fetching or logging the post", async () => {
   vi.useFakeTimers();
   sizeViewport(500);

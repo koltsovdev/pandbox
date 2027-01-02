@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { MantineProvider } from "@mantine/core";
-import { cleanup, fireEvent, render, screen, waitFor, within, type RenderOptions } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within, type RenderOptions } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, APIError } from "../../api";
@@ -13,6 +13,7 @@ import type { HistoryEvent } from "./types";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -58,17 +59,73 @@ it("labels a completed peer bubble when its message is filtered out", async () =
   expect(tooltip.getByText("1.2s")).toBeVisible();
 });
 
-it("moves the blocks beside a running tool only", () => {
-  const start: HistoryEvent = { ...peer, seq: 3, type: "agent.tool", data: { tool_id: "tool", phase: "started", name: "Bash", input: "make" },
-    placement: { anchor_seq: 1, anchor_kind: "text", part: "tool_start" } };
-  const rerender = renderRow(projectFeed([message, start])[0]);
-  const status = screen.getByText(/^Running Bash/);
-  const blocks = status.querySelector(".activity-indicator.working");
+it("says in one line how many calls there are, which one runs and for how long", () => {
+  vi.useFakeTimers({ now: Date.parse(peer.at) + 10_000 });
+  const call = (seq: number, phase: string, seconds: number, data: HistoryEvent["data"]): HistoryEvent => ({
+    ...peer, seq, turn_id: "turn", type: "agent.tool", at: new Date(Date.parse(peer.at) + seconds * 1000).toISOString(),
+    data: { tool_id: `tool-${phase === "started" ? seq : seq - 1}`, phase, name: "Bash", ...data },
+    placement: { anchor_seq: 1, anchor_kind: "text", part: phase === "started" ? "tool_start" : "tool_result", tool_start_seq: phase === "started" ? seq : seq - 1 } });
+  const events = [message, call(3, "started", 1, { input: "make" }), call(4, "completed", 4, { exit_code: 2 }),
+    call(5, "started", 6, { input: "tail -n 200 bot.log", description: "Check the bot log" })];
+  const receipts = new Map([[6, Date.parse(peer.at) + 11_000]]);
+  const row = (...more: HistoryEvent[]) => projectFeed([...events, ...more], [], undefined, true, receipts)[0];
+  const text = () => document.querySelector(".history-bubble summary")?.textContent;
+  const rerender = renderRow(row());
+  expect(text()).toBe("2 calls, 1 failed·Check the bot log0:04");
+  const blocks = document.querySelector("summary .activity-indicator.working");
   expect(blocks).toHaveAttribute("aria-hidden", "true");
   expect(blocks?.children).toHaveLength(9);
-  rerender(projectFeed([message, start, outcome])[0]);
-  expect(screen.queryByText(/^Running Bash/)).toBeNull();
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(text()).toBe("2 calls, 1 failed·Check the bot log0:05");
+
+  const end = call(6, "completed", 11, {});
+  rerender(row(end));
+  expect(text()).toBe("2 calls, 1 failed·Check the bot log0:05");
+  act(() => { vi.advanceTimersByTime(1001); });
+  expect(text()).toBe("2 calls, 1 failed·Thinking0:01");
+  rerender(row(end, { ...peer, seq: 7, type: "agent.stream", data: { state: "reconnecting" } }));
+  expect(text()).toBe("2 calls, 1 failed·Reconnecting");
+  rerender(row(end, { ...outcome, turn_id: "turn", seq: 8 }));
+  expect(text()).toBe("Tool calls · 2 · 1 failed · 10 s");
   expect(document.querySelector(".activity-indicator")).toBeNull();
+});
+
+it("names a call in the open list as in the line, with its tool and its command", () => {
+  vi.useFakeTimers({ now: Date.parse(peer.at) });
+  const start: HistoryEvent = { ...peer, seq: 3, type: "agent.tool", turn_id: "turn",
+    data: { tool_id: "tool", phase: "started", name: "Bash", input: '{"command":"tail -n 200 bot.log"}', description: "Check the bot log" },
+    placement: { anchor_seq: 1, anchor_kind: "text", part: "tool_start" } };
+  const [row] = projectFeed([message, start]);
+  const rerender = renderRow(row, false, {}, [`${row.key}/tools`]);
+  expect(screen.getByText("Tool calls · 1")).toBeVisible();
+  const call = within(screen.getByRole("listitem"));
+  expect(call.getByText("Check the bot log").querySelector(".activity-indicator.working")).toBeInTheDocument();
+  expect(call.getByText("tail -n 200 bot.log")).toBeVisible();
+  const status = call.getByText("Bash ·").parentElement;
+  expect(status).toHaveTextContent(/^Bash · in progress$/);
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(status).toHaveTextContent(/^Bash · in progress · 0:01$/);
+  rerender(projectFeed([message, start, { ...peer, seq: 4, type: "agent.stream", data: { state: "reconnecting" } }])[0]);
+  expect(status).toHaveTextContent(/^Bash · Connection to the agent lost/);
+  expect(status).not.toHaveTextContent("0:01");
+});
+
+it("shows the full file path below the short name", () => {
+  const [row] = projectFeed([message, { ...peer, seq: 3, type: "agent.tool", turn_id: "turn",
+    data: { phase: "started", name: "Read", input: '{"file_path":"/workspace/repo/config.go"}' },
+    placement: { anchor_seq: 1, anchor_kind: "text", part: "tool_start" } }]);
+  renderRow(row, false, {}, [`${row.key}/tools`]);
+  expect(screen.getByText("Read config.go")).toBeVisible();
+  expect(screen.getByText("/workspace/repo/config.go")).toBeVisible();
+});
+
+it("does not open the line of an agent that has made no call", () => {
+  const [row] = projectFeed([{ ...peer, seq: 1, turn_id: "turn", type: "agent.turn", data: { phase: "started" },
+    placement: { anchor_seq: 1, anchor_kind: "standalone", part: "root" } }]);
+  renderRow(row);
+  const activity = screen.getByRole("article", { name: "Claude Code activity" });
+  expect(within(activity).getByText("Thinking")).toBeVisible();
+  expect(activity.querySelector("summary")).toBeNull();
 });
 
 const attachments = [{ file: "verification.txt" }, { file: "preview.png" }];

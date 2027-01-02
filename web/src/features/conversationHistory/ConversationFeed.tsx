@@ -93,7 +93,10 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const agents = new Map((participants ?? []).flatMap(({ role, agent }) =>
     isAgentKind(agent.kind) ? [[role, AGENTS[agent.kind].label] as const] : []));
   const pair = Boolean(participants?.some(participant => participant.role === "peer"));
-  const posts = useMemo(() => projectFeed(state.history?.events ?? [], state.history?.anchors, state.history?.edges), [state.history]);
+  const behind = state.forwardError || state.streamClosed || state.reconnecting;
+  const live = active && !state.newer && (behind ? "reconnecting" : true);
+  const posts = useMemo(() => projectFeed(state.history?.events ?? [], state.history?.anchors, state.history?.edges,
+    live, state.history?.receivedAt), [state.history, live]);
   const { sends, aliases } = useSyncExternalStore((outbox ?? noOutbox).subscribe, (outbox ?? noOutbox).getSnapshot);
   const events = state.history?.events;
   const rows = useMemo(() => withPendingRows(filterFeed(posts, hidden), events ?? [], conversationID,
@@ -363,7 +366,6 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   // Pending sends can fill the screen below an answer nobody has seen: only
   // the last saved row ends the history. A broken read leaves its end unknown.
   const lastSaved = entries.reduce((last, entry, index) => "row" in entry && !entry.row.local ? index : last, -1);
-  const behind = state.forwardError || state.streamClosed || state.reconnecting;
   useReadReceipt({ conversationID, sandbox, viewport, unread: Boolean(unread) && !hidden.has("primary"),
     through: behind ? undefined : state.history?.through,
     lastIndex: lastSaved, inset: inset.height, firstUnread, paused: Boolean(seek),

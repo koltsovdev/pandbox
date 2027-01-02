@@ -8,6 +8,8 @@ import type { HistoryAnchor, HistoryEvent, HistoryPage, HistoryPageEdges } from 
 type History = {
   pages: number;
   events: HistoryEvent[];
+  /** Receipt times for live tool results, separate from the server's events. */
+  receivedAt?: ReadonlyMap<number, number>;
   anchors: HistoryAnchor[];
   edges?: Map<number, HistoryPageEdges>;
   floor: number;
@@ -36,12 +38,18 @@ type HistoryState = {
 
 const noActions = { retryForward: () => {}, loadOlder: () => {}, loadNewer: () => {}, open: async (_from?: number): Promise<boolean | undefined> => undefined };
 
-export function mergePage(previous: History | undefined, page: HistoryPage, older: boolean): History {
+export function mergePage(previous: History | undefined, page: HistoryPage, older: boolean, receivedAt?: number): History {
   const floor = Math.max(previous?.floor ?? 0, page.floor);
   const before = older ? page.next_before : previous?.before ?? 0;
   const entries = new Map<number, HistoryEvent>();
+  const receipts = new Map<number, number>();
+  const loadedThrough = previous?.through ?? previous?.events.at(-1)?.seq ?? 0;
   for (const event of [...(previous?.events ?? []), ...page.events]) {
     if (event.seq <= floor) continue;
+    if (event.type === "agent.tool" && event.data?.phase === "completed") {
+      const first = event.seq > loadedThrough ? receivedAt : previous?.receivedAt?.get(event.seq);
+      if (first !== undefined) receipts.set(event.seq, first);
+    }
     const prior = entries.get(event.seq)?.placement;
     // A later fetch may have less lookbehind than the page that proved the anchor.
     const placement = prior?.anchor_seq && prior.anchor_seq > floor &&
@@ -91,6 +99,7 @@ export function mergePage(previous: History | undefined, page: HistoryPage, olde
     // Only a page read up to the published end moves the position, never an older one.
     through: older ? previous ? previous.through : page.published_through : page.has_more ? undefined : page.next_after,
     anchors: Array.from(references.values()),
+    receivedAt: receipts,
     edges,
     events: Array.from(entries.values()).sort((a, b) => a.seq - b.seq),
     older: (older ? page.has_more : previous?.older ?? false) && before > floor + 1,
@@ -138,7 +147,7 @@ export function useConversationHistory(id: string | undefined, live: boolean, fi
       const lastMessage = kind === "live" ? page.events.filter(event =>
         event.type === "user.input" || event.type === "agent.text" ||
         event.type === "message" || event.type === "sandbox.message").at(-1) : undefined;
-      const merged = mergePage(history, page, kind === "older");
+      const merged = mergePage(history, page, kind === "older", kind === "live" ? Date.now() : undefined);
       history = current.lastPage = merged;
       setState(previous => ({ ...previous, history: merged, latestMessage: lastMessage?.seq ?? previous.latestMessage }));
     }

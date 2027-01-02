@@ -3,6 +3,8 @@ package mobileview
 import (
 	"time"
 	"unicode/utf8"
+
+	"github.com/koltsovdev/pandbox/internal/conversation"
 )
 
 // The conversation feed as a mobile device reads it: flat elements built on
@@ -363,8 +365,8 @@ type FeedTextData struct {
 const (
 	FeedToolSummaryBytes       = 256
 	FeedToolInputPreviewBytes  = 4 << 10
-	FeedToolDescriptionBytes   = 200
-	FeedToolActionNameBytes    = 200
+	FeedToolDescriptionBytes   = conversation.ToolDescriptionBytes
+	FeedToolActionNameBytes    = conversation.ToolActionNameBytes
 	FeedToolOutputPreviewBytes = 16 << 10
 	FeedToolChunkBytes         = 512 << 10
 )
@@ -392,13 +394,10 @@ type FeedToolData struct {
 }
 
 // FeedToolAction is the one thing a command does: the file it reads.
-type FeedToolAction struct {
-	Kind string `json:"kind"`
-	Name string `json:"name"`
-}
+type FeedToolAction = conversation.ToolAction
 
 // FeedActionRead is the only kind so far.
-const FeedActionRead = "read"
+const FeedActionRead = conversation.ToolActionRead
 
 // FeedToolDetail is one part of the stored input followed by the output.
 // A pointer distinguishes a recorded empty string from an absent field.
