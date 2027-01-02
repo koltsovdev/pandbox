@@ -93,7 +93,7 @@ func TestMarkReadOnMongo(t *testing.T) {
 		if err := service.MarkRead(t.Context(), step.owner, step.id, step.through); !errors.Is(err, step.err) {
 			t.Fatalf("%+v: %v", step, err)
 		}
-		u.want("after a read", "chat", step.unread)
+		u.want("after a read", "chat", step.unread, uint64(4*step.unread)) // the fourth is the last
 		if signals.Load() != step.signals {
 			t.Fatalf("%+v: %d signals", step, signals.Load())
 		}

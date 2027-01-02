@@ -145,6 +145,10 @@ func TestMobileFeedAccessAndLogs(t *testing.T) {
 	wantError(t, get("/tools/1?rev=2"), 409, "tool_detail_stale")
 	wantError(t, get("/tools/2?rev=2"), 404, "not_found")
 	wantError(t, get("?around_question=99"), 404, "not_found")
+	wantError(t, get("?around_seq=3"), 400, "invalid_request")
+	if around := check("?around_seq=1"); !strings.Contains(around.Body.String(), `"origin_seq":1,`) || decodeBody(t, around)["changes"] != nil {
+		t.Fatalf("around the first event: %s", around.Body)
+	}
 	journal.unavailable = true
 	w := get("")
 	wantError(t, w, 503, "feed_unavailable")
@@ -181,7 +185,7 @@ func TestMobileFeedAccessAndLogs(t *testing.T) {
 func TestMobileFeedParameters(t *testing.T) {
 	fixture := newMobileHTTPFixture(t, true, nil)
 	token := fixture.signIn()
-	for _, query := range []string{"?after=1&before=2", "?before=x&before=y", "?limit=1", "?around_question=-1", "?around_question=9223372036854775808", "?after=", "?before=%EF%XX", "/changes", "/changes?after=x&open=,", "/changes?after=x&open=" + strings.Repeat("t:1,", 64) + "t:2", "/tools/0?rev=1", "/tools/1", "/tools/1?rev=0", "/tools/1?rev=3&after=x"} {
+	for _, query := range []string{"?after=1&before=2", "?before=x&before=y", "?limit=1", "?around_question=-1", "?around_question=9223372036854775808", "?around_seq=0", "?around_seq=-1", "?around_seq=x", "?around_seq=9223372036854775808", "?around_seq=1&after=x", "?around_seq=1&before=x", "?around_seq=1&around_question=6", "?after=", "?before=%EF%XX", "/changes", "/changes?after=x&open=,", "/changes?after=x&open=" + strings.Repeat("t:1,", 64) + "t:2", "/tools/0?rev=1", "/tools/1", "/tools/1?rev=0", "/tools/1?rev=3&after=x"} {
 		w := fixture.serve(withBearer(httptest.NewRequest(http.MethodGet, feedURL+query, nil), token))
 		wantError(t, w, 400, "invalid_request")
 	}

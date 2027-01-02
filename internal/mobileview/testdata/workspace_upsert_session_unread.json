@@ -46,6 +46,7 @@
     "provisioning": {
       "state": "ready"
     },
-    "unread": 3
+    "unread": 3,
+    "first_unread_seq": 4218
   }
 }

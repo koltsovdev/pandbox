@@ -129,6 +129,7 @@ import { sendAvailability, type ConversationOutbox } from "./features/conversati
 import { workspaceReady } from "./browserPerformance";
 import { interruptFeedOpen, opensFeed, startFeedOpen, startInitialFeed } from "./features/conversationHistory/feedOpenTiming";
 import { openFromResources, openFromSidebar } from "./sandboxOpening";
+import { openedAgain } from "./features/unread/unread";
 import type { TerminalVoice } from "./Terminal";
 import { SandboxServices } from "./features/sandbox/SandboxServices";
 
@@ -2541,6 +2542,7 @@ function WorkspaceContent({
   const modalOpen = newSandbox || Boolean(openIn) || Boolean(closeTarget) || Boolean(tabCloseTarget);
   const openSandbox = (item: Session) => {
     if (!navigate({ kind: "sandbox", sandboxId: item.id })) return false;
+    openedAgain.tell(item.id);
     clearPendingCreationView();
     leaveCodexLoginForNavigation();
     if (creation?.sessionId === item.id && readyCreations.current.has(creation.key)) retireCreation(creation.key);

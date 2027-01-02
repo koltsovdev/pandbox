@@ -253,6 +253,8 @@
   font-weight: 700;
 }
 .history-bubble > p { color: inherit; }
+/* Only marks where a message ends: its content lies as if it were in the bubble itself. */
+.history-message { display: inherit; min-width: 0; gap: inherit; }
 .history-done-anchor {
   position: absolute;
   inset-block-start: .25rem;

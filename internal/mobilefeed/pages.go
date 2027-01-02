@@ -13,8 +13,13 @@ import (
 // These are targets, independent of the wire limits. A first large row
 // always fits by itself. Never cover an origin we could not finish.
 const (
-	pageRows   = 50
-	pageBytes  = 256 << 10
+	pageRows  = 50
+	pageBytes = 256 << 10
+	// Of a page around a sequence: how many rows before it are wanted, and the
+	// part of the page they may fill (a divisor), so that the rows after it,
+	// which the reader came for, have the rest.
+	olderRows  = 5
+	olderShare = 4
 	windowSize = 100
 	maxEvents  = 500
 )
@@ -22,9 +27,10 @@ const (
 type batch struct {
 	items map[string]v.FeedItem
 	bytes int
+	limit int // of bytes; below pageBytes also for a first large row
 }
 
-func newBatch() *batch { return &batch{items: make(map[string]v.FeedItem)} }
+func newBatch() *batch { return &batch{items: make(map[string]v.FeedItem), limit: pageBytes} }
 func (b *batch) add(i *v.FeedItem) (bool, error) {
 	if i == nil {
 		return true, nil
@@ -36,14 +42,14 @@ func (b *batch) add(i *v.FeedItem) (bool, error) {
 	if err != nil || len(data) > v.FeedItemBytes {
 		return false, ErrBudget
 	}
-	if len(b.items) > 0 && (b.bytes+len(data)+1 > pageBytes || len(b.items) >= pageRows) {
+	if (len(b.items) > 0 || b.limit < pageBytes) && (b.bytes+len(data)+1 > b.limit || len(b.items) >= pageRows) {
 		return false, nil
 	}
 	b.bytes += len(data) + 1
 	b.items[i.ID] = *i
 	return true, nil
 }
-func (b *batch) full() bool { return len(b.items) >= pageRows || b.bytes >= pageBytes }
+func (b *batch) full() bool { return len(b.items) >= pageRows || b.bytes >= b.limit }
 func (b *batch) sorted() []v.FeedItem {
 	items := make([]v.FeedItem, 0, len(b.items))
 	for _, i := range b.items {
@@ -189,8 +195,7 @@ func (r *read) scanPage(p *v.FeedPage, b *batch, lo, hi uint64, desc bool, event
 	return nil
 }
 
-// Anchor before spending the remaining budget on adjacent origins.
-func (r *read) around(n int64) (any, error) {
+func (r *read) aroundQuestion(n int64) (any, error) {
 	card, err := r.question(n)
 	if err != nil {
 		return nil, err
@@ -198,15 +203,50 @@ func (r *read) around(n int64) (any, error) {
 	if card == nil {
 		return nil, c.ErrNotFound
 	}
+	return r.around(card.OriginSeq, card, pageRows/2-1, 1)
+}
+
+// aroundSeq is the page around a published sequence, whether a row begins
+// there or not. One that is removed already gives the earliest retained page.
+func (r *read) aroundSeq(seq uint64) (any, error) {
+	if seq > r.through {
+		return nil, ErrPosition
+	}
+	if seq <= r.floor {
+		return r.page(r.floor, r.through, false, false)
+	}
+	events, err := r.store.FeedEventsAt(r.ctx, r.budget, r.id, []uint64{seq})
+	if err != nil {
+		return nil, err
+	}
+	if len(events) != 1 {
+		return nil, ErrBudget
+	}
+	item, err := r.project(events[0], false)
+	if err != nil {
+		return nil, err
+	}
+	if item != nil && item.OriginSeq != seq {
+		item = nil
+	}
+	return r.around(seq, item, olderRows, olderShare)
+}
+
+// around is the page with the origin seq, whose row is item, if it has one.
+// Anchor before spending the remaining budget on adjacent origins: first up to
+// older rows before it in a part (1/share) of what is left, then those after.
+func (r *read) around(seq uint64, item *v.FeedItem, older, share int) (any, error) {
 	b := newBatch()
-	if _, err = b.add(card); err != nil {
+	if _, err := b.add(item); err != nil {
 		return nil, err
 	}
-	p := v.FeedPage{Schema: v.FeedSchema, Floor: r.floor, Through: r.through, Range: v.FeedRange{FromSeq: card.OriginSeq, ThroughSeq: card.OriginSeq}}
-	if err = r.extend(&p, b, r.floor, card.OriginSeq-1, true, maxEvents/2, pageRows/2); err != nil {
+	p := v.FeedPage{Schema: v.FeedSchema, Floor: r.floor, Through: r.through, Range: v.FeedRange{FromSeq: seq, ThroughSeq: seq}}
+	b.limit = b.bytes + (pageBytes-b.bytes)/share
+	if err := r.extend(&p, b, r.floor, seq-1, true, maxEvents/2, len(b.items)+older); err != nil {
 		return nil, err
 	}
-	if err = r.extend(&p, b, card.OriginSeq, r.through, false, maxEvents/2, pageRows); err != nil {
+	b.limit = pageBytes
+	if err := r.extend(&p, b, seq, r.through, false, maxEvents/2, pageRows); err != nil {
 		return nil, err
 	}
 	r.finishPage(&p, b, false, true)

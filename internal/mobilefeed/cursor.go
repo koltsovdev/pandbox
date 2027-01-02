@@ -13,6 +13,8 @@ import (
 var (
 	ErrCursor = errors.New("invalid feed cursor")
 	ErrStale  = errors.New("tool detail stale")
+	// ErrPosition: a place to read around above the published events.
+	ErrPosition = errors.New("feed position is not published")
 )
 
 // One schema byte, two big-endian uint64 fields and a checksum.

@@ -98,7 +98,7 @@ func TestMobileFramesMatchTheContract(t *testing.T) {
 	mobileFrameGolden(t, "workspace_snapshot_chunk_session_questions.json", frame, err)
 
 	unread := live
-	unread.Unread = 3
+	unread.Unread, unread.FirstUnreadSeq = 3, 4218
 	frame, err = encodeMobileUpsert(22, mobileExampleCard(t, record, unread))
 	mobileFrameGolden(t, "workspace_upsert_session_unread.json", frame, err)
 

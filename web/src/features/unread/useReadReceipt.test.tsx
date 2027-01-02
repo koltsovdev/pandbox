@@ -329,6 +329,81 @@ it("sends one request at a time", async () => {
   expect(read).toHaveBeenLastCalledWith(room, 8);
 });
 
+// The end of each message on screen, by its `seq`. The row itself ends at `endAt`.
+let messages: Record<number, number>;
+type Chat = { paused?: boolean; onRead?: (through: number) => void };
+function Messages({ paused, onRead }: Chat) {
+  const viewport = useRef<HTMLDivElement>(null);
+  useReadReceipt({ conversationID: room, sandbox: "sandbox", viewport, unread: true, through: 12, lastIndex: 0, inset, firstUnread: 3, paused, onRead });
+  return <div ref={viewport} data-testid="feed"><ol><li data-index="0">
+    {Object.keys(messages).map(seq => <p key={seq} data-message-seq={seq} />)}
+  </li></ol></div>;
+}
+function show(chat: Chat = {}) {
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const seq = this.getAttribute("data-message-seq");
+    const bottom = seq ? messages[Number(seq)] : endAt;
+    return seq || this.tagName === "LI" ? rect(bottom - height, bottom) : rect(0, 500);
+  });
+  return render(<Messages {...chat} />);
+}
+
+it("confirms the last message whose end is on screen, not the calls below it", async () => {
+  messages = { 3: 100, 5: 300, 9: 460 };
+  endAt = 900;
+  const onRead = vi.fn();
+  show({ onRead });
+  await wait(600);
+  expect(read).toHaveBeenCalledExactlyOnceWith(room, 5);
+  expect(onRead).toHaveBeenCalledExactlyOnceWith(5);
+  // More of the chat is below: the list keeps its count.
+  expect(watched.get()).toBeUndefined();
+});
+
+it("does not take the end of the chat for its messages", async () => {
+  messages = { 3: -300 };
+  show();
+  await wait(2000);
+  expect(watched.get()).toBe("sandbox");
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("sends nothing above the first unread message or while the chat looks for its place", async () => {
+  messages = { 2: 200 };
+  const view = show();
+  await wait(2000);
+  messages = { 2: 200, 3: 300 };
+  view.rerender(<Messages paused />);
+  await wait(2000);
+  expect(read).not.toHaveBeenCalled();
+  view.rerender(<Messages />);
+  await wait(800);
+  expect(read).toHaveBeenCalledExactlyOnceWith(room, 3);
+});
+
+it("counts the half second from the end of scrolling", async () => {
+  messages = { 3: 300 };
+  endAt = 900;
+  const view = show();
+  for (let top = 10; top <= 60; top += 10) {
+    view.getByTestId("feed").scrollTop = top;
+    await wait(250);
+  }
+  expect(read).not.toHaveBeenCalled();
+  await wait(750);
+  expect(read).toHaveBeenCalledExactlyOnceWith(room, 3);
+});
+
+it("only moves forward", async () => {
+  messages = { 3: 100, 5: 300 };
+  endAt = 900;
+  show();
+  await wait(600);
+  messages = { 3: 300, 5: 700 };
+  await wait(2000);
+  expect(read).toHaveBeenCalledExactlyOnceWith(room, 5);
+});
+
 it("takes the position only from pages without a gap up to the end", () => {
   const page = (values: Partial<HistoryPage>): HistoryPage => ({
     events: [], floor: 0, published_through: 0, next_before: 0, next_after: 0, has_more: false, ...values,

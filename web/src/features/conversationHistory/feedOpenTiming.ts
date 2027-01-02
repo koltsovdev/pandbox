@@ -120,11 +120,13 @@ export function lastSavedSeq(rows: readonly { seq: number; local?: unknown }[]) 
   return undefined;
 }
 
-// The bottom edge of the row is inside the feed and above the composer.
-function shown(viewport: HTMLElement, row: Element, inset: number) {
+// The bottom edge of the row is inside the feed and above the composer. Of a
+// message the feed opened at, which can be longer than the screen, the top edge is.
+function shown(viewport: HTMLElement, row: Element, inset: number, top: boolean) {
   if (!row.isConnected || !viewport.contains(row)) return false;
   const area = viewport.getBoundingClientRect();
   const rect = row.getBoundingClientRect();
+  if (top) return rect.height > 0 && rect.top >= area.top - 1 && rect.top < area.bottom - inset;
   return rect.height > 0 && rect.bottom > area.top && rect.bottom <= area.bottom - inset + 1;
 }
 
@@ -132,7 +134,7 @@ function shown(viewport: HTMLElement, row: Element, inset: number) {
 // frames in a row must find the same row shown in a visible document. An
 // empty projection counts only once no automatic page can add rows.
 export function useFeedOpenShown(conversationID: string, viewport: RefObject<HTMLElement | null>,
-  seq: number | undefined, inset: number, loaded: boolean, settledEmpty: boolean) {
+  seq: number | undefined, inset: number, loaded: boolean, settledEmpty: boolean, top = false) {
   useEffect(() => {
     const current = attempt;
     if (!loaded || !current || current.conversation !== conversationID) return;
@@ -146,7 +148,7 @@ export function useFeedOpenShown(conversationID: string, viewport: RefObject<HTM
       if (attempt !== current) return;
       const element = viewport.current;
       const row = element?.querySelector(`li[data-seq="${seq}"]`);
-      if (element && row && document.visibilityState === "visible" && shown(element, row, inset)) {
+      if (element && row && document.visibilityState === "visible" && shown(element, row, inset, top)) {
         if (seen?.row === row) {
           finish(current, "shown", seen.at);
           return;
@@ -157,5 +159,5 @@ export function useFeedOpenShown(conversationID: string, viewport: RefObject<HTM
     };
     frame = requestAnimationFrame(check);
     return () => cancelAnimationFrame(frame);
-  }, [conversationID, viewport, seq, inset, loaded, settledEmpty]);
+  }, [conversationID, viewport, seq, inset, loaded, settledEmpty, top]);
 }

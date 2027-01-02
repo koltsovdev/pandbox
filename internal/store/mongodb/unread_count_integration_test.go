@@ -70,10 +70,11 @@ func (u *unreadStand) list(ids ...string) map[string]workspace.SessionConversati
 	return got
 }
 
-func (u *unreadStand) want(what, sandbox string, unread int) {
+// want checks how many messages are unread and the sequence of the first.
+func (u *unreadStand) want(what, sandbox string, unread int, first uint64) {
 	u.t.Helper()
-	if got := u.list(sandbox)[sandbox]; got.Unread != unread || got.UnreadUnknown {
-		u.t.Fatalf("%s: %d unread (unknown %t), want %d", what, got.Unread, got.UnreadUnknown, unread)
+	if got := u.list(sandbox)[sandbox]; got.Unread != unread || got.FirstUnreadSeq != first || got.UnreadUnknown {
+		u.t.Fatalf("%s: %d unread from %d (unknown %t), want %d from %d", what, got.Unread, got.FirstUnreadSeq, got.UnreadUnknown, unread, first)
 	}
 }
 
@@ -107,48 +108,57 @@ func TestUnreadCountFollowsTheRuleOnMongo(t *testing.T) {
 	}
 	u.chat("all", "all", nil)
 	u.journal("all", events...)
-	counts, err := u.store.unreadOf(t.Context(), "owner", append(ids, "all"), u.from)
+	counts, err := u.store.unreadOf(t.Context(), append(ids, "all"), u.from)
 	if err != nil {
 		t.Fatal(err)
 	}
 	total := 0
 	for i, event := range events {
-		want := 0
+		var want unreadMessages
 		if event.CountsAsUnread() {
-			want = 1
+			want = unreadMessages{Count: 1, First: 1}
 		}
-		total += want
+		total += want.Count
 		if counts[ids[i]] != want {
-			t.Errorf("%s of %s %q: counted %d, want %d", event.Type, event.Role, event.Data["text"], counts[ids[i]], want)
+			t.Errorf("%s of %s %q: counted %+v, want %+v", event.Type, event.Role, event.Data["text"], counts[ids[i]], want)
 		}
 	}
-	if total != 5 || counts["all"] != total {
-		t.Fatalf("a text, two files and two more texts: counted %d, the rule %d, want 5", counts["all"], total)
+	if total != 5 || counts["all"] != (unreadMessages{Count: total, First: 1}) {
+		t.Fatalf("a text, two files and two more texts: counted %+v, the rule %d, want 5 from 1", counts["all"], total)
 	}
 }
 
 func TestUnreadCountHasItsLimitAfterTheFilter(t *testing.T) {
 	u := newUnreadStand(t)
 	tool := conversation.Event{Type: conversation.EventAgentTool, Role: conversation.Primary}
-	for _, id := range []string{"tools", "many", "old", "removed"} {
+	for _, id := range []string{"tools", "many", "mixed", "old", "removed"} {
 		seedProviderSandbox(t, u.store, id, u.from)
 		u.chat(id, id, nil)
 	}
 	u.journal("tools", append(repeated(150, tool), said("the answer"))...)
-	u.want("an answer behind 150 tools", "tools", 1)
+	u.want("an answer behind 150 tools", "tools", 1, 151)
 
 	u.journal("many", repeated(130, said("text"))...)
-	u.want("130 messages", "many", conversation.UnreadLimit)
+	u.want("130 messages", "many", conversation.UnreadLimit, 1)
 	mark := func(id string, through uint64) {
 		t.Helper()
 		if _, err := u.store.AdvanceRead(t.Context(), "owner", id, through); err != nil {
 			t.Fatal(err)
 		}
 	}
+	mark("many", 10)
+	u.want("still more than 99", "many", conversation.UnreadLimit, 11)
 	mark("many", 31)
-	u.want("99 after the read place", "many", 99)
+	u.want("99 after the read place", "many", 99, 32)
 	mark("many", 130)
-	u.want("read to the end", "many", 0)
+	u.want("read to the end", "many", 0, 0)
+
+	u.journal("mixed", tool, said("text"), tool, tool, said(""), said("text"), tool, said("text"))
+	u.want("messages between tools", "mixed", 3, 2)
+	mark("mixed", 3)
+	u.want("read through a tool after the first", "mixed", 2, 6)
+	mark("mixed", 6)
+	u.want("read through the second", "mixed", 1, 8)
 
 	// A message before the first start with counts is read; one of that very
 	// moment is not.
@@ -157,7 +167,7 @@ func TestUnreadCountHasItsLimitAfterTheFilter(t *testing.T) {
 		j.add(said("text")) // the last two at the boundary and after it
 	}
 	j.flush()
-	u.want("messages around the boundary", "old", 2)
+	u.want("messages around the boundary", "old", 2, 3)
 
 	// The history limit removes messages below its floor, also ones that
 	// are not deleted yet, whichever is higher: the floor or the read place.
@@ -166,13 +176,13 @@ func TestUnreadCountHasItsLimitAfterTheFilter(t *testing.T) {
 	if err := u.store.raiseEventFloor(t.Context(), "removed", 6); err != nil {
 		t.Fatal(err)
 	}
-	u.want("above the floor", "removed", 4)
+	u.want("above the floor", "removed", 4, 7)
 	if err := u.store.removeEventPrefix(t.Context(), "removed", 6); err != nil {
 		t.Fatal(err)
 	}
-	u.want("after the removal", "removed", 4)
+	u.want("after the removal", "removed", 4, 7)
 	mark("removed", 9)
-	u.want("above the read place", "removed", 1)
+	u.want("above the read place", "removed", 1, 10)
 }
 
 // The list counts the conversation the chat opens.
@@ -218,13 +228,16 @@ func TestUnreadCountsTheConversationTheChatOpens(t *testing.T) {
 	}
 	got := u.list(ids...)
 	for name, tc := range cases {
-		if got[name].Unread != tc.want || got[name].UnreadUnknown {
-			t.Errorf("%s: %d unread, want %d", name, got[name].Unread, tc.want)
+		if got[name].Unread != tc.want || got[name].FirstUnreadSeq != uint64(min(tc.want, 1)) || got[name].UnreadUnknown {
+			t.Errorf("%s: %d unread from %d, want %d from the first", name, got[name].Unread, got[name].FirstUnreadSeq, tc.want)
 		}
 		// The rest of the list follows the latest visible conversation as before.
 		items, err := u.store.ConversationsOn(t.Context(), "owner", name)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if i := conversation.CurrentConversation(items); i >= 0 && got[name].UnreadConversationID != items[i].ID {
+			t.Errorf("%s: counted conversation %q, want %q", name, got[name].UnreadConversationID, items[i].ID)
 		}
 		if _, listed := got[name]; listed != (len(items) > 0) {
 			t.Errorf("%s: metadata %t with %d visible conversations", name, listed, len(items))
@@ -256,8 +269,11 @@ func (u *unreadStand) replaceReads(broken bson.M) (restore func()) {
 func TestAFailedUnreadCountLeavesTheList(t *testing.T) {
 	u := newUnreadStand(t)
 	seedProviderSandbox(t, u.store, "chat", u.from)
-	u.chat("chat", "chat", nil)
-	u.journal("chat", said("text"))
+	u.chat("original", "chat", nil)
+	u.journal("original", said("text"))
+	seedProviderSandbox(t, u.store, "closed", u.from)
+	u.chat("first", "closed", nil)
+	u.chat("second", "closed", nil)
 	var logged bytes.Buffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
@@ -265,20 +281,25 @@ func TestAFailedUnreadCountLeavesTheList(t *testing.T) {
 	for _, lines := range []int{1, 2} {
 		restore := u.replaceReads(bson.M{"$divide": bson.A{1, bson.M{"$size": bson.A{bson.A{}}}}})
 		for range 3 {
-			if value := u.list("chat")["chat"]; value.Mode != workspace.SessionModeSolo || !value.UnreadUnknown {
+			list := u.list("chat", "closed")
+			if value := list["chat"]; value.Mode != workspace.SessionModeSolo || !value.UnreadUnknown || value.UnreadConversationID != "original" {
 				t.Fatalf("a failed count = %+v", value)
+			}
+			if value := list["closed"]; value.UnreadUnknown || value.UnreadConversationID != "" {
+				t.Fatalf("no current conversation = %+v", value)
 			}
 		}
 		if got := strings.Count(logged.String(), "unread_count_failed"); got != lines {
 			t.Fatalf("%d log lines, want %d:\n%s", got, lines, logged.String())
 		}
 		restore()
-		u.want("after the failure", "chat", 1)
+		u.want("after the failure", "chat", 1, 1)
 	}
 }
 
 // One batch reads the unread messages of its conversations and nothing else
-// of their journals, through the index of the count.
+// of their journals, through the index of the count. A sort in memory would
+// read all 300 messages of the long one before it took the first 100.
 func TestUnreadCountIsBoundedByItsIndex(t *testing.T) {
 	u := newUnreadStand(t)
 	tool := conversation.Event{Type: conversation.EventAgentTool, Role: conversation.Primary, Data: map[string]any{"output": "ok"}}
@@ -381,5 +402,5 @@ func TestASlowUnreadCountLeavesTheListInTime(t *testing.T) {
 		t.Fatalf("list = %+v, %v after %s", got, err, took)
 	}
 	restore()
-	u.want("the next read", "chat", 1)
+	u.want("the next read", "chat", 1, 1)
 }

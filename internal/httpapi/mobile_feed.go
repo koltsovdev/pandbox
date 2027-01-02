@@ -153,6 +153,8 @@ func registerMobileFeed(mux routes, reader mobilefeed.Reader) {
 			_, _ = w.Write(result)
 		case errors.Is(err, mobilefeed.ErrCursor):
 			writeAPIError(w, http.StatusBadRequest, "invalid_cursor", "Invalid feed cursor")
+		case errors.Is(err, mobilefeed.ErrPosition):
+			writeAPIError(w, http.StatusBadRequest, "invalid_request", "around_seq is not published")
 		case errors.Is(err, conversation.ErrNotFound):
 			writeAPIError(w, http.StatusNotFound, "not_found", "Not found")
 		case errors.Is(err, mobilefeed.ErrStale):
@@ -200,6 +202,11 @@ func parseMobileFeed(r *http.Request) (mobilefeed.Query, bool) {
 		if s := take("around_question"); s != "" {
 			q.AroundQuestion = int64(positive(s))
 			if q.AroundQuestion == 0 {
+				return q, false
+			}
+		}
+		if s := take("around_seq"); s != "" {
+			if q.AroundSeq = positive(s); q.AroundSeq == 0 {
 				return q, false
 			}
 		}

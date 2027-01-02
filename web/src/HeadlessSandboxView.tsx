@@ -12,6 +12,7 @@ import { PaperclipIcon } from "./WorkspaceIcons";
 import { integrationUnverified } from './headlessPresentation';
 import { canRenameAPISession } from './sessionTitle';
 import { useRecapSetting } from "./features/recap/useRecapSetting";
+import { useOwnerView } from "./features/account/OwnerViewProvider";
 import { Button } from "./ui/Button";
 import { DropOverlay } from "./ui/DropOverlay";
 import { type RenameController } from "./ui/InlineTitleEditor";
@@ -97,7 +98,10 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
   const resolution = view?.resolution;
   const conversationID = archive ? (resolution?.archiveAvailable ? historyId : undefined) : resolution?.current?.id;
   useFeedOpenAttempt(sandbox.id, !readOnly, conversationID, Boolean(resolution) && !conversationID, initial);
-  const history = useConversationHistory(conversationID, !readOnly);
+  const { view: ownerView } = useOwnerView();
+  const unread = conversationID === resolution?.current?.id && Boolean(sandbox.unread);
+  const firstUnread = unread && !ownerView.hidden_feed_sources.includes("primary") ? sandbox.first_unread_seq : undefined;
+  const history = useConversationHistory(conversationID, !readOnly, firstUnread);
   // Each conversation's draft and pending sends live here, above the feed and the composer,
   // so a remount or a conversation switch keeps them.
   const outbox = conversationID && !archive ? outboxFor(outboxes ?? localOutboxes.current, conversationID, sandbox.id) : undefined;
@@ -247,7 +251,7 @@ export function HeadlessSandboxView({ sandbox, initial, workspace, onDelete, onC
           <ConversationFeed sandbox={sandbox.id} active={filesAvailable} conversationID={conversationID} problem={view?.problem}
             emptyMessage={emptyMessage} state={history} outbox={outbox} composerOverlay={composerOverlay}
             participants={snapshot?.participants} hidden={filters.hidden}
-            unread={conversationID === resolution?.current?.id && Boolean(sandbox.unread)} />
+            unread={unread} firstUnread={firstUnread} />
         </Suspense>
         {(showComposer || failure || cancelFailed) && <div className="headless-composer-overlay" ref={setComposerOverlay}>
           {cancelFailed && <ErrorText text="Cancellation could not be confirmed." />}

@@ -24,6 +24,17 @@ export function shownUnread(session: Session, { view, selected, watched }: {
   return Math.min(most, session.unread);
 }
 
+const openListeners = new Map<string, () => void>();
+
+/** A click in the list on the chat that is already open. */
+export const openedAgain = {
+  tell: (session: string) => openListeners.get(session)?.(),
+  listen(session: string, listener: () => void) {
+    openListeners.set(session, listener);
+    return () => { if (openListeners.get(session) === listener) openListeners.delete(session); };
+  },
+};
+
 let watchedSession: string | undefined;
 const listeners = new Set<() => void>();
 

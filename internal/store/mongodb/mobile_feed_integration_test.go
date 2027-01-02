@@ -206,10 +206,45 @@ func TestMobileFeedOverHTTP(t *testing.T) {
 		!reflect.DeepEqual(live, scroll) || !reflect.DeepEqual(scroll, jump) {
 		t.Fatalf("changes %d, before %d, around %d", len(live), len(scroll), len(jump))
 	}
+	// From a place in the middle both cursors lead through the same rows.
+	around, middle := rows{}, (ask+latest.Through)/2
+	var center v.FeedPage
+	get(fmt.Sprint("?around_seq=", middle), 200, &center)
+	if center.Range.FromSeq > middle || center.Range.ThroughSeq < middle || center.Changes != "" {
+		t.Fatalf("around %d: %+v", middle, center.Range)
+	}
+	apply(around, center.Items)
+	for next := center; next.After != ""; {
+		var part v.FeedPage
+		get("?after="+url.QueryEscape(next.After), 200, &part)
+		if part.Range.FromSeq != next.Range.ThroughSeq+1 || part.Range.ThroughSeq < part.Range.FromSeq {
+			t.Fatal("gap after the middle")
+		}
+		apply(around, part.Items)
+		next = part
+	}
+	for next := center; next.Before != ""; {
+		var part v.FeedPage
+		get("?before="+url.QueryEscape(next.Before), 200, &part)
+		if part.Range.ThroughSeq+1 != next.Range.FromSeq {
+			t.Fatal("gap before the middle")
+		}
+		apply(around, part.Items)
+		next = part
+	}
+	if !reflect.DeepEqual(around, scroll) {
+		t.Fatalf("around %d: %d rows, want %d", middle, len(around), len(scroll))
+	}
+	get(fmt.Sprint("?around_seq=", latest.Through+1), 400, nil)
 	if err = m.store.removeEventPrefix(m.ctx, conv.ID, done); err != nil {
 		t.Fatal(err)
 	}
 	get("?around_question=6", 404, nil)
+	var earliest v.FeedPage
+	get(fmt.Sprint("?around_seq=", middle), 200, &earliest)
+	if earliest.Range.FromSeq != done+1 || earliest.Before != "" {
+		t.Fatalf("around a removed place: %+v", earliest.Range)
+	}
 	var reset v.FeedReset
 	get("/changes?after="+url.QueryEscape(old.Changes), 200, &reset)
 	if reset.Reset.ReasonCode != v.FeedResetBelowFloor {

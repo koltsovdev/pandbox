@@ -13,16 +13,18 @@ type unreadRetry struct {
 	due   time.Time
 }
 
-// keepUnread carries the known counts into a new projection, for the
-// sessions whose count is not read with it.
+// keepUnread carries the known counts, each with its first message, into a
+// new projection, for the sessions whose count is not read with it.
 func keepUnread(snapshot *Snapshot, previous Snapshot) {
-	counts := make(map[string]int, len(previous.Sessions))
+	known := make(map[string]Session, len(previous.Sessions))
 	for _, old := range previous.Sessions {
-		counts[old.ID] = old.Unread
+		known[old.ID] = old
 	}
 	for i := range snapshot.Sessions {
 		if value := &snapshot.Sessions[i]; hasConversationMetadata(*value) {
-			value.Unread = counts[value.ID]
+			old := known[value.ID]
+			value.unreadConversationID = old.unreadConversationID
+			value.Unread, value.FirstUnreadSeq = old.Unread, old.FirstUnreadSeq
 		}
 	}
 }
