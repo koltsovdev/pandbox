@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { callsDuration, liveCall, nextShown, type LiveCall, type ShownCall } from "./liveCalls";
 import { projectFeed } from "./projectFeed";
-import { mergePage } from "./useConversationHistory";
+import { mergePage } from "./historyPages";
 import type { HistoryEvent } from "./types";
 
 const running = (key: string, start: number): LiveCall => ({ key, start });

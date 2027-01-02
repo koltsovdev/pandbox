@@ -405,11 +405,3 @@ export function filterFeed(roots: FeedPost[], hidden: ReadonlySet<HistorySource>
     return [{ ...post, hideBody, tools, thinking, replies, outcome, live }];
   });
 }
-
-export function answersQuestion(question: FeedPost, answer: FeedPost) {
-  if (!answer.cell || answer.cell.update || answer.hideBody || question.event.conversation_id !== answer.event.conversation_id ||
-      questionNumber(question.event.data) !== answer.cell.number) return false;
-  const last = question.updates.at(-1) ?? question.event;
-  const message = textField(last.data, "message_id");
-  return !message || message === textField(answer.event.data, "message_id");
-}

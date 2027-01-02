@@ -5,7 +5,7 @@ import { clearConnectionDiagnostics, diagnoseConnection } from "../../connection
 import { ConversationFeed } from "./ConversationFeed";
 import { historyReason, historySettleDelayMs, useHistorySettledObservation, type HistoryPagination } from "./historySettled";
 import type { HistoryEvent, HistoryPage } from "./types";
-import { mergePage } from "./useConversationHistory";
+import { mergePage } from "./historyPages";
 
 const sandbox = "1234567890abcdef12345678";
 const conversation = "abcdef1234567890abcdef12";

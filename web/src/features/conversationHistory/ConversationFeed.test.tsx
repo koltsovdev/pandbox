@@ -133,7 +133,7 @@ it("clears a failed jump to an earlier message when pagination reaches it", asyn
   const view = render(feed(3));
   await act(async () => openedAgain.tell("sandbox"));
   expect(open).toHaveBeenCalledWith(1);
-  expect(view.getByRole("alert").textContent).toContain("This message could not be loaded.");
+  expect(view.getByRole("alert").textContent).toContain("Could not jump to the first unread message.");
   view.rerender(feed(2));
   expect(view.getByRole("button", { name: "Retry" })).toBeTruthy();
   view.rerender(feed(1));
