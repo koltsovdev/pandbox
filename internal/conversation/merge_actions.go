@@ -92,7 +92,7 @@ func (r *runner) closeDecision(m MergeRequest, state, reason string) {
 		if m.Action.State == AnswerPending {
 			m.Action = r.finishActionWithReason(*m.Action, AnswerFailed, reason, m.siteText(mergeFailureReasons[reason]))
 		} else {
-			m.Action = r.finishActionWithReason(*m.Action, AnswerFailed, "outcome_unconfirmed", m.siteText("The conversation ended before Pandbox could confirm the outcome. Check the merge request in GitLab."))
+			m.Action = r.finishActionWithReason(*m.Action, AnswerFailed, outcomeUnconfirmed, m.siteText("The conversation ended before Pandbox could confirm the outcome. Check the merge request in GitLab."))
 		}
 	}
 	if m.Action == nil || m.Action.State != AnswerFailed {
@@ -156,7 +156,7 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 		// The watch reports a missing token, rejected credentials or a
 		// request no longer visible to the token. Transient errors bypass
 		// this path entirely. Do not infer that the request is still open.
-		r.failDecision(&m, "outcome_unconfirmed", "Pandbox lost access to GitLab. The outcome of the decision is unknown. Check the merge request in GitLab.")
+		r.failDecision(&m, outcomeUnconfirmed, "Pandbox lost access to GitLab. The outcome of the decision is unknown. Check the merge request in GitLab.")
 		r.replaceMergeRequest(m)
 		return r.endMergeRequest(m, mergeLost, stoppedWatching(stoppedDecisionUnknown), m.siteText("Pandbox lost access to GitLab and stopped watching this merge request. The outcome of the decision is unknown."))
 	}
@@ -179,7 +179,7 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 	}
 	if a.State != AnswerPending {
 		if a.State == DecisionChecking && !started.Before(a.StartedAt.Add(decisionGrace)) && stableOpen(seen) && a.matchesHead(seen) {
-			return failAndObserve("outcome_unconfirmed")
+			return failAndObserve(outcomeUnconfirmed)
 		}
 		return nil
 	}

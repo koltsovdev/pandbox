@@ -11,7 +11,6 @@ import (
 
 	"github.com/koltsovdev/pandbox/internal/auth"
 	"github.com/koltsovdev/pandbox/internal/mobileview"
-	"github.com/koltsovdev/pandbox/internal/storage"
 )
 
 // sandboxLimitsEvery spaces the reads of the sandbox limits for the live
@@ -32,15 +31,14 @@ type latestReadings struct {
 	limits WorkspaceLimitsService // nil without the service
 	wake   chan struct{}
 
-	mu        sync.Mutex
-	listeners map[chan readingsFrame]struct{}
-	last      []byte // nil while nobody listens and after a failed read
+	mu         sync.Mutex
+	listeners  map[chan readingsFrame]struct{}
+	generation uint64 // invalidates in-flight reads when the last stream leaves
+	last       []byte // nil while nobody listens and after a failed read
 
 	// Only run uses the fields below.
-	shownLimits     *mobileview.SandboxLimits
-	limitsReadAt    time.Time
-	storageVersion  storage.StatisticsVersion
-	storageRevision uint64
+	shownLimits  *mobileview.SandboxLimits
+	limitsReadAt time.Time
 }
 
 func newLatestReadings(ctx context.Context, feed *statisticsFeed, limits WorkspaceLimitsService) *latestReadings {
@@ -73,6 +71,7 @@ func (l *latestReadings) leave(frames chan readingsFrame) {
 	if len(l.listeners) == 0 {
 		// Nobody is told of changes from now on, so this reading ages.
 		l.last = nil
+		l.generation++
 		l.feed.watch(l.wake, false)
 	}
 }
@@ -84,30 +83,27 @@ func (l *latestReadings) run(ctx context.Context) {
 			return
 		case <-l.wake:
 		}
-		if !l.watched() {
+		l.mu.Lock()
+		watched, first, generation := len(l.listeners) > 0, l.last == nil, l.generation
+		l.mu.Unlock()
+		if !watched {
 			continue
 		}
-		data, err := l.read(ctx)
+		data, err := l.read(ctx, first)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
 			slog.Error("Live resource readings failed", "event", "resource_readings", "outcome", "failed", "error", err)
 		}
-		l.publish(data, err != nil)
+		l.publish(generation, data, err != nil)
 	}
 }
 
-func (l *latestReadings) watched() bool {
+func (l *latestReadings) publish(generation uint64, data []byte, failed bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.listeners) > 0
-}
-
-func (l *latestReadings) publish(data []byte, failed bool) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if len(l.listeners) == 0 || !failed && bytes.Equal(l.last, data) {
+	if generation != l.generation || !failed && bytes.Equal(l.last, data) {
 		return
 	}
 	l.last = data
@@ -121,7 +117,7 @@ func (l *latestReadings) publish(data []byte, failed bool) {
 	}
 }
 
-func (l *latestReadings) read(ctx context.Context) ([]byte, error) {
+func (l *latestReadings) read(ctx context.Context, first bool) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, statisticsReadBudget)
 	defer cancel()
 	limits := make(chan struct{})
@@ -132,9 +128,12 @@ func (l *latestReadings) read(ctx context.Context) ([]byte, error) {
 		<-limits
 		return nil, err
 	}
-	l.readStorageVersion(ctx)
+	// The feed may have stopped checking while the streams were closed.
+	if first {
+		l.feed.checkStorage(ctx, l.wake)
+	}
 	<-limits
-	return json.Marshal(mobileview.FromReadings(latest, l.shownLimits, l.storageRevision))
+	return json.Marshal(mobileview.FromReadings(latest, l.shownLimits, l.feed.revision()))
 }
 
 // readLimits keeps the limits for a minute, a failed read too: then there
@@ -156,21 +155,4 @@ func (l *latestReadings) readLimits(ctx context.Context) {
 	}
 	limits := mobileview.FromSandboxLimits(state)
 	l.shownLimits = &limits
-}
-
-// readStorageVersion gives the disk breakdown a number that changes with it.
-// After a failed read the number stays, and the next reading checks again.
-func (l *latestReadings) readStorageVersion(ctx context.Context) {
-	if l.feed.storage == nil {
-		return
-	}
-	version, err := l.feed.storage.StatisticsVersion(ctx)
-	if err != nil {
-		slog.Warn("The state of the disk breakdown could not be read", "event", "resource_readings", "outcome", "partial", "error", err)
-		return
-	}
-	if l.storageRevision == 0 || version != l.storageVersion {
-		l.storageVersion = version
-		l.storageRevision++
-	}
 }

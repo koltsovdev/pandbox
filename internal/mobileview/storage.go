@@ -93,7 +93,7 @@ func storageReason(reason string) string {
 	if reason == "" || storageReasons[reason] {
 		return reason
 	}
-	if code, hold, ok := strings.Cut(reason, ":"); ok && code == storageIncludedIn && storageItemIDs[hold] {
+	if hold, ok := strings.CutPrefix(reason, storage.IncludedInPrefix); ok && storageItemIDs[hold] {
 		return reason
 	}
 	return storageUnknown

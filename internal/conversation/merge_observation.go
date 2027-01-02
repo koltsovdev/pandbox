@@ -77,7 +77,7 @@ func (r *runner) observeMergeRequest(asked MergeRequest, answer *mergerequest.Me
 // endMergeRequest tells the agent why the watch ends without a decision. In
 // the feed a merged one stays merged.
 func (r *runner) endMergeRequest(request MergeRequest, phase string, update *MessageUpdate, outcome string) error {
-	if a := request.Action; phase == mergeLost && request.UnseenFailure && a != nil && a.ReasonCode == "outcome_unconfirmed" {
+	if a := request.Action; phase == mergeLost && request.UnseenFailure && a != nil && a.ReasonCode == outcomeUnconfirmed {
 		// The chat did not take the message of a lost decision, and the next
 		// read ends the watch for its own reason. The decision can still have
 		// been carried out, and nobody was told.
