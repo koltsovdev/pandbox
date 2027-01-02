@@ -252,7 +252,7 @@ func (r *runner) missMergeRequest(asked MergeRequest) {
 		if r.mergeReadsFailed[request.Number] < mergeReadLimit {
 			return nil
 		}
-		return r.endMergeRequest(request, mergeLost, fmt.Sprintf("Pandbox stopped watching it after %d failed attempts to read it in %s. Tell the user, or call %s again later.",
+		return r.endMergeRequest(request, mergeLost, stoppedWatching(stoppedReadFailed), fmt.Sprintf("Pandbox stopped watching it after %d failed attempts to read it in %s. Tell the user, or call %s again later.",
 			mergeReadLimit, request.site(), requestMergeTool))
 	})
 }

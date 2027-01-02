@@ -87,7 +87,7 @@ func TestReadPullRequestsAndMergeCommitTogether(t *testing.T) {
 		t.Fatalf("PR=%+v", p)
 	}
 	id := time.Date(2026, 12, 27, 21, 44, 0, 123e6, time.UTC).UnixMilli()
-	if pipe := p.Pipeline; pipe == nil || pipe.URL != p.URL+"/checks" || pipe.Status != mr.StatusSuccess || pipe.ID != id || len(pipe.OptionalFailedJobs) != 1 {
+	if pipe := p.Pipeline; pipe == nil || pipe.URL != p.URL+"/checks" || pipe.Status != mr.StatusSuccess || pipe.ID != id || len(pipe.OptionalFailedJobs) != 1 || pipe.FailedJobsMore {
 		t.Fatalf("head=%+v", pipe)
 	}
 	if pipe := answers[1].Pipeline; pipe == nil || !pipe.Failed() || pipe.URL != "https://github.com/team/web/commit/merged/checks" || pipe.ID != id || len(pipe.FailedJobs) != 1 || answers[1].MergeRequest != nil {
@@ -300,7 +300,7 @@ func TestLargeCheckRollup(t *testing.T) {
 			}
 			for _, p := range []*mr.Pipeline{a[0].MergeRequest.Pipeline, a[1].Pipeline} {
 				if p == nil || p.Status != tc.want || len(p.Stages) != 1 || p.Stages[0].Status != "failed" ||
-					len(p.FailedJobs) != 1 || p.FailedJobs[0] != "Build 0" || len(p.OptionalFailedJobs) != 0 {
+					len(p.FailedJobs) != 1 || p.FailedJobs[0] != "Build 0" || len(p.OptionalFailedJobs) != 0 || !p.FailedJobsMore {
 					t.Fatalf("pipeline=%+v", p)
 				}
 			}

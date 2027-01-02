@@ -39,6 +39,8 @@ type SendRequest struct {
 	Attachments []string
 	// question is the number of the question this message answers.
 	question int64
+	// about is what it says about its card.
+	about *MessageAbout
 }
 
 // maxKeyLength bounds an idempotency key.

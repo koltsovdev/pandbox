@@ -4,9 +4,11 @@ import { MantineProvider } from "@mantine/core";
 import { act, cleanup, fireEvent, render, screen, waitFor, within, type RenderOptions } from "@testing-library/react";
 import { createRef, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
+import answers from "../../../../internal/mobileview/testdata/feed_answers.json";
 import { api, APIError } from "../../api";
 import type { Expansion } from "./HistoryCard";
 import { HistoryRowContent } from "./HistoryRow";
+import { closedOf, limit } from "../questions/questions.test.fixtures";
 import { createDrafts, QuestionsContext, type Questions } from "../questions/questionsContext";
 import { filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
 import type { HistoryEvent } from "./types";
@@ -34,7 +36,7 @@ function renderRow(row: FeedPost, pair = false, options: RenderOptions = {}, ope
   const viewport = createRef<HTMLDivElement>();
   const content = (row: FeedPost) => <MantineProvider env="test">
     <div ref={viewport}><HistoryRowContent row={row} sandbox="pair" active pair={pair} expansion={expansion}
-      agents={new Map()} viewport={viewport} /></div>
+      agents={new Map()} viewport={viewport} showOriginal={vi.fn()} /></div>
   </MantineProvider>;
   const { rerender } = render(content(row), options);
   return (next: FeedPost) => rerender(content(next));
@@ -545,4 +547,92 @@ it.each([[true, "both agents"], [false, "the agent"]])("folds the environment gu
   renderRow(post, pair, {}, [`${post.key}/environment`]);
   expect(screen.getByText(`Prepared by Pandbox for the instruction files of ${whose}.`)).toBeVisible();
   expect(document.querySelector("pre")?.textContent).toBe(guide);
+});
+
+const expected: Record<string, string> = {
+  choice: "Slow the answers down",
+  "choice-comment": "Slow the answers down | Start with new clients.",
+  yes: "Yes",
+  "no-comment": "No | Not this week.",
+  own: "Ask the clients first.",
+  "own-yes-no": "Only for admins.",
+  "merge-delete": "Merged MR 4 | into main, branch to be deleted | Thanks!",
+  "merge-keep": "Merged MR 4 | into main, branch kept",
+  close: "Closed MR 4 | Not needed.",
+  return: "Returned MR 4 | Check the tests.",
+  "return-earlier-commit": "Returned MR 4 | Check the tests.",
+  merged: "MR 4 · Merged on GitLab",
+  "merged-github": "PR 4 · Merged on GitHub",
+  closed: "MR 4 · Closed on GitLab",
+  "pipeline-success": "MR 4 · Pipeline of main passed · 1 optional job failed",
+  "pipeline-failed": "MR 4 · Pipeline of main failed · deploy:v1",
+  "no-pipeline": "MR 4 · No pipeline of main",
+  "failed-many": "MR 4 · Pipeline failed · no longer waits for you",
+  "failed-github": "PR 4 · Checks failed · no longer waits for you",
+  canceled: "MR 4 · Pipeline canceled · no longer waits for you",
+  draft: "MR 4 · It is a draft · no longer waits for you",
+  "stopped-token-cannot-read": "PR 4 · Pandbox stopped watching it",
+  "stopped-not-connected": "MR 4 · Pandbox stopped watching it",
+  "stopped-not-found": "MR 4 · Pandbox stopped watching it",
+  "stopped-read-failed": "MR 4 · Pandbox stopped watching it",
+  "stopped-decision-unknown": "MR 4 · Pandbox stopped watching it · the result of your decision is unknown",
+};
+
+it.each(answers.items)("renders the server sample $id from its fields", ({ data, visibility }) => {
+  const owner = visibility.all_of.includes("input");
+  const { card, decision, update, question_number, text, id } = data;
+  renderRow(projectFeed([{ ...room, seq: 1, type: "user.input", data: {
+    question_id: question_number, message_id: id, text, card, decision, update, from_web: owner,
+  } }])[0]);
+  const row = screen.getByRole("article", { name: owner ? "Your answer event" : "Pandbox event" });
+  expect(row).toHaveAttribute("data-kind", owner ? "owner" : "notice");
+  expect(row.querySelector(".answer-question")?.textContent).toBe(owner ? `#1${card.text}` : undefined);
+  expect(row.querySelector("button.answer-question, button.answer-update")).toBeNull();
+  const lines = row.querySelectorAll(".answer-decision > span:last-child, .answer-detail, .answer-cell .ui-markdown, .answer-update");
+  expect(Array.from(lines, line => line.textContent).join(" | ")).toBe(expected[id]);
+  expect(row.textContent).not.toContain(text);
+  expect(within(row).getByRole("button", { name: "Show original" })).toBeInTheDocument();
+});
+
+const request = { kind: "merge_request", reference: 12, host: "github" };
+const pipeline = { type: "pipeline", target_branch: "main" };
+it.each([
+  [{ status: "failed", failed_jobs: ["unit"], failed_jobs_count: 1, failed_jobs_more: true }, "failed · unit, possibly others"],
+  [{ status: "failed", failed_jobs: ["unit"], failed_jobs_count: 3 }, "failed · unit +2"],
+  [{ status: "failed", failed_jobs: ["unit"], failed_jobs_count: 10, failed_jobs_more: true }, "failed · unit +9 or more"],
+  [{ status: "success", optional_failed_count: 3, failed_jobs_more: true }, "passed · 3 or more optional jobs failed"],
+  [{ status: "manual" }, "finished with manual jobs left"],
+  [{ status: "skipped" }, "skipped"],
+  [{ status: "canceled" }, "canceled"],
+] as const)("describes checks without guessing missing jobs: %s", (fields, suffix) => {
+  renderRow(projectFeed([{ ...room, seq: 1, type: "user.input", data: {
+    question_id: 7, from_web: false, card: request, update: { ...pipeline, ...fields }, text: "Original",
+  } }])[0]);
+  const row = screen.getByRole("article", { name: "Pandbox event" });
+  expect(row.querySelector(".answer-update")?.textContent).toBe(`PR 12 · Checks of main ${suffix}`);
+});
+
+it.each([
+  { card: request }, { decision: { type: "yes" } }, { card: request, decision: { type: "unknown" } },
+  { card: request, update: { type: "unknown" } }, { card: request, update: { type: "merged" }, decision: { type: "close" } },
+])("keeps the ordinary message for incomplete or unsupported fields: %s", fields => {
+  renderRow(projectFeed([{ ...room, seq: 1, type: "user.input", data: { question_id: 7, text: "Ordinary message", ...fields } }])[0]);
+  expect(screen.getByText("Ordinary message")).toBeVisible();
+  expect(screen.queryByText("Show original")).toBeNull();
+});
+
+it("links an answer only after Questions lists its card in Answered", () => {
+  const show = vi.fn();
+  const row = projectFeed([{ ...room, conversation_id: limit.conversation_id, seq: 1, type: "user.input", data: {
+    question_id: limit.number, from_web: true, text: "Original", card: { kind: "question", text: limit.question }, decision: { type: "yes" },
+  } }])[0];
+  let list: Questions["list"] = { open: [limit], closed: [], pending: [] };
+  const rerender = renderRow(row, false, { wrapper: ({ children }) =>
+    <QuestionsContext.Provider value={{ ...emptyQuestions, list, show }}>{children}</QuestionsContext.Provider> });
+  const name = /^#17/;
+  expect(screen.queryByRole("button", { name })).toBeNull();
+  list = { open: [], closed: [closedOf(limit, { state: "answered" })], pending: [] };
+  rerender(row);
+  fireEvent.click(screen.getByRole("button", { name }));
+  expect(show).toHaveBeenCalledWith(limit.number);
 });

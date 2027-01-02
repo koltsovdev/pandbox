@@ -158,7 +158,7 @@ func (r *runner) observeDecision(m MergeRequest, seen *mergerequest.MergeRequest
 		// this path entirely. Do not infer that the request is still open.
 		r.failDecision(&m, "outcome_unconfirmed", "Pandbox lost access to GitLab. The outcome of the decision is unknown. Check the merge request in GitLab.")
 		r.replaceMergeRequest(m)
-		return r.endMergeRequest(m, mergeLost, m.siteText("Pandbox lost access to GitLab and stopped watching this merge request. The outcome of the decision is unknown."))
+		return r.endMergeRequest(m, mergeLost, stoppedWatching(stoppedDecisionUnknown), m.siteText("Pandbox lost access to GitLab and stopped watching this merge request. The outcome of the decision is unknown."))
 	}
 	failAndObserve := func(code string) error {
 		r.failDecision(&m, code, mergeFailureReasons[code])
@@ -264,7 +264,7 @@ func (r *runner) returnDeferred(m MergeRequest, seen *mergerequest.MergeRequest)
 	}
 	choice := &MergeChoice{Action: MergeReturn, SHA: a.SHA, Text: a.Text}
 	key := a.messageKey()
-	err := r.admitMergeMessage(m, key, mergeMessageFingerprint(key), mergeMessage{choice: choice,
+	err := r.admitMergeMessage(m, key, mergeMessageFingerprint(key), mergeMessage{choice: choice, earlierCommit: seen.SHA != a.SHA,
 		outcome: "returned to you: " + comment + "\nIt is still open. After the changes call " + requestMergeTool + " again.",
 		settle: func() {
 			r.finishAction(*a, AnswerExecuted, "")

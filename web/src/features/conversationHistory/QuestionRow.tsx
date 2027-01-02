@@ -19,12 +19,14 @@ function useCardRow(row: HistoryRow) {
 const notSent = ({ unconfirmed }: AnswerError) => unconfirmed ? "may not have been sent" : "was not sent";
 const inactive = <p className="question-note">This chat does not take messages now.</p>;
 
+type Props = { row: HistoryRow; active: boolean; paired?: boolean };
+
 /** A question in the feed: its state, and the way to its card on the Questions page. */
-export function QuestionRow({ row, active }: { row: HistoryRow; active: boolean }) {
-  return textField(row.event.data, "merge_url") ? <MergeRow row={row} active={active} /> : <AskedRow row={row} active={active} />;
+export function QuestionRow(props: Props) {
+  return textField(props.row.event.data, "merge_url") ? <MergeRow {...props} /> : <AskedRow {...props} />;
 }
 
-function AskedRow({ row, active }: { row: HistoryRow; active: boolean }) {
+function AskedRow({ row, active, paired }: Props) {
   const { last, target, away, error, time, show } = useCardRow(row);
   const { event } = row;
   const phase = textField(last.data, "phase") ?? "asked";
@@ -37,10 +39,10 @@ function AskedRow({ row, active }: { row: HistoryRow; active: boolean }) {
       {open && active && !away && <Button appearance="compact" onClick={() => show(target.number)}>Answer</Button>}
     </div>
     {open ? !active && inactive : <>
-      <QuestionOutcome outcome={{
+      {(!paired || phase !== "answered") && <QuestionOutcome outcome={{
         state: phase, choice: numberField(last.data, "choice"), choice_label: textField(last.data, "choice_label"),
         answer: textField(last.data, "answer"), close_reason: textField(last.data, "close_reason"),
-      }} />
+      }} />}
       {!away && <UnsentAnswer target={target} name={choice => chosenOption(Array.isArray(event.data?.options)
         ? event.data.options.map(option => ({ label: textField(option, "label") ?? "" })) : [], choice)} />}
     </>}
@@ -60,7 +62,7 @@ const mergePhases: Record<string, string> = {
   room_closed: "Closed with its chat",
 };
 
-function MergeRow({ row, active }: { row: HistoryRow; active: boolean }) {
+function MergeRow({ row, active, paired }: Props) {
   const { last, target, key, away, error, missed, time, show, waiting, undoProblem, lateUndoKey } = useCardRow(row);
   const phase = textField(last.data, "phase") ?? "";
   const open = phase === "open";
@@ -74,7 +76,7 @@ function MergeRow({ row, active }: { row: HistoryRow; active: boolean }) {
     : decision ? decision.status
     : open && away ? "Sending your decision…" : open && error ? `Your decision ${notSent(error)}` : name;
   const notice = decision ? decision.undoFailed && undoFailedMessage : waits && lateUndoKey === key && undoProblem;
-  const comment = textField(last.data, "answer") ?? textField(last.data, "close_reason");
+  const comment = (paired ? undefined : textField(last.data, "answer")) ?? textField(last.data, "close_reason");
   return <Card title={labels.request} status={status}>
     <div className="question-row">
       <a className="question-text" dir="auto" href={url} target="_blank" rel="noreferrer">{textField(last.data, "question")}</a>

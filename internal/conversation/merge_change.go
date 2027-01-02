@@ -89,8 +89,9 @@ func (r *runner) openMergeRequest(decision MergeDecision) (*MergeRequest, error)
 	}
 	if decision.Action == MergeReturn {
 		return nil, r.admitMergeMessage(*request, key, fingerprint, mergeMessage{
-			choice:  &decision.MergeChoice,
-			outcome: "returned to you: " + decision.Text + "\nIt is still open. After the changes call " + requestMergeTool + " again.",
+			choice:        &decision.MergeChoice,
+			earlierCommit: decision.SHA != "" && request.SHA != "" && decision.SHA != request.SHA,
+			outcome:       "returned to you: " + decision.Text + "\nIt is still open. After the changes call " + requestMergeTool + " again.",
 			settle: func() {
 				r.recordMergeRequest(Primary, *request, mergeReturned, decision.data())
 				r.dropMergeRequest(request.Number)

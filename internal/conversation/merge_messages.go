@@ -8,10 +8,14 @@ import (
 	"github.com/koltsovdev/pandbox/internal/mergerequest"
 )
 
+// mergeMessage is the owner's when it has a choice, and V1's otherwise: then
+// update says what outcome tells the agent.
 type mergeMessage struct {
-	choice  *MergeChoice
-	outcome string
-	settle  func()
+	choice        *MergeChoice
+	earlierCommit bool // the choice was about a previous commit
+	update        *MessageUpdate
+	outcome       string
+	settle        func()
 }
 
 // tellMergeRequest admits a message to the agent and, in the same save, what
@@ -57,7 +61,7 @@ func (r *runner) admitMergeMessage(request MergeRequest, key, fingerprint string
 		label = questionAnswerLabel
 	}
 	_, err := r.sendWithAdmission(SendRequest{To: Primary, Text: fmt.Sprintf("%s\n#%d %s → %s", label, request.Number, request.reference(), message.outcome),
-		Delivery: DeliverySteer, FromWeb: message.choice != nil, IdempotencyKey: key, question: request.Number}, fingerprint,
+		Delivery: DeliverySteer, FromWeb: message.choice != nil, IdempotencyKey: key, question: request.Number, about: message.about(request)}, fingerprint,
 		func(payload MessagePayload) (Message, error) {
 			// As for an answer: the message would fail at once.
 			if r.admissionRecoveryRequired(Primary) {

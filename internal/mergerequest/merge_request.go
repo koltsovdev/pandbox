@@ -91,6 +91,8 @@ type Pipeline struct {
 	Stages     []PipelineStage
 	// The first failed jobs. An optional one does not fail the pipeline.
 	FailedJobs, OptionalFailedJobs []string
+	// FailedJobsMore: there can be failed jobs beyond these.
+	FailedJobsMore bool
 }
 
 type PipelineStage struct{ Name, Status string }

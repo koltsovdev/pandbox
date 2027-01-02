@@ -176,6 +176,9 @@ type MessagePayload struct {
 	Outside *OutsideOrigin `bson:"outside,omitempty"`
 	// Question: the number of the question this message answers.
 	Question int64 `bson:"question,omitempty"`
+	// About: what the message says about its card, for the user.input event
+	// of its admission. A version made by an edit has none.
+	About *MessageAbout `bson:"about,omitempty"`
 }
 
 // size is the content size of a payload for the inbox bound: its text,

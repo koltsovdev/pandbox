@@ -138,7 +138,7 @@ func (r *runner) newPayload(request SendRequest, fingerprint string) (MessagePay
 		return MessagePayload{}, ErrUnconfirmed
 	}
 	return MessagePayload{ConversationID: r.conv.ID, MessageID: newMessageID(), Ref: ref, To: request.To, Delivery: request.Delivery,
-		Text: text, Files: files, FromWeb: request.FromWeb, IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint, ClientRef: request.ClientRef, Question: request.question,
+		Text: text, Files: files, FromWeb: request.FromWeb, IdempotencyKey: request.IdempotencyKey, Fingerprint: fingerprint, ClientRef: request.ClientRef, Question: request.question, About: request.about,
 		CreatedAt: r.now()}, nil
 }
 
@@ -231,6 +231,9 @@ func (r *runner) admitWith(payload MessagePayload, register func()) (Message, er
 		data["attachments"] = files
 	}
 	r.record(EventUserInput, payload.To, data)
+	if payload.About != nil {
+		r.amendEvent(func(event *Event) { event.About = payload.About })
+	}
 	if r.admissionRecoveryRequired(payload.To) {
 		// The sandbox will not start the participant: the message gets its
 		// outcome now, in the same save, instead of a wait.

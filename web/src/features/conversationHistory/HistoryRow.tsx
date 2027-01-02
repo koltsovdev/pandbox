@@ -10,6 +10,7 @@ import { DateTime } from "../../ui/DateTime";
 import { Markdown } from "../../ui/Markdown";
 import { Tooltip } from "../../ui/Tooltip";
 import { formatNumber } from "../../ui/formatNumber";
+import { AnswerBody, type Original } from "./AnswerBody";
 import { attachmentMessageBody } from "./attachmentNames";
 import { callFailed, callInput, callWords } from "./callWords";
 import { DeliveryStatus, PendingSendNotice } from "./DeliveryStatus";
@@ -267,7 +268,7 @@ function ThinkingText({ event }: { event: HistoryEvent }) {
   </>;
 }
 
-function RowContent({ row, sandbox, active, expansion, agents, pair, fullText }: PostProps & { fullText?: boolean }) {
+function RowContent({ row, sandbox, active, expansion, agents, pair, paired, fullText }: PostProps & { fullText?: boolean }) {
   const { event } = row;
   const { data } = event;
   switch (event.type) {
@@ -299,9 +300,10 @@ function RowContent({ row, sandbox, active, expansion, agents, pair, fullText }:
       </>;
     }
     case "user.question":
-      return <QuestionRow row={row} active={active} />;
+      return <QuestionRow row={row} active={active} paired={paired} />;
     case "message":
     case "user.input":
+      if (row.cell) return <AnswerBody id={row.key} expansion={expansion} cell={row.cell} conversation={event.conversation_id} paired={paired} />;
       return <MessageCard row={row} sandbox={sandbox} active={active} expansion={expansion} agents={agents} pair={pair} />;
     case "agent.process":
       return <ProcessStart row={row} expansion={expansion} pair={pair}>
@@ -356,16 +358,17 @@ function Message({ event, children }: { event: HistoryEvent; children: ReactNode
 }
 
 type PostProps = {
-  row: FeedPost; sandbox: string; active: boolean; expansion: Expansion; pair: boolean;
+  row: FeedPost; sandbox: string; active: boolean; expansion: Expansion; pair: boolean; paired?: boolean;
+  showOriginal: (original: Original) => void;
   ownerAvatar?: string; agents: ReadonlyMap<string, string>;
   viewport: RefObject<HTMLDivElement | null>;
 };
 
 export const HistoryRowContent = memo(function HistoryRowContent(props: PostProps) {
   const { row, expansion } = props;
-  const { event } = row;
+  const { event, cell } = row;
   const input = event.type === "user.input" && !isPandboxInput(event);
-  const name = author(event, props.pair, props.agents);
+  const name = cell && !cell.update ? "Your answer" : author(event, props.pair, props.agents);
   const agent = isAgentKind(event.agent) ? agentBadgeURL(event.agent) : undefined;
   const icon = input ? props.ownerAvatar : fromPandbox(event) ? undefined : agent;
   const outcome = row.outcome ?? (event.type === "agent.turn" ? event : undefined);
@@ -373,7 +376,8 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
   const showDoneLabel = done && row.hideBody && !row.thinking.length && !row.tools.length && !row.replies.length;
   const kind = row.anchored ? "anchor" : input ? "owner" : event.type.startsWith("sandbox.message") ? "messenger"
     : ["agent.text", "message", "agent.turn"].includes(event.type) ? "post" : "notice";
-  return <article className="history-row-content" data-kind={kind} aria-label={row.anchored ? `${name} activity` : `${name} event`}>
+  return <article className="history-row-content" data-kind={kind}
+    tabIndex={cell ? -1 : undefined} aria-label={row.anchored ? `${name} activity` : `${name} event`}>
     {icon ? <img className="history-avatar" src={icon} alt="" /> : <span className="history-avatar" aria-hidden="true">
       {input ? <IconUser size="65%" stroke={1.65} /> : name[0]}
     </span>}
@@ -384,6 +388,8 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
           {(!row.anchored || !row.continuation) && <DateTime value={event.at} style="time" showZone={false} seconds={false} />}
           {!row.hideBody && <DeliveryStatus row={row} />}
         </span>
+        {cell && <button type="button" className="answer-original"
+          onClick={event => props.showOriginal({ cell, button: event.currentTarget })}>Show original</button>}
       </header>
       <div ref={row.live ? growBubble : undefined} data-messenger={kind === "messenger" ? "" : undefined}
         className={done ? "history-bubble history-bubble-done" : "history-bubble"}>

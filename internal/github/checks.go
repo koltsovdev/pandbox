@@ -164,7 +164,7 @@ func (c commit) checks(link string) (*mr.Pipeline, []mr.PipelineJob, bool, error
 		return nil, nil, false, err
 	}
 	required := !more && slices.ContainsFunc(checks, func(c check) bool { return *c.IsRequired })
-	pipeline := &mr.Pipeline{URL: link}
+	pipeline := &mr.Pipeline{URL: link, FailedJobsMore: more}
 	jobs := make([]mr.PipelineJob, 0, len(checks))
 	var first, last time.Time
 	for _, node := range checks {

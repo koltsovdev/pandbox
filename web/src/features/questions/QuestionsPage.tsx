@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClosedQuestion as Closed, Session } from "../../api";
 import { Button } from "../../ui/Button";
 import type { AnswerVoice } from "./AnswerField";
@@ -21,13 +21,20 @@ const undelivered: Record<string, string> = {
   unknown: "Pandbox could not confirm that the agent read this answer.",
 };
 
-function ClosedQuestion({ question, now, session, sessionsReady, onOpen }: {
+function ClosedQuestion({ question, now, session, sessionsReady, onOpen, target }: {
+  target: boolean;
   question: Closed; now: number; session?: Session; sessionsReady: boolean; onOpen: (session: Session) => void;
 }) {
+  const card = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!target) return;
+    card.current?.focus({ preventScroll: true });
+    card.current?.scrollIntoView?.({ block: "nearest" });
+  }, [target]);
   const state = question.message_state ?? "";
   const problem = undelivered[state];
   const deleted = session ? session.status === "deleted" : sessionsReady;
-  return <article className="question-card" aria-label={question.question}>
+  return <article ref={card} tabIndex={target ? -1 : undefined} className="question-card" aria-label={question.question}>
     <div className="question-card-header">
       <Badge question={question} />
       <span className="question-place">{question.repository}</span>
@@ -48,19 +55,23 @@ export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, d
   sessions: readonly Session[]; onOpen: (session: Session) => void; voice?: AnswerVoice;
   /** False until all sandboxes are known. */
   sessionsReady?: boolean;
-  /** The number of the question to open the deck at. */
+  /** The number to open in the deck or in Answered. */
   wanted?: number;
   deletion?: DeletionOutcome;
 }) {
   const { list, available, failed, reload } = useQuestions();
-  const [view, setView] = useState<"open" | "answered">("open");
+  const [view, setView] = useState<"open" | "answered" | "target">();
+  if (!view && list) {
+    const matches = (card: { number: number }) => card.number === wanted;
+    setView(wanted && !list.open.some(matches) && list.closed.some(matches) ? "target" : "open");
+  }
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), ageTickMs);
     return () => window.clearInterval(timer);
   }, []);
   const closed = list?.closed ?? [];
-  const settling = view === "answered" && closed.some(question => question.message_state === "accepted" || question.message_state === "sending");
+  const settling = view !== "open" && closed.some(question => question.message_state === "accepted" || question.message_state === "sending");
   useEffect(() => {
     if (!settling) return;
     const timer = window.setTimeout(reload, settlePollMs);
@@ -76,7 +87,7 @@ export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, d
   </div>;
   return <div className="questions-page">
     <header className="questions-header">
-      <h1>{available && view === "answered" ? "Answered" : "Questions"}</h1>
+      <h1>{available && view && view !== "open" ? "Answered" : "Questions"}</h1>
       {list && available && <Button variant="link" className="question-link" onClick={() => setView("open")}>Open questions</Button>}
     </header>
     {failure}
@@ -84,6 +95,7 @@ export function QuestionsPage({ sessions, sessionsReady = true, wanted, voice, d
       : !available ? <p className="questions-empty">Turn on “Ask you questions” when you create a sandbox.</p>
       : closed.length ? <section className="questions-group" aria-label="Answered">
         {closed.map(question => <ClosedQuestion key={keyOf(question)} question={question} now={now} onOpen={onOpen}
+          target={view === "target" && question.number === wanted}
           session={sessions.find(session => session.id === question.session_id)} sessionsReady={sessionsReady} />)}
       </section>
       : <p className="questions-empty">No answered questions yet.</p>}

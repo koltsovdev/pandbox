@@ -128,7 +128,16 @@ func (e Event) historyWire() WireEvent {
 			data["items"] = items
 		}
 	}
-	e.Data, e.FileExport = data, nil
+	if e.Type == EventUserInput && e.About != nil {
+		data["card"] = e.About.Card
+		if e.About.Decision != nil {
+			data["decision"] = e.About.Decision
+		}
+		if e.About.Update != nil {
+			data["update"] = e.About.Update
+		}
+	}
+	e.Data, e.FileExport, e.About = data, nil, nil
 	return WireEvent{ConversationID: e.ConversationID, Event: e}
 }
 

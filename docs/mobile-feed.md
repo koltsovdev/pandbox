@@ -128,6 +128,25 @@ denotes Pandbox. The phase and this message are saved together, but page boundar
 can separate them. Reports after a merge leave the card merged. Never invent a second card or
 a message for a phase that lacks one.
 
+### What a reply or report says
+
+`data.text` is what the agent reads. Never take it apart. A message with `question_number` can carry
+`data.card` and exactly one of `data.decision` (the owner's reply) and `data.update` (the Pandbox report).
+They are saved with the message and do not change when the card does.
+
+* `card` names the question, or the merge request with its `host`, `reference` and `url`. `text` can be
+  absent when Pandbox lost access before it read the title.
+* `decision.comment` is the whole comment, or the whole answer when `type` is `own`.
+* `source_branch` of a merge is what the owner asked for, not what became of the branch.
+* With `failed_jobs_more` both counts mean "at least", so do not show an exact remainder. An absent
+  count means zero only without this flag.
+* `reason_code` of `decision_unknown` means access was lost after the owner's decision was sent.
+  Say that its outcome is unknown.
+
+Show the message by its text when the three fields are absent or `type` is unfamiliar. They are absent
+on messages stored before the server wrote them and on a message whose text was edited.
+`feed_answers.json` holds one message of every kind.
+
 Defer only the Pandbox `ask_user`, `close_question` and `request_merge` tool rows until their
 result is known. A successful card operation is represented by the card alone. A refused call
 remains a visible tool with its result. Use the known tool names and structured outcome or the

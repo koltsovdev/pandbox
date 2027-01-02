@@ -391,7 +391,8 @@ func (r *runner) admitQuestionAnswer(request AnswerRequest, question *Question, 
 		label = question.Options[request.Choice-1].Label
 	}
 	return r.sendWithAdmission(SendRequest{To: Primary, Text: answerText(*question, request.Choice, label, request.Text), Delivery: DeliverySteer,
-		FromWeb: true, IdempotencyKey: request.IdempotencyKey, question: request.Number}, request.fingerprint(),
+		FromWeb: true, IdempotencyKey: request.IdempotencyKey, question: request.Number,
+		about: question.aboutAnswer(request.Choice, label, request.Text)}, request.fingerprint(),
 		func(payload MessagePayload) (Message, error) {
 			// A sandbox that waits for its recovery fails the message at
 			// once: the question stays open for a later answer.

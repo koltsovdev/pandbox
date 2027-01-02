@@ -1,3 +1,4 @@
+import { answerCell, type AnswerCell } from "./answerCell";
 import { buildHistoryRows, historySource, isRestart, questionNumber, textField, toolDetails, type HistoryRow } from "./rows";
 import type { HistorySource } from "./messageFilterCategories";
 import { inheritedRoots } from "./historyAnchors";
@@ -7,6 +8,7 @@ import type { HistoryAnchor, HistoryEvent, HistoryPageEdges } from "./types";
 
 export type FeedPost = HistoryRow & {
   seq: number;
+  cell?: AnswerCell;
   anchored?: boolean;
   continuation?: boolean;
   hideBody?: boolean;
@@ -106,7 +108,7 @@ function isRenderable(event: HistoryEvent) {
 }
 
 function postFor(row: HistoryRow): FeedPost {
-  return { ...row, seq: row.event.seq, tools: [], thinking: [], replies: [] };
+  return { ...row, seq: row.event.seq, cell: answerCell(row), tools: [], thinking: [], replies: [] };
 }
 
 // A turn that has started and not ended. Its next call goes to the bubble of
@@ -242,11 +244,12 @@ function showWork(participants: ReturnType<typeof followParticipants>, placed: R
 
 // The card of a question stands for the calls that asked and closed it. A call
 // that was refused has no card, so it stays.
-function hideQuestionCalls(posts: Iterable<FeedPost>, roots: Map<number | string, FeedPost>) {
-  const questions = new Set<number>();
+function hideQuestionCalls(posts: Iterable<FeedPost>, roots: Map<number | string, FeedPost>,
+  participants: ReturnType<typeof followParticipants>) {
+  const questions = new Map<number, HistoryEvent>();
   for (const { event } of posts) {
     const question = event.type === "user.question" ? questionNumber(event.data) : undefined;
-    if (question !== undefined) questions.add(question);
+    if (question !== undefined) questions.set(question, event);
   }
   if (!questions.size) return;
   const shown = (post: FeedPost) => {
@@ -254,7 +257,12 @@ function hideQuestionCalls(posts: Iterable<FeedPost>, roots: Map<number | string
     if (!/(?:^|\W|_)(?:ask_user|close_question|request_merge)$/.test(textField(data, "name") ?? "")) return false;
     // TestTheFeedKnowsTheCallsOfItsCards keeps V1 to these phrases.
     const number = /^(?:Question #(\d+) is (?:open|closed)\.|Merge request (?:!\d+ is )?#(\d+)(?:\.| is not watched))/.exec(textField(data, "output") ?? "")?.slice(1).find(Boolean);
-    return number !== undefined && questions.has(Number(number));
+    const card = number === undefined ? undefined : questions.get(Number(number));
+    if (!card) return false;
+    // If the call's bubble disappears, Thinking follows its card.
+    const turn = participants.get(post.event.role)?.turn;
+    if (turn && turn.id === post.event.turn_id && card.seq > turn.after.seq) turn.after = card;
+    return true;
   };
   for (const [id, post] of roots) {
     if (!post.anchored) {
@@ -375,7 +383,7 @@ export function projectFeed(events: HistoryEvent[], anchors: HistoryAnchor[] = [
     roots.set(seq, post);
   }
   const participants = followParticipants(events, tools, placed);
-  hideQuestionCalls(rows.values(), roots);
+  hideQuestionCalls(rows.values(), roots, participants);
   if (live) showWork(participants, placed, roots, live === "reconnecting");
   return Array.from(roots.values()).sort((a, b) => a.seq - b.seq);
 }
@@ -396,4 +404,12 @@ export function filterFeed(roots: FeedPost[], hidden: ReadonlySet<HistorySource>
         thinking.length === post.thinking.length && replies.length === post.replies.length) return [post];
     return [{ ...post, hideBody, tools, thinking, replies, outcome, live }];
   });
+}
+
+export function answersQuestion(question: FeedPost, answer: FeedPost) {
+  if (!answer.cell || answer.cell.update || answer.hideBody || question.event.conversation_id !== answer.event.conversation_id ||
+      questionNumber(question.event.data) !== answer.cell.number) return false;
+  const last = question.updates.at(-1) ?? question.event;
+  const message = textField(last.data, "message_id");
+  return !message || message === textField(answer.event.data, "message_id");
 }

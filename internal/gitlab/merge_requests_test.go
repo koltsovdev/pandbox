@@ -116,6 +116,27 @@ func TestReadMergeRequestsAsksForAllAtOnce(t *testing.T) {
 	}
 }
 
+// GitLab is asked for ten failed jobs, so ten can be all or only the first.
+func TestFailedJobsMayBeCut(t *testing.T) {
+	if !strings.Contains(pipelineFields, fmt.Sprintf("jobs(statuses: [FAILED], retried: false, first: %d)", failedJobLimit)) {
+		t.Fatal("the query asks for another number of failed jobs")
+	}
+	for failed, more := range map[int]bool{0: false, failedJobLimit - 1: false, failedJobLimit: true} {
+		var node pipelineNode
+		for index := range failed {
+			node.Jobs.Nodes = append(node.Jobs.Nodes, struct {
+				Name         string `json:"name"`
+				AllowFailure bool   `json:"allowFailure"`
+			}{fmt.Sprint("job ", index), index%2 == 1})
+		}
+		client := mergeRequestClient(t, func(http.ResponseWriter, *http.Request, string) {})
+		got := client.pipeline(&node)
+		if len(got.FailedJobs)+len(got.OptionalFailedJobs) != failed || got.FailedJobsMore != more {
+			t.Errorf("%d failed jobs = %+v", failed, got)
+		}
+	}
+}
+
 func TestReadMergeRequestsSplitsLongLists(t *testing.T) {
 	var sizes []int
 	client := mergeRequestClient(t, func(w http.ResponseWriter, _ *http.Request, body string) {

@@ -521,6 +521,9 @@ type FeedMessageData struct {
 	Outside     *Outside     `json:"outside,omitempty"`
 	// A Questions reply or an automatic report about a merge request.
 	QuestionNumber int64 `json:"question_number,omitempty"`
+	// What that reply or report says: card with one of decision and update.
+	// Absent on messages stored before and after an edit of the text.
+	*conversation.MessageAbout
 	// For text_composed, Text holds only reliably separated user text.
 	Incomplete *Incomplete `json:"incomplete,omitempty"`
 	ClientRef  string      `json:"client_ref,omitempty"`

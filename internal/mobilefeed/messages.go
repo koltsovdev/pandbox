@@ -99,6 +99,10 @@ func (r *read) resolveMessage(id string) (*v.FeedItem, error) {
 			}
 		}
 	}
+	if edit == nil {
+		// An edited text may say something else than the decision it replaced.
+		m.MessageAbout = first.About
+	}
 	m.Text, m.Attachments, m.Incomplete = messageText(content)
 	if m.Incomplete != nil && m.Text == "" {
 		i.FallbackText = "Message text unavailable. See the attached file."
