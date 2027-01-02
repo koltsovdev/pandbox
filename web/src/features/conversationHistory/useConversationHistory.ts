@@ -1,5 +1,5 @@
 import { streamDisconnected } from "../../browserPerformance";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { useProtectedRead } from "../auth/useProtectedRead";
 import { failFeedHistory, markFeedHistory } from "./feedOpenTiming";
@@ -19,6 +19,11 @@ type History = {
 
 type HistoryState = {
   history?: History;
+  /** The unread message these pages were opened at. Unset when they were opened at the end. */
+  openedAt?: number;
+  /** The pages end before the published end: newer ones load on demand, and nothing is streamed yet. */
+  newer?: boolean;
+  loadingNewer?: boolean;
   initialError?: boolean;
   forwardError?: boolean;
   olderFailures?: number;
@@ -29,7 +34,7 @@ type HistoryState = {
   latestMessage?: number;
 };
 
-const noActions = { retryForward: () => {}, loadOlder: () => {} };
+const noActions = { retryForward: () => {}, loadOlder: () => {}, loadNewer: () => {}, open: async (_from?: number): Promise<boolean | undefined> => undefined };
 
 export function mergePage(previous: History | undefined, page: HistoryPage, older: boolean): History {
   const floor = Math.max(previous?.floor ?? 0, page.floor);
@@ -92,11 +97,21 @@ export function mergePage(previous: History | undefined, page: HistoryPage, olde
   };
 }
 
-export function useConversationHistory(id: string | undefined, live: boolean) {
+/** The first page of a chat opened at a message: older pages are read before it, newer ones after it. */
+export function openPage(page: HistoryPage): History {
+  const history = mergePage(undefined, page, false);
+  const before = page.events[0].seq;
+  return { ...history, pages: 1, before, older: before > page.floor + 1 };
+}
+
+/** `firstUnread` is taken once, when the conversation opens. */
+export function useConversationHistory(id: string | undefined, live: boolean, firstUnread?: number) {
   const [selected, setSelected] = useState<{ id?: string; state: HistoryState }>({ state: {} });
   const [attempt, setAttempt] = useState(0);
   const actions = useRef(noActions);
-  const checkpoint = useRef<{ id?: string; lastPage?: History; confirmedThrough: number }>({ confirmedThrough: 0 });
+  const checkpoint = useRef<{ id?: string; lastPage?: History; confirmedThrough: number; newer?: boolean }>({ confirmedThrough: 0 });
+  const target = useRef(firstUnread);
+  useLayoutEffect(() => { target.current = firstUnread; });
 
   useProtectedRead(() => {
     if (!id) return;
@@ -114,56 +129,88 @@ export function useConversationHistory(id: string | undefined, live: boolean) {
     let forwardInFlight = false;
     let forwardPending = false;
     let olderInFlight = false;
+    let newerInFlight = false;
+    // Opening the chat at another place replaces its pages. An answer to a
+    // request for the earlier ones would leave a gap between them.
+    let opening = 0;
 
-    function accept(page: HistoryPage, older: boolean) {
-      const lastMessage = older ? undefined : page.events.filter(event =>
+    function accept(page: HistoryPage, kind: "older" | "newer" | "live") {
+      const lastMessage = kind === "live" ? page.events.filter(event =>
         event.type === "user.input" || event.type === "agent.text" ||
-        event.type === "message" || event.type === "sandbox.message").at(-1);
-      const merged = mergePage(history, page, older);
+        event.type === "message" || event.type === "sandbox.message").at(-1) : undefined;
+      const merged = mergePage(history, page, kind === "older");
       history = current.lastPage = merged;
       setState(previous => ({ ...previous, history: merged, latestMessage: lastMessage?.seq ?? previous.latestMessage }));
     }
 
     async function fetchForward() {
       forwardPending = true;
-      if (forwardInFlight || signal.aborted) return;
+      if (forwardInFlight || signal.aborted || current.newer) return;
+      const mine = opening;
       forwardInFlight = true;
       try {
         while (forwardPending) {
           forwardPending = false;
           const page = await api.conversationEventsPage(conversationID, { after: published }, signal);
-          if (signal.aborted) return;
-          accept(page, false);
+          if (signal.aborted || mine !== opening) return;
+          accept(page, "live");
           published = current.confirmedThrough = page.next_after;
           forwardPending ||= page.has_more;
         }
         setState(previous => ({ ...previous, forwardError: false }));
       } catch {
-        if (!signal.aborted) setState(previous => ({ ...previous, forwardError: true }));
+        if (!signal.aborted && mine === opening) setState(previous => ({ ...previous, forwardError: true }));
       } finally {
-        forwardInFlight = false;
+        if (mine === opening) forwardInFlight = false;
+      }
+    }
+
+    // One page towards the end. The stream starts only from the published end.
+    async function loadNewer() {
+      if (!current.newer || newerInFlight || signal.aborted) return;
+      const mine = opening;
+      newerInFlight = true;
+      setState(previous => ({ ...previous, loadingNewer: true, forwardError: false }));
+      try {
+        const page = await api.conversationEventsPage(conversationID, { after: published }, signal);
+        if (signal.aborted || mine !== opening) return;
+        published = current.confirmedThrough = page.next_after;
+        current.newer = page.has_more;
+        accept(page, "newer");
+        setState(previous => ({ ...previous, newer: page.has_more }));
+        if (!page.has_more) connect();
+      } catch {
+        if (!signal.aborted && mine === opening) setState(previous => ({ ...previous, forwardError: true }));
+      } finally {
+        if (mine === opening) {
+          newerInFlight = false;
+          if (!signal.aborted) setState(previous => ({ ...previous, loadingNewer: false }));
+        }
       }
     }
 
     async function loadOlder() {
       if (!history?.older || signal.aborted || olderInFlight) return;
+      const mine = opening;
       olderInFlight = true;
       setState(previous => ({ ...previous, loadingOlder: true }));
       try {
         const page = await api.conversationEventsPage(conversationID, { before: history.before }, signal);
-        if (signal.aborted) return;
-        accept(page, true);
+        if (signal.aborted || mine !== opening) return;
+        accept(page, "older");
         setState(previous => ({ ...previous, olderFailures: 0 }));
       } catch {
-        if (!signal.aborted) setState(previous => ({ ...previous, olderFailures: (previous.olderFailures ?? 0) + 1 }));
+        if (!signal.aborted && mine === opening) setState(previous => ({ ...previous, olderFailures: (previous.olderFailures ?? 0) + 1 }));
       } finally {
-        olderInFlight = false;
-        if (!signal.aborted) setState(previous => ({ ...previous, loadingOlder: false }));
+        if (mine === opening) {
+          olderInFlight = false;
+          if (!signal.aborted) setState(previous => ({ ...previous, loadingOlder: false }));
+        }
       }
     }
 
     function connect() {
-      if (!live || signal.aborted || ended) return;
+      if (!live || signal.aborted || ended || current.newer) return;
       source?.close();
       const stream = new EventSource(`/v1/conversations/${encodeURIComponent(conversationID)}/events?after=${published}`);
       source = stream;
@@ -187,18 +234,56 @@ export function useConversationHistory(id: string | undefined, live: boolean) {
       });
     }
 
+    function dropRequests() {
+      opening++;
+      forwardInFlight = olderInFlight = newerInFlight = false;
+    }
+
+    // Replaces the loaded pages with one that starts at the message, or with the last one.
+    async function load(from?: number) {
+      const mine = ++opening;
+      let page = await api.conversationEventsPage(conversationID, from ? { after: from - 1 } : undefined, signal);
+      // The message may have left the history since the list named it.
+      const found = Boolean(from && page.events.length);
+      if (from && !found && !signal.aborted && mine === opening) page = await api.conversationEventsPage(conversationID, undefined, signal);
+      if (signal.aborted || mine !== opening) return false;
+      dropRequests();
+      published = current.confirmedThrough = found ? page.next_after : page.published_through;
+      current.newer = found && page.has_more;
+      const opened = history = current.lastPage = found ? openPage(page) : mergePage(undefined, page, true);
+      setState(previous => ({ connections: previous.connections, latestMessage: previous.latestMessage,
+        history: opened, openedAt: found ? from : undefined, newer: current.newer }));
+      return true;
+    }
+
+    async function open(from?: number) {
+      const mine = opening + 1;
+      try {
+        if (!await load(from)) return undefined;
+        source?.close();
+        source = undefined;
+        connect();
+        return true;
+      } catch {
+        if (signal.aborted || mine !== opening) return undefined;
+        // The earlier pages stay. What was on its way for them was dropped.
+        dropRequests();
+        setState(previous => ({ ...previous, loadingOlder: false, loadingNewer: false }));
+        if (source) void fetchForward();
+        return false;
+      }
+    }
+
     async function start() {
       try {
         if (history) {
-          setState(previous => ({ ...previous, history, reconnecting: live, forwardError: false, streamClosed: false }));
+          setState(previous => ({ ...previous, history, loadingOlder: false, loadingNewer: false,
+            reconnecting: live && !current.newer, forwardError: false, streamClosed: false }));
           connect();
           return;
         }
         markFeedHistory(conversationID, "history_request_ms");
-        const page = await api.conversationEventsPage(conversationID, undefined, signal);
-        if (signal.aborted) return;
-        published = current.confirmedThrough = page.published_through;
-        accept(page, true);
+        if (!await load(target.current)) return;
         markFeedHistory(conversationID, "history_ms");
         connect();
       } catch {
@@ -209,9 +294,10 @@ export function useConversationHistory(id: string | undefined, live: boolean) {
     }
 
     actions.current = {
-      loadOlder,
+      loadOlder, loadNewer, open,
       retryForward: () => {
-        if (!live) return;
+        if (current.newer) void loadNewer();
+        if (!live || current.newer) return;
         if (source?.readyState === EventSource.CLOSED) connect();
         void fetchForward();
       },
@@ -233,5 +319,8 @@ export function useConversationHistory(id: string | undefined, live: boolean) {
     },
     retryForward: useCallback(() => actions.current.retryForward(), []),
     loadOlder: useCallback(() => actions.current.loadOlder(), []),
+    loadNewer: useCallback(() => actions.current.loadNewer(), []),
+    /** Opens the conversation at a message, or at its end. False: it could not be loaded. Undefined: a later call took its place. */
+    open: useCallback((from?: number) => actions.current.open(from), []),
   };
 }

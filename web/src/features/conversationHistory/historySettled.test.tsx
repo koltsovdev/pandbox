@@ -65,7 +65,7 @@ it("names why the earlier-history control is shown or hidden in the feed's order
 it("keeps connection events and one history record through a series of live forward pages", async () => {
   let history = mergePage(undefined, page([event(1), event(2)]), true);
   const feed = () => <ConversationFeed active sandbox={sandbox} conversationID={conversation}
-    state={{ history, loadingOlder: false, loadOlder: vi.fn(), retryForward: vi.fn(), retryInitial: vi.fn() }}
+    state={{ history, loadingOlder: false, loadOlder: vi.fn(), loadNewer: vi.fn(), open: vi.fn(), retryForward: vi.fn(), retryInitial: vi.fn() }}
     hidden={new Set()} composerOverlay={null} />;
   // jsdom has no layout: the viewport has its size before the feed mounts.
   vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {

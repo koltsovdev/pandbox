@@ -20,7 +20,7 @@ export function mergeSessionProjection(existing: Session | undefined, incoming: 
   if (incoming.conversation_activity === undefined && existing.conversation_activity !== undefined) {
     incoming = {
       ...incoming, service_controlled: existing.service_controlled,
-      asks_questions: existing.asks_questions, open_questions: existing.open_questions, unread: existing.unread,
+      asks_questions: existing.asks_questions, open_questions: existing.open_questions, unread: existing.unread, first_unread_seq: existing.first_unread_seq,
       conversation_activity: existing.conversation_activity, execution_observation: existing.execution_observation,
     };
   }

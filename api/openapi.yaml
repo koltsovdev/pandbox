@@ -526,7 +526,10 @@ paths:
         agent count one each. It is 1 to 100, and 100 means more than 99; it is never 0. The field is absent when nothing is
         unread, when the sandbox has no such conversation, or when the server cannot count: the index for it is still
         being built or has another definition. A client then shows no number. Messages from before the server's first start with these counts
-        are read. A count the server could not read in time keeps its previous value and follows in a later upsert.
+        are read. first_unread_seq is the seq of the first message that unread counts. It is present exactly when unread
+        is, comes from the same read, and may change while unread stays 100. A count the server could not read in time
+        keeps the previous unread and first_unread_seq together unless the current conversation has changed,
+        and follows in a later upsert. Older servers omit first_unread_seq.
         PUT /v1/conversations/{id}/read moves the read place.
         service_controlled is present only when true. It identifies a sandbox whose latest visible
         conversation is managed by a program, even after that conversation ends.
@@ -621,7 +624,9 @@ paths:
         /v1/questions on subscription, on every conversation_list upsert and when these numbers change, including
         when a session with open questions disappears. Each session card may carry unread, as the
         browser's session resource does: 1 to 100, 100 for more than 99, absent for the same
-        reasons, and then no number is shown. Only the card has it, GET /v1/sessions and /v1/sessions/{id} do not. A
+        reasons, and then no number is shown. first_unread_seq beside it is the seq of the first message
+        it counts: both are present or neither is, and older servers omit it. It may change
+        while unread stays 100. Only the card has the two, GET /v1/sessions and /v1/sessions/{id} do not. A
         session card is id, display_title (always present, as in MobileSession),
         title and title_truncated (512 bytes), can_rename (absent means false), status,
         launch_mode, session_mode, session_integration (api, mattermost, telegram, none or
@@ -4004,10 +4009,12 @@ paths:
       operationId: readMobileFeed
       security: [{ mobileBearer: [] }]
       description: >-
-        Device only. Read the newest page with no query, or supply exactly one of before, around_question and
-        after. Pages cover origins in ascending sequence and include later facts through the read boundary.
+        Device only. Read the newest page with no query, or supply exactly one of before, around_question,
+        around_seq and after. Pages cover origins in ascending sequence and include later facts through the read boundary.
         An around_question read uses the conversation-local Questions number, including for a merge request.
-        It always includes the card on success. Keep its interval separate until it touches or overlaps the
+        It always includes the card on success. An around_seq read covers that sequence, such as first_unread_seq of a
+        session card, with a few rows before it and the rest of the page after it; a row that begins there is always
+        included, however large. Keep the interval of either separate until it touches or overlaps the
         live tail. Use after to fill the gap toward the tail. Only a tail starts the live changes cursor.
         See docs/mobile-feed.md for joining intervals and handling retention. Maximum 4 MiB of encoded JSON.
       parameters:
@@ -4019,6 +4026,13 @@ paths:
         - name: around_question
           in: query
           description: Positive question number within this conversation, including a closed or historical card.
+          schema: { type: integer, format: int64, minimum: 1 }
+        - name: around_seq
+          in: query
+          description: >-
+            Journal sequence to read around, whether a row begins there or not. At or below the floor the page starts
+            at the earliest retained sequence. Above the published events it answers 400 invalid_request. Send it
+            only when mobile_access has feed_around_seq; older servers answer 400 to it.
           schema: { type: integer, format: int64, minimum: 1 }
         - name: after
           in: query
@@ -4247,12 +4261,12 @@ paths:
       description: >-
         Records that the owner has read the conversation, open or closed, through a journal sequence, that one
         included. The place is the owner's, shared by every browser and device, and only moves forward: a sequence
-        at or below the saved one answers 204 and changes nothing. A move changes unread in the workspace stream
+        at or below the saved one answers 204 and changes nothing. A move changes unread and first_unread_seq in the workspace stream
         shortly after, and neither the conversation nor its activity time. A sequence above the published events
-        answers 400 invalid_read_position. Send the sequence of the end that was shown. In a browser it is
-        published_through of the first latest history page, or next_after once the pages after it are loaded with
-        has_more false. On a device it is through of the feed's tail, or of its changes once all of them are applied
-        with more false: through of a partial answer already names the end of the journal, which is not shown yet.
+        answers 400 invalid_read_position. A message is read once its end has been on the screen: send the seq of
+        the last such message among those unread counts, on a device the origin_seq of its feed item. The place of
+        the end of the journal is accepted too, as clients already installed send it. For them, through of a partial
+        answer of the feed already names the end of the journal, which is not shown yet.
         A service token is refused. On 503 the place may be saved; sending it again is safe.
       parameters: [{ $ref: "#/components/parameters/ResourceID" }]
       requestBody:
@@ -7142,7 +7156,7 @@ components:
         mobile_access:
           type: object
           additionalProperties: false
-          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, preparation_queue, resource_limits, resource_usage, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread]
+          required: [account_settings, api_connection_edit, service_token_revoke, messenger_settings, preparation_queue, resource_limits, resource_usage, available, two_step_login, question_undo, merge_undo, sandbox_details, checked_deletion, component_refresh, environment_connections, environment_create, environment_edit, environment_delete, integration_edit, integration_icons, integration_status, two_factor_status, unread, feed_around_seq]
           description: >-
             Whether mobile access works on this server at all. When available is false, sign-in and every
             request carrying a mobile token answer 403 mobile_unavailable; an issued token stays valid and
@@ -7208,6 +7222,7 @@ components:
                 connectGitHub, connectGitLab, connectClaude, setClaudeContextSettings, disconnectIntegration,
                 uploadIntegrationIcon and resetIntegrationIcon accept a device. connectOpenAI and the Codex sign-in stay
                 in the browser. Older servers omit this flag.
+            feed_around_seq: { type: boolean, description: "readMobileFeed takes around_seq. Older servers omit this flag." }
             integration_icons: { type: boolean, description: "listIntegrationIcons, getOwnerAvatar and getPrivateIntegrationIcon answer a device, and the workspace stream carries settings with id icons. Older servers omit this flag." }
             integration_status: { type: boolean, description: "getIntegrationStatus answers a device, and the workspace stream carries settings with id integrations. Older servers omit this flag." }
             two_factor_status: { type: boolean, description: "getMobileSession carries two_factor, and the workspace stream carries settings with id account. Older servers omit this flag." }

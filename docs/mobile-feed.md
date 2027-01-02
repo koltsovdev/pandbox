@@ -16,6 +16,7 @@ Read the conversation itself separately for status and participants.
 | `/feed` | Start at the newest retained entries | `FeedPage` with `changes`, even when empty |
 | `/feed?before=…` | Continue toward older origins | `FeedPage` or `FeedReset` |
 | `/feed?around_question=6` | Jump to the card numbered 6 in this conversation | `FeedPage` containing `q:6` |
+| `/feed?around_seq=4218` | Jump to a place in the journal, such as the first unread message | `FeedPage` whose range has 4218 |
 | `/feed?after=…` | Fill a gap toward newer origins after a jump | `FeedPage` or `FeedReset` |
 | `/feed/changes?after=…&open=t:17,t:32` | Continue live changes and check visible open tools | `FeedChanges` or `FeedReset` |
 | `/feed/tools/17?rev=22` | Read the stored display input and output on expansion | `FeedToolDetail` |
@@ -149,9 +150,19 @@ Ordinary tools appear as soon as they start.
 ### Joining a jump to live history
 
 A jump is one bounded lookup and page read, with the target included before spending remaining
-space on neighbors. It may contain the target alone. If the first interval is already loaded,
-returning from its Questions card can just restore the scroll position. Otherwise maintain one
-additional interval for the jump. A different distant jump replaces that interval.
+space on neighbors. It may contain the target alone.
+
+`around_seq` takes any published sequence, for example `first_unread_seq` of a session card. The page
+covers it even if no row begins there, as with the result of a tool: the row of that tool belongs to
+its start, which may be on an older page. Up to five rows before the place are included, in at most a
+quarter of the space the target leaves, and the rest of the page goes to the rows after it. A place at
+or below `floor` is removed: the page then starts at the earliest retained sequence. One above the
+published events is refused with 400 `invalid_request`. Send it only to a server whose `mobile_access`
+has `feed_around_seq`. Older ones refuse the parameter.
+
+If the first interval is already loaded, returning from its Questions card can just restore the
+scroll position. Otherwise maintain one additional interval for the jump. A different distant jump
+replaces that interval.
 
 Compare **range boundaries**, including gaps between pages with no visible items. While the
 jump interval's high end plus one is below the tail's low end, show a load control between them.

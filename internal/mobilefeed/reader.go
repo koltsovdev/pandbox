@@ -23,6 +23,7 @@ type Reader struct {
 type Query struct {
 	Before, After        string
 	AroundQuestion       int64
+	AroundSeq            uint64
 	Changes              bool
 	Open                 []string
 	ToolOrigin, Revision uint64
@@ -128,7 +129,10 @@ func (r *read) answer(q Query) (any, error) {
 		return r.detail(q)
 	}
 	if q.AroundQuestion != 0 {
-		return r.around(q.AroundQuestion)
+		return r.aroundQuestion(q.AroundQuestion)
+	}
+	if q.AroundSeq != 0 {
+		return r.aroundSeq(q.AroundSeq)
 	}
 	purpose, value := "tail", ""
 	switch {

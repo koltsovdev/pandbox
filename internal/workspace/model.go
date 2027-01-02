@@ -48,10 +48,14 @@ type SessionConversation struct {
 	AsksQuestions bool
 	OpenQuestions []int64
 	// Unread counts the messages the owner has not read in the conversation
-	// the sandbox's chat opens, up to conversation.UnreadLimit. UnreadUnknown:
-	// the count was not read, and the previous one stays.
-	Unread        int
-	UnreadUnknown bool
+	// the sandbox's chat opens, up to conversation.UnreadLimit, and
+	// FirstUnreadSeq is the sequence of the first of them, 0 without one.
+	// UnreadUnknown keeps the previous pair unless the current conversation
+	// changed. UnreadConversationID is empty if the lookup itself failed.
+	UnreadConversationID string
+	Unread               int
+	FirstUnreadSeq       uint64
+	UnreadUnknown        bool
 }
 
 type ConversationActivity struct {
@@ -142,6 +146,7 @@ type Session struct {
 	AsksQuestions          bool                               `json:"asks_questions,omitempty"`
 	OpenQuestions          []int64                            `json:"open_questions,omitempty"`
 	Unread                 int                                `json:"unread,omitempty"`
+	FirstUnreadSeq         uint64                             `json:"first_unread_seq,omitempty"`
 	Recap                  *recap.Record                      `json:"recap,omitempty"`
 	RecapEnabled           *bool                              `json:"recap_enabled,omitempty"`
 	RecapSettingRevision   int64                              `json:"recap_setting_revision,omitempty"`
@@ -178,9 +183,9 @@ type Session struct {
 
 	// Retain the input for rebinding on an independent conversation delta.
 	executionObservation *appRuntime.ExecutionObservation
-	// unreadUnknown: Unread is an earlier count, the last one was not read
-	// (unread.go).
-	unreadUnknown bool
+	// Keep a previous count only for the conversation it belongs to.
+	unreadConversationID string
+	unreadUnknown        bool
 	// mobile is the stored part of the session's mobile card.
 	mobile *mobileview.SessionBase
 }

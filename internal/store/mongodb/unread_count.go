@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/koltsovdev/pandbox/internal/conversation"
@@ -17,6 +19,14 @@ import (
 // class is unicode.IsSpace.
 const visibleText = `[^\s\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}]`
 
+// unreadMessages are how many messages of a conversation are unread, up to
+// conversation.UnreadLimit, and the sequence of the first one. Both come from
+// one read and are zero together.
+type unreadMessages struct {
+	Count int
+	First uint64
+}
+
 // applyUnread adds the unread count of each sandbox's current conversation.
 // The list does not wait for it to work: a failure marks the counts unknown
 // and is logged once until a count works again.
@@ -25,31 +35,32 @@ func (s *Store) applyUnread(ctx context.Context, ownerID string, ids []string, r
 	if from == nil || !s.unreadReady.Load() {
 		return
 	}
-	counts, err := s.unreadOf(ctx, ownerID, ids, *from)
+	current, err := s.currentConversations(ctx, ownerID, ids)
+	var counts map[string]unreadMessages
+	if err == nil && len(current) > 0 {
+		counts, err = s.unreadOf(ctx, slices.Collect(maps.Values(current)), *from)
+	}
 	if err == nil {
 		s.unreadFailed.Store(false)
 	} else if !errors.Is(err, context.Canceled) && !s.unreadFailed.Swap(true) {
-		slog.Warn("Unread counts not read; the session list keeps the previous ones", "event", "unread_count_failed", "error", err)
+		slog.Warn("Unread counts not read", "event", "unread_count_failed", "error", err)
 	}
 	for _, id := range ids {
 		if metadata, ok := result[id]; ok {
-			metadata.Unread, metadata.UnreadUnknown = counts[id], err != nil
+			conversationID, found := current[id]
+			metadata.UnreadConversationID = conversationID
+			count := counts[conversationID]
+			metadata.Unread, metadata.FirstUnreadSeq = count.Count, count.First
+			// A successful lookup with no current conversation means zero,
+			// even if counting other conversations failed.
+			metadata.UnreadUnknown = err != nil && (current == nil || found)
 			result[id] = metadata
 		}
 	}
 }
 
-// unreadOf counts the unread messages of the sandboxes' current
-// conversations: the ones their chats open.
-func (s *Store) unreadOf(ctx context.Context, ownerID string, ids []string, from time.Time) (map[string]int, error) {
-	current, err := s.currentConversations(ctx, ownerID, ids)
-	if err != nil || len(current) == 0 {
-		return nil, err
-	}
-	conversations := make([]string, 0, len(current))
-	for id := range current {
-		conversations = append(conversations, id)
-	}
+// unreadOf counts unread messages by conversation ID.
+func (s *Store) unreadOf(ctx context.Context, conversations []string, from time.Time) (map[string]unreadMessages, error) {
 	cursor, err := s.database.Collection(ConversationsCollection).Aggregate(ctx, unreadPipeline(conversations, from))
 	if err != nil {
 		return nil, err
@@ -57,19 +68,20 @@ func (s *Store) unreadOf(ctx context.Context, ownerID string, ids []string, from
 	var rows []struct {
 		ID     string `bson:"_id"`
 		Unread int    `bson:"unread"`
+		First  uint64 `bson:"first"`
 	}
 	if err := cursor.All(ctx, &rows); err != nil {
 		return nil, err
 	}
-	counts := make(map[string]int, len(rows))
+	counts := make(map[string]unreadMessages, len(rows))
 	for _, row := range rows {
-		counts[current[row.ID]] = row.Unread
+		counts[row.ID] = unreadMessages{Count: row.Unread, First: row.First}
 	}
 	return counts, nil
 }
 
-// currentConversations maps the current conversation of each sandbox that
-// has one to the sandbox.
+// currentConversations maps each sandbox with a current conversation to its ID.
+// Only a failed lookup returns a nil map.
 func (s *Store) currentConversations(ctx context.Context, ownerID string, ids []string) (map[string]string, error) {
 	fields := bson.M{"_id": 1, "status": 1, "session_id": 1, "canonical": bson.M{"$eq": bson.A{"$launch_session", "$session_id"}}}
 	cursor, err := s.database.Collection(ConversationsCollection).Find(ctx,
@@ -88,7 +100,7 @@ func (s *Store) currentConversations(ctx context.Context, ownerID string, ids []
 	current := make(map[string]string, len(saved))
 	for sessionID, items := range saved {
 		if index := conversation.CurrentConversation(items); index >= 0 {
-			current[items[index].ID] = sessionID
+			current[sessionID] = items[index].ID
 		}
 	}
 	return current, nil
@@ -96,8 +108,10 @@ func (s *Store) currentConversations(ctx context.Context, ownerID string, ids []
 
 // unreadPipeline counts, for each conversation, the events
 // conversation.Event.CountsAsUnread counts above the read place and the
-// removed history, not older than from. The limit follows the filter, so
-// other events between the messages do not use it up.
+// removed history, not older than from, and finds the first of them. The limit
+// follows the filter, so other events between the messages do not use it up.
+// The sort makes the counted ones the earliest; the count's index gives this
+// order, so nothing is read for it.
 func unreadPipeline(conversations []string, from time.Time) mongo.Pipeline {
 	first := func(field string) bson.M { return bson.M{"$ifNull": bson.A{bson.M{"$first": field}, 0}} }
 	return mongo.Pipeline{
@@ -114,10 +128,11 @@ func unreadPipeline(conversations []string, from time.Time) mongo.Pipeline {
 					"$or":   bson.A{bson.M{"type": conversation.EventAgentFileExport}, bson.M{"data.text": bson.Regex{Pattern: visibleText}}},
 					"$expr": bson.M{"$gt": bson.A{"$seq", "$$after"}},
 				}}},
+				{{Key: "$sort", Value: bson.D{{Key: "seq", Value: 1}}}},
 				{{Key: "$limit", Value: conversation.UnreadLimit}},
-				{{Key: "$count", Value: "count"}},
+				{{Key: "$group", Value: bson.M{"_id": nil, "count": bson.M{"$sum": 1}, "first": bson.M{"$min": "$seq"}}}},
 			},
 		}}},
-		{{Key: "$project", Value: bson.M{"unread": first("$unread.count")}}},
+		{{Key: "$project", Value: bson.M{"unread": first("$unread.count"), "first": first("$unread.first")}}},
 	}
 }

@@ -69,7 +69,8 @@ func applySessionConversations(snapshot *Snapshot, previous Snapshot, pending <-
 		read.values = make(map[string]SessionConversation, len(previous.Sessions))
 		for _, old := range previous.Sessions {
 			value := SessionConversation{Mode: old.SessionMode, Integration: old.SessionIntegration, AsksQuestions: old.AsksQuestions,
-				OpenQuestions: old.OpenQuestions, ServiceControlled: old.ServiceControlled, Unread: old.Unread, UnreadUnknown: old.unreadUnknown}
+				OpenQuestions: old.OpenQuestions, ServiceControlled: old.ServiceControlled,
+				UnreadConversationID: old.unreadConversationID, Unread: old.Unread, FirstUnreadSeq: old.FirstUnreadSeq, UnreadUnknown: old.unreadUnknown}
 			if old.LastActivityAt != nil {
 				value.ActivityAt = *old.LastActivityAt
 			}
@@ -104,7 +105,11 @@ func applySessionConversation(value *Session, read sessionConversationRead) {
 	value.ServiceControlled = metadata.ServiceControlled
 	value.LastActivityAt, value.AsksQuestions, value.OpenQuestions = nil, metadata.AsksQuestions, metadata.OpenQuestions
 	if value.unreadUnknown = metadata.UnreadUnknown; !value.unreadUnknown {
-		value.Unread = metadata.Unread
+		value.unreadConversationID = metadata.UnreadConversationID
+		value.Unread, value.FirstUnreadSeq = metadata.Unread, metadata.FirstUnreadSeq
+	} else if id := metadata.UnreadConversationID; id != "" && id != value.unreadConversationID {
+		value.unreadConversationID = id
+		value.Unread, value.FirstUnreadSeq = 0, 0
 	}
 	if found {
 		value.SessionMode = metadata.Mode

@@ -30,19 +30,23 @@ func unreadOf(t *testing.T, snapshot Snapshot, id string) int {
 func TestUnreadReachesBrowserAndDevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		source := standWorkspace()
-		set := func(unread int) {
+		set := func(unread int, first uint64) {
 			source.change(func(src *standSource) {
 				value := src.conversations["headless"]
-				value.Unread = unread
+				value.UnreadConversationID = "private-chat-id"
+				value.Unread, value.FirstUnreadSeq = unread, first
 				src.conversations["headless"] = value
 			})
 		}
-		set(3)
+		set(3, 40)
 		s := newStand(t, source)
 		device := s.mustSubscribe("device")
 		card := func(frames []Frame) (found []mobileview.SessionCard) {
 			t.Helper()
 			for _, payload := range payloads(frames) {
+				if strings.Contains(payload, "private-chat-id") {
+					t.Fatalf("conversation ID in mobile frame: %s", payload)
+				}
 				var message struct {
 					Kind string                 `json:"kind"`
 					Data mobileview.SessionCard `json:"data"`
@@ -57,11 +61,17 @@ func TestUnreadReachesBrowserAndDevice(t *testing.T) {
 			return found
 		}
 		first := card(available(t, device))
-		if len(first) != 1 || first[0].Unread != 3 {
+		if len(first) != 1 || first[0].Unread != 3 || first[0].FirstUnreadSeq != 40 {
 			t.Fatalf("snapshot cards = %+v", first)
 		}
-		for _, unread := range []int{100, 0} {
-			set(unread)
+		// The read place may move among more than 99 messages: the count stays
+		// and the first message alone makes the update.
+		for _, step := range []struct {
+			unread int
+			first  uint64
+		}{{100, 41}, {100, 57}, {0, 0}} {
+			unread := step.unread
+			set(unread, step.first)
 			s.manager.InvalidateConversationActivity("owner", "headless")
 			// The next activity tick reads it, in half-second steps: a read
 			// has one second.
@@ -69,54 +79,75 @@ func TestUnreadReachesBrowserAndDevice(t *testing.T) {
 				s.advance(500 * time.Millisecond)
 			}
 			cards := card(available(t, device))
-			if len(cards) != 1 || cards[0].Unread != unread || !cards[0].LastActivityAt.Equal(*first[0].LastActivityAt) {
-				t.Fatalf("%d unread: cards = %+v", unread, cards)
+			if len(cards) != 1 || cards[0].Unread != unread || cards[0].FirstUnreadSeq != step.first || !cards[0].LastActivityAt.Equal(*first[0].LastActivityAt) {
+				t.Fatalf("%+v: cards = %+v", step, cards)
 			}
 			s.manager.mu.Lock()
 			value := s.manager.owners["owner"].snapshot.Sessions
 			s.manager.mu.Unlock()
 			for _, item := range value {
 				encoded, _ := json.Marshal(item)
+				if strings.Contains(string(encoded), "private-chat-id") {
+					t.Fatalf("conversation ID in session: %s", encoded)
+				}
 				var fields map[string]any
 				_ = json.Unmarshal(encoded, &fields)
-				if _, present := fields["unread"]; present != (item.ID == "headless" && unread > 0) {
-					t.Fatalf("%s with %d unread: %s", item.ID, unread, encoded)
+				for _, field := range []string{"unread", "first_unread_seq"} {
+					if _, present := fields[field]; present != (item.ID == "headless" && unread > 0) {
+						t.Fatalf("%s of %s with %d unread: %s", field, item.ID, unread, encoded)
+					}
 				}
 			}
 		}
 	})
 }
 
-// A count that was not read keeps the previous one, in a full load and in a
-// scoped read, while the rest of the metadata is new.
+// A count that was not read keeps the previous one and its first message, in a
+// full load and in a scoped read, while the rest of the metadata is new.
 func TestAnUnreadCountNotReadKeepsThePreviousOne(t *testing.T) {
+	isSevenFrom40 := func(value Session) bool {
+		return value.Unread == 7 && value.FirstUnreadSeq == 40 && value.unreadConversationID == "reopened"
+	}
 	records := []session.Record{{ID: "chat", LaunchMode: session.LaunchHeadless, Status: session.StateReady}}
-	answer, readErr := map[string]SessionConversation{"chat": {Mode: "solo", Unread: 7}}, error(nil)
+	answer, readErr := map[string]SessionConversation{"chat": {Mode: "solo", UnreadConversationID: "reopened", Unread: 7, FirstUnreadSeq: 40}}, error(nil)
 	manager := &Manager{source: sidebarInventorySource{Source: &inventorySource{source: &memorySource{sessions: records}},
 		read: func(string, []string) (map[string]SessionConversation, error) { return answer, readErr }}}
 	previous, err := manager.load(t.Context(), "owner", Snapshot{})
-	if err != nil || unreadOf(t, previous, "chat") != 7 {
-		t.Fatalf("first load: %d, %v", unreadOf(t, previous, "chat"), err)
+	if err != nil || !isSevenFrom40(previous.Sessions[0]) {
+		t.Fatalf("first load: %+v, %v", previous.Sessions[0], err)
 	}
-	answer = map[string]SessionConversation{"chat": {Mode: "pair", UnreadUnknown: true}}
+	answer = map[string]SessionConversation{"chat": {Mode: "pair", UnreadConversationID: "reopened", FirstUnreadSeq: 90, UnreadUnknown: true}}
 	next, err := manager.load(t.Context(), "owner", previous)
-	if err != nil || unreadOf(t, next, "chat") != 7 || next.Sessions[0].SessionMode != "pair" {
+	if err != nil || !isSevenFrom40(next.Sessions[0]) || next.Sessions[0].SessionMode != "pair" {
 		t.Fatalf("unknown count: %+v, %v", next.Sessions[0], err)
 	}
 	value := next.Sessions[0]
-	applySessionConversation(&value, sessionConversationRead{values: map[string]SessionConversation{"chat": {Mode: "solo", UnreadUnknown: true}}})
-	if value.Unread != 7 || value.SessionMode != "solo" {
+	applySessionConversation(&value, sessionConversationRead{values: map[string]SessionConversation{"chat": {Mode: "solo", Unread: 9, UnreadUnknown: true}}})
+	if !isSevenFrom40(value) || value.SessionMode != "solo" {
 		t.Fatalf("scoped read of an unknown count: %+v", value)
 	}
 	readErr = errors.New("read failed")
 	failed, err := manager.load(t.Context(), "owner", next)
-	if err != nil || unreadOf(t, failed, "chat") != 7 {
-		t.Fatalf("failed read: %d, %v", unreadOf(t, failed, "chat"), err)
+	if err != nil || !isSevenFrom40(failed.Sessions[0]) {
+		t.Fatalf("failed read: %+v, %v", failed.Sessions[0], err)
 	}
-	answer, readErr = map[string]SessionConversation{"chat": {Mode: "solo"}}, nil
+	// When a reopened conversation ends, the chat can return to the
+	// original launch. Its count is still pending.
+	answer, readErr = map[string]SessionConversation{"chat": {Mode: "solo", UnreadConversationID: "original", UnreadUnknown: true}}, nil
+	switched, err := manager.load(t.Context(), "owner", failed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	applySessionConversation(&value, sessionConversationRead{values: answer})
+	for path, got := range map[string]Session{"full": switched.Sessions[0], "scoped": value} {
+		if got.Unread != 0 || got.FirstUnreadSeq != 0 || !got.unreadUnknown {
+			t.Errorf("%s: previous conversation's count survived: %d from %d, pending %t", path, got.Unread, got.FirstUnreadSeq, got.unreadUnknown)
+		}
+	}
+	answer = map[string]SessionConversation{"chat": {Mode: "solo"}}
 	read, err := manager.load(t.Context(), "owner", failed)
-	if err != nil || unreadOf(t, read, "chat") != 0 {
-		t.Fatalf("read to the end: %d, %v", unreadOf(t, read, "chat"), err)
+	if err != nil || unreadOf(t, read, "chat") != 0 || read.Sessions[0].FirstUnreadSeq != 0 {
+		t.Fatalf("read to the end: %+v, %v", read.Sessions[0], err)
 	}
 }
 

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type RefObject } from "react";
+import { memo, useEffect, useState, type ReactNode, type RefObject } from "react";
 import { IconUser } from "@tabler/icons-react";
 import { ActivityBlocks } from "../../AgentStatus";
 import { AGENTS, agentBadgeURL, isAgentKind } from "../../agents";
@@ -19,6 +19,7 @@ import { Card, CardContent, Details, type Expansion } from "./HistoryCard";
 import { MessengerNotice, ProcessStart, ReadyRow } from "./InstructionRows";
 import { QuestionRow } from "./QuestionRow";
 import type { FeedPost } from "./projectFeed";
+import { countsAsUnread } from "../unread/unreadPlace";
 
 /** Pandbox itself wrote it, also when it names the agent it is about. */
 function fromPandbox(event: HistoryEvent) {
@@ -380,6 +381,11 @@ function Done({ event, viewport }: { event: HistoryEvent; viewport: RefObject<HT
   </Tooltip></div>;
 }
 
+/** The edges of a message the list counts as unread, for what the owner has seen of it. */
+function Message({ event, children }: { event: HistoryEvent; children: ReactNode }) {
+  return countsAsUnread(event) ? <div className="history-message" data-message-seq={event.seq}>{children}</div> : children;
+}
+
 type PostProps = {
   row: FeedPost; sandbox: string; active: boolean; expansion: Expansion; pair: boolean;
   ownerAvatar?: string; agents: ReadonlyMap<string, string>;
@@ -424,12 +430,12 @@ export const HistoryRowContent = memo(function HistoryRowContent(props: PostProp
       <div data-messenger={kind === "messenger" ? "" : undefined} className={done ? "history-bubble history-bubble-done" : "history-bubble"}>
         {row.continuation && <p className="history-continuation">Continuation</p>}
         {!row.hideBody && event.type === "agent.reasoning" && <strong className="history-thinking-label">Thinking</strong>}
-        {!row.hideBody && <RowContent {...props} fullText={row.anchored || row.continuation} />}
+        {!row.hideBody && <Message event={event}><RowContent {...props} fullText={row.anchored || row.continuation} /></Message>}
         {row.thinking.map(thought => <ThinkingText key={thought.key} event={thought.event} />)}
         {row.tools.length > 0 && <Details id={`${row.key}/tools`} title={`Tool calls · ${row.tools.length}`} expansion={expansion}>
           <ol className="history-thread">{row.tools.map(tool => <li key={tool.key}><ToolCard row={tool} expansion={expansion} /></li>)}</ol>
         </Details>}
-        {row.replies.map(reply => <RowContent {...props} key={reply.key} row={reply} fullText />)}
+        {row.replies.map(reply => <Message key={reply.key} event={reply.event}><RowContent {...props} row={reply} fullText /></Message>)}
         {showDoneLabel && <p>Done</p>}
         {done && <Done event={done} viewport={props.viewport} />}
         {row.anchored && <AnchorStatus row={row} expansion={expansion} />}

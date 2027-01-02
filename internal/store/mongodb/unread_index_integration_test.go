@@ -26,7 +26,7 @@ func TestUnreadIndexIsBuiltApartFromTheSchema(t *testing.T) {
 	seedProviderSandbox(t, store, "chat", from)
 	u.chat("chat", "chat", nil)
 	u.journal("chat", repeated(3, said("text"))...)
-	u.want("before the index", "chat", 0)
+	u.want("before the index", "chat", 0, 0)
 	if moved, err := store.AdvanceRead(t.Context(), "owner", "chat", 1); err != nil || !moved {
 		t.Fatalf("read place before the index: %t, %v", moved, err)
 	}
@@ -44,7 +44,7 @@ func TestUnreadIndexIsBuiltApartFromTheSchema(t *testing.T) {
 		if ready != 1 || !slices.Equal(states, []string{"ready"}) || started.FeedReady() {
 			t.Fatalf("ready called %d times, logged %v, feed ready %t", ready, states, started.FeedReady())
 		}
-		(&unreadStand{t: t, store: started, from: from}).want("with the index", "chat", 2)
+		(&unreadStand{t: t, store: started, from: from}).want("with the index", "chat", 2, 2)
 	}
 }
 
@@ -91,7 +91,7 @@ func TestUnreadIndexOfAnotherDateIsReportedOnce(t *testing.T) {
 	seedProviderSandbox(t, built.store, "chat", built.from)
 	built.chat("chat", "chat", nil)
 	built.journal("chat", said("text"))
-	built.want("with its own index", "chat", 1)
+	built.want("with its own index", "chat", 1, 1)
 	if _, err := built.store.database.Collection(InstallationsCollection).UpdateOne(t.Context(), bson.M{"_id": "installation"},
 		bson.M{"$set": bson.M{"unread_from": built.from.Add(-time.Hour)}}); err != nil {
 		t.Fatal(err)
@@ -105,7 +105,7 @@ func TestUnreadIndexOfAnotherDateIsReportedOnce(t *testing.T) {
 	if !slices.Equal(states, []string{"conflict"}) || started.unreadReady.Load() || feedIndexNames(t, started)[unreadIndexName] == nil {
 		t.Fatalf("logged %v, ready %t", states, started.unreadReady.Load())
 	}
-	(&unreadStand{t: t, store: started, from: built.from}).want("without a usable index", "chat", 0)
+	(&unreadStand{t: t, store: started, from: built.from}).want("without a usable index", "chat", 0, 0)
 }
 
 // sendStates sends the state of each log line.

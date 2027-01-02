@@ -57,6 +57,7 @@ type mobileAccessState struct {
 	EnvironmentCreate      bool   `json:"environment_create"`
 	EnvironmentDelete      bool   `json:"environment_delete"`
 	EnvironmentEdit        bool   `json:"environment_edit"`
+	FeedAroundSeq          bool   `json:"feed_around_seq"`
 	IntegrationEdit        bool   `json:"integration_edit"`
 	IntegrationIcons       bool   `json:"integration_icons"`
 	IntegrationStatus      bool   `json:"integration_status"`
@@ -82,7 +83,7 @@ type mobileAccessState struct {
 // owner or their second factor.
 func (api mobileAPI) config(w http.ResponseWriter, _ *http.Request) {
 	state := mobileAccessState{AccountSettings: true, AgentConnections: true, APIConnectionEdit: true, CheckedDeletion: true, Available: api.available,
-		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true,
+		ComponentRefresh: true, EnvironmentConnections: true, EnvironmentCreate: true, EnvironmentDelete: true, EnvironmentEdit: true, FeedAroundSeq: true,
 		IntegrationEdit: true, IntegrationIcons: true, IntegrationStatus: true, MergeUndo: true, MessengerOptions: true, MessengerSettings: true, PreparationQueue: true, QuestionUndo: true, ResourceLimits: true, ResourceUsage: true, SandboxCount: true,
 		SandboxDetails: true, ServiceTokenRevoke: true, TwoFactorStatus: true, TwoStepLogin: true, Unread: true}
 	if !api.available {

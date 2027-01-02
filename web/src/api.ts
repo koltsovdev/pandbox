@@ -654,6 +654,8 @@ export interface Session {
   open_questions?: number[];
   /** Unread messages in the conversation its view opens, 1 to 100. 100 means more than 99. */
   unread?: number;
+  /** The `seq` of the first of them. Only with `unread`; servers before it leave it out. */
+  first_unread_seq?: number;
   execution_observation?: ExecutionObservation | null;
   recap?: { summary: string; updated_at: string };
   recap_enabled?: boolean;

@@ -31,7 +31,7 @@ it("observes a settled short feed once, without fetching or logging the post", a
     }],
   };
   const feed = (loadingOlder: boolean) => <ConversationFeed active sandbox="sandbox" conversationID="room"
-    state={{ history, loadingOlder, loadOlder, retryForward: vi.fn(), retryInitial: vi.fn() }}
+    state={{ history, loadingOlder, loadOlder, loadNewer: vi.fn(), open: vi.fn(), retryForward: vi.fn(), retryInitial: vi.fn() }}
     hidden={new Set()} composerOverlay={null} />;
   const view = render(feed(true));
   await act(async () => { await vi.advanceTimersByTimeAsync(800); });
