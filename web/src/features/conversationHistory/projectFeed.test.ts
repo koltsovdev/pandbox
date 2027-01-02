@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { HistorySource } from "./messageFilterCategories";
 import { filterFeed, projectFeed } from "./projectFeed";
 import { applyAgentContext, contextMeasurement } from "./useConversationSnapshot";
-import { mergePage } from "./useConversationHistory";
+import { mergePage } from "./historyPages";
 import type { ConversationSnapshot, HistoryEvent, HistoryPage, HistoryPlacement } from "./types";
 
 const at = "2026-10-25T00:30:00Z";

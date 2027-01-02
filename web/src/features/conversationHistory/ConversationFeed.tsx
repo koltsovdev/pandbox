@@ -9,11 +9,12 @@ import { messageFrom, messagesIn, placeInset, stepTo, unreadBelow } from "../unr
 import { useReadReceipt } from "../unread/useReadReceipt";
 import { useOwnerAvatar } from "../account/OwnerAvatarProvider";
 import { OriginalDialog, type Original } from "./AnswerBody";
+import { feedEntries } from "./feedEntries";
 import { lastSavedSeq, useFeedOpenShown } from "./feedOpenTiming";
 import { historyReason, useHistorySettledObservation } from "./historySettled";
 import { HistoryRowContent } from "./HistoryRow";
 import type { ConversationOutbox } from "./outbox";
-import { answersQuestion, filterFeed, projectFeed, withPendingRows, type FeedPost } from "./projectFeed";
+import { filterFeed, projectFeed, withPendingRows } from "./projectFeed";
 import type { HistorySource } from "./messageFilterCategories";
 import type { ConversationParticipant } from "./types";
 import type { useConversationHistory } from "./useConversationHistory";
@@ -22,6 +23,11 @@ const maxEmptyOlderPages = 3;
 const maxUnchangedOlderPages = 8;
 const nearTopPixels = 180;
 const nearBottomPixels = 100;
+
+type OlderAnchor =
+  | { kind: "end"; before: number }
+  | { kind: "opening"; before: number; key: string }
+  | { kind: "offset"; before: number; key: string; offset: number };
 
 export function ConversationFeed({ sandbox, active, conversationID, emptyMessage, problem, state, participants, hidden, unread, firstUnread, outbox, composerOverlay }: {
   sandbox: string; active: boolean; conversationID?: string; emptyMessage?: string; problem?: boolean;
@@ -89,8 +95,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   }, [composerOverlay]);
   const olderRequest = useRef<{ before: number; height: number; posts: number } | undefined>(undefined);
   const touchStart = useRef<number | undefined>(undefined);
-  // Without a row key, follow the end as the new rows are measured.
-  const olderAnchor = useRef<{ before: number; key?: string; offset?: number } | undefined>(undefined);
+  const olderAnchor = useRef<OlderAnchor | undefined>(undefined);
 
   const agents = new Map((participants ?? []).flatMap(({ role, agent }) =>
     isAgentKind(agent.kind) ? [[role, AGENTS[agent.kind].label] as const] : []));
@@ -107,27 +112,8 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   // The history took these sends over: the outbox forgets them before paint.
   useLayoutEffect(() => { if (events) outbox?.reconcile(events); }, [outbox, events]);
   const { formatDateTime } = useDateTime();
-  const entries = useMemo(() => {
-    type Post = { key: string; row: FeedPost; position: number; paired?: boolean };
-    const items: ({ key: string; date: string } | Post)[] = [];
-    let question: Post | undefined;
-    let day = "";
-    for (const [index, row] of rows.entries()) {
-      const label = formatDateTime(row.event.at, { style: "calendar-day" });
-      if (label !== day && label !== "—") {
-        items.push({ key: `day:${row.key}`, date: row.event.at });
-        question = undefined;
-      }
-      day = label;
-      const item: Post = { key: row.key, row, position: index + 1 };
-      items.push(item);
-      // The temporary Thinking bubble disappears on its own.
-      if (row.live && row.key === `${conversationID}:live:${row.live.role}`) continue;
-      if (question && answersQuestion(question.row, row)) question.paired = item.paired = true;
-      question = !row.hideBody && row.event.type === "user.question" ? item : undefined;
-    }
-    return items;
-  }, [rows, formatDateTime, conversationID]);
+  const entries = useMemo(() => feedEntries(rows, conversationID, at => formatDateTime(at, { style: "calendar-day" })),
+    [rows, formatDateTime, conversationID]);
   const itemKey = useCallback((index: number) => entries[index].key, [entries]);
   const rangeExtractor = useCallback((range: Range) => {
     const indexes = defaultRangeExtractor(range);
@@ -223,7 +209,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     inside.current = entry && "row" in entry && entry.row.event.seq !== place?.seq ? place?.seq : undefined;
     // A prepend can arrive before the divider is measured or the first scroll event fires.
     if (entry && inside.current === undefined && state.history?.older) {
-      olderAnchor.current = { before: state.history.before, key: entry.key };
+      olderAnchor.current = { kind: "opening", before: state.history.before, key: entry.key };
     }
     setPinned(Boolean(place));
     setSeek(undefined);
@@ -240,11 +226,12 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   useLayoutEffect(() => {
     if (!seek) setShowJump(initialScroll.current && !virtual.isAtEnd(nearEnd));
   }, [seek, nearEnd, virtual]);
-  const releaseOpeningAnchor = () => {
-    if (olderAnchor.current?.offset === undefined) olderAnchor.current = undefined;
+  // Keep the offset to preserve the current scroll position when older posts arrive.
+  const releasePlaceAnchor = () => {
+    if (olderAnchor.current?.kind !== "offset") olderAnchor.current = undefined;
   };
   const stopSeeking = () => {
-    releaseOpeningAnchor();
+    releasePlaceAnchor();
     if (seek && initialScroll.current) setSeek(undefined);
   };
 
@@ -272,15 +259,15 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     const anchor = olderAnchor.current;
     if (!anchor || before === undefined || before >= anchor.before) return;
     olderAnchor.current = undefined;
-    if (anchor.key === undefined) {
-      if (hasOlder) olderAnchor.current = { before };
+    if (anchor.kind === "end") {
+      if (hasOlder) olderAnchor.current = { kind: "end", before };
       virtual.scrollToEnd({ behavior: "instant" });
       return;
     }
     const index = entries.findIndex(entry => entry.key === anchor.key);
     if (index < 0) return;
-    if (anchor.offset === undefined) {
-      if (hasOlder) olderAnchor.current = { before, key: anchor.key };
+    if (anchor.kind === "opening") {
+      if (hasOlder) olderAnchor.current = { kind: "opening", before, key: anchor.key };
       virtual.scrollToIndex(index, { align: "start", behavior: "instant" });
       return;
     }
@@ -299,11 +286,11 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   const stalled = olderBatch.unchanged >= ((olderBatch.posts ?? rows.length) ? maxUnchangedOlderPages : maxEmptyOlderPages);
 
   function rememberOlderAnchor(cursor: number) {
-    if (olderAnchor.current?.before === cursor && olderAnchor.current.offset === undefined) return;
+    if (olderAnchor.current?.before === cursor && olderAnchor.current.kind !== "offset") return;
     const element = viewport.current;
     const offset = element?.scrollTop ?? virtual.scrollOffset ?? 0;
     if (!pinned && !state.newer && element && element.scrollHeight - element.clientHeight - offset <= 1) {
-      olderAnchor.current = { before: cursor };
+      olderAnchor.current = { kind: "end", before: cursor };
       return;
     }
     const first = virtual.getVirtualItemForOffset(offset);
@@ -312,7 +299,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
     const post = first?.index === 0 && entries[0] && "date" in entries[0]
       ? virtual.getVirtualItems().find(item => item.index === 1)
       : undefined;
-    olderAnchor.current = post ? { before: cursor, key: entries[post.index].key, offset: offset - post.start } : undefined;
+    olderAnchor.current = post ? { kind: "offset", before: cursor, key: entries[post.index].key, offset: offset - post.start } : undefined;
   }
 
   function requestOlder(cursor: number) {
@@ -431,7 +418,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
   return <div className="conversation-timeline" style={{ "--conversation-composer-height": `${inset.height}px` } as CSSProperties}>
     {state.reconnecting && <p className="history-notice" role="status">Live updates disconnected. Reconnecting…</p>}
     {(state.forwardError || state.streamClosed || failedJump) && <div className="history-notice" role="alert">
-      {failedJump?.from !== undefined ? "This message could not be loaded."
+      {failedJump?.from !== undefined ? "Could not jump to the first unread message."
         : state.forwardError || failedJump ? "New events could not be loaded." : "Live updates disconnected."} <Button appearance="compact" variant="link" onClick={() => failedJump ? goTo(failedJump.from) : void state.retryForward()}>Retry</Button>
     </div>}
     {state.history.floor > 0 && <p className="history-notice">Earlier events expired from history.</p>}
@@ -475,7 +462,7 @@ function ConversationTimeline({ conversationID, state, sandbox, active, particip
               aria-posinset={entry.position} aria-setsize={rows.length}
               className="history-virtual-row" style={position}
               onFocusCapture={() => {
-                releaseOpeningAnchor();
+                releasePlaceAnchor();
                 setFocused(row.key);
               }}
               onBlurCapture={event => {

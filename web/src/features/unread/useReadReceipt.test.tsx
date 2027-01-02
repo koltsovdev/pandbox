@@ -3,7 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api, APIError } from "../../api";
-import { mergePage } from "../conversationHistory/useConversationHistory";
+import { mergePage } from "../conversationHistory/historyPages";
 import type { HistoryPage } from "../conversationHistory/types";
 import { watched } from "./unread";
 import { useReadReceipt } from "./useReadReceipt";
